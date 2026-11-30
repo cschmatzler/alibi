@@ -1,4 +1,4 @@
-//! Source-backed Better Auth 1.7.27 declarations.
+//! Source-backed Better Auth 1.7.29 declarations.
 //! Author-time port: tests/compat/reference-server/port-openapi-annotations.ts.
 //! Conversion helpers SHA256: 36b3d1d064b4e26f8ac7cc212bb9fb839f5ef7ff5ca7caba39317b11727e6cfe.
 //! No generated document or fixture response was captured.

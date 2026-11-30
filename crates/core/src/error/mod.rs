@@ -137,6 +137,33 @@ pub enum AuthError {
 }
 
 impl AuthError {
+    #[must_use]
+    pub const fn verification_creation_failed() -> Self {
+        Self::Upstream {
+            status: 500,
+            code: codes::FAILED_TO_CREATE_VERIFICATION,
+            message: "Unable to create verification",
+        }
+    }
+
+    /// Whether the database identified a unique constraint violation.
+    #[must_use]
+    pub fn is_unique_violation(&self) -> bool {
+        let mut error = self;
+        while let Self::CallbackFailure(wrapped) = error {
+            error = wrapped;
+        }
+        let Self::Database(DatabaseError::Constraint(message)) = error else {
+            return false;
+        };
+        let message = message.to_ascii_lowercase();
+        message.contains("unique constraint")
+            || message.contains("unique key constraint")
+            || message.contains("duplicate entry")
+            || message.contains("duplicate key")
+            || message.contains("e11000")
+    }
+
     /// HTTP status code for this error.
     #[must_use]
     pub const fn status_code(&self) -> u16 {

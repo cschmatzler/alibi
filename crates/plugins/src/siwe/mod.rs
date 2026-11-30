@@ -68,9 +68,8 @@ impl SiwePlugin {
                 }),
             )?);
         }
-        _ = ctx
-            .verifications()
-            .create(CreateVerification {
+        ctx.verifications()
+            .create_required(CreateVerification {
                 identifier: format!("siwe:{nonce}"),
                 value: nonce.clone(),
                 expires_at: Utc::now() + Duration::seconds(900),

@@ -92,6 +92,7 @@ pub(crate) fn org_error(status: u16, code: &'static str) -> AuthError {
         codes::TOO_MANY_ROLES => "This organization has too many roles",
         codes::INVALID_RESOURCE => "The provided permission includes an invalid resource",
         codes::ROLE_NAME_IS_ALREADY_TAKEN => "That role name is already taken",
+        codes::INVALID_ROLE_NAME => "Role name is invalid",
         codes::CANNOT_DELETE_A_PRE_DEFINED_ROLE => "Cannot delete a pre-defined role",
         codes::ROLE_IS_ASSIGNED_TO_MEMBERS => {
             "Cannot delete a role that is assigned to members. Please reassign the members to a different role first"

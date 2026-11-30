@@ -82,9 +82,8 @@ pub(in crate::passkey) async fn generate_authenticate_options_core(
 
     let token = Uuid::new_v4().to_string();
     let expires_at = Utc::now() + Duration::seconds(config.challenge_ttl_secs);
-    _ = ctx
-        .verifications()
-        .create(CreateVerification {
+    ctx.verifications()
+        .create_required(CreateVerification {
             identifier: token.clone(),
             value: serde_json::to_string(&state)?,
             expires_at,

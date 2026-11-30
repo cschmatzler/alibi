@@ -819,7 +819,7 @@ impl OAuthProviderPlugin {
                     .insert("referenceId".into(), json!(reference_id));
             }
             let value = serde_json::to_string(&value)?;
-            _ = ctx
+            if ctx
                 .verifications()
                 .create(alibi_core::verification::VerificationCreation {
                     id: None,
@@ -829,7 +829,11 @@ impl OAuthProviderPlugin {
                     created_at: created,
                     updated_at: created,
                 })
-                .await?;
+                .await?
+                .is_none()
+            {
+                return admission_error("server_error", "unable to issue an authorization code");
+            }
             let mut target = url::Url::parse(&redirect_uri)
                 .map_err(|error| AuthError::internal(error.to_string()))?;
             let mut pairs = target

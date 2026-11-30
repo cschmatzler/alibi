@@ -687,42 +687,34 @@ where
     }
 
     async fn delete_user(&self, id: &str) -> AuthResult<()> {
-        _ = S::User::parse_id(id)?;
+        if self.prepare_user_deletion(id).await? {
+            self.delete_prepared_user(id).await?;
+        }
+        Ok(())
+    }
+
+    fn supports_transactional_user_deletion(&self) -> bool {
+        true
+    }
+
+    async fn prepare_user_deletion(&self, id: &str) -> AuthResult<bool> {
         let Some(user) = self.get_user_by_id(id).await? else {
             return Err(AuthError::UserNotFound);
         };
+        user_write::before_delete(self.hooks(), &self.hook_context(None), &user).await
+    }
+
+    async fn delete_prepared_user(&self, id: &str) -> AuthResult<()> {
+        let user = self
+            .in_transaction(true, async |tx| {
+                let user = find_user_by_id::<S::User>(Exec::tx(tx), id, Lock::Exclusive)
+                    .await?
+                    .ok_or(AuthError::UserNotFound)?;
+                Self::delete_user_on(tx, &user).await?;
+                Ok(user)
+            })
+            .await?;
         let hook_context = self.hook_context(None);
-        for hook in self.hooks() {
-            if hook
-                .before_delete_user(&user, &hook_context)
-                .await?
-                .is_cancelled()
-            {
-                return Ok(());
-            }
-        }
-        // API keys retain their polymorphic reference. Redemption resolves the
-        // owner and rejects a missing user with the public identity error.
-        let owner = user.id().into_owned();
-        let id = id.to_owned();
-        self.in_transaction(true, async move |tx| {
-            let exec = Exec::tx(tx);
-            _ = find_user_by_id::<S::User>(exec, &id, Lock::Exclusive).await?;
-            super::teams::remove_owned_team_members(tx, &owner, None).await?;
-            super::wallets::remove_owned_wallets(tx, &owner).await?;
-            let mut users = Sql::with(exec.engine(), "DELETE FROM ");
-            users.ident(<S::User as SqlxModel>::TABLE);
-            users.push(" WHERE ");
-            users.compare_model::<S::User>(
-                <S::User as SqlxModel>::TABLE,
-                S::User::id_column(),
-                " = ",
-                S::User::parse_id(&id)?,
-            );
-            _ = exec.execute(users).await?;
-            Ok(())
-        })
-        .await?;
         for hook in self.hooks() {
             hook.after_delete_user(&user, &hook_context).await?;
         }
@@ -804,6 +796,31 @@ where
         .ok_or(AuthError::UserNotFound)
     }
 
+    pub(super) async fn delete_user_on(tx: &SqlxTransaction, user: &S::User) -> AuthResult<()> {
+        let id = user.id();
+        let exec = Exec::tx(tx);
+        super::teams::remove_owned_team_members(tx, &id, None).await?;
+        super::wallets::remove_owned_wallets(tx, &id).await?;
+        // Polymorphic API-key references are retained.
+        let mut users = Sql::with(exec.engine(), "DELETE FROM ");
+        users.ident(<S::User as SqlxModel>::TABLE);
+        users.push(" WHERE ");
+        users.compare_model::<S::User>(
+            <S::User as SqlxModel>::TABLE,
+            S::User::id_column(),
+            " = ",
+            S::User::parse_id(&id)?,
+        );
+        _ = exec.execute(users).await?;
+        if find_user_by_id::<S::User>(exec, &id, Lock::Exclusive)
+            .await?
+            .is_some()
+        {
+            return Err(user_write::failed_to_delete_user());
+        }
+        Ok(())
+    }
+
     pub(super) async fn update_user_prepared_with_connection(
         &self,
         exec: Exec<'_>,
@@ -845,8 +862,10 @@ where
             active.set(column, value);
         }
         let user = model::update_where::<S::User>(exec, &active, locator).await?;
-        if tx.is_none() {
-            user_write::after_update(self.hooks(), &hook_context, id, user.as_ref()).await?;
+        if tx.is_none()
+            && let Some(user) = &user
+        {
+            user_write::after_update(self.hooks(), &hook_context, user).await?;
         }
         Ok(user)
     }

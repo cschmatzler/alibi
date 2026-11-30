@@ -76,6 +76,10 @@ pub trait SsoProviderStore: Send + Sync {
             "SSO persistence is not supported by this store",
         ))
     }
+    /// Count owned providers without applying the adapter's list limit.
+    async fn count_sso_providers_by_user(&self, user_id: &str) -> AuthResult<usize> {
+        Ok(self.list_sso_providers_by_user(user_id).await?.len())
+    }
 }
 
 /// Physical storage category of a declared provider field.

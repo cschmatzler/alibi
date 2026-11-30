@@ -254,12 +254,7 @@ where
     }
 
     async fn get_user_accounts(&self, user_id: &str) -> AuthResult<Vec<S::Account>> {
-        let user_id = <S::Account as SeaOrmAccountModel>::parse_user_id(user_id)?;
-        <S::Account as SeaOrmAccountModel>::Entity::find()
-            .filter(<S::Account as SeaOrmAccountModel>::user_id_column().eq(user_id))
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)
+        Self::get_user_accounts_on(self.scoped_connection(), user_id).await
     }
 
     async fn update_account(&self, id: &str, update: UpdateAccount) -> AuthResult<S::Account> {
@@ -306,6 +301,45 @@ where
     S: AuthSchema,
     S::Account: crate::schema::SeaOrmAccountModel,
 {
+    async fn get_user_accounts_on(
+        db: &impl ConnectionTrait,
+        user_id: &str,
+    ) -> AuthResult<Vec<S::Account>> {
+        let user_id = <S::Account as SeaOrmAccountModel>::parse_user_id(user_id)?;
+        <S::Account as SeaOrmAccountModel>::Entity::find()
+            .filter(<S::Account as SeaOrmAccountModel>::user_id_column().eq(user_id))
+            .all(db)
+            .await
+            .map_err(map_db_err)
+    }
+
+    pub(super) async fn delete_user_accounts_on(
+        &self,
+        tx: &ScopedTransaction,
+        user_id: &str,
+    ) -> AuthResult<Vec<S::Account>> {
+        let db = tx;
+        let accounts = Self::get_user_accounts_on(db, user_id).await?;
+        let context = self.hook_context(Some(tx));
+        for account in &accounts {
+            for hook in self.hooks() {
+                if hook
+                    .before_delete_account(account, &context)
+                    .await?
+                    .is_cancelled()
+                {
+                    return Ok(Vec::new());
+                }
+            }
+        }
+        _ = <S::Account as SeaOrmAccountModel>::Entity::delete_many()
+            .filter(S::Account::user_id_column().eq(S::Account::parse_user_id(user_id)?))
+            .exec(db)
+            .await
+            .map_err(map_db_err)?;
+        Ok(accounts)
+    }
+
     pub(super) async fn update_account_with_connection<C: ConnectionTrait>(
         &self,
         connection: &C,
@@ -328,8 +362,10 @@ where
         let native =
             stage_account_fields::<S::Account, _>(connection, &mut active, &fields).await?;
         let account = save_account::<S::Account, _>(active, connection, Some(id), native).await?;
-        if tx.is_none() {
-            account_write::after_update(self.hooks(), &hook_context, id, account.as_ref()).await?;
+        if tx.is_none()
+            && let Some(account) = &account
+        {
+            account_write::after_update(self.hooks(), &hook_context, account).await?;
         }
         Ok(account)
     }

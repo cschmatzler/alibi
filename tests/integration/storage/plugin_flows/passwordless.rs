@@ -341,7 +341,7 @@ async fn phone_password_verification_and_reset_bind_one_credential<B: Backend>(
         )
         .await?
         .as_deref(),
-        Some(delivered.code.as_str())
+        Some(format!("{}:0", delivered.code).as_str())
     );
     let verified = call(
         &auth,

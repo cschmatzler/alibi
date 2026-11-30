@@ -183,12 +183,7 @@ impl OAuthProviderPlugin {
             .await;
         let row = match result {
             Ok(row) => row,
-            Err(error)
-                if {
-                    let message = error.to_string().to_ascii_lowercase();
-                    message.contains("unique") || message.contains("duplicate")
-                } =>
-            {
+            Err(error) if error.is_unique_violation() => {
                 return super::clients::status_protocol_error(
                     400,
                     "invalid_request",
@@ -504,12 +499,7 @@ impl OAuthProviderPlugin {
             .await
         {
             Ok(_) => EndpointResponse::json(&json!({"linked":true})),
-            Err(error)
-                if {
-                    let message = error.to_string().to_ascii_lowercase();
-                    message.contains("unique") || message.contains("duplicate")
-                } =>
-            {
+            Err(error) if error.is_unique_violation() => {
                 EndpointResponse::json(&json!({"linked":true,"alreadyLinked":true}))
             }
             Err(error) => Err(error),

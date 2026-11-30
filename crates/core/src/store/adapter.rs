@@ -64,14 +64,13 @@ pub fn parse_optional_rfc3339(
 pub enum AfterHook<S: AuthSchema> {
     UserCreated(S::User),
     UserUpdated(S::User),
-    UserUpdateMissing(String),
+    UserDeleted(S::User),
     AccountCreated(S::Account),
     AccountUpdated(S::Account),
-    AccountUpdateMissing(String),
+    AccountDeleted(S::Account),
     SessionCreated(S::Session),
     SessionPublication(Arc<dyn crate::session::SessionPublication>),
     SessionUpdated(S::Session),
-    SessionUpdateMissing(String),
     SessionDeleted(S::Session),
     SessionRevocation(Arc<dyn crate::store::SessionRevocation>),
     SessionRetirement {
@@ -100,24 +99,15 @@ impl<S: AuthSchema> AfterHook<S> {
                 .after_update_user(user, ctx)
                 .await
                 .map_err(callback_error),
-            Self::UserUpdateMissing(id) => hook
-                .after_update_user_missing(id, ctx)
-                .await
-                .map_err(callback_error),
+            Self::UserDeleted(user) => hook.after_delete_user(user, ctx).await,
             Self::AccountCreated(account) => hook.after_create_account(account, ctx).await,
             Self::AccountUpdated(account) => hook.after_update_account(account, ctx).await,
-            Self::AccountUpdateMissing(id) => hook
-                .after_update_account_missing(id, ctx)
-                .await
-                .map_err(callback_error),
+            Self::AccountDeleted(account) => hook.after_delete_account(account, ctx).await,
             Self::SessionCreated(session) => hook
                 .after_create_session(session, ctx)
                 .await
                 .map_err(callback_error),
             Self::SessionUpdated(session) => hook.after_update_session(session, ctx).await,
-            Self::SessionUpdateMissing(token) => {
-                hook.after_update_session_missing(token, ctx).await
-            }
             Self::SessionDeleted(session) => hook.after_delete_session(session, ctx).await,
             Self::SessionRetirement { .. }
             | Self::SessionRevocation(_)
@@ -228,6 +218,8 @@ impl<S: AuthSchema> AfterHookQueue<S> {
         ctx: &DatabaseHookContext<'_, B>,
         policy: crate::store::AfterCommitErrorPolicy,
     ) -> AuthResult<()> {
+        let mut first_error = None;
+        let mut skip_ordinary_hooks = false;
         for event in self.0.into_inner() {
             if let AfterHook::SessionPublication(publication) = &event {
                 publication.publish().await;
@@ -235,20 +227,33 @@ impl<S: AuthSchema> AfterHookQueue<S> {
             }
             if let AfterHook::SessionRevocation(revocation) = &event {
                 if let Err(error) = revocation.revoke().await {
-                    if policy == crate::store::AfterCommitErrorPolicy::Propagate {
-                        return Err(error);
+                    if policy == crate::store::AfterCommitErrorPolicy::Propagate
+                        && first_error.is_none()
+                    {
+                        first_error = Some(error);
+                    } else {
+                        tracing::error!("Committed session revocation failed");
                     }
-                    tracing::error!("Committed session revocation failed");
                 }
+                continue;
+            }
+            if skip_ordinary_hooks {
                 continue;
             }
             if let AfterHook::SessionRetirement { works, context } = event {
                 for work in works {
                     if let Err(error) = work.complete(&context).await {
                         if policy == crate::store::AfterCommitErrorPolicy::Propagate {
-                            return Err(error);
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                            } else {
+                                tracing::error!("Committed session retirement failed");
+                            }
+                            skip_ordinary_hooks = true;
+                            break;
+                        } else {
+                            tracing::error!("Committed session retirement failed");
                         }
-                        tracing::error!("Committed session retirement failed");
                     }
                 }
                 continue;
@@ -256,13 +261,20 @@ impl<S: AuthSchema> AfterHookQueue<S> {
             for hook in hooks {
                 if let Err(error) = event.dispatch(hook.as_ref(), ctx).await {
                     if policy == crate::store::AfterCommitErrorPolicy::Propagate {
-                        return Err(error);
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        } else {
+                            tracing::error!("Committed transaction after-hook failed");
+                        }
+                        skip_ordinary_hooks = true;
+                        break;
+                    } else {
+                        tracing::error!("Committed transaction after-hook failed");
                     }
-                    tracing::error!("Committed transaction after-hook failed");
                 }
             }
         }
-        Ok(())
+        first_error.map_or(Ok(()), Err)
     }
 }
 
@@ -285,13 +297,19 @@ mod queue_tests {
     async fn failed_mirror_discards_only_the_latest_matching_creation() {
         let queue = AfterHookQueue::<StatelessSchema>::new();
         queue
-            .push(AfterHook::UserUpdateMissing("unrelated-user".into()))
+            .push(AfterHook::SessionDeleted(session(
+                "unrelated-user",
+                "unrelated-user",
+            )))
             .await;
         queue
             .push(AfterHook::SessionCreated(session("same-id", "earlier")))
             .await;
         queue
-            .push(AfterHook::AccountUpdateMissing("unrelated-account".into()))
+            .push(AfterHook::SessionDeleted(session(
+                "unrelated-account",
+                "unrelated-account",
+            )))
             .await;
         queue
             .push(AfterHook::SessionCreated(session("same-id", "failed")))
@@ -299,12 +317,14 @@ mod queue_tests {
         queue.discard_session_creation("same-id").await.unwrap();
         let events = queue.0.into_inner();
         assert_eq!(events.len(), 3);
-        assert!(matches!(&events[0], AfterHook::UserUpdateMissing(id) if id == "unrelated-user"));
+        assert!(
+            matches!(&events[0], AfterHook::SessionDeleted(session) if session.id == "unrelated-user")
+        );
         assert!(
             matches!(&events[1], AfterHook::SessionCreated(session) if session.id == "same-id" && session.token == "earlier")
         );
         assert!(
-            matches!(&events[2], AfterHook::AccountUpdateMissing(id) if id == "unrelated-account")
+            matches!(&events[2], AfterHook::SessionDeleted(session) if session.id == "unrelated-account")
         );
     }
 

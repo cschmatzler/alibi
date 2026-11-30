@@ -118,6 +118,18 @@ impl<S: AuthSchema> AuthBuilder<S> {
             }
         }
 
+        self.config.session.secondary_storage = self
+            .config
+            .session
+            .secondary_storage
+            .take()
+            .map(alibi_core::store::redact_cache_errors);
+        self.config.verification.secondary_storage = self
+            .config
+            .verification
+            .secondary_storage
+            .take()
+            .map(alibi_core::store::redact_cache_errors);
         let config = Arc::new(self.config);
         let store = self
             .store

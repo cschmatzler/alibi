@@ -122,6 +122,9 @@ async fn resolve_configured<S: AuthSchema>(
     configured: &[Arc<dyn OAuthClientDiscovery>],
     trusted: Option<TrustedView<'_>>,
 ) -> AuthResult<Option<OAuthClient>> {
+    if client_id.is_empty() || !client_id.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
+        return Ok(None);
+    }
     if let Some((_, cache)) = trusted
         && let Some(client) = cache.get(client_id)?
         && client
@@ -172,7 +175,9 @@ async fn resolve_configured<S: AuthSchema>(
 
 impl super::OAuthProviderPlugin {
     pub(super) fn client_discovery(&self, id: &str) -> Option<&dyn OAuthClientDiscovery> {
-        self.config.client_discoveries.iter()
+        self.config
+            .client_discoveries
+            .iter()
             .find(|source| source.id() == id)
             .map(Arc::as_ref)
     }
@@ -185,8 +190,12 @@ impl super::OAuthProviderPlugin {
         client_id: &str,
         uri: &str,
     ) -> bool {
-        if url::Url::parse(client_id).ok().zip(url::Url::parse(uri).ok())
-            .is_some_and(|(id, key)| matches!(id.scheme(), "https" | "http") && id.origin() == key.origin())
+        if url::Url::parse(client_id)
+            .ok()
+            .zip(url::Url::parse(uri).ok())
+            .is_some_and(|(id, key)| {
+                matches!(id.scheme(), "https" | "http") && id.origin() == key.origin()
+            })
         {
             return true;
         }

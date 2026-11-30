@@ -289,9 +289,8 @@ pub(crate) async fn delete_user_core(
         } else {
             config.delete_user.delete_token_expires_in
         };
-        _ = ctx
-            .verifications()
-            .create(alibi_core::CreateVerification {
+        ctx.verifications()
+            .create_required(alibi_core::CreateVerification {
                 identifier: format!("delete-account-{token}"),
                 value: user.id().into_owned(),
                 expires_at: Utc::now() + expiry,
@@ -385,17 +384,11 @@ async fn perform_user_deletion(
     if let Some(hook) = &config.delete_user.before_delete {
         hook.before_delete(&snapshot).await?;
     }
-    ctx.database.delete_user_sessions(&user.id()).await?;
-    for account in ctx.database.get_user_accounts_record(&user.id()).await? {
-        ctx.database.delete_account(&account.id()).await?;
-    }
     ctx.database.delete_user(&user.id()).await?;
     if let Some(hook) = &config.delete_user.after_delete
         && let Err(error) = hook.after_delete(&snapshot).await
     {
-        for cookie in
-            alibi_core::utils::cookie_utils::delete_session_cookie_headers(&ctx.config)?
-        {
+        for cookie in alibi_core::utils::cookie_utils::delete_session_cookie_headers(&ctx.config)? {
             request.queue_response_header("Set-Cookie", cookie);
         }
         return Err(error);

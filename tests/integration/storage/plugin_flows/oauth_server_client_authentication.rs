@@ -385,7 +385,7 @@ async fn oauth_server_client_authentication_checks_credentials_scope_grant_and_e
                     .and_then(|headers| headers.get("www-authenticate"))
                     .map(String::as_str),
                 if name == "basic-wrong" {
-                    Some("Basic")
+                    Some(r#"Basic realm="oauth""#)
                 } else {
                     None
                 }

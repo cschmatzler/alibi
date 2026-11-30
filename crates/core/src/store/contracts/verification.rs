@@ -35,6 +35,26 @@ pub trait VerificationStore<S: AuthSchema>: Send + Sync {
             "Verification identifier updates are not supported by this store".into(),
         ))
     }
+    /// Applies update hooks around the database or secondary-storage write.
+    async fn update_verification_record(
+        &self,
+        identifier: &str,
+        data: crate::UpdateVerification,
+        publication: Option<&VerificationPublication>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        if let Some(publication) = publication
+            && !publication.store_in_database
+        {
+            return publication.update_cached(&data).await;
+        }
+        let updated = self
+            .update_verification_by_identifier(identifier, data)
+            .await?;
+        if let (Some(publication), Some(updated)) = (publication, &updated) {
+            publication.refresh_cached(updated).await?;
+        }
+        Ok(updated)
+    }
     /// Reserve by the original logical identifier while storing its configured
     /// transformed identifier. Return the actual newly inserted model only.
     async fn reserve_verification_record(

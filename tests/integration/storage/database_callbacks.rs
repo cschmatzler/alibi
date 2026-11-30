@@ -3,14 +3,15 @@ use super::{Backend, Db, TestResult, backend_tests, postgres_tests};
 use alibi::AuthSchema;
 use alibi::field_policy::FieldValues;
 use alibi::store::{
-    AccountStore, DatabaseHookContext, DatabaseHooks, HookBackend, HookControl, SessionStore,
-    UserStore,
+    AccountStore, CacheAdapter, DatabaseHookContext, DatabaseHooks, HookBackend, HookControl,
+    MemoryCacheAdapter, SessionStore, UserStore,
 };
 use alibi::utils::json::JsValue;
 use alibi::verification::{VerificationCreation, VerificationSnapshot};
 use alibi::{
-    AuthAccount, AuthError, AuthResult, AuthSession, AuthUser, CreateAccount, CreateSession,
-    CreateUser, CreateVerification, UpdateAccount, UpdateVerification,
+    AuthAccount, AuthBuilder, AuthConfig, AuthError, AuthResult, AuthSession, AuthUser,
+    CreateAccount, CreateSession, CreateUser, CreateVerification, UpdateAccount,
+    UpdateVerification,
 };
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
@@ -19,10 +20,12 @@ use std::sync::{Arc, Mutex};
 
 backend_tests!(
     bulk_session_delete_hooks,
+    failed_user_deletion_rolls_back_dependents_and_cache,
     database_callback_veto_mutation_missing_and_after_error_effects
 );
 postgres_tests!(
     bulk_session_delete_hooks,
+    failed_user_deletion_rolls_back_dependents_and_cache,
     database_callback_veto_mutation_missing_and_after_error_effects
 );
 #[derive(Clone, Default)]
@@ -339,11 +342,40 @@ async fn database_callback_veto_mutation_missing_and_after_error_effects<B: Back
     );
     assert_eq!(
         *hooks.events.lock().unwrap(),
-        vec![
-            json!(["session-update", "absent"]),
-            json!(["session-missing", "absent"])
-        ]
+        vec![json!(["session-update", "absent"])]
     );
+    hooks.set("");
+    assert!(
+        store
+            .complete_secondary_session_update(
+                "absent",
+                session.clone(),
+                None,
+                FieldValues::new(),
+                true,
+            )
+            .await?
+            .is_none()
+    );
+    let session_snapshot = session.clone();
+    alibi::store::transaction(&store, move |tx| {
+        Box::pin(async move {
+            assert!(
+                tx.complete_secondary_session_update(
+                    "absent",
+                    session_snapshot,
+                    None,
+                    FieldValues::new(),
+                    true,
+                )
+                .await?
+                .is_none()
+            );
+            Ok(())
+        })
+    })
+    .await?;
+    assert!(hooks.events.lock().unwrap().is_empty());
     hooks.set("session-delete");
     let retained = db.table("session").await?;
     store.delete_session(session.token()).await?;
@@ -440,10 +472,7 @@ async fn database_callback_veto_mutation_missing_and_after_error_effects<B: Back
             .await?
             .is_none()
     );
-    assert_eq!(
-        *hooks.events.lock().unwrap(),
-        vec![json!(["verification-updated", Value::Null])]
-    );
+    assert!(hooks.events.lock().unwrap().is_empty());
     hooks.set("user-deleted");
     assert!(store.delete_user(&user_id).await.is_err());
     assert_eq!(db.count("user").await?, 0);
@@ -521,5 +550,128 @@ async fn bulk_session_delete_hooks<B: Backend>(db: Db) -> TestResult {
     hooks.set("");
     store.delete_user_sessions(&user.id()).await?;
     assert!(hooks.events.lock().unwrap().is_empty());
+    B::close(connection).await
+}
+
+async fn failed_user_deletion_rolls_back_dependents_and_cache<B: Backend>(db: Db) -> TestResult {
+    let cache = Arc::new(MemoryCacheAdapter::new());
+    let secret = "user-delete-transaction-secret-32-characters";
+    let (connection, _) = db.migrated::<B>(secret).await?;
+    let mut config = AuthConfig::new(secret);
+    config.session.secondary_storage = Some(cache.clone());
+    config.session.store_in_database = true;
+    let hooks = Application::default();
+    let raw = B::hook(
+        B::store(Arc::new(config.clone()), &connection),
+        hooks.clone(),
+    );
+    let auth = AuthBuilder::new(config).store(raw).build().await?;
+    let store = auth.store();
+    let user = store
+        .create_user(CreateUser::new().with_email("delete@example.test"))
+        .await?;
+    let user_id = user.id();
+    let credential = store
+        .create_account(CreateAccount {
+            provider_id: "credential".into(),
+            account_id: user_id.as_ref().into(),
+            password: Some("credential-hash".into()),
+            ..account(&user_id)
+        })
+        .await?;
+    let session = store
+        .create_session(CreateSession {
+            user_id: user_id.to_string(),
+            token: Some("delete-rollback".into()),
+            expires_at: Utc::now() + Duration::hours(1),
+            additional_fields: Default::default(),
+            ip_address: None,
+            user_agent: None,
+            impersonated_by: None,
+            active_organization_id: None,
+            active_team_id: None,
+        })
+        .await?;
+    let token = session.token();
+    let cache_index = format!("active-sessions-{user_id}");
+    let cached_session = cache.get(token).await?.unwrap();
+    let cached_index = cache.get(&cache_index).await?.unwrap();
+    let before = if db.is_postgres() {
+        _ = db.raw.execute(
+            "CREATE FUNCTION skip_user_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$",
+            &[],
+        ).await?;
+        r#"CREATE TRIGGER skip_user_delete BEFORE DELETE ON "user" FOR EACH ROW EXECUTE FUNCTION skip_user_delete()"#
+    } else {
+        r#"CREATE TRIGGER skip_user_delete BEFORE DELETE ON "user" BEGIN SELECT RAISE(IGNORE); END"#
+    };
+    _ = db.raw.execute(before, &[]).await?;
+
+    hooks.set("");
+    let error = store.delete_user(&user_id).await.unwrap_err();
+    assert_eq!(error.status_code(), 400);
+    assert!(matches!(
+        error,
+        AuthError::Upstream {
+            code: "FAILED_TO_DELETE_USER",
+            ..
+        }
+    ));
+    assert_eq!(db.count("user").await?, 1);
+    assert_eq!(db.count("session").await?, 1);
+    assert_eq!(db.count("account").await?, 1);
+    assert_eq!(
+        store.get_user_accounts(&user_id).await?[0].id(),
+        credential.id()
+    );
+    assert_eq!(
+        cache.get(token).await?.as_deref(),
+        Some(cached_session.as_str())
+    );
+    assert_eq!(
+        cache.get(&cache_index).await?.as_deref(),
+        Some(cached_index.as_str())
+    );
+    assert!(
+        cache
+            .get(&format!("revoked-sessions-before-{user_id}"))
+            .await?
+            .is_none()
+    );
+    let phases = || {
+        hooks
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event[0].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(phases(), ["session-delete", "account-delete"]);
+
+    let after = if db.is_postgres() {
+        r#"DROP TRIGGER skip_user_delete ON "user""#
+    } else {
+        "DROP TRIGGER skip_user_delete"
+    };
+    _ = db.raw.execute(after, &[]).await?;
+    hooks.set("");
+    store.delete_user(&user_id).await?;
+    assert_eq!(db.count("user").await?, 0);
+    assert_eq!(db.count("session").await?, 0);
+    assert_eq!(db.count("account").await?, 0);
+    assert!(cache.get(token).await?.is_none());
+    assert!(cache.get(&cache_index).await?.is_none());
+    assert_eq!(
+        phases(),
+        [
+            "session-delete",
+            "account-delete",
+            "session-deleted",
+            "account-deleted",
+            "user-deleted"
+        ]
+    );
+    drop(auth);
     B::close(connection).await
 }

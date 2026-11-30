@@ -948,7 +948,10 @@ pub(crate) async fn revoke_user_session_core(
     ctx.session_manager()
         .delete_session(&body.session_token)
         .await?;
-    Ok(SuccessResponse { success: true })
+    let remaining = ctx.database.get_session(&body.session_token).await?;
+    Ok(SuccessResponse {
+        success: !remaining.is_some_and(|session| session.expires_at() > chrono::Utc::now()),
+    })
 }
 
 pub(crate) async fn revoke_user_sessions_core(
@@ -977,13 +980,6 @@ pub(crate) async fn remove_user_core(
         .get_user_by_id_record(&body.user_id)
         .await?
         .ok_or_else(|| AuthError::not_found(MESSAGE_USER_NOT_FOUND))?;
-
-    ctx.database.delete_user_sessions(&body.user_id).await?;
-
-    let accounts = ctx.database.get_user_accounts_record(&body.user_id).await?;
-    for account in &accounts {
-        ctx.database.delete_account(&account.id()).await?;
-    }
 
     ctx.database.delete_user(&body.user_id).await?;
     Ok(SuccessResponse { success: true })

@@ -1,4 +1,14 @@
 use super::*;
+
+pub(in crate::two_factor) async fn require_backup_code_session<S: alibi_core::AuthSchema>(
+    request: &impl alibi_core::session::SessionRequest,
+    ctx: &AuthContext<S>,
+) -> AuthResult<(alibi_core::AuthenticatedUser<S>, alibi_core::SessionView)> {
+    super::challenge::require_factor_session(request, ctx)
+        .await
+        .map_err(crate::helpers::unauthorized_if_session_missing)
+}
+
 pub(in crate::two_factor) async fn generate_backup_codes_core(
     body: &GenerateBackupCodesRequest,
     user: &impl AuthUser,
@@ -269,7 +279,10 @@ mod tests {
     #[test]
     fn random_codes_respect_the_web_crypto_quota() {
         for decimal in [false, true] {
-            assert_eq!(generate_numeric_string(32_768.0, decimal).unwrap().len(), 32_768);
+            assert_eq!(
+                generate_numeric_string(32_768.0, decimal).unwrap().len(),
+                32_768
+            );
             assert!(generate_numeric_string(32_769.5, decimal).is_none());
         }
     }

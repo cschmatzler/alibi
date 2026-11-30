@@ -915,37 +915,34 @@ where
     }
 
     async fn delete_user(&self, id: &str) -> AuthResult<()> {
-        let user_id = S::User::parse_id(id)?;
+        if self.prepare_user_deletion(id).await? {
+            self.delete_prepared_user(id).await?;
+        }
+        Ok(())
+    }
+
+    fn supports_transactional_user_deletion(&self) -> bool {
+        true
+    }
+
+    async fn prepare_user_deletion(&self, id: &str) -> AuthResult<bool> {
         let Some(user) = self.get_user_by_id(id).await? else {
             return Err(AuthError::UserNotFound);
         };
-        let hook_context = self.hook_context(None);
-        for hook in self.hooks() {
-            if hook
-                .before_delete_user(&user, &hook_context)
-                .await?
-                .is_cancelled()
-            {
-                return Ok(());
-            }
-        }
-        let transaction = self.scoped_connection().begin_immediate().await?;
-        _ = user_query::<S::User>(self.scoped_connection().get_database_backend())
-            .filter(S::User::id_column().eq(user_id.clone()))
-            .lock_exclusive()
-            .one(&transaction)
-            .await
-            .map_err(map_db_err)?;
-        super::teams::remove_owned_team_members(&transaction, &user.id(), None).await?;
-        super::wallets::remove_owned_wallets(&transaction, &user.id()).await?;
-        // Keep polymorphic API-key references; redemption rejects absent owners.
+        user_write::before_delete(self.hooks(), &self.hook_context(None), &user).await
+    }
 
-        _ = <S::User as SeaOrmUserModel>::Entity::delete_many()
-            .filter(<S::User as SeaOrmUserModel>::id_column().eq(user_id))
-            .exec(&transaction)
-            .await
-            .map_err(map_db_err)?;
-        transaction.commit().await.map_err(map_db_err)?;
+    async fn delete_prepared_user(&self, id: &str) -> AuthResult<()> {
+        let user = {
+            let tx = self.scoped_connection().begin_immediate().await?;
+            let user = Self::lock_user_for_deletion(&tx, id)
+                .await?
+                .ok_or(AuthError::UserNotFound)?;
+            Self::delete_user_on(&tx, &user).await?;
+            tx.commit().await.map_err(map_db_err)?;
+            user
+        };
+        let hook_context = self.hook_context(None);
         for hook in self.hooks() {
             hook.after_delete_user(&user, &hook_context).await?;
         }
@@ -1032,6 +1029,35 @@ where
         .ok_or(AuthError::UserNotFound)
     }
 
+    pub(super) async fn lock_user_for_deletion(
+        tx: &ScopedTransaction,
+        id: &str,
+    ) -> AuthResult<Option<S::User>> {
+        let user_id = S::User::parse_id(id)?;
+        user_query::<S::User>(tx.get_database_backend())
+            .filter(S::User::id_column().eq(user_id))
+            .lock_exclusive()
+            .one(tx)
+            .await
+            .map_err(map_db_err)
+    }
+
+    pub(super) async fn delete_user_on(tx: &ScopedTransaction, user: &S::User) -> AuthResult<()> {
+        let id = user.id();
+        super::teams::remove_owned_team_members(tx, &id, None).await?;
+        super::wallets::remove_owned_wallets(tx, &id).await?;
+        // Polymorphic API-key references are retained.
+        _ = <S::User as SeaOrmUserModel>::Entity::delete_many()
+            .filter(S::User::id_column().eq(S::User::parse_id(&id)?))
+            .exec(tx)
+            .await
+            .map_err(map_db_err)?;
+        if Self::lock_user_for_deletion(tx, &id).await?.is_some() {
+            return Err(user_write::failed_to_delete_user());
+        }
+        Ok(())
+    }
+
     pub(super) async fn update_user_prepared_with_connection<C: ConnectionTrait>(
         &self,
         connection: &C,
@@ -1078,8 +1104,10 @@ where
             |column| user_json_column::<S::User>(self.config(), column),
         )
         .await?;
-        if tx.is_none() {
-            user_write::after_update(self.hooks(), &hook_context, id, user.as_ref()).await?;
+        if tx.is_none()
+            && let Some(user) = &user
+        {
+            user_write::after_update(self.hooks(), &hook_context, user).await?;
         }
         Ok(user)
     }

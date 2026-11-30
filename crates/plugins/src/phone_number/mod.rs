@@ -689,7 +689,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .value(),
-            initial.code
+            format!("{}:0", initial.code)
         );
         assert_eq!(
             ctx.database

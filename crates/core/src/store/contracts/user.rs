@@ -260,5 +260,20 @@ pub trait UserStore<S: AuthSchema>: Send + Sync {
         update: super::PreparedUserUpdate,
     ) -> AuthResult<S::User>;
     async fn delete_user(&self, id: &str) -> AuthResult<()>;
+    /// Opt in when the adapter implements user and account deletion in
+    /// `AuthTransaction`, including commit-time session revocation.
+    fn supports_transactional_user_deletion(&self) -> bool {
+        false
+    }
+    /// Run user deletion admission before removing sessions or accounts.
+    #[doc(hidden)]
+    async fn prepare_user_deletion(&self, _id: &str) -> AuthResult<bool> {
+        Ok(true)
+    }
+    /// Remove an admitted user and dispatch its after hooks.
+    #[doc(hidden)]
+    async fn delete_prepared_user(&self, id: &str) -> AuthResult<()> {
+        self.delete_user(id).await
+    }
     async fn list_users(&self, params: ListUsersParams) -> AuthResult<(Vec<S::User>, usize)>;
 }

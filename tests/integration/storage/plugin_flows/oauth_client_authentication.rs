@@ -232,7 +232,7 @@ async fn oauth_client_authentication_rejects_ambiguous_methods_and_normalizes_fo
 struct FormCredentials;
 impl alibi::plugins::OAuthClientIdGenerator for FormCredentials {
     fn generate(&self) -> alibi::AuthResult<String> {
-        Ok("client +/é:fixed".into())
+        Ok("client +/x:fixed".into())
     }
 }
 impl alibi::plugins::OAuthClientSecretGenerator for FormCredentials {
@@ -260,7 +260,7 @@ async fn oauth_client_authentication_parses_basic_form_credentials_and_preserves
     let created=auth.dispatch_endpoint(ServerEndpoint::<Value>::new("oauth-provider","createOAuthClient").with_body(&json!({"client_name":"Basic grammar","redirect_uris":["https://app.fixture.test/callback"],"token_endpoint_auth_method":"client_secret_basic"}))?,EndpointOptions{headers:Some([("cookie".into(),cookies(&owner))].into_iter().collect()),..Default::default()}).await?.into_response()?;
     assert_eq!(created.status, 201);
     let client = body(&created);
-    assert_eq!(client["client_id"], "client +/é:fixed");
+    assert_eq!(client["client_id"], "client +/x:fixed");
     assert_eq!(client["client_secret"], "secret +/é:tail");
     let encode = |value: &str| {
         url::form_urlencoded::Serializer::new(String::new())
@@ -316,42 +316,42 @@ async fn oauth_client_authentication_parses_basic_form_credentials_and_preserves
             format!("Basic {}", b64("no-colon")),
             401,
             Some(invalid),
-            Some("Basic"),
+            Some(r#"Basic realm="oauth""#),
         ),
         (
             "empty-id",
             format!("Basic {}", b64(":secret")),
             401,
             Some(invalid),
-            Some("Basic"),
+            Some(r#"Basic realm="oauth""#),
         ),
         (
             "empty-secret",
             format!("Basic {}", b64("client:")),
             401,
             Some(invalid),
-            Some("Basic"),
+            Some(r#"Basic realm="oauth""#),
         ),
         (
             "malformed-base64",
             "Basic %%%".into(),
             401,
             Some(invalid),
-            Some("Basic"),
+            Some(r#"Basic realm="oauth""#),
         ),
         (
             "bare-basic",
             "Basic".into(),
             401,
             Some(unsupported),
-            Some("Basic"),
+            Some(r#"Basic realm="oauth""#),
         ),
         (
             "tab-basic",
             format!("Basic\t{encoded}"),
             401,
             Some(unsupported),
-            Some("Basic"),
+            Some(r#"Basic realm="oauth""#),
         ),
         (
             "bearer",

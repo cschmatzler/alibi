@@ -607,7 +607,7 @@ impl TwoFactorPlugin {
         req: &AuthRequest,
         ctx: &AuthContext<impl alibi_core::AuthSchema>,
     ) -> AuthResult<AuthResponse> {
-        let (user, _session) = super::helpers::ordinary_session(req, ctx).await?;
+        let (user, _session) = backup_codes::require_backup_code_session(req, ctx).await?;
         let allow_passwordless = self
             .config
             .backup_allow_passwordless
@@ -1407,6 +1407,7 @@ mod tests {
 
         let trust_cookie = create_trust_device_cookie_header(&user, &ctx)
             .await
+            .unwrap()
             .unwrap();
         let mut req = test_helpers::create_auth_request_no_query(
             HttpMethod::Post,

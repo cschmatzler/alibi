@@ -27,6 +27,30 @@ pub(in crate::store) struct PluginTransaction<'a, S: AuthSchema> {
     pub(in crate::store) pending_records: Arc<std::sync::Mutex<Vec<AdapterEvent<S>>>>,
 }
 
+struct DeletedUserSessions<S: AuthSchema> {
+    store: PluginStore<S>,
+    user_id: String,
+    tokens: Vec<String>,
+}
+
+#[async_trait]
+impl<S: AuthSchema> crate::store::SessionRevocation for DeletedUserSessions<S> {
+    async fn revoke(&self) -> AuthResult<()> {
+        if self.store.config.session.stateless {
+            self.store
+                .ephemeral()?
+                .retain(|_, session| session.user_id().as_ref() != self.user_id);
+        } else {
+            self.store
+                .cached_user_revocation(&self.user_id, self.tokens.clone())
+                .await?
+                .revoke()
+                .await?;
+        }
+        Ok(())
+    }
+}
+
 impl<S: AuthSchema> PluginTransaction<'_, S> {
     pub(in crate::store) fn observe(&self, event: AdapterEvent<S>) -> AuthResult<()> {
         self.pending_records
@@ -179,78 +203,21 @@ impl<S: AuthSchema> AuthTransaction<S> for PluginTransaction<'_, S> {
             return Ok(());
         }
         let tokens = self.record_store.cached_user_tokens(user_id).await?;
-        let mut session_ids = Vec::new();
-        if self.record_store.session_uses_database() {
-            let preserve_at = self
-                .record_store
-                .preserves_session_rows()
-                .then(chrono::Utc::now);
-            let sessions = match preserve_at {
-                Some(at) => self.inner.get_live_user_sessions(user_id, at).await?,
-                None => self.inner.get_user_sessions(user_id).await?,
-            };
-            // Better Auth's bulk deletion reads the adapter output before deleting.
-            // Projection errors leave deletion authorized and sibling projections running.
-            _ = self.record_store.session_records(sessions.clone()).await;
-            session_ids = sessions
-                .iter()
-                .map(|session| session.id().into_owned())
-                .collect();
-            let mut pending = Vec::new();
-            if let Some(hooks) = self
-                .record_store
-                .projection_context
-                .extensions
-                .get::<crate::store::SessionDeletionHooks<S>>()
-            {
-                for session in sessions {
-                    let mut works = Vec::new();
-                    for hook in &hooks.0 {
-                        if let Some(work) = hook
-                            .prepare_in_transaction(
-                                &session,
-                                &self.record_store.projection_context,
-                                self.inner,
-                            )
-                            .await?
-                        {
-                            works.push(work);
-                        }
-                    }
-                    pending.push((session.id().as_ref().to_owned(), works));
-                }
-            }
-            let ended = if let Some(at) = preserve_at {
-                self.inner.end_user_sessions_preserving(user_id, at).await?
-            } else {
-                self.inner.delete_user_sessions(user_id).await?;
-                self.inner.get_user_sessions(user_id).await?.is_empty()
-            };
-            if !ended {
-                return Ok(());
-            }
-            for (id, works) in pending {
-                if !works.is_empty() {
-                    self.inner
-                        .queue_session_deletion_work(
-                            &id,
-                            works,
-                            self.record_store.projection_context.clone(),
-                        )
-                        .await?;
-                }
-            }
-        }
-        if self.record_store.secondary().is_none() {
-            return Ok(());
-        }
-        let revocation = self
+        if let Some(session_ids) = self
             .record_store
-            .cached_user_revocation(user_id, tokens)
-            .await?;
-        self.inner
-            .queue_session_revocation(&session_ids, revocation)
-            .await
+            .retire_user_sessions(self.inner, user_id)
+            .await?
+            && self.record_store.secondary().is_some()
+        {
+            let revocation = self
+                .record_store
+                .cached_user_revocation(user_id, tokens)
+                .await?;
+            self.inner
+                .queue_session_revocation(&session_ids, revocation)
+                .await?;
+        }
+        Ok(())
     }
     async fn get_user_sessions(&self, user_id: &str) -> AuthResult<Vec<S::Session>> {
         self.inner.get_user_sessions(user_id).await
@@ -942,6 +909,100 @@ impl<S: AuthSchema> TransactionStore<S> for PluginStore<S> {
 }
 
 impl<S: AuthSchema> PluginStore<S> {
+    pub(super) async fn delete_user_transactionally(&self, id: &str) -> AuthResult<()> {
+        let tokens = self.cached_user_tokens(id).await?;
+        let id = id.to_owned();
+        let store = self.clone();
+        crate::store::write_transaction(self.inner.as_ref(), move |tx| {
+            Box::pin(async move { store.delete_user_in_transaction(tx, &id, tokens).await })
+        })
+        .await
+    }
+
+    async fn retire_user_sessions(
+        &self,
+        tx: &dyn AuthTransaction<S>,
+        user_id: &str,
+    ) -> AuthResult<Option<Vec<String>>> {
+        let mut session_ids = Vec::new();
+        if self.session_uses_database() {
+            let preserve_at = self.preserves_session_rows().then(chrono::Utc::now);
+            let sessions = match preserve_at {
+                Some(at) => tx.get_live_user_sessions(user_id, at).await?,
+                None => tx.get_user_sessions(user_id).await?,
+            };
+            // Better Auth's bulk deletion reads the adapter output before deleting.
+            // Projection errors leave deletion authorized and sibling projections running.
+            _ = self.session_records(sessions.clone()).await;
+            session_ids = sessions
+                .iter()
+                .map(|session| session.id().into_owned())
+                .collect();
+            let mut pending = Vec::new();
+            if let Some(hooks) = self
+                .projection_context
+                .extensions
+                .get::<crate::store::SessionDeletionHooks<S>>()
+            {
+                for session in sessions {
+                    let mut works = Vec::new();
+                    for hook in &hooks.0 {
+                        if let Some(work) = hook
+                            .prepare_in_transaction(&session, &self.projection_context, tx)
+                            .await?
+                        {
+                            works.push(work);
+                        }
+                    }
+                    pending.push((session.id().as_ref().to_owned(), works));
+                }
+            }
+            let ended = if let Some(at) = preserve_at {
+                tx.end_user_sessions_preserving(user_id, at).await?
+            } else {
+                tx.delete_user_sessions(user_id).await?;
+                tx.get_user_sessions(user_id).await?.is_empty()
+            };
+            if !ended {
+                return Ok(None);
+            }
+            for (id, works) in pending {
+                if !works.is_empty() {
+                    tx.queue_session_deletion_work(&id, works, self.projection_context.clone())
+                        .await?;
+                }
+            }
+        }
+        Ok(Some(session_ids))
+    }
+
+    async fn delete_user_in_transaction(
+        &self,
+        tx: &dyn AuthTransaction<S>,
+        user_id: &str,
+        tokens: Vec<String>,
+    ) -> AuthResult<()> {
+        let user = tx.prepare_user_deletion(user_id).await?;
+        // Queue revocation before the deletion callbacks, so a failed after hook
+        // cannot leave a committed deletion with live cached sessions.
+        if self.config.session.stateless || self.secondary().is_some() {
+            let revocation = Arc::new(DeletedUserSessions {
+                store: self.clone(),
+                user_id: user_id.to_owned(),
+                tokens,
+            });
+            tx.queue_session_revocation(&[], revocation).await?;
+        }
+        if !self.config.session.stateless {
+            _ = self.retire_user_sessions(tx, user_id).await?;
+        }
+        tx.delete_user_accounts(user_id).await?;
+        if let Some(user) = user {
+            tx.delete_prepared_user(user).await?;
+        }
+        Ok(())
+    }
+
     async fn decorated_transaction(
         &self,
         work: Box<TransactionWork<S>>,

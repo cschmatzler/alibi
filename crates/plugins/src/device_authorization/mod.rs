@@ -368,18 +368,6 @@ fn duration_seconds_floor(duration: Duration) -> i64 {
     seconds - i64::from(duration < Duration::seconds(seconds))
 }
 
-fn is_unique_constraint_error(error: &AuthError) -> bool {
-    let AuthError::Database(alibi_core::DatabaseError::Constraint(message)) = error else {
-        return false;
-    };
-    let message = message.to_ascii_lowercase();
-    message.contains("unique constraint")
-        || message.contains("unique key constraint")
-        || message.contains("duplicate entry")
-        || message.contains("duplicate key")
-        || message.contains("e11000")
-}
-
 fn deserialize_device_body<T: serde::de::DeserializeOwned>(
     value: serde_json::Value,
 ) -> Result<T, AuthResponse> {

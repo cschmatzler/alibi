@@ -645,10 +645,13 @@ async fn ott_verification_cancellation_result<B: Backend>(db: Db) -> TestResult 
     let issued = call(
         &auth,
         request("/one-time-token/generate", None, &cookies(&owner)),
-        200,
+        500,
     )
     .await;
-    let token = body(&issued)["token"].as_str().unwrap().to_owned();
+    assert_eq!(body(&issued)["code"], "FAILED_TO_CREATE_VERIFICATION");
+    assert!(body(&issued).get("token").is_none());
+    let events = veto.seen.lock().unwrap().clone();
+    let token = events[0].0.strip_prefix("one-time-token:").unwrap();
     assert!(!token.is_empty());
     assert_eq!(
         *veto.seen.lock().unwrap(),

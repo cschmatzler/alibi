@@ -27,9 +27,8 @@ impl SsoPlugin {
         let bytes = rand::random::<[u8; 18]>();
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         let now = chrono::Utc::now();
-        _ = ctx
-            .verifications()
-            .create(alibi_core::CreateVerification {
+        ctx.verifications()
+            .create_required(alibi_core::CreateVerification {
                 identifier: self.domain_identifier(provider_id),
                 value: token.clone(),
                 expires_at: now + chrono::Duration::days(7),

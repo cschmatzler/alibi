@@ -876,6 +876,20 @@ async fn verification_otp_creation_retry<B: Backend>(db: Db) -> TestResult {
             Some(json!({"email":email,"type":"sign-in"})),
             "",
         ),
+        500,
+    )
+    .await;
+    assert!(mailbox.0.lock().unwrap().is_empty());
+    assert_eq!(hook.events.lock().unwrap().len(), 1);
+    assert_eq!(db.count("verification").await?, 0);
+
+    _ = call(
+        &auth,
+        request(
+            "/email-otp/send-verification-otp",
+            Some(json!({"email":email,"type":"sign-in"})),
+            "",
+        ),
         200,
     )
     .await;
@@ -890,7 +904,6 @@ async fn verification_otp_creation_retry<B: Backend>(db: Db) -> TestResult {
             .collect::<Vec<_>>(),
         ["before", "before", "after"]
     );
-    assert_eq!(events[0]["value"], events[1]["value"]);
     assert_eq!(events[1]["value"], format!("{}:0", delivery.otp));
     assert_eq!(events[0]["identifier"], events[1]["identifier"]);
     assert!(events[1]["expiresAt"].as_str().unwrap() >= events[0]["expiresAt"].as_str().unwrap());
@@ -1041,7 +1054,7 @@ async fn verification_otp_cache_set_failure<B: Backend>(db: Db) -> TestResult {
         .await;
         assert!(failed.headers.get_all("set-cookie").next().is_none());
         assert!(mailbox.0.lock().unwrap().is_empty());
-        assert_eq!(*hook.0.lock().unwrap(), ["before", "before"]);
+        assert_eq!(*hook.0.lock().unwrap(), ["before"]);
         assert_eq!(db.count("verification").await?, i64::from(physical));
         assert_eq!(db.tables(&["user", "account", "session"]).await?, baseline);
         cache.fail_set.store(false, Ordering::SeqCst);
@@ -1118,21 +1131,25 @@ async fn verification_otp_creation_veto<B: Backend>(db: Db) -> TestResult {
     let before = db
         .tables(&["user", "account", "session", "verification"])
         .await?;
-    _ = call(
+    let failed = call(
         &auth,
         request(
             "/email-otp/send-verification-otp",
             Some(json!({"email":"veto@example.test","type":"sign-in"})),
             "",
         ),
-        200,
+        500,
     )
     .await;
-    assert_eq!(mailbox.0.lock().unwrap().len(), 1);
-    let delivered = mailbox.take();
+    assert_eq!(body(&failed)["code"], "FAILED_TO_CREATE_VERIFICATION");
+    assert!(mailbox.0.lock().unwrap().is_empty());
     let events = hook.0.lock().unwrap().clone();
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0]["value"], format!("{}:0", delivered.otp));
+    let attempted = events[0]["value"]
+        .as_str()
+        .unwrap()
+        .strip_suffix(":0")
+        .unwrap();
     let key = format!("verification:{}", events[0]["identifier"].as_str().unwrap());
     assert!(cache.get(&key).await?.is_none());
     assert_eq!(
@@ -1145,7 +1162,7 @@ async fn verification_otp_creation_veto<B: Backend>(db: Db) -> TestResult {
             &auth,
             request(
                 "/sign-in/email-otp",
-                Some(json!({"email":"veto@example.test","otp":delivered.otp})),
+                Some(json!({"email":"veto@example.test","otp":attempted})),
                 "",
             ),
             400,

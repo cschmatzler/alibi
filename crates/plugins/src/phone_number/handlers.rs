@@ -65,26 +65,43 @@ impl PhoneNumberPlugin {
         &self,
         ctx: &AuthContext<impl AuthSchema>,
         identifier: &str,
-        count_attempts: bool,
-    ) -> AuthResult<String> {
+    ) -> AuthResult<Option<String>> {
         let code = self.generate_code()?;
-        _ = ctx
-            .verifications()
-            .create(CreateVerification {
-                identifier: identifier.into(),
-                value: if count_attempts {
-                    format!("{code}:0")
-                } else {
-                    code.clone()
+        let verifications = ctx.verifications();
+        verifications.delete(identifier).await?;
+        let data = CreateVerification {
+            identifier: identifier.into(),
+            value: format!("{code}:0"),
+            expires_at: super::super::passwordless_numeric::expires_at(
+                self.config.expires_in,
+                false,
+            )
+            .ok_or_else(|| AuthError::internal("Invalid Date"))?,
+        };
+        let Some(stored) = verifications.create_or_find(data.clone()).await? else {
+            return Ok(None);
+        };
+        if stored.value()? == data.value {
+            return Ok((!code.is_empty()).then_some(code));
+        }
+        let (stored_code, attempts) = split_code(stored.value()?);
+        if !stored.is_expired()
+            && !stored_code.is_empty()
+            && super::super::passwordless_numeric::attempts_number(attempts)
+                < self.config.allowed_attempts
+        {
+            return Ok(Some(stored_code.to_owned()));
+        }
+        Ok(verifications
+            .update(
+                identifier,
+                alibi_core::UpdateVerification {
+                    value: Some(data.value),
+                    expires_at: Some(data.expires_at),
                 },
-                expires_at: super::super::passwordless_numeric::expires_at(
-                    self.config.expires_in,
-                    false,
-                )
-                .ok_or_else(|| AuthError::internal("Invalid Date"))?,
-            })
-            .await?;
-        Ok(code)
+            )
+            .await?
+            .and_then(|_| (!code.is_empty()).then_some(code)))
     }
     async fn callback(
         &self,
@@ -171,19 +188,7 @@ impl PhoneNumberPlugin {
             .await?
             .ok_or_else(|| phone_error(400, codes::OTP_NOT_FOUND, "OTP not found"))?;
         if existing.is_expired() {
-            ctx.verifications().delete(identifier).await?;
             return Err(phone_error(400, codes::OTP_EXPIRED, "OTP expired"));
-        }
-        let (_, attempts) = split_code(existing.value()?);
-        if super::super::passwordless_numeric::attempts_number(attempts)
-            >= self.config.allowed_attempts
-        {
-            ctx.verifications().delete(identifier).await?;
-            return Err(phone_error(
-                403,
-                codes::TOO_MANY_ATTEMPTS,
-                "Too many attempts",
-            ));
         }
         let consumed = ctx
             .verifications()
@@ -203,31 +208,39 @@ impl PhoneNumberPlugin {
         if code != provided_code {
             _ = ctx
                 .verifications()
-                .create(CreateVerification {
-                    identifier: identifier.into(),
-                    value: format!("{code}:{}", attempts_2 + 1),
-                    expires_at: consumed.expires_at()?,
-                })
+                .restore(
+                    CreateVerification {
+                        identifier: identifier.into(),
+                        value: format!("{code}:{}", attempts_2 + 1),
+                        expires_at: consumed.expires_at()?,
+                    }
+                    .into(),
+                    &consumed,
+                )
                 .await?;
             return Err(invalid_otp());
         }
         if restore {
-            if find_verification(ctx, identifier).await?.is_some() {
-                return Err(invalid_otp());
-            }
-            _ = ctx
+            let restored = ctx
                 .verifications()
-                .create(CreateVerification {
-                    identifier: identifier.to_owned(),
-                    value: consumed.value()?.to_owned(),
-                    expires_at: consumed.expires_at()?,
-                })
+                .restore(
+                    CreateVerification {
+                        identifier: identifier.to_owned(),
+                        value: consumed.value()?.to_owned(),
+                        expires_at: consumed.expires_at()?,
+                    }
+                    .into(),
+                    &consumed,
+                )
                 .await?
                 .ok_or_else(|| AuthError::Api {
                     status: 500,
                     code: None,
                     message: "Unable to complete OTP verification".into(),
                 })?;
+            if restored.value()? != consumed.value()? {
+                return Err(invalid_otp());
+            }
         }
         Ok(())
     }
@@ -297,11 +310,9 @@ impl PhoneNumberPlugin {
             )
         })?;
         self.validate_phone(&body.phone_number).await?;
-        let code = match self
-            .issue(ctx, &otp_identifier(&body.phone_number), true)
-            .await
-        {
-            Ok(code) => code,
+        let code = match self.issue(ctx, &otp_identifier(&body.phone_number)).await {
+            Ok(Some(code)) => code,
+            Ok(None) => return Err(AuthError::verification_creation_failed()),
             Err(AuthError::Internal(_)) => return Ok(AuthResponse::new(500)),
             Err(error) => return Err(error),
         };
@@ -352,11 +363,9 @@ impl PhoneNumberPlugin {
             .await?
             .ok_or_else(invalid_credentials)?;
         if self.config.require_verification && user.phone_number_verified() != Some(true) {
-            let code = match self
-                .issue(ctx, &otp_identifier(&body.phone_number), false)
-                .await
-            {
-                Ok(code) => code,
+            let code = match self.issue(ctx, &otp_identifier(&body.phone_number)).await {
+                Ok(Some(code)) => code,
+                Ok(None) => return Err(AuthError::verification_creation_failed()),
                 Err(AuthError::Internal(_)) => return Ok(AuthResponse::new(500)),
                 Err(error) => return Err(error),
             };
@@ -531,7 +540,11 @@ impl PhoneNumberPlugin {
                 .sign_up_on_verification
                 .as_ref()
                 .ok_or_else(|| {
-                    phone_error(500, codes::FAILED_TO_UPDATE_USER, "Failed to update user")
+                    phone_error(
+                        400,
+                        codes::PHONE_NUMBER_NOT_EXIST,
+                        "phone number isn't registered",
+                    )
                 })?;
             reject_verified_input(body.phone_number_verified.as_ref())?;
             let mut user = CreateUser::new()
@@ -625,10 +638,7 @@ impl PhoneNumberPlugin {
             .await?;
         // Unlike email OTP anti-enumeration, upstream retains the issued reset
         // verification even when the phone has no registered user.
-        let code = match self
-            .issue(ctx, &reset_identifier(&body.phone_number), true)
-            .await
-        {
+        let code = match self.issue(ctx, &reset_identifier(&body.phone_number)).await {
             Ok(code) => code,
             Err(AuthError::Internal(_)) => return Ok(AuthResponse::new(500)),
             Err(error) => return Err(error),
@@ -636,6 +646,7 @@ impl PhoneNumberPlugin {
         if user.as_ref().is_some_and(|user| {
             !self.config.require_verification || user.phone_number_verified() == Some(true)
         }) && let Some(sender) = &self.config.send_password_reset_otp
+            && let Some(code) = code
         {
             self.deliver(
                 ctx,

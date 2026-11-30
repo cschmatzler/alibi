@@ -16,6 +16,14 @@ struct RoleUpdates {
     permission: Option<OrganizationPermissions>,
 }
 
+fn normalize_role_name(name: &str) -> AuthResult<String> {
+    let name = alibi_core::utils::javascript::trim(name).to_lowercase();
+    if name.is_empty() || name.contains(',') {
+        return Err(org_error(400, codes::INVALID_ROLE_NAME));
+    }
+    Ok(name)
+}
+
 // Parsing belongs after the endpoint's authorization checks, not in adapters.
 fn role_object(role: &OrganizationRole) -> AuthResult<serde_json::Map<String, serde_json::Value>> {
     match serde_json::to_value(role)? {
@@ -302,9 +310,13 @@ pub(in crate::organization) async fn role_core<
                 },
             )
         })?;
-    if let Some((name, _)) = &create {
-        check_predefined_name(&name.to_lowercase(), config)?;
-    }
+    let create = create
+        .map(|(name, permission)| {
+            let name = normalize_role_name(&name)?;
+            check_predefined_name(&name, config)?;
+            Ok::<_, AuthError>((name, permission))
+        })
+        .transpose()?;
     let member = ctx
         .database
         .get_member(&org, user.id().as_ref())
@@ -334,7 +346,6 @@ pub(in crate::organization) async fn role_core<
                 &serde_json::json!({"message":"You are not allowed to create a role","code":error_code,"missingPermissions":missing}),
             )?));
         }
-        let name = name.to_lowercase();
         check_name(&name, &org, config, ctx).await?;
         let role = ctx
             .database
@@ -412,7 +423,7 @@ pub(in crate::organization) async fn role_core<
                 update.permission = Some(permission.clone());
             }
             if let Some(name) = updates.role_name.filter(|name| !name.is_empty()) {
-                let name = name.to_lowercase();
+                let name = normalize_role_name(&name)?;
                 check_name(&name, &org, config, ctx).await?;
                 update.role = Some(name.clone());
                 _ = role_data.insert("role".to_owned(), serde_json::Value::String(name));

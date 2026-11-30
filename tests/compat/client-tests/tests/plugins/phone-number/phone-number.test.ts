@@ -463,8 +463,7 @@ compatScenario(
       phoneNumber,
       code: await readPhoneOtp(ctx, phoneNumber),
     });
-    expect(cannotCreate.error?.status).toBe(500);
-    expect(cannotCreate.error?.code).toBe("FAILED_TO_UPDATE_USER");
+    expect(cannotCreate.error).toMatchObject({ status: 400, code: "PHONE_NUMBER_NOT_EXIST" });
     expect(await verificationCount(ctx, `phone-number-otp-${phoneNumber}`)).toBe(0);
     expect((await client.getSession()).data).toBeNull();
 

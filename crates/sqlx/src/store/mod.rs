@@ -1551,6 +1551,31 @@ where
             .reconcile_scim_identity_with_exec(Exec::tx(self.tx), user_id)
             .await
     }
+    async fn prepare_user_deletion(&self, id: &str) -> AuthResult<Option<S::User>> {
+        use alibi_core::store::adapter::user_write;
+
+        let user = users::find_user_by_id::<S::User>(Exec::tx(self.tx), id, users::Lock::Exclusive)
+            .await?
+            .ok_or(alibi_core::AuthError::UserNotFound)?;
+        let context = self.store.hook_context(Some(self.tx));
+        if !user_write::before_delete(self.store.hooks(), &context, &user).await? {
+            return Err(user_write::failed_to_delete_user());
+        }
+        Ok(Some(user))
+    }
+    async fn delete_user_accounts(&self, user_id: &str) -> AuthResult<()> {
+        for account in self.store.delete_user_accounts_on(self.tx, user_id).await? {
+            self.pending_after
+                .push(AfterHook::AccountDeleted(account))
+                .await;
+        }
+        Ok(())
+    }
+    async fn delete_prepared_user(&self, user: S::User) -> AuthResult<()> {
+        SqlxStore::<S>::delete_user_on(self.tx, &user).await?;
+        self.pending_after.push(AfterHook::UserDeleted(user)).await;
+        Ok(())
+    }
     async fn delete_user_sessions(&self, user_id: &str) -> AuthResult<()> {
         use crate::model::SqlxModel;
         let sessions = self.get_user_sessions(user_id).await?;
@@ -1847,11 +1872,11 @@ where
             .store
             .update_user_prepared_with_connection(Exec::tx(self.tx), Some(self.tx), id, update)
             .await?;
-        let event = user.as_ref().map_or_else(
-            || AfterHook::UserUpdateMissing(id.to_owned()),
-            |user| AfterHook::UserUpdated(user.clone()),
-        );
-        self.pending_after.push(event).await;
+        if let Some(model) = &user {
+            self.pending_after
+                .push(AfterHook::UserUpdated(model.clone()))
+                .await;
+        }
         user.ok_or(alibi_core::AuthError::UserNotFound)
     }
     async fn update_account(
@@ -1863,11 +1888,11 @@ where
             .store
             .update_account_with_connection(Exec::tx(self.tx), Some(self.tx), id, update)
             .await?;
-        let event = account.as_ref().map_or_else(
-            || AfterHook::AccountUpdateMissing(id.to_owned()),
-            |account| AfterHook::AccountUpdated(account.clone()),
-        );
-        self.pending_after.push(event).await;
+        if let Some(model) = &account {
+            self.pending_after
+                .push(AfterHook::AccountUpdated(model.clone()))
+                .await;
+        }
         account.ok_or_else(|| alibi_core::AuthError::not_found("Account not found"))
     }
     async fn lock_sso_provider(
@@ -2055,11 +2080,11 @@ where
                 persist,
             )
             .await?;
-        let event = result.as_ref().map_or_else(
-            || AfterHook::SessionUpdateMissing(token.to_owned()),
-            |model| AfterHook::SessionUpdated(model.clone()),
-        );
-        self.pending_after.push(event).await;
+        if let Some(model) = &result {
+            self.pending_after
+                .push(AfterHook::SessionUpdated(model.clone()))
+                .await;
+        }
         Ok(result)
     }
     async fn queue_session_publication(

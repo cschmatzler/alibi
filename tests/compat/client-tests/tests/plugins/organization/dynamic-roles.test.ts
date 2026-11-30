@@ -88,7 +88,11 @@ compatScenario(
     });
 
     const permission = { team: ["create", "update"], member: ["update"] };
-    const role = await owner.client.organization.createRole({ role: "TeamEditor", permission });
+    for (const name of ["   ", "editor,reviewer"]) {
+      const invalid = await owner.client.organization.createRole({ role: name, permission });
+      expect(invalid.error).toMatchObject({ status: 400, code: "INVALID_ROLE_NAME" });
+    }
+    const role = await owner.client.organization.createRole({ role: " TeamEditor ", permission });
     const roleData = data(role).roleData;
     expect(roleData).toMatchObject({
       role: "teameditor",

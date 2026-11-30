@@ -1,10 +1,11 @@
 use super::{SqlxStore, entities::sso_provider::Model};
+use crate::sql::Sql;
 use crate::{
     model::{self, ActiveRow, SqlxModel},
     schema::AuthSchema,
 };
 use alibi_core::{
-    AuthResult,
+    AuthError, AuthResult,
     store::{SsoProvider, SsoProviderStore},
 };
 use async_trait::async_trait;
@@ -112,6 +113,19 @@ where
         sql.bind(self.find_many_limit());
         let rows = self.exec().fetch_all::<ProviderRow>(sql).await?;
         project_rows(rows, self.exec()).await
+    }
+
+    async fn count_sso_providers_by_user(&self, user_id: &str) -> AuthResult<usize> {
+        let mut sql = Sql::with(self.exec().engine(), "SELECT COUNT(*) FROM ");
+        sql.ident(Model::TABLE);
+        sql.push(" WHERE ");
+        sql.compare(Model::TABLE, "userId", " = ", user_id);
+        let count = self
+            .exec()
+            .fetch_scalar::<i64>(sql)
+            .await?
+            .unwrap_or_default();
+        usize::try_from(count).map_err(|_| AuthError::internal("SSO provider count overflow"))
     }
 }
 

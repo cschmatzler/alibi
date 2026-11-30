@@ -8,8 +8,8 @@ import { betterAuth } from "../reference-server/node_modules/better-auth/dist/in
 import { getMigrations } from "../reference-server/node_modules/better-auth/dist/db/get-migration.mjs";
 
 const pin = JSON.parse(await readFile(new URL("../upstream-source.json", import.meta.url)));
-assert.equal(pin.commit, "9faf6f6a1155a6cdaf8ba2d25ce53e4f5a3fda72");
-assert.equal(pin.version, "1.7.27");
+assert.equal(pin.commit, "1e479e3ef6690fac21e8e17b81eef2794c808d60");
+assert.equal(pin.version, "1.7.29");
 for (const name of ["better-auth", "@better-auth/core", "@better-auth/kysely-adapter"]) {
   assert.equal(JSON.parse(await readFile(new URL(`../reference-server/node_modules/${name}/package.json`, import.meta.url))).version, pin.version);
 }

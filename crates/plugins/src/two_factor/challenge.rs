@@ -63,7 +63,9 @@ pub(crate) async fn inspect_trusted_device(
 
     ctx.verifications().delete(trust_identifier).await?;
 
-    let rotated_cookie = create_trust_device_cookie_header(user, ctx).await?;
+    let rotated_cookie = create_trust_device_cookie_header(user, ctx)
+        .await?
+        .unwrap_or(clear_header);
     Ok(TrustedDeviceCheck {
         trusted: true,
         set_cookie_headers: vec![rotated_cookie],
@@ -77,17 +79,15 @@ pub(crate) async fn begin_sign_in_challenge(
 ) -> AuthResult<SignInTwoFactorRedirect> {
     let identifier = format!("2fa-{}", uuid::Uuid::new_v4());
     let expires_at = cookie_expiry(two_factor_cookie_max_age(ctx))?;
-    _ = ctx
-        .verifications()
-        .create(CreateVerification {
+    ctx.verifications()
+        .create_required(CreateVerification {
             identifier: identifier.clone(),
             value: user.id().to_string(),
             expires_at,
         })
         .await?;
-    _ = ctx
-        .verifications()
-        .create(CreateVerification {
+    ctx.verifications()
+        .create_required(CreateVerification {
             identifier: format!("2fa-attempts-{identifier}"),
             value: "0".to_owned(),
             expires_at,
@@ -483,8 +483,10 @@ pub(in crate::two_factor) async fn finalize_pending_two_factor<S: alibi_core::Au
             )?);
         }
     }
-    if trust_device {
-        set_cookie_headers.push(create_trust_device_cookie_header(&issued.user, ctx).await?);
+    if trust_device
+        && let Some(cookie) = create_trust_device_cookie_header(&issued.user, ctx).await?
+    {
+        set_cookie_headers.push(cookie);
         set_cookie_headers.push(clear_cookie_header(
             &ctx.config,
             DONT_REMEMBER_COOKIE_SUFFIX,

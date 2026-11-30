@@ -60,14 +60,19 @@ pub(crate) async fn request_password_reset_core(
             .filter(|duration| !duration.is_zero())
             .unwrap_or_else(|| Duration::hours(config.reset_token_expiry_hours));
 
-    _ = ctx
+    if ctx
         .verifications()
         .create(alibi_core::CreateVerification {
             identifier: format!("reset-password:{reset_token}"),
             value: user.id().to_string(),
             expires_at,
         })
-        .await?;
+        .await?
+        .is_none()
+    {
+        tracing::warn!("Reset Password: a verification hook vetoed the reset token");
+        return Ok(success);
+    }
 
     let callback_url = body
         .redirect_to

@@ -62,7 +62,7 @@ pub(in crate::two_factor) fn clear_cookie_header(
 pub(in crate::two_factor) async fn create_trust_device_cookie_header(
     user: &impl AuthUser,
     ctx: &AuthContext<impl alibi_core::AuthSchema>,
-) -> AuthResult<String> {
+) -> AuthResult<Option<String>> {
     let identifier = format!("trust-device-{}", uuid::Uuid::new_v4());
     let token = sign_value(
         ctx.config.current_secret(),
@@ -70,14 +70,18 @@ pub(in crate::two_factor) async fn create_trust_device_cookie_header(
     )?;
     let value = format!("{token}!{identifier}");
     let expires_at = cookie_expiry(trust_device_max_age(ctx))?;
-    _ = ctx
+    if ctx
         .verifications()
         .create(CreateVerification {
             identifier: identifier.clone(),
             value: user.id().to_string(),
             expires_at,
         })
-        .await?;
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
     create_signed_cookie_header(
         ctx.config.current_secret(),
         &ctx.config,
@@ -85,6 +89,7 @@ pub(in crate::two_factor) async fn create_trust_device_cookie_header(
         &value,
         Some(trust_device_max_age(ctx)),
     )
+    .map(Some)
 }
 
 pub(in crate::two_factor) fn create_signed_cookie_header(

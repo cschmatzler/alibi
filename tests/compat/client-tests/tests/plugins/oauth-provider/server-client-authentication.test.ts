@@ -218,7 +218,7 @@ compatScenario(
         expect(body).toEqual({ error: code, error_description: description });
       }
       expect(response.headers.get("www-authenticate")).toBe(
-        name === "basic-wrong" ? "Basic" : null,
+        name === "basic-wrong" ? 'Basic realm="oauth"' : null,
       );
       results.push({
         name,

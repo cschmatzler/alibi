@@ -6,7 +6,7 @@
 use crate::{
     AuthContext, AuthError, AuthResult, AuthSchema, AuthVerification, CreateVerification,
     UpdateVerification,
-    config::VerificationConfig,
+    config::{DatabaseIdStrategy, VerificationConfig},
     store::{AuthStore, AuthTransaction, CacheAdapter},
     utils::{
         javascript::{number_from_i64, string_to_number},
@@ -285,6 +285,43 @@ impl VerificationPublication {
         }
         Ok(())
     }
+
+    pub async fn update_cached(
+        &self,
+        data: &UpdateVerification,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let Some(mut snapshot) = self.cached().await? else {
+            return Ok(None);
+        };
+        let mut fields = spread(&snapshot.data);
+        patch(&mut fields, data);
+        snapshot.data = JsValue::Object(fields);
+        snapshot.expiry = date_value(snapshot.data.get("expiresAt"));
+        self.publish(&snapshot).await?;
+        Ok(Some(snapshot))
+    }
+
+    pub async fn refresh_cached(&self, updated: &VerificationSnapshot) -> AuthResult<()> {
+        if let Some(mut cached) = self.cached().await? {
+            let mut fields = spread(&cached.data);
+            fields.extend(spread(&updated.data));
+            cached.data = JsValue::Object(fields);
+            cached.expiry = updated.expiry;
+            self.publish(&cached).await?;
+        }
+        Ok(())
+    }
+
+    async fn cached(&self) -> AuthResult<Option<VerificationSnapshot>> {
+        let Some(cache) = &self.secondary_storage else {
+            return Ok(None);
+        };
+        Ok(cache
+            .get(&self.cache_key)
+            .await?
+            .as_deref()
+            .and_then(VerificationSnapshot::cached))
+    }
 }
 
 /// Minimum time between two sweeps of every expired verification row.
@@ -310,6 +347,8 @@ impl VerificationCleanupSchedule {
 
 pub struct VerificationService<'a, S: AuthSchema> {
     config: &'a VerificationConfig,
+    database_id: Option<&'a DatabaseIdStrategy>,
+    serial_ids: bool,
     database: &'a dyn AuthStore<S>,
     cleanup_schedule: VerificationCleanupSchedule,
 }
@@ -318,6 +357,8 @@ impl<S: AuthSchema> AuthContext<S> {
     pub fn verifications(&self) -> VerificationService<'_, S> {
         VerificationService {
             config: &self.config.verification,
+            database_id: self.config.advanced.database.generate_id.as_ref(),
+            serial_ids: self.config.advanced.database.serial_ids(),
             database: self.database.as_ref(),
             cleanup_schedule: self.extensions.cloned_or_default(),
         }
@@ -406,12 +447,15 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         mut data: VerificationCreation,
     ) -> AuthResult<(VerificationCreation, VerificationPublication)> {
         data.identifier = self.stored_identifier(&data.identifier).await?;
-        let publication = VerificationPublication {
+        let publication = self.publication(&data.identifier);
+        Ok((data, publication))
+    }
+    fn publication(&self, stored_identifier: &str) -> VerificationPublication {
+        VerificationPublication {
             store_in_database: self.physical(),
             secondary_storage: self.config.secondary_storage.clone(),
-            cache_key: key(&data.identifier),
-        };
-        Ok((data, publication))
+            cache_key: key(stored_identifier),
+        }
     }
     pub async fn create(
         &self,
@@ -421,6 +465,82 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         self.database
             .create_verification_record(data, publication)
             .await
+    }
+    /// Store a verification before returning or delivering its credential.
+    ///
+    /// # Errors
+    /// Returns an error if storage fails or a before hook vetoes creation.
+    pub async fn create_required(&self, data: impl Into<VerificationCreation>) -> AuthResult<()> {
+        self.create(data)
+            .await?
+            .map(|_| ())
+            .ok_or_else(AuthError::verification_creation_failed)
+    }
+    /// Store the current OTP generation or read the concurrent insert that won.
+    ///
+    /// # Errors
+    /// Propagates storage and hook errors other than a concurrent unique collision.
+    pub async fn create_or_find(
+        &self,
+        data: impl Into<VerificationCreation>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let mut data = data.into();
+        let identifier = data.identifier.clone();
+        let stored = self.stored_identifier(&identifier).await?;
+        if !self.serial_ids && !matches!(self.database_id, Some(DatabaseIdStrategy::Custom(_))) {
+            let digest = Sha256::digest(format!("verification:{stored}").as_bytes());
+            data.id = Some(
+                if matches!(self.database_id, Some(DatabaseIdStrategy::Uuid)) {
+                    let mut bytes = [0_u8; 16];
+                    bytes.copy_from_slice(&digest[..16]);
+                    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+                    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+                    uuid::Uuid::from_bytes(bytes).to_string()
+                } else {
+                    URL_SAFE_NO_PAD.encode(&digest[..24])
+                },
+            );
+        }
+        data.identifier.clone_from(&stored);
+        match self
+            .database
+            .create_verification_record(data, self.publication(&stored))
+            .await
+        {
+            Err(error) if error.is_unique_violation() => {
+                if let Some(winner) = self.find(&identifier).await?
+                    && winner.identifier().is_ok_and(|value| value == stored)
+                {
+                    return Ok(Some(winner));
+                }
+                Err(error)
+            }
+            result => result,
+        }
+    }
+
+    /// Restore an OTP after consumption if a later generation has not replaced it.
+    ///
+    /// # Errors
+    /// Propagates storage and hook errors.
+    pub async fn restore(
+        &self,
+        mut data: VerificationCreation,
+        consumed: &VerificationSnapshot,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let stored = self.stored_identifier(&data.identifier).await?;
+        if let Some(issued) = self.find(&data.identifier).await?
+            && issued.identifier().is_ok_and(|value| value == stored)
+            && !issued.is_expired()
+        {
+            return Ok(Some(issued));
+        }
+        if let Some(created) =
+            date_value(consumed.data.get("createdAt")).and_then(DateTime::from_timestamp_millis)
+        {
+            data.created_at = created;
+        }
+        self.create_or_find(data).await
     }
     pub async fn create_in_transaction(
         &self,
@@ -558,41 +678,9 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         data: UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         let stored = self.stored_identifier(identifier).await?;
-        if let Some(cache) = &self.config.secondary_storage
-            && let Some(mut snapshot) = cache
-                .get(&key(&stored))
-                .await?
-                .as_deref()
-                .and_then(VerificationSnapshot::cached)
-        {
-            let mut fields = spread(&snapshot.data);
-            patch(&mut fields, &data);
-            snapshot.data = JsValue::Object(fields);
-            snapshot.expiry = date_value(snapshot.data.get("expiresAt"));
-            let publication = VerificationPublication {
-                store_in_database: self.physical(),
-                secondary_storage: Some(cache.clone()),
-                cache_key: key(&stored),
-            };
-            publication.publish(&snapshot).await?;
-            if !self.physical() {
-                return Ok(Some(snapshot));
-            }
-        }
-        if self.physical() {
-            self.database
-                .update_verification_by_identifier(&stored, data)
-                .await
-        } else {
-            let mut fields = IndexMap::new();
-            patch(&mut fields, &data);
-            Ok(Some(VerificationSnapshot {
-                data: JsValue::Object(fields),
-                expiry: data.expires_at.map(|date| date.timestamp_millis()),
-                physical_expiry: None,
-                original_model: None,
-            }))
-        }
+        self.database
+            .update_verification_record(&stored, data, Some(&self.publication(&stored)))
+            .await
     }
     pub async fn reserve(&self, mut data: CreateVerification) -> AuthResult<bool> {
         let logical = data.identifier.clone();
@@ -714,6 +802,40 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
 
+    #[tokio::test]
+    async fn verification_restore_keeps_an_otp_issued_during_the_check() {
+        let store = Arc::new(crate::test_store::MemoryStore::default());
+        let mut config = crate::AuthConfig::new("verification-resend-test-secret");
+        config.verification.secondary_storage =
+            Some(Arc::new(crate::store::MemoryCacheAdapter::new()));
+        let context = AuthContext::<crate::test_store::BundledSchema>::new(Arc::new(config), store);
+        let service = context.verifications();
+        let proof = |value: &str| CreateVerification {
+            identifier: "email-otp".into(),
+            value: value.into(),
+            expires_at: Utc::now() + Duration::minutes(10),
+        };
+
+        service.create_required(proof("first:0")).await.unwrap();
+        let consumed = service.consume("email-otp").await.unwrap().unwrap();
+        assert!(
+            service
+                .update("email-otp", UpdateVerification::default())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        service.create_required(proof("resend:0")).await.unwrap();
+        let actual = service
+            .restore(proof("first:1").into(), &consumed)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(actual.value().unwrap(), "resend:0");
+        let still_valid = service.consume("email-otp").await.unwrap().unwrap();
+        assert_eq!(still_valid.value().unwrap(), "resend:0");
+    }
+
     #[test]
     fn expanded_verification_dates_survive_cache_hydration() {
         for (year, expected) in [
@@ -753,10 +875,8 @@ mod tests {
         use crate::store::VerificationStore;
         let store = Arc::new(crate::test_store::MemoryStore::default());
         let config = Arc::new(crate::AuthConfig::new("verification-cleanup-test-secret"));
-        let context = AuthContext::<crate::test_store::BundledSchema>::new(
-            config.clone(),
-            store.clone(),
-        );
+        let context =
+            AuthContext::<crate::test_store::BundledSchema>::new(config.clone(), store.clone());
         let service = context.verifications();
         let create = |identifier: &str, minutes: i64| CreateVerification {
             identifier: identifier.into(),
@@ -775,13 +895,22 @@ mod tests {
         };
 
         // The first lookup sweeps.
-        _ = store.create_verification(create("first", -1)).await.unwrap();
+        _ = store
+            .create_verification(create("first", -1))
+            .await
+            .unwrap();
         assert!(service.find("missing").await.unwrap().is_none());
         assert!(!remaining("first").await);
 
         // Within the interval, an unrelated lookup leaves expired rows alone.
-        _ = store.create_verification(create("other", -1)).await.unwrap();
-        _ = store.create_verification(create("found", -1)).await.unwrap();
+        _ = store
+            .create_verification(create("other", -1))
+            .await
+            .unwrap();
+        _ = store
+            .create_verification(create("found", -1))
+            .await
+            .unwrap();
         assert!(service.find("missing").await.unwrap().is_none());
         assert!(remaining("other").await);
 

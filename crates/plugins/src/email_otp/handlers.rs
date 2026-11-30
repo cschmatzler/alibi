@@ -80,12 +80,86 @@ impl EmailOtpPlugin {
         email: &str,
         otp_type: EmailOtpType,
         identifier_override: Option<String>,
-    ) -> AuthResult<String> {
-        let (otp, value) = self
-            .prepare_code(ctx, request, email, otp_type, identifier_override)
-            .await?;
-        _ = ctx.verifications().create(value).await?;
-        Ok(otp)
+    ) -> AuthResult<Option<String>> {
+        let key = identifier_override.unwrap_or_else(|| identifier(otp_type, email));
+        let (otp, data) = match self
+            .prepare_code(ctx, request, email, otp_type, Some(key.clone()))
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(PreparationError::InvalidDate) => {
+                ctx.verifications().delete(&key).await?;
+                return Err(AuthError::internal("Invalid Date"));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let verifications = ctx.verifications();
+        verifications.delete(&data.identifier).await?;
+        let Some(stored) = verifications.create_or_find(data.clone()).await? else {
+            return Ok(None);
+        };
+        if stored.value()? == data.value {
+            return Ok((!otp.is_empty()).then_some(otp));
+        }
+        if let Some(reused) = self.reuse_code(ctx, &data.identifier).await? {
+            return Ok(Some(reused));
+        }
+        Ok(verifications
+            .update(
+                &data.identifier,
+                alibi_core::UpdateVerification {
+                    value: Some(data.value),
+                    expires_at: Some(data.expires_at),
+                },
+            )
+            .await?
+            .and_then(|_| (!otp.is_empty()).then_some(otp)))
+    }
+
+    async fn reuse_code(
+        &self,
+        ctx: &AuthContext<impl AuthSchema>,
+        key: &str,
+    ) -> AuthResult<Option<String>> {
+        let Some(value) = find_verification(ctx, key)
+            .await?
+            .filter(|value| !value.is_expired())
+        else {
+            return Ok(None);
+        };
+        let (stored, attempts) = split_value(value.value()?);
+        if super::super::passwordless_numeric::attempts_number(attempts) >= self.allowed_attempts()
+        {
+            return Ok(None);
+        }
+        let Some(otp) = self
+            .config
+            .storage
+            .reusable(stored, &ctx.config)
+            .await?
+            .filter(|otp| !otp.is_empty())
+        else {
+            return Ok(None);
+        };
+        let expires_at =
+            super::super::passwordless_numeric::expires_at(self.config.expires_in, false)
+                .ok_or_else(|| AuthError::internal("Invalid Date"))?;
+        Ok(ctx
+            .verifications()
+            .update(
+                key,
+                alibi_core::UpdateVerification {
+                    expires_at: Some(expires_at),
+                    ..Default::default()
+                },
+            )
+            .await?
+            .filter(|updated| {
+                updated
+                    .value()
+                    .is_ok_and(|value| split_value(value).0 == stored)
+            })
+            .map(|_| otp))
     }
 
     async fn resolve_code(
@@ -94,57 +168,15 @@ impl EmailOtpPlugin {
         request: Option<&AuthRequest>,
         email: &str,
         otp_type: EmailOtpType,
-    ) -> AuthResult<String> {
+    ) -> AuthResult<Option<String>> {
         let key = identifier(otp_type, email);
         if self.config.resend_strategy == OtpResendStrategy::Reuse
-            && let Some(value) = find_verification(ctx, &key).await?
-            && !value.is_expired()
+            && let Some(otp) = self.reuse_code(ctx, &key).await?
         {
-            let (stored, attempts) = split_value(value.value()?);
-            if super::super::passwordless_numeric::attempts_number(attempts)
-                < self.allowed_attempts()
-                && let Some(otp) = self.config.storage.reusable(stored, &ctx.config).await?
-                && !otp.is_empty()
-            {
-                _ = ctx
-                    .verifications()
-                    .update(
-                        &key,
-                        alibi_core::UpdateVerification {
-                            expires_at: Some(
-                                super::super::passwordless_numeric::expires_at(
-                                    self.config.expires_in,
-                                    false,
-                                )
-                                .ok_or_else(|| AuthError::internal("Invalid Date"))?,
-                            ),
-                            ..Default::default()
-                        },
-                    )
-                    .await?;
-                return Ok(otp);
-            }
+            return Ok(Some(otp));
         }
-        let (otp, mut data) = match self.prepare_code(ctx, request, email, otp_type, None).await {
-            Ok(prepared) => prepared,
-            Err(PreparationError::InvalidDate) => {
-                ctx.verifications().delete(&key).await?;
-                return Err(AuthError::internal("Invalid Date"));
-            }
-            Err(error) => return Err(error.into()),
-        };
-        // The published delivery resolver retries a failed creation after
-        // invalidating this logical identifier, retaining the same generated
-        // OTP and selecting a fresh expiry for the retry. Server-only direct
-        // creation and change-email issuance retain their separate contracts.
-        if ctx.verifications().create(data.clone()).await.is_err() {
-            ctx.verifications().delete(&key).await?;
-            data.expires_at =
-                super::super::passwordless_numeric::expires_at(self.config.expires_in, false)
-                    .ok_or_else(|| AuthError::internal("Invalid Date"))?;
-            _ = ctx.verifications().create(data).await?;
-        }
-        Ok(otp)
+        self.issue_code(ctx, request, email, otp_type, Some(key))
+            .await
     }
 
     pub(super) async fn deliver(
@@ -204,7 +236,6 @@ impl EmailOtpPlugin {
         if let Some(existing) = find_verification(ctx, key).await?
             && existing.is_expired()
         {
-            ctx.verifications().delete(key).await?;
             return Err(expired_otp());
         }
         let value = ctx
@@ -220,31 +251,39 @@ impl EmailOtpPlugin {
         if !self.config.storage.verify(stored, otp, &ctx.config).await? {
             _ = ctx
                 .verifications()
-                .create(CreateVerification {
-                    identifier: key.to_owned(),
-                    value: format!("{stored}:{}", attempts + 1),
-                    expires_at: value.expires_at()?,
-                })
+                .restore(
+                    CreateVerification {
+                        identifier: key.to_owned(),
+                        value: format!("{stored}:{}", attempts + 1),
+                        expires_at: value.expires_at()?,
+                    }
+                    .into(),
+                    &value,
+                )
                 .await?;
             return Err(invalid_otp());
         }
         if restore {
-            if find_verification(ctx, key).await?.is_some() {
-                return Err(invalid_otp());
-            }
-            _ = ctx
+            let restored = ctx
                 .verifications()
-                .create(CreateVerification {
-                    identifier: key.to_owned(),
-                    value: value.value()?.to_owned(),
-                    expires_at: value.expires_at()?,
-                })
+                .restore(
+                    CreateVerification {
+                        identifier: key.to_owned(),
+                        value: value.value()?.to_owned(),
+                        expires_at: value.expires_at()?,
+                    }
+                    .into(),
+                    &value,
+                )
                 .await?
                 .ok_or_else(|| AuthError::Api {
                     status: 500,
                     code: None,
                     message: "Unable to complete OTP verification".into(),
                 })?;
+            if restored.value()? != value.value()? {
+                return Err(invalid_otp());
+            }
         }
         Ok(())
     }
@@ -325,6 +364,12 @@ impl EmailOtpPlugin {
                 .await?;
             return AuthResponse::json(200, &json!({"success":true})).map_err(AuthError::from);
         }
+        let Some(otp) = otp else {
+            if should_send {
+                return Err(AuthError::verification_creation_failed());
+            }
+            return AuthResponse::json(200, &json!({"success":true})).map_err(AuthError::from);
+        };
         self.deliver(
             ctx,
             request,
@@ -554,14 +599,16 @@ impl EmailOtpPlugin {
             .get_user_by_email_record(&alibi_core::utils::json::JsString::from(&email))
             .await?
         {
-            self.deliver(
-                ctx,
-                request,
-                user.email().unwrap_or(&email),
-                otp,
-                EmailOtpType::ForgetPassword,
-            )
-            .await?;
+            if let Some(otp) = otp {
+                self.deliver(
+                    ctx,
+                    request,
+                    user.email().unwrap_or(&email),
+                    otp,
+                    EmailOtpType::ForgetPassword,
+                )
+                .await?;
+            }
         } else {
             ctx.verifications()
                 .delete(&identifier(EmailOtpType::ForgetPassword, &email))
@@ -696,7 +743,7 @@ impl EmailOtpPlugin {
             .is_some()
         {
             ctx.verifications().delete(&key).await?;
-        } else {
+        } else if let Some(otp) = otp {
             self.deliver(
                 ctx,
                 req.physical_request(),

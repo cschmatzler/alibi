@@ -684,6 +684,16 @@ where
         identifier: &str,
         data: UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.update_verification_record(identifier, data, None)
+            .await
+    }
+
+    async fn update_verification_record(
+        &self,
+        identifier: &str,
+        data: UpdateVerification,
+        publication: Option<&VerificationPublication>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
         let hook_context = self.hook_context(None);
         let mut admitted = data.clone();
         for hook in self.hooks() {
@@ -704,6 +714,18 @@ where
                 admitted.expires_at = candidate.expires_at;
             }
         }
+        if let Some(publication) = publication
+            && !publication.store_in_database
+        {
+            let Some(snapshot) = publication.update_cached(&admitted).await? else {
+                return Ok(None);
+            };
+            for hook in self.hooks() {
+                hook.after_update_verification_record(Some(&snapshot), &hook_context)
+                    .await?;
+            }
+            return Ok(Some(snapshot));
+        }
         let updated_at = S::Verification::updated_at_column().ok_or_else(|| {
             AuthError::NotImplemented(
                 "Verification update snapshots require an updatedAt column".into(),
@@ -717,12 +739,20 @@ where
                 updated_at,
             )
             .await?;
-        let snapshot = model.as_ref().map(VerificationSnapshot::from_model);
+        let Some(model) = model else {
+            return Ok(None);
+        };
+        let snapshot = VerificationSnapshot::from_model(&model);
+        let mirror = match publication {
+            Some(publication) => publication.refresh_cached(&snapshot).await,
+            None => Ok(()),
+        };
         for hook in self.hooks() {
-            hook.after_update_verification_record(snapshot.as_ref(), &hook_context)
+            hook.after_update_verification_record(Some(&snapshot), &hook_context)
                 .await?;
         }
-        Ok(snapshot)
+        mirror?;
+        Ok(Some(snapshot))
     }
 
     async fn delete_verification(&self, id: &str) -> AuthResult<()> {

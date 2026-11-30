@@ -143,9 +143,8 @@ pub(in crate::passkey) async fn generate_register_options_core(
             state,
         }),
     })?;
-    _ = ctx
-        .verifications()
-        .create(CreateVerification {
+    ctx.verifications()
+        .create_required(CreateVerification {
             identifier: token.clone(),
             value: serialized_state,
             expires_at,

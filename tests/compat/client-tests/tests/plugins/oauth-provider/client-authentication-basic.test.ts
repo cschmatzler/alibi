@@ -32,7 +32,7 @@ compatScenario(
     });
     expect(created.status).toBe(201);
     const client = (await created.json()) as any;
-    expect(client.client_id).toBe("client +/é:fixed");
+    expect(client.client_id).toBe("client +/x:fixed");
     expect(client.client_secret).toBe("secret +/é:tail");
     const encode = (value: string) => new URLSearchParams({ v: value }).toString().slice(2);
     const payload = `${encode(client.client_id)}:${encode(client.client_secret)}`;
@@ -48,12 +48,12 @@ compatScenario(
       ["unpadded", `Basic ${encoded.replace(/=+$/, "")}`, 200],
       ["ignored-after-padding", `Basic ${encoded}=garbage`, 200],
       ["unescaped-secret-separator", `Basic ${b64(`${payload}&ignored=1`)}`, 200],
-      ["missing-colon", `Basic ${b64("no-colon")}`, 401, invalid, "Basic"],
-      ["empty-id", `Basic ${b64(":secret")}`, 401, invalid, "Basic"],
-      ["empty-secret", `Basic ${b64("client:")}`, 401, invalid, "Basic"],
-      ["malformed-base64", "Basic %%%", 401, invalid, "Basic"],
-      ["bare-basic", "Basic", 401, unsupported, "Basic"],
-      ["tab-basic", `Basic\t${encoded}`, 401, unsupported, "Basic"],
+      ["missing-colon", `Basic ${b64("no-colon")}`, 401, invalid, 'Basic realm="oauth"'],
+      ["empty-id", `Basic ${b64(":secret")}`, 401, invalid, 'Basic realm="oauth"'],
+      ["empty-secret", `Basic ${b64("client:")}`, 401, invalid, 'Basic realm="oauth"'],
+      ["malformed-base64", "Basic %%%", 401, invalid, 'Basic realm="oauth"'],
+      ["bare-basic", "Basic", 401, unsupported, 'Basic realm="oauth"'],
+      ["tab-basic", `Basic\t${encoded}`, 401, unsupported, 'Basic realm="oauth"'],
       ["bearer", "Bearer example", 401, unsupported, "Bearer"],
       ["invalid-scheme", "@bad example", 400, "Invalid authorization header format"],
     ];

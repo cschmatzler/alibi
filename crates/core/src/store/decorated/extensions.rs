@@ -873,6 +873,9 @@ impl<S: AuthSchema> crate::store::SsoProviderStore for PluginStore<S> {
     ) -> AuthResult<Vec<crate::store::SsoProvider>> {
         self.inner.list_sso_providers_by_user(user_id).await
     }
+    async fn count_sso_providers_by_user(&self, user_id: &str) -> AuthResult<usize> {
+        self.inner.count_sso_providers_by_user(user_id).await
+    }
 }
 
 #[async_trait]

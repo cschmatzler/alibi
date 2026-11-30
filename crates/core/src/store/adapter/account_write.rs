@@ -1,4 +1,4 @@
-use super::{callback_error, cancelled_by_hook};
+use super::cancelled_by_hook;
 use crate::field_policy::FieldValues;
 use crate::store::{DatabaseHookContext, DatabaseHooks, HookBackend};
 use crate::{AuthResult, AuthSchema, CreateAccount, UpdateAccount};
@@ -67,17 +67,10 @@ pub async fn prepare_update<S: AuthSchema, B: HookBackend>(
 pub async fn after_update<S: AuthSchema, B: HookBackend>(
     hooks: &[Arc<dyn DatabaseHooks<S, B>>],
     context: &DatabaseHookContext<'_, B>,
-    id: &str,
-    account: Option<&S::Account>,
+    account: &S::Account,
 ) -> AuthResult<()> {
     for hook in hooks {
-        match account {
-            Some(account) => hook.after_update_account(account, context).await?,
-            None => hook
-                .after_update_account_missing(id, context)
-                .await
-                .map_err(callback_error)?,
-        }
+        hook.after_update_account(account, context).await?;
     }
     Ok(())
 }

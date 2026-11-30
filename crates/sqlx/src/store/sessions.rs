@@ -223,9 +223,6 @@ where
             {
                 model
             } else {
-                for hook in self.hooks().iter().filter(|_| tx.is_none()) {
-                    hook.after_update_session_missing(token, &context).await?;
-                }
                 return Ok(None);
             }
         } else {
@@ -382,10 +379,6 @@ where
         )
         .await?
         else {
-            for hook in self.hooks() {
-                hook.after_update_session_missing(token, &hook_context)
-                    .await?;
-            }
             return Ok(None);
         };
         for hook in self.hooks() {

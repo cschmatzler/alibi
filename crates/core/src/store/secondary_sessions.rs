@@ -342,7 +342,18 @@ impl<S: AuthSchema> PluginStore<S> {
                 return Ok(None);
             }
         }
-        let user = user.ok_or_else(|| AuthError::internal("Secondary session owner is absent"))?;
+        let user = if let Some(user) = user {
+            user
+        } else {
+            let Some(user) = self
+                .inner
+                .get_user_by_id_record(session.user_id().as_ref())
+                .await?
+            else {
+                return Ok(None);
+            };
+            user
+        };
         Ok(Some((session, user)))
     }
 

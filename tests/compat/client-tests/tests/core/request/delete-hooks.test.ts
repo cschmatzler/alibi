@@ -90,8 +90,14 @@ for (const model of ["user", "session", "account"] as const) {
           ...(retained ? [] : [{ model, phase: "after", rowId }]),
         ]);
         expect(state.receipts).toEqual(retained ? [] : [{ model, rowId }]);
-        if (mode.endsWith("error")) expect(deleted.error).not.toBeNull();
-        else expect(deleted.error).toBeNull();
+        if (model === "user" && mode === "cancel") {
+          expect(deleted.error).toMatchObject({ status: 400, code: "FAILED_TO_DELETE_USER" });
+        } else if (mode.endsWith("error")) {
+          expect(deleted.error).not.toBeNull();
+        } else {
+          expect(deleted.error).toBeNull();
+          if (model === "session") expect(deleted.data).toEqual({ status: mode !== "cancel" });
+        }
         return ctx.snapshot({
           before,
           deleted,

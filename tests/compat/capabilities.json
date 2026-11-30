@@ -1,5 +1,5 @@
 {
-  "upstreamVersion": "1.7.27",
+  "upstreamVersion": "1.7.29",
   "capabilities": [
     {
       "route": "GET /account-info",
@@ -4897,8 +4897,8 @@
         "success": [
           "email OTP signs up a verified user and consumes its scoped code once",
           "last login actual authentication methods and anonymous upgrade preserve resolver context and original issuance snapshots",
-          "verification global OTP delivery retries a genuine failed creation once with the same generated code before sending",
-          "verification global cache actual OTP creation veto delivers only a non-admissible code without SQL cache or session mutation",
+          "verification global OTP delivery waits for a successful issuance after a creation error",
+          "verification global cache OTP creation veto prevents delivery and preserves SQL cache and sessions",
           "verification global cache real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global cache-default retains literal default OTP magic and transfer TTL diagnostics with real publication intervals",
           "verification global custom real OTP admission retains mailbox operation retry counter and replay isolation",
@@ -4913,14 +4913,14 @@
         "state": [
           "email OTP signs up a verified user and consumes its scoped code once",
           "last login actual authentication methods and anonymous upgrade preserve resolver context and original issuance snapshots",
-          "verification global OTP delivery retries a genuine failed creation once with the same generated code before sending",
-          "verification global cache actual OTP cache-write failure retains retry SQL and suppresses delivery and authentication",
-          "verification global cache actual OTP creation veto delivers only a non-admissible code without SQL cache or session mutation",
+          "verification global OTP delivery waits for a successful issuance after a creation error",
+          "verification global cache actual OTP cache-write failure preserves storage effects and suppresses delivery and authentication",
+          "verification global cache OTP creation veto prevents delivery and preserves SQL cache and sessions",
           "verification global cache real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global cache-default retains literal default OTP magic and transfer TTL diagnostics with real publication intervals",
           "verification global custom real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global hashed real OTP admission retains mailbox operation retry counter and replay isolation",
-          "verification global mixed actual OTP cache-write failure retains retry SQL and suppresses delivery and authentication",
+          "verification global mixed actual OTP cache-write failure preserves storage effects and suppresses delivery and authentication",
           "verification global mixed real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global mixed-default retains literal default OTP magic and transfer TTL diagnostics with real publication intervals"
         ]
@@ -7152,7 +7152,7 @@
           "anonymous email-otp verified login transfers only the actual anonymous owner and preserves rejected proof state",
           "email OTP signs up a verified user and consumes its scoped code once",
           "last login actual authentication methods and anonymous upgrade preserve resolver context and original issuance snapshots",
-          "verification global OTP delivery retries a genuine failed creation once with the same generated code before sending",
+          "verification global OTP delivery waits for a successful issuance after a creation error",
           "verification global cache real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global custom real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global hashed real OTP admission retains mailbox operation retry counter and replay isolation",
@@ -7161,12 +7161,12 @@
         "rejection": [
           "anonymous email-otp verified login transfers only the actual anonymous owner and preserves rejected proof state",
           "email OTP signs up a verified user and consumes its scoped code once",
-          "verification global cache actual OTP cache-write failure retains retry SQL and suppresses delivery and authentication",
-          "verification global cache actual OTP creation veto delivers only a non-admissible code without SQL cache or session mutation",
+          "verification global cache actual OTP cache-write failure preserves storage effects and suppresses delivery and authentication",
+          "verification global cache OTP creation veto prevents delivery and preserves SQL cache and sessions",
           "verification global cache real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global custom real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global hashed real OTP admission retains mailbox operation retry counter and replay isolation",
-          "verification global mixed actual OTP cache-write failure retains retry SQL and suppresses delivery and authentication",
+          "verification global mixed actual OTP cache-write failure preserves storage effects and suppresses delivery and authentication",
           "verification global mixed real OTP admission retains mailbox operation retry counter and replay isolation"
         ],
         "authorization": "email OTP rejects wrong mailbox scope exhausted attempts and expiry",
@@ -7174,13 +7174,13 @@
           "anonymous email-otp verified login transfers only the actual anonymous owner and preserves rejected proof state",
           "email OTP signs up a verified user and consumes its scoped code once",
           "last login actual authentication methods and anonymous upgrade preserve resolver context and original issuance snapshots",
-          "verification global OTP delivery retries a genuine failed creation once with the same generated code before sending",
-          "verification global cache actual OTP cache-write failure retains retry SQL and suppresses delivery and authentication",
-          "verification global cache actual OTP creation veto delivers only a non-admissible code without SQL cache or session mutation",
+          "verification global OTP delivery waits for a successful issuance after a creation error",
+          "verification global cache actual OTP cache-write failure preserves storage effects and suppresses delivery and authentication",
+          "verification global cache OTP creation veto prevents delivery and preserves SQL cache and sessions",
           "verification global cache real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global custom real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global hashed real OTP admission retains mailbox operation retry counter and replay isolation",
-          "verification global mixed actual OTP cache-write failure retains retry SQL and suppresses delivery and authentication",
+          "verification global mixed actual OTP cache-write failure preserves storage effects and suppresses delivery and authentication",
           "verification global mixed real OTP admission retains mailbox operation retry counter and replay isolation"
         ]
       }

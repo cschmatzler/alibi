@@ -2085,6 +2085,8 @@ pub use scim::{
 #[cfg(feature = "redis-cache")]
 pub use secondary_storage::RedisAdapter;
 pub use secondary_storage::{CacheAdapter, MemoryCacheAdapter};
+#[doc(hidden)]
+pub use secondary_storage::{redact_cache_errors, redact_storage_result};
 pub(crate) use session_deletion::SessionDeletionHooks;
 pub use session_deletion::{SessionDeletionHook, SessionDeletionWork};
 pub use sso::{

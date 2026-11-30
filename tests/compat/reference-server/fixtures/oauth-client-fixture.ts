@@ -1835,7 +1835,7 @@ export async function oauthClientFixture(base: BetterAuthOptions) {
         oauthProvider({
           loginPage: "/login",
           consentPage: "/consent",
-          generateClientId: () => "client +/é:fixed",
+          generateClientId: () => "client +/x:fixed",
           generateClientSecret: () => "secret +/é:tail",
         }),
       ],

@@ -105,7 +105,7 @@ impl<S: AuthSchema, B: HookBackend> DatabaseHooks<S, B> for MissingHooks {
         assert_eq!(id, "missing-timestamp-user");
         assert!(
             context.tx.is_none(),
-            "missing-row after hooks run after commit"
+            "the legacy callback should not receive a transaction"
         );
         event(&self.0, "after", Some(&JsValue::Null))?;
         if self.0.lock().unwrap().action.ends_with("after-error") {
@@ -130,7 +130,7 @@ async fn check<B: Backend>(
     } else {
         include_str!("../../fixtures/user-update-missing-phases.json")
     })?;
-    assert_eq!(fixture["better_auth"], "1.7.27");
+    assert_eq!(fixture["better_auth"], "1.7.29");
     let backend = if db.is_postgres() {
         "postgres"
     } else {
@@ -253,7 +253,7 @@ async fn check<B: Backend>(
         .collect();
     assert_eq!(observations, expected, "{backend} missing-user phases");
     for (action, result, expected_outcome) in outcomes {
-        if action.starts_with("rollback") || action == "commit-after-error" {
+        if action.starts_with("rollback") {
             assert!(
                 result
                     .unwrap_err()
@@ -265,7 +265,7 @@ async fn check<B: Backend>(
         let error = result?;
         match action.as_str() {
             "before-cancel" => assert_eq!(error.status_code(), 403),
-            "input-error" | "after-error" => {
+            "input-error" => {
                 assert_eq!(error.status_code(), 500);
                 assert!(
                     error

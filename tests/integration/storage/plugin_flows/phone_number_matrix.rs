@@ -1821,11 +1821,7 @@ async fn phone_background_notification_lifecycle<B: Backend>(db: Db) -> TestResu
                 )
                 .await?
                 .unwrap(),
-                if route == "/sign-in/phone-number" {
-                    delivery.code.clone()
-                } else {
-                    format!("{}:0", delivery.code)
-                }
+                format!("{}:0", delivery.code)
             );
             assert_eq!(db.tables(&["user", "account", "session"]).await?, before);
             sender.release.notify_one();

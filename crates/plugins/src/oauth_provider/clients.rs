@@ -950,7 +950,7 @@ pub(super) fn with_challenge(response: EndpointResponse, challenge: &str) -> End
         .with_header("Access-Control-Expose-Headers", "WWW-Authenticate")
 }
 pub(super) fn with_basic_challenge(response: EndpointResponse) -> EndpointResponse {
-    with_challenge(response, "Basic")
+    with_challenge(response, "Basic realm=\"oauth\"")
 }
 /// Challenge headers for an `EndpointError`, matching [`with_challenge`].
 pub(super) fn challenge_headers(challenge: &str) -> alibi_core::Headers {

@@ -2,8 +2,8 @@ use crate::field_policy::FieldValues;
 use crate::store::memory_transaction::{merge_indexed, merge_rows};
 use crate::store::stateless::{StatelessSchema, StatelessStore};
 use crate::store::{
-    AccountStore, BoxedTransactionValue, MemberStore, PasskeyStore, SessionStore, TeamStore,
-    TransactionStore, TransactionWork, UserStore, VerificationStore,
+    AccountStore, BoxedTransactionValue, MemberStore, PasskeyStore, SessionRevocation,
+    SessionStore, TeamStore, TransactionStore, TransactionWork, UserStore, VerificationStore,
 };
 use crate::types::AddTeamMemberResult;
 use crate::user_validation::PreparedUserCreation;
@@ -14,9 +14,11 @@ use crate::{
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use std::sync::Arc;
 
 struct StatelessTransaction {
     snapshot: StatelessStore,
+    revocations: tokio::sync::Mutex<Vec<Arc<dyn SessionRevocation>>>,
 }
 
 #[async_trait]
@@ -36,6 +38,7 @@ impl TransactionStore<StatelessSchema> for StatelessStore {
                 organizations: std::sync::Mutex::new(organizations.clone()),
                 find_many_limit: self.find_many_limit,
             },
+            revocations: tokio::sync::Mutex::new(Vec::new()),
         };
         let result = work(&tx).await?;
         let changed = tx
@@ -48,6 +51,22 @@ impl TransactionStore<StatelessSchema> for StatelessStore {
             .organizations
             .into_inner()
             .map_err(|_| AuthError::internal("No-database organization state poisoned"))?;
+        self.merge_transaction(&base, &organizations, &changed, &changed_organizations)?;
+        for revocation in tx.revocations.into_inner() {
+            revocation.revoke().await?;
+        }
+        Ok(result)
+    }
+}
+
+impl StatelessStore {
+    fn merge_transaction(
+        &self,
+        base: &super::IdentityState,
+        organizations: &super::OrganizationState,
+        changed: &super::IdentityState,
+        changed_organizations: &super::OrganizationState,
+    ) -> AuthResult<()> {
         let mut live = self.lock()?;
         let mut live_organizations = self.organization_state()?;
         let mut merged = live.clone();
@@ -113,7 +132,7 @@ impl TransactionStore<StatelessSchema> for StatelessStore {
         )?;
         *live = merged;
         *live_organizations = merged_organizations;
-        Ok(result)
+        Ok(())
     }
 }
 
@@ -240,6 +259,27 @@ impl AuthTransaction<StatelessSchema> for StatelessTransaction {
     }
     async fn create_session(&self, data: CreateSession) -> AuthResult<SessionView> {
         SessionStore::<StatelessSchema>::create_session(&self.snapshot, data).await
+    }
+    async fn prepare_user_deletion(&self, id: &str) -> AuthResult<Option<UserView>> {
+        self.get_user_by_id(id).await
+    }
+    async fn delete_user_accounts(&self, user_id: &str) -> AuthResult<()> {
+        self.snapshot
+            .lock()?
+            .accounts
+            .retain(|_, account| account.user_id != user_id);
+        Ok(())
+    }
+    async fn delete_prepared_user(&self, user: UserView) -> AuthResult<()> {
+        UserStore::<StatelessSchema>::delete_user(&self.snapshot, &user.id).await
+    }
+    async fn queue_session_revocation(
+        &self,
+        _session_ids: &[String],
+        revocation: Arc<dyn SessionRevocation>,
+    ) -> AuthResult<()> {
+        self.revocations.lock().await.push(revocation);
+        Ok(())
     }
     async fn delete_user_sessions(&self, user_id: &str) -> AuthResult<()> {
         SessionStore::<StatelessSchema>::delete_user_sessions(&self.snapshot, user_id).await

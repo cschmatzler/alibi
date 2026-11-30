@@ -172,9 +172,8 @@ impl MagicLinkPlugin {
         else {
             return Ok(AuthResponse::new(500));
         };
-        _ = ctx
-            .verifications()
-            .create(CreateVerification {
+        ctx.verifications()
+            .create_required(CreateVerification {
                 identifier: format!("magic-link:{stored}"),
                 value: serde_json::to_string(&data)?,
                 expires_at,

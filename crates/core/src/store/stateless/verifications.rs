@@ -1,6 +1,6 @@
 use crate::store::VerificationStore;
 use crate::store::stateless::{StatelessSchema, StatelessStore};
-use crate::{AuthError, AuthResult, CreateVerification, VerificationView};
+use crate::{AuthResult, CreateVerification, VerificationView};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 #[async_trait]
@@ -21,7 +21,10 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
             };
             let mut state = self.lock()?;
             if state.verifications.contains_key(&model.id) {
-                return Err(AuthError::internal("duplicate verification primary ID"));
+                return Err(crate::DatabaseError::Constraint(
+                    "duplicate key for verification primary ID".into(),
+                )
+                .into());
             }
             _ = state.verifications.insert(model.id.clone(), model.clone());
             crate::verification::VerificationSnapshot::from_model(&model)
@@ -210,9 +213,7 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
             .filter(|row| row.identifier == identifier)
             .cloned()
             .collect();
-        rows.sort_by(|left, right| {
-            (right.created_at, &right.id).cmp(&(left.created_at, &left.id))
-        });
+        rows.sort_by(|left, right| (right.created_at, &right.id).cmp(&(left.created_at, &left.id)));
         Ok(rows
             .into_iter()
             .skip(offset as usize)

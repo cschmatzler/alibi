@@ -8,6 +8,7 @@ use chrono::Duration;
 pub use memory::MemoryCacheAdapter;
 #[cfg(feature = "redis-cache")]
 pub use redis_adapter::RedisAdapter;
+use std::sync::Arc;
 
 /// Cache adapter trait for session caching
 #[async_trait]
@@ -52,6 +53,89 @@ pub trait CacheAdapter: Send + Sync {
 
     /// Clear all cached values
     async fn clear(&self) -> AuthResult<()>;
+}
+
+/// Wrap application storage so command arguments cannot escape in logged errors.
+#[doc(hidden)]
+#[must_use]
+pub fn redact_cache_errors(cache: Arc<dyn CacheAdapter>) -> Arc<dyn CacheAdapter> {
+    Arc::new(RedactedCache(cache))
+}
+
+#[doc(hidden)]
+pub fn redact_storage_result<T>(
+    result: AuthResult<T>,
+    operation: &'static str,
+    arguments: &[&str],
+) -> AuthResult<T> {
+    result.map_err(|error| {
+        tracing::error!(operation, "Secondary storage operation failed");
+        if let AuthError::Internal(message) = &error
+            && !arguments
+                .iter()
+                .any(|arg| storage_argument_in(message, arg))
+        {
+            return error;
+        }
+        AuthError::CallbackFailure(Box::new(AuthError::internal(
+            "Secondary storage operation failed",
+        )))
+    })
+}
+
+fn storage_argument_in(message: &str, argument: &str) -> bool {
+    if argument.is_empty() {
+        return false;
+    }
+    let json = serde_json::to_string(argument).unwrap_or_default();
+    let decoded = percent_encoding::percent_decode_str(message).decode_utf8_lossy();
+    [message, decoded.as_ref()].into_iter().any(|value| {
+        value == argument
+            || (!json.is_empty() && value.contains(&json))
+            || (argument.len() >= 8
+                && (value.contains(argument) || value.contains(json.trim_matches('"'))))
+    })
+}
+
+struct RedactedCache(Arc<dyn CacheAdapter>);
+
+#[async_trait]
+impl CacheAdapter for RedactedCache {
+    async fn set(&self, key: &str, value: &str, expires_in: Duration) -> AuthResult<()> {
+        redact_storage_result(
+            self.0.set(key, value, expires_in).await,
+            "set",
+            &[key, value],
+        )
+    }
+    async fn set_without_expiry(&self, key: &str, value: &str) -> AuthResult<()> {
+        redact_storage_result(
+            self.0.set_without_expiry(key, value).await,
+            "set",
+            &[key, value],
+        )
+    }
+    async fn get(&self, key: &str) -> AuthResult<Option<String>> {
+        redact_storage_result(self.0.get(key).await, "get", &[key])
+    }
+    async fn get_and_delete(&self, key: &str) -> AuthResult<Option<String>> {
+        redact_storage_result(self.0.get_and_delete(key).await, "get_and_delete", &[key])
+    }
+    async fn increment(&self, key: &str, expires_in: std::time::Duration) -> AuthResult<f64> {
+        redact_storage_result(self.0.increment(key, expires_in).await, "increment", &[key])
+    }
+    async fn delete(&self, key: &str) -> AuthResult<()> {
+        redact_storage_result(self.0.delete(key).await, "delete", &[key])
+    }
+    async fn exists(&self, key: &str) -> AuthResult<bool> {
+        redact_storage_result(self.0.exists(key).await, "exists", &[key])
+    }
+    async fn expire(&self, key: &str, expires_in: Duration) -> AuthResult<()> {
+        redact_storage_result(self.0.expire(key, expires_in).await, "expire", &[key])
+    }
+    async fn clear(&self) -> AuthResult<()> {
+        redact_storage_result(self.0.clear().await, "clear", &[])
+    }
 }
 
 // LCOV_EXCL_START

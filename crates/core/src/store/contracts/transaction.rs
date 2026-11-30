@@ -185,6 +185,24 @@ pub trait AuthTransaction<S: AuthSchema>: Send + Sync {
             "Transactional SCIM identity is unsupported",
         ))
     }
+    /// Lock the user and run its before-delete hooks. An adapter that accepts
+    /// deletion of an absent user returns `None` for that user. A veto is an error.
+    async fn prepare_user_deletion(&self, _id: &str) -> AuthResult<Option<S::User>> {
+        Err(AuthError::not_implemented(
+            "Transactional user deletion is unsupported",
+        ))
+    }
+    async fn delete_user_accounts(&self, _id: &str) -> AuthResult<()> {
+        Err(AuthError::not_implemented(
+            "Transactional account deletion is unsupported",
+        ))
+    }
+    /// Remove the admitted user and queue its after-delete hooks.
+    async fn delete_prepared_user(&self, _user: S::User) -> AuthResult<()> {
+        Err(AuthError::not_implemented(
+            "Transactional user deletion is unsupported",
+        ))
+    }
     async fn delete_user_sessions(&self, _user_id: &str) -> AuthResult<()> {
         Err(AuthError::not_implemented(
             "Transactional session retirement is unsupported",

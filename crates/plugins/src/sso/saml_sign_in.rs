@@ -219,7 +219,7 @@ impl SsoPlugin {
             let deadline = now
                 .checked_add_signed(self.config.saml_request_ttl)
                 .ok_or_else(|| AuthError::internal("SAML request deadline overflow"))?;
-            _ = ctx.verifications().create(alibi_core::CreateVerification{identifier:format!("saml-authn-request:{id}"),value:serde_json::to_string(&json!({"id":id,"providerId":provider.provider_id,"providerReference":reference,"createdAt":now.timestamp_millis(),"expiresAt":deadline.timestamp_millis()}))?,expires_at:deadline}).await?;
+            ctx.verifications().create_required(alibi_core::CreateVerification{identifier:format!("saml-authn-request:{id}"),value:serde_json::to_string(&json!({"id":id,"providerId":provider.provider_id,"providerReference":reference,"createdAt":now.timestamp_millis(),"expiresAt":deadline.timestamp_millis()}))?,expires_at:deadline}).await?;
         }
         Ok(EndpointResponse::json(&json!({"url":url,"redirect":true}))?
             .with_header("Set-Cookie", cookie))

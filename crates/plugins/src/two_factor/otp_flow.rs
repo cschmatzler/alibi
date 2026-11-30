@@ -34,9 +34,8 @@ pub(in crate::two_factor) async fn send_otp_core(
     let expires_at = chrono::DateTime::from_timestamp_millis(milliseconds.trunc() as i64)
         .ok_or(SendOtpError::InvalidGeneration)?;
 
-    _ = ctx
-        .verifications()
-        .create(CreateVerification {
+    ctx.verifications()
+        .create_required(CreateVerification {
             identifier,
             value: format!("{stored_otp}:0"),
             expires_at,
@@ -149,11 +148,15 @@ pub(in crate::two_factor) async fn verify_otp_core(
         let verification_identifier = otp_verification_identifier(state.key());
         _ = ctx
             .verifications()
-            .create(CreateVerification {
-                identifier: verification_identifier,
-                value: next_value,
-                expires_at,
-            })
+            .restore(
+                CreateVerification {
+                    identifier: verification_identifier,
+                    value: next_value,
+                    expires_at,
+                }
+                .into(),
+                &verification,
+            )
             .await?;
         if let Some(factor) = &factor {
             record_account_failure(config, factor, ctx).await?;

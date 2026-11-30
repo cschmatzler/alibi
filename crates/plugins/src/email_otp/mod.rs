@@ -205,7 +205,8 @@ impl EmailOtpPlugin {
         otp_type: EmailOtpType,
     ) -> AuthResult<String> {
         self.issue_code(ctx, None, &email.to_lowercase(), otp_type, None)
-            .await
+            .await?
+            .ok_or_else(AuthError::verification_creation_failed)
     }
 
     /// Retrieve a live plaintext/decryptable code without consuming it.
@@ -306,8 +307,9 @@ alibi_core::impl_auth_plugin! {
                 && !self.config.override_default_email_verification
             {
                 let value: serde_json::Value = serde_json::from_slice(&response.body)?;
-                if let Some(email) = value.get("user").and_then(|user| user.get("email")).and_then(serde_json::Value::as_str) {
-                    let otp = self.issue_code(ctx, Some(req), email, EmailOtpType::EmailVerification, None).await?;
+                if let Some(email) = value.get("user").and_then(|user| user.get("email")).and_then(serde_json::Value::as_str)
+                    && let Some(otp) = self.issue_code(ctx, Some(req), email, EmailOtpType::EmailVerification, None).await?
+                {
                     self.deliver(ctx, Some(req), email, otp, EmailOtpType::EmailVerification).await?;
                 }
             }
@@ -354,7 +356,14 @@ impl<S: alibi_core::AuthSchema> alibi_core::VerificationEmailOverride<S> for Ema
         let (otp, value) = self
             .prepare_code(ctx, request, &email, EmailOtpType::EmailVerification, None)
             .await?;
-        _ = ctx.verifications().create_in_transaction(tx, value).await?;
+        if ctx
+            .verifications()
+            .create_in_transaction(tx, value)
+            .await?
+            .is_none()
+        {
+            return Ok(());
+        }
         self.deliver(ctx, request, &email, otp, EmailOtpType::EmailVerification)
             .await
     }
@@ -384,8 +393,7 @@ impl<S: alibi_core::AuthSchema> alibi_core::endpoint::EndpointHook<S> for EmailO
                 .and_then(|user| user.get("email"))
                 .and_then(alibi_core::utils::json::JsValue::as_str)
                 .filter(|email| !email.is_empty())
-        {
-            let otp = self
+            && let Some(otp) = self
                 .issue_code(
                     ctx,
                     call.request(),
@@ -393,7 +401,8 @@ impl<S: alibi_core::AuthSchema> alibi_core::endpoint::EndpointHook<S> for EmailO
                     EmailOtpType::EmailVerification,
                     None,
                 )
-                .await?;
+                .await?
+        {
             self.deliver(
                 ctx,
                 call.request(),
@@ -690,7 +699,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_ne!(after.id(), before.id());
+        assert_eq!(after.id(), before.id());
         assert_eq!(
             after.value(),
             format!("{}:1", before.value().split(':').next().unwrap())

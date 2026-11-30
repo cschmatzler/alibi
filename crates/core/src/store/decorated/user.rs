@@ -252,12 +252,23 @@ impl<S: AuthSchema> UserStore<S> for PluginStore<S> {
         Ok(user)
     }
     async fn delete_user(&self, id: &str) -> AuthResult<()> {
+        use crate::store::adapter::user_write::failed_to_delete_user;
+
+        if self.inner.supports_transactional_user_deletion() {
+            return self.delete_user_transactionally(id).await;
+        }
+        if !self.inner.prepare_user_deletion(id).await? {
+            return Err(failed_to_delete_user());
+        }
         let tokens = self.cached_user_tokens(id).await?;
         self.delete_user_sessions(id).await?;
         for account in self.get_user_accounts(id).await? {
             self.delete_account(account.id().as_ref()).await?;
         }
-        self.inner.delete_user(id).await?;
+        self.inner.delete_prepared_user(id).await?;
+        if self.inner.get_user_by_id(id).await?.is_some() {
+            return Err(failed_to_delete_user());
+        }
         self.remove_cached_user_sessions(id, tokens).await?;
         Ok(())
     }

@@ -77,7 +77,8 @@ pub(super) async fn extract_for_audience<S: AuthSchema>(
                 Err(error) => Err(super::endpoint_error_response(error)),
             });
         }
-        return super::assertion::verify(&body, ctx, provider, audience, req.physical_request()).await;
+        return super::assertion::verify(&body, ctx, provider, audience, req.physical_request())
+            .await;
     }
     from_normalized(&body, req)
 }
@@ -258,7 +259,11 @@ fn header_denial(
 ) -> AuthResult<Result<Credentials, EndpointResponse>> {
     let response = super::clients::status_protocol_error(status, code, description)?;
     Ok(Err(if let Some(scheme) = scheme {
-        super::clients::with_challenge(response, scheme)
+        if scheme.eq_ignore_ascii_case("basic") {
+            super::clients::with_basic_challenge(response)
+        } else {
+            super::clients::with_challenge(response, scheme)
+        }
     } else {
         response
     }))

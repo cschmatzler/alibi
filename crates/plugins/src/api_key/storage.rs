@@ -43,13 +43,35 @@ impl ApiKeyStorage for CacheStorage {
     }
 }
 
+struct RedactedStorage(Arc<dyn ApiKeyStorage>);
+
+#[async_trait]
+impl ApiKeyStorage for RedactedStorage {
+    async fn get(&self, key: &str) -> AuthResult<Option<String>> {
+        alibi_core::store::redact_storage_result(self.0.get(key).await, "get", &[key])
+    }
+    async fn set(&self, key: &str, value: &str, ttl: Option<Duration>) -> AuthResult<()> {
+        alibi_core::store::redact_storage_result(
+            self.0.set(key, value, ttl).await,
+            "set",
+            &[key, value],
+        )
+    }
+    async fn delete(&self, key: &str) -> AuthResult<()> {
+        alibi_core::store::redact_storage_result(self.0.delete(key).await, "delete", &[key])
+    }
+}
+
 impl ApiKeyConfig {
     pub(super) fn secondary(&self) -> Option<Arc<dyn ApiKeyStorage>> {
-        self.custom_storage.clone().or_else(|| {
-            self.secondary_storage
-                .as_ref()
-                .map(|cache| Arc::new(CacheStorage(Arc::clone(cache))) as Arc<dyn ApiKeyStorage>)
-        })
+        self.custom_storage
+            .as_ref()
+            .map(|storage| Arc::new(RedactedStorage(Arc::clone(storage))) as Arc<dyn ApiKeyStorage>)
+            .or_else(|| {
+                self.secondary_storage.as_ref().map(|cache| {
+                    Arc::new(CacheStorage(Arc::clone(cache))) as Arc<dyn ApiKeyStorage>
+                })
+            })
     }
     pub(super) fn uses_database(&self) -> bool {
         self.storage == ApiKeyStorageMode::Database || self.fallback_to_database

@@ -759,7 +759,7 @@ async fn verification_cache_before_veto<B: Backend>(db: Db) -> TestResult {
                     .await?
                     .unwrap(),
             )?;
-            assert_eq!(cached["value"], "cached-patch");
+            assert_eq!(cached["value"], "original");
             self.events.lock().unwrap().push("update");
             Ok(HookControl::Cancel)
         }
@@ -1176,7 +1176,7 @@ async fn verification_update_sibling_authority<B: Backend>(db: Db) -> TestResult
         serde_json::from_str::<Value>(
             &cache.get("verification:application:owner").await?.unwrap()
         )?["value"],
-        "original-patch"
+        "trusted-update"
     );
     let absent = auth
         .context()
@@ -1191,13 +1191,13 @@ async fn verification_update_sibling_authority<B: Backend>(db: Db) -> TestResult
         .await?;
     assert!(absent.is_none());
     let receipts = events.lock().unwrap().clone();
-    assert_eq!(receipts.len(), 4);
+    assert_eq!(receipts.len(), 3);
     assert_eq!(
         receipts[0],
         json!({"before":"application:owner","value":"original-patch"})
     );
     assert_eq!(receipts[1]["after"]["value"], "trusted-update");
-    assert_eq!(receipts[3], json!({"after":null}));
+    assert_eq!(receipts[2], json!({"before":"application:absent","value":"absent-patch"}));
     assert_eq!(db.count("verification").await?, 3);
     assert!(
         cache

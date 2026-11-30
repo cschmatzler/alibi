@@ -99,22 +99,21 @@ compatScenario(
     const beforeCancel = await ctx.readUserState({ userId: upgraded.data.user.id });
     await cancellationControl("verification-cancel");
     const canceled = await owner.oneTimeToken.generate();
-    expect(canceled.error).toBeNull();
-    if (!canceled.data) {
-      throw new Error("Source returns the generated token after verification cancellation");
-    }
-    expect(
-      await ctx.readVerificationState({ identifier: `one-time-token:${canceled.data.token}` }),
-    ).toEqual([]);
+    expect(canceled.error).toMatchObject({ status: 500, code: "FAILED_TO_CREATE_VERIFICATION" });
+    expect(canceled.data).toBeNull();
     const canceledReceipt = await cancellationControl();
+    const canceledIdentifier = canceledReceipt.events[0]?.identifier as string;
+    expect(canceledIdentifier).toMatch(/^one-time-token:.+/);
+    expect(await ctx.readVerificationState({ identifier: canceledIdentifier })).toEqual([]);
     expect(canceledReceipt.events).toEqual([
       {
         stage: "verification-cancel",
-        identifier: `one-time-token:${canceled.data.token}`,
+        identifier: canceledIdentifier,
         value: upgraded.data.session.token,
       },
     ]);
-    const canceledConsume = await guest.oneTimeToken.verify({ token: canceled.data.token });
+    const canceledToken = canceledIdentifier.slice("one-time-token:".length);
+    const canceledConsume = await guest.oneTimeToken.verify({ token: canceledToken });
     expect(canceledConsume.error?.message).toBe("Invalid token");
     expect(await ctx.readUserState({ userId: upgraded.data.user.id })).toEqual(beforeCancel);
     await cancellationControl("success");
@@ -219,6 +218,7 @@ compatScenario(
       foreign: ctx.snapshot(foreign),
       deniedSelector,
       canceled,
+      canceledAttempt: { token: canceledToken },
       canceledReceipt,
       canceledConsume,
       generated,

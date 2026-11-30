@@ -145,7 +145,7 @@ impl alibi::plugins::OAuthClientIdGenerator for OperatorClientIds {
 #[derive(Debug)]
 struct FormCredentials;
 impl alibi::plugins::OAuthClientIdGenerator for FormCredentials {
-    fn generate(&self)->alibi::AuthResult<String>{Ok("client +/é:fixed".into())}
+    fn generate(&self)->alibi::AuthResult<String>{Ok("client +/x:fixed".into())}
 }
 impl alibi::plugins::OAuthClientSecretGenerator for FormCredentials {
     fn generate(&self)->alibi::AuthResult<String>{Ok("secret +/é:tail".into())}

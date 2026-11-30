@@ -174,9 +174,8 @@ async fn cached_updates_patch_value_and_expiry_without_a_database_row<B: Backend
                 expires_at: Some(later),
             },
         )
-        .await?
-        .unwrap();
-    assert_eq!(missing.value()?, "only");
+        .await?;
+    assert!(missing.is_none());
     assert_eq!(cache.get("verification:absent").await?, None);
 
     seed(&cache, "spread-array", r#"["a","b"]"#).await?;

@@ -356,6 +356,10 @@ impl UserStore<StatelessSchema> for StatelessStore {
         crate::store::memory_user_id::MemoryUserId::update_rows(&mut state.users, id, data)
     }
 
+    fn supports_transactional_user_deletion(&self) -> bool {
+        true
+    }
+
     async fn delete_user(&self, id: &str) -> AuthResult<()> {
         self.lock()?
             .users

@@ -232,12 +232,10 @@ where
         // deadline equals the current millisecond, including zero-TTL OTPs.
         let deadline = Utc::now().trunc_subsecs(3);
         let expired = || {
-            let mut condition = sea_orm::Condition::all().add(
-                S::Verification::expires_at_column().lt(crate::schema::timestamp_value(
-                    S::Verification::expires_at_column(),
-                    deadline,
-                )),
-            );
+            let mut condition =
+                sea_orm::Condition::all().add(S::Verification::expires_at_column().lt(
+                    crate::schema::timestamp_value(S::Verification::expires_at_column(), deadline),
+                ));
             if let Some(identifier) = identifier {
                 condition = condition.add(S::Verification::identifier_column().eq(identifier));
             }
@@ -597,6 +595,16 @@ where
         identifier: &str,
         data: UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.update_verification_record(identifier, data, None)
+            .await
+    }
+
+    async fn update_verification_record(
+        &self,
+        identifier: &str,
+        data: UpdateVerification,
+        publication: Option<&VerificationPublication>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
         let hook_context = self.hook_context(None);
         let mut admitted = data.clone();
         for hook in self.hooks() {
@@ -616,6 +624,18 @@ where
             if candidate.expires_at.is_some() {
                 admitted.expires_at = candidate.expires_at;
             }
+        }
+        if let Some(publication) = publication
+            && !publication.store_in_database
+        {
+            let Some(snapshot) = publication.update_cached(&admitted).await? else {
+                return Ok(None);
+            };
+            for hook in self.hooks() {
+                hook.after_update_verification_record(Some(&snapshot), &hook_context)
+                    .await?;
+            }
+            return Ok(Some(snapshot));
         }
         let mut query = <S::Verification as SeaOrmVerificationModel>::Entity::update_many()
             .filter(S::Verification::identifier_column().eq(identifier));
@@ -680,12 +700,20 @@ where
                 .await
                 .map_err(map_db_err)?
         };
-        let snapshot = model.as_ref().map(VerificationSnapshot::from_model);
+        let Some(model) = model else {
+            return Ok(None);
+        };
+        let snapshot = VerificationSnapshot::from_model(&model);
+        let mirror = match publication {
+            Some(publication) => publication.refresh_cached(&snapshot).await,
+            None => Ok(()),
+        };
         for hook in self.hooks() {
-            hook.after_update_verification_record(snapshot.as_ref(), &hook_context)
+            hook.after_update_verification_record(Some(&snapshot), &hook_context)
                 .await?;
         }
-        Ok(snapshot)
+        mirror?;
+        Ok(Some(snapshot))
     }
 
     async fn delete_verification(&self, id: &str) -> AuthResult<()> {

@@ -1,7 +1,7 @@
 use super::types::{DeviceCodeRequest, DeviceCodeResponse};
 use super::{
     DEVICE_STATUS_PENDING, DeviceAuthorizationPlugin, INVALID_CLIENT_ID, build_verification_uris,
-    device_error_response, duration_seconds_floor, is_unique_constraint_error, no_store,
+    device_error_response, duration_seconds_floor, no_store,
 };
 use crate::helpers::callback_failure;
 use alibi_core::{AuthContext, AuthResponse, AuthResult, CreateDeviceCode};
@@ -76,7 +76,7 @@ impl DeviceAuthorizationPlugin {
                 .await
             {
                 Ok(_) => {}
-                Err(error) if is_unique_constraint_error(&error) => continue,
+                Err(error) if error.is_unique_violation() => continue,
                 Err(error) => return Err(error),
             }
 

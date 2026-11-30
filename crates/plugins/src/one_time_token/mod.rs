@@ -141,6 +141,17 @@ impl OneTimeTokenPlugin {
         request: Option<&AuthRequest>,
         ctx: &AuthContext<impl AuthSchema>,
     ) -> AuthResult<String> {
+        self.persist_token(session, request, ctx)
+            .await?
+            .ok_or_else(AuthError::verification_creation_failed)
+    }
+
+    async fn persist_token(
+        &self,
+        session: &OneTimeTokenSession,
+        request: Option<&AuthRequest>,
+        ctx: &AuthContext<impl AuthSchema>,
+    ) -> AuthResult<Option<String>> {
         let token = match &self.config.generator {
             Some(generator) => generator
                 .generate(session, request)
@@ -149,15 +160,15 @@ impl OneTimeTokenPlugin {
             None => random_token(),
         };
         let stored = self.stored_token(&token).await?;
-        _ = ctx
+        Ok(ctx
             .verifications()
             .create(CreateVerification {
                 identifier: format!("one-time-token:{stored}"),
                 value: session.session.token.clone(),
                 expires_at: Utc::now() + self.config.expires_in,
             })
-            .await?;
-        Ok(token)
+            .await?
+            .map(|_| token))
     }
 
     /// Consume a token and resolve its existing session for a server caller.
@@ -366,9 +377,9 @@ impl<S: AuthSchema> AuthPlugin<S> for OneTimeTokenPlugin {
         if !self.config.set_ott_header_on_new_session {
             return Ok(response);
         }
-        if let Some(session) = response_session(ctx, &response).await? {
-            let token = self
-                .generate_for_session(
+        if let Some(session) = response_session(ctx, &response).await?
+            && let Some(token) = self
+                .persist_token(
                     &OneTimeTokenSession {
                         session: ctx.session_view(&session.session)?,
                         user: ctx.user_view(&session.user)?,
@@ -376,7 +387,8 @@ impl<S: AuthSchema> AuthPlugin<S> for OneTimeTokenPlugin {
                     Some(req),
                     ctx,
                 )
-                .await?;
+                .await?
+        {
             let expose = exposed_headers(&response.headers);
             _ = response.headers.insert("set-ott", token);
             _ = response
@@ -405,10 +417,10 @@ impl<S: AuthSchema> alibi_core::endpoint::EndpointHook<S> for OneTimeTokenPlugin
     ) -> AuthResult<alibi_core::endpoint::EndpointResponse> {
         if let Some((user, session)) =
             alibi_core::session::cookie_cache::runtime::published_session(call)
+            && let Some(token) = self
+                .persist_token(&OneTimeTokenSession { session, user }, call.request(), ctx)
+                .await?
         {
-            let token = self
-                .generate_for_session(&OneTimeTokenSession { session, user }, call.request(), ctx)
-                .await?;
             let expose = exposed_headers(response.headers());
             response = response
                 .with_header("set-ott", token)
@@ -425,12 +437,18 @@ fn exposed_headers(headers: &alibi_core::Headers) -> String {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .fold(Vec::<String>::new(), |mut headers, value| {
-            if !headers.iter().any(|header| header.eq_ignore_ascii_case(value)) {
+            if !headers
+                .iter()
+                .any(|header| header.eq_ignore_ascii_case(value))
+            {
                 headers.push(value.to_owned());
             }
             headers
         });
-    if !exposed.iter().any(|header| header.eq_ignore_ascii_case("set-ott")) {
+    if !exposed
+        .iter()
+        .any(|header| header.eq_ignore_ascii_case("set-ott"))
+    {
         exposed.push("set-ott".into());
     }
     exposed.join(", ")

@@ -5,13 +5,13 @@ use super::{
 };
 use crate::schema::AuthSchema;
 use alibi_core::{
-    AuthResult,
+    AuthError, AuthResult,
     store::{SsoProvider, SsoProviderStore},
 };
 use async_trait::async_trait;
 use sea_orm::{
-    ColumnTrait, EntityTrait, ExprTrait, Iterable, QueryFilter, QuerySelect, QueryTrait, Select,
-    Set,
+    ColumnTrait, EntityTrait, ExprTrait, Iterable, PaginatorTrait, QueryFilter, QuerySelect,
+    QueryTrait, Select, Set,
 };
 #[async_trait]
 impl<S: AuthSchema> SsoProviderStore for SeaOrmStore<S>
@@ -178,6 +178,15 @@ where
         .await
         .map_err(map_db_err)?;
         project_rows(rows, &self.config.advanced.database.sso_provider_fields).await
+    }
+
+    async fn count_sso_providers_by_user(&self, user_id: &str) -> AuthResult<usize> {
+        let count = Entity::find()
+            .filter(Column::UserId.eq(user_id))
+            .count(self.scoped_connection())
+            .await
+            .map_err(map_db_err)?;
+        usize::try_from(count).map_err(|_| AuthError::internal("SSO provider count overflow"))
     }
 }
 

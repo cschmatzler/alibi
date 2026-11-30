@@ -129,7 +129,7 @@ async fn email_otp_verification_reset_and_email_change_bind_owner_and_scope<B: B
     assert_eq!(body(&check)["success"], true);
     let restored: Value = serde_json::from_str(&db.table("verification").await?)?;
     let original: Value = serde_json::from_str(&code_rows)?;
-    assert_ne!(restored[0]["id"], original[0]["id"]);
+    assert_eq!(restored[0]["id"], original[0]["id"]);
     for field in ["identifier", "value", "expiresAt"] {
         assert_eq!(restored[0][field], original[0][field]);
     }
@@ -1046,7 +1046,11 @@ async fn username_and_phone_hooks_leave_bodyless_requests_to_validation<B: Backe
             request.body = Some(raw.as_bytes().to_vec());
         }
         let response = call(&auth, request, 400).await;
-        assert_eq!(body(&response)["code"], "VALIDATION_ERROR", "{path} {raw:?}");
+        assert_eq!(
+            body(&response)["code"],
+            "VALIDATION_ERROR",
+            "{path} {raw:?}"
+        );
     }
     assert_eq!(db.tables(&["user"]).await?, vec!["[]".to_owned()]);
     B::close(connection).await

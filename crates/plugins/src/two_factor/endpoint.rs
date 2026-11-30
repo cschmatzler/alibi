@@ -284,7 +284,8 @@ impl TwoFactorPlugin {
         call: &EndpointCall,
         ctx: &AuthContext<impl AuthSchema>,
     ) -> AuthResult<EndpointResponse> {
-        let (user, _) = Box::pin(crate::helpers::ordinary_session(call, ctx)).await?;
+        let (user, _) =
+            Box::pin(super::backup_codes::require_backup_code_session(call, ctx)).await?;
         match Box::pin(super::generate_backup_codes_core(
             &call.body_as()?,
             &user,

@@ -234,12 +234,7 @@ where
             .await?
             {
                 Some(model) => model,
-                None => {
-                    for hook in self.hooks().iter().filter(|_| tx.is_none()) {
-                        hook.after_update_session_missing(token, &context).await?;
-                    }
-                    return Ok(None);
-                }
+                None => return Ok(None),
             }
         } else {
             session
@@ -393,13 +388,7 @@ where
         .await?
         {
             Some(session) => session,
-            None => {
-                for hook in self.hooks() {
-                    hook.after_update_session_missing(token, &hook_context)
-                        .await?;
-                }
-                return Ok(None);
-            }
+            None => return Ok(None),
         };
         for hook in self.hooks() {
             hook.after_update_session(&session, &hook_context).await?;

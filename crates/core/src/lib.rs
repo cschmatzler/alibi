@@ -829,7 +829,10 @@ pub(crate) mod test_store {
                 };
                 let mut state = self.lock();
                 if state.verifications.contains_key(&model.id) {
-                    return Err(AuthError::internal("duplicate verification primary ID"));
+                    return Err(crate::DatabaseError::Constraint(
+                        "duplicate key for verification primary ID".into(),
+                    )
+                    .into());
                 }
                 state.verifications.insert(model.id.clone(), model.clone());
                 drop(state);

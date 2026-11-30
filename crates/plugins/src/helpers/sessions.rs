@@ -307,7 +307,7 @@ pub(crate) async fn create_user_session_record<S: alibi_core::AuthSchema>(
     issue_user_session_inner(ctx, user_id, ip_address, user_agent, None, false, None).await
 }
 
-/// Issue a replacement session while preserving trusted session extension fields.
+/// Issue a replacement session while preserving its age and trusted extension fields.
 ///
 /// # Errors
 ///
@@ -324,7 +324,7 @@ pub async fn issue_user_session_with_overrides<S: alibi_core::AuthSchema>(
         .map(IssuedSessionRecord::into_stored)
 }
 
-/// Issue replacement records with actual retained output.
+/// Issue replacement records with the original creation time and actual retained output.
 ///
 /// # Errors
 /// Propagates persistence or configured callback errors.
@@ -335,7 +335,7 @@ pub async fn issue_user_session_with_overrides_record<S: alibi_core::AuthSchema>
     user_agent: Option<String>,
     current_session: &impl alibi_core::AuthSession,
 ) -> Result<IssuedSessionRecord<S>, SessionIssueError> {
-    let overrides = SessionOverrides {
+    let mut overrides = SessionOverrides {
         additional_fields: current_session
             .additional_js_fields()?
             .into_iter()
@@ -352,6 +352,10 @@ pub async fn issue_user_session_with_overrides_record<S: alibi_core::AuthSchema>
         active_organization_id: current_session.active_organization_id().map(str::to_owned),
         active_team_id: current_session.active_team_id().map(str::to_owned),
     };
+    _ = overrides.additional_fields.insert(
+        "createdAt".into(),
+        alibi_core::utils::json::JsValue::Date(current_session.created_at()),
+    );
     issue_user_session_inner(
         ctx,
         user_id,

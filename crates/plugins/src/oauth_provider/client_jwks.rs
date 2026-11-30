@@ -138,6 +138,11 @@ impl Cache {
             };
             let result = pending.await;
             let mut state = self.state()?;
+            if let Some(current) = state.entries.get(key)
+                && current.sequence > sequence
+            {
+                return Ok(Ok(current.jwks.clone()));
+            }
             if state.pending.get(key).is_some_and(|(current, _, _)| *current == sequence) {
                 _ = state.pending.remove(key);
                 match &result {
@@ -254,12 +259,12 @@ pub(super) async fn get<S: AuthSchema>(
     }
     match cache.load(&key, uri, fetcher, 0).await? {
         Ok(jwks) => Ok(Ok(jwks)),
-        Err(failure) => Ok(cached.filter(|entry| {
+        Err(failure) => Ok(cache.get(&key)?.filter(|entry| {
             if matches!(failure, FetchFailure::Invalid) {
                 return false;
             }
-            let age = now.saturating_sub(entry.fetched_at);
             let failed_at = chrono::Utc::now().timestamp_millis();
+            let age = failed_at.saturating_sub(entry.fetched_at);
             let transient = match failure {
                 FetchFailure::Transient => !matches!(
                     entry.failure, Some((_, FetchFailure::Invalid | FetchFailure::Rejected))

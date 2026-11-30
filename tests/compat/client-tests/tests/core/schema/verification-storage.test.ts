@@ -412,7 +412,7 @@ for (const phase of ["cancel", "cache-error", "after-error"] as const) {
 }
 
 compatScenario(
-  "verification storage mixed update and deletion publish cache before actual database veto and do not mutate plain fallback",
+  "verification storage mixed update veto preserves cache and deletion leaves plain fallback intact",
   async (ctx) => {
     const other = await foreign(ctx);
     await configure(ctx);
@@ -444,7 +444,7 @@ compatScenario(
     const patched = await state(ctx);
     unchanged(other, patched);
     expect(patched.verifications).toMatchObject([{ value: "original" }, { value: "legacy-plain" }]);
-    expect(patched.cache[0]!.value.value).toBe("cached-patch");
+    expect(patched.cache[0]!.value.value).toBe("original");
     expect(patched.events.map((row) => row.stage)).toEqual(["update-before"]);
     expect(patched.events[0]!.cache).toEqual(patched.cache);
 
@@ -620,7 +620,7 @@ compatScenario(
     expect(after.verifications.find((row) => row.identifier === identifier)).toEqual(
       legacy.body as Row,
     );
-    expect(after.cache[0]!.value.value).toBe("original-patch");
+    expect(after.cache[0]!.value.value).toBe("trusted-update");
     expect(after.events.map((row) => row.stage)).toEqual(["update-before", "update-after"]);
 
     const missing = await call(ctx, {
@@ -632,7 +632,7 @@ compatScenario(
     expect(missing.body).toBeNull();
 
     const final = await state(ctx);
-    expect(final.events.at(-1)).toMatchObject({ stage: "update-after", data: null });
+    expect(final.events.at(-1)).toMatchObject({ stage: "update-before" });
 
     return observed({ foreign: other, created, legacy, updated, after, missing, final });
   },
@@ -975,12 +975,18 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
 }
 
 compatScenario(
-  "verification global OTP delivery retries a genuine failed creation once with the same generated code before sending",
+  "verification global OTP delivery waits for a successful issuance after a creation error",
   async (ctx) => {
     const other = await foreign(ctx);
     await configure(ctx, { "create-before": "throw-once" });
     const client = ctx.actor("otp-retry", profile("hashed")).client;
     const email = ctx.uniqueEmail("delivery-retry");
+    const failed = await client.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
+    expect(failed.error?.status).toBe(500);
+    const rejected = await state(ctx);
+    expect(rejected.deliveries).toHaveLength(0);
+    expect(rejected.verifications).toHaveLength(0);
+    expect(rejected.events.map((row) => row.stage)).toEqual(["create-before"]);
     const sent = await client.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
     expect(sent.error).toBeNull();
 
@@ -991,7 +997,6 @@ compatScenario(
       "create-after",
     ]);
     expect(admitted.deliveries).toHaveLength(1);
-    expect(admitted.events[0]!.data.value).toBe(admitted.events[1]!.data.value);
     expect(issued(admitted, "hashed", `sign-in-otp-${email}`).value).toBe(
       `${admitted.deliveries[0]!.otp}:0`,
     );
@@ -1006,7 +1011,9 @@ compatScenario(
 
     const after = await state(ctx);
     unchanged(other, after);
-    return observed(consumerObservation({ foreign: other, sent, admitted, completed, after }));
+    return observed(
+      consumerObservation({ foreign: other, failed, sent, admitted, completed, after }),
+    );
   },
   ["POST /email-otp/send-verification-otp", "POST /sign-in/email-otp"],
 );
@@ -1815,7 +1822,7 @@ compatScenario(
 
 for (const mode of ["cache", "mixed"] as const) {
   compatScenario(
-    `verification global ${mode} actual OTP cache-write failure retains retry SQL and suppresses delivery and authentication`,
+    `verification global ${mode} actual OTP cache-write failure preserves storage effects and suppresses delivery and authentication`,
     async (ctx) => {
       const other = await foreign(ctx);
       await configure(ctx, {}, { set: true });
@@ -1830,7 +1837,7 @@ for (const mode of ["cache", "mixed"] as const) {
       expect(failed.deliveries).toEqual([]);
       expect(failed.cache).toEqual([]);
       expect(failed.verifications).toHaveLength(mode === "mixed" ? 1 : 0);
-      expect(failed.events.filter((row) => row.stage === "create-before")).toHaveLength(2);
+      expect(failed.events.filter((row) => row.stage === "create-before")).toHaveLength(1);
       expect(failed.events.filter((row) => row.stage === "create-after")).toEqual([]);
 
       await configure(ctx);
@@ -1850,22 +1857,22 @@ for (const mode of ["cache", "mixed"] as const) {
 }
 
 compatScenario(
-  "verification global cache actual OTP creation veto delivers only a non-admissible code without SQL cache or session mutation",
+  "verification global cache OTP creation veto prevents delivery and preserves SQL cache and sessions",
   async (ctx) => {
     const other = await foreign(ctx);
     await configure(ctx, { "create-before": "cancel" });
     const client = ctx.actor("veto-owner", profile("cache")).client;
     const email = ctx.uniqueEmail("global-veto");
     const sent = await client.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
-    expect(sent.error).toBeNull();
+    expect(sent.error).toMatchObject({ status: 500, code: "FAILED_TO_CREATE_VERIFICATION" });
 
     const delivered = await state(ctx);
-    expect(delivered.deliveries).toHaveLength(1);
+    expect(delivered.deliveries).toHaveLength(0);
     expect(delivered.verifications).toEqual([]);
     expect(delivered.cache).toEqual([]);
     expect(delivered.events.map((row) => row.stage)).toEqual(["create-before"]);
 
-    const denied = await client.signIn.emailOtp({ email, otp: delivered.deliveries[0]!.otp });
+    const denied = await client.signIn.emailOtp({ email, otp: "000000" });
     expect(denied.error?.code).toBe("INVALID_OTP");
 
     const after = await state(ctx);

@@ -189,7 +189,7 @@ pub(super) async fn exercise<B: Backend>(db: &Db) -> TestResult {
                 },
             )
             .await?;
-        assert_eq!(updated.is_some(), !physical);
+        assert!(updated.is_none());
         assert!(service.consume("missing").await?.is_none());
         let before_calls = calls.load(Ordering::SeqCst);
         cache.fail.store(true, Ordering::SeqCst);

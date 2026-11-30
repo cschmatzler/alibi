@@ -625,7 +625,7 @@ compatScenario(
         { grant_type: "refresh_token", refresh_token: "not-a-real-refresh-token" },
         `Basic ${Buffer.from("unknown-client:secret").toString("base64")}`,
         401,
-        "Basic",
+        'Basic realm="oauth"',
       ],
     ] as const) {
       const response = await control({

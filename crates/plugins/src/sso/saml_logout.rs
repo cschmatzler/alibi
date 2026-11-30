@@ -204,9 +204,8 @@ impl SsoPlugin {
         let expires_at = chrono::Utc::now()
             .checked_add_signed(self.config.saml_logout_request_ttl)
             .ok_or_else(|| AuthError::internal("Logout deadline overflow"))?;
-        _ = ctx
-            .verifications()
-            .create(alibi_core::CreateVerification {
+        ctx.verifications()
+            .create_required(alibi_core::CreateVerification {
                 identifier: format!("saml-logout-request:{id}"),
                 value: provider_id.into(),
                 expires_at,

@@ -57,7 +57,7 @@ async fn server_email_otp_checks_preserve_live_proofs_and_retire_exhausted_attem
             assert!(success.decode()?.success);
             assert!(success.headers().get_all("set-cookie").next().is_none());
             let restored = auth.context().verifications().find(&key).await?.unwrap();
-            assert_ne!(restored.id(), original.id());
+            assert_eq!(restored.id(), original.id());
             assert_eq!(restored.value()?, original.value()?);
             assert_eq!(restored.expires_at()?, original.expires_at()?);
             for attempt in 1..=3 {

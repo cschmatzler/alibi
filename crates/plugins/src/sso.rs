@@ -27,8 +27,8 @@ pub use user_resolution::{
     SsoUserResolutionInput, SsoUserResolver,
 };
 mod organization_provisioning;
-mod saml_signout;
 mod saml_session;
+mod saml_signout;
 pub use organization_provisioning::{
     SsoOrganizationProvisioning, SsoOrganizationRoleResolver, SsoRoleResolver,
 };
@@ -203,9 +203,8 @@ impl SsoPlugin {
         }
         let count = ctx
             .database
-            .list_sso_providers_by_user(user.id().as_ref())
-            .await?
-            .len();
+            .count_sso_providers_by_user(user.id().as_ref())
+            .await?;
         if dynamic_limit.map_or(count >= self.config.providers_limit, |limit| {
             provider_limit::reached(count, limit)
         }) {

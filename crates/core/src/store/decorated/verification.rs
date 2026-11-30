@@ -28,6 +28,16 @@ impl<S: AuthSchema> VerificationStore<S> for PluginStore<S> {
             .update_verification_by_identifier(identifier, data)
             .await
     }
+    async fn update_verification_record(
+        &self,
+        identifier: &str,
+        data: crate::UpdateVerification,
+        publication: Option<&VerificationPublication>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.inner
+            .update_verification_record(identifier, data, publication)
+            .await
+    }
     async fn reserve_verification_record(
         &self,
         logical_identifier: &str,

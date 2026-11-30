@@ -327,7 +327,7 @@ impl<S: alibi_core::AuthSchema> AuthPlugin<S> for SessionManagementPlugin {
                 let input: RevokeSessionRequest = call.body_as()?;
                 let response = revoke_session_core(&user, &input.token, ctx).await?;
                 // Revoking the current session expires its cookies.
-                if input.token == session.token() {
+                if response.status && input.token == session.token() {
                     alibi_core::session::cookie_cache::runtime::clear_session_cookies(ctx, call)?;
                 }
                 response
@@ -859,7 +859,7 @@ impl SessionManagementPlugin {
             .map_err(unauthorized_if_unauthenticated)?;
         let response = revoke_session_core(&user, &revoke_req.token, ctx).await?;
         // Revoking the current session expires its cookies.
-        if revoke_req.token == session.token() {
+        if response.status && revoke_req.token == session.token() {
             alibi_core::session::cookie_cache::runtime::clear_session_cookies(ctx, req)?;
         }
         Ok(AuthResponse::json(200, &response)?)
@@ -940,6 +940,14 @@ pub(crate) async fn revoke_session_core(
             .delete_session(token)
             .await
             .map_err(revocation_storage_error)?;
+        if ctx
+            .database
+            .get_session(token)
+            .await?
+            .is_some_and(|session| session.expires_at() > chrono::Utc::now())
+        {
+            return Ok(StatusResponse { status: false });
+        }
     }
     Ok(StatusResponse { status: true })
 }

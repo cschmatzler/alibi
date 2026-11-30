@@ -137,16 +137,7 @@ where
     }
 
     async fn get_user_accounts(&self, user_id: &str) -> AuthResult<Vec<S::Account>> {
-        let user_id = <S::Account as SqlxAccountModel>::parse_user_id(user_id)?;
-        let mut sql = model::select_model::<S::Account>(self.exec());
-        sql.push(" WHERE ");
-        sql.compare_model::<S::Account>(
-            <S::Account as SqlxModel>::TABLE,
-            S::Account::user_id_column(),
-            " = ",
-            user_id,
-        );
-        self.exec().fetch_all(sql).await
+        Self::get_user_accounts_on(self.exec(), user_id).await
     }
 
     async fn update_account(&self, id: &str, update: UpdateAccount) -> AuthResult<S::Account> {
@@ -189,6 +180,52 @@ where
     S: AuthSchema,
     S::Account: crate::schema::SqlxAccountModel,
 {
+    async fn get_user_accounts_on(db: Exec<'_>, user_id: &str) -> AuthResult<Vec<S::Account>> {
+        let user_id = <S::Account as SqlxAccountModel>::parse_user_id(user_id)?;
+        let mut sql = model::select_model::<S::Account>(db);
+        sql.push(" WHERE ");
+        sql.compare_model::<S::Account>(
+            <S::Account as SqlxModel>::TABLE,
+            S::Account::user_id_column(),
+            " = ",
+            user_id,
+        );
+        db.fetch_all(sql).await
+    }
+
+    pub(super) async fn delete_user_accounts_on(
+        &self,
+        tx: &SqlxTransaction,
+        user_id: &str,
+    ) -> AuthResult<Vec<S::Account>> {
+        let db = Exec::tx(tx);
+        let accounts = Self::get_user_accounts_on(db, user_id).await?;
+        let context = self.hook_context(Some(tx));
+        for account in &accounts {
+            for hook in self.hooks() {
+                if hook
+                    .before_delete_account(account, &context)
+                    .await?
+                    .is_cancelled()
+                {
+                    return Ok(Vec::new());
+                }
+            }
+        }
+        let table = <S::Account as SqlxModel>::TABLE;
+        let mut sql = Sql::with(db.engine(), "DELETE FROM ");
+        sql.ident(table);
+        sql.push(" WHERE ");
+        sql.compare_model::<S::Account>(
+            table,
+            S::Account::user_id_column(),
+            " = ",
+            S::Account::parse_user_id(user_id)?,
+        );
+        _ = db.execute(sql).await?;
+        Ok(accounts)
+    }
+
     pub(super) async fn update_account_with_connection(
         &self,
         exec: Exec<'_>,
@@ -209,8 +246,10 @@ where
         stage_account_fields::<S::Account>(exec, &mut active, &fields).await?;
 
         let account = model::update_where::<S::Account>(exec, &active, locator).await?;
-        if tx.is_none() {
-            account_write::after_update(self.hooks(), &hook_context, id, account.as_ref()).await?;
+        if tx.is_none()
+            && let Some(account) = &account
+        {
+            account_write::after_update(self.hooks(), &hook_context, account).await?;
         }
         Ok(account)
     }

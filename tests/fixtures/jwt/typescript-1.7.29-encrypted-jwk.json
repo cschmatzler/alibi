@@ -1,0 +1,22 @@
+{
+  "referenceVersion": "better-auth@1.7.29",
+  "origin": "http://jwt-interoperability.fixture.test",
+  "secret": "jwt-interoperability-fixture-secret-at-least-32chars",
+  "payload": {
+    "sub": "cipher-import-owner",
+    "iat": 100,
+    "exp": 4102444800,
+    "iss": "http://jwt-interoperability.fixture.test",
+    "aud": "http://jwt-interoperability.fixture.test"
+  },
+  "key": {
+    "publicKey": "{\"crv\":\"Ed25519\",\"x\":\"UV_2xgdfTZl7V5Gk4Niw_06RlHw-lknmxrj1J7IDBxE\",\"kty\":\"OKP\"}",
+    "privateKey": "\"154bb7aa79cfd8ef72cc55eb2bcf6fa21cbd818fc87908c42063c3d8fabc04cae6a8e396b2c01c7225e1fbcfed47d1c160e9ca995112f37ad7777b726055ca61117efdfb88d8f182bfaa77159ccdf6eeabfdcbcfc2a2a5767256a0ce39d62414f09699f2c75dc2bad2708ef907ea4050a3884b0c0e0688d7e3d6b8db646b3cf56f91e86dee575daf7776bbc2813cfa1f6763ddd40c2f9b675a83aba7d2c1d4074287b4aca0e0f74b9d\"",
+    "createdAt": "2026-11-30T08:27:57.955Z",
+    "expiresAt": null,
+    "alg": "EdDSA",
+    "crv": "Ed25519",
+    "id": "ZRklPZrASJT5uUN4pZOM2xYT3thROeZ1"
+  },
+  "token": "eyJhbGciOiJFZERTQSIsImtpZCI6IlpSa2xQWnJBU0pUNXVVTjRwWk9NMnhZVDN0aFJPZVoxIn0.eyJzdWIiOiJjaXBoZXItaW1wb3J0LW93bmVyIiwiaWF0IjoxMDAsImV4cCI6NDEwMjQ0NDgwMCwiaXNzIjoiaHR0cDovL2p3dC1pbnRlcm9wZXJhYmlsaXR5LmZpeHR1cmUudGVzdCIsImF1ZCI6Imh0dHA6Ly9qd3QtaW50ZXJvcGVyYWJpbGl0eS5maXh0dXJlLnRlc3QifQ.MLaVERt1T4WsRaYyfu0oek2UabPJeXFCUSIoGNyBhOa8vMgCWLPVXM0SffCiDfas4WaLVZBm9tJY5lfXg1_-Cg"
+}

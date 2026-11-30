@@ -152,19 +152,20 @@ export function passwordlessNumericScenarios(plugin: "passwordless" | "phone" | 
           ).toEqual(predecessor.delivery);
 
           const remaining = await storedVerification(ctx, predecessor.key);
-          const deletedByRetry = plugin === "passwordless" && invalidDate;
-          expect(remaining).toEqual(deletedByRetry ? [] : predecessor.rows);
+          const predecessorDeleted = plugin !== "magic-link" && invalidDate;
+          expect(remaining).toEqual(predecessorDeleted ? [] : predecessor.rows);
           expect((await client.getSession()).data).toBeNull();
 
           const predecessorResult = await predecessor.consume();
 
-          if (deletedByRetry) {
+          if (predecessorDeleted) {
+            const code = plugin === "phone" ? "OTP_NOT_FOUND" : "INVALID_OTP";
             expect(
               z
-                .object({ error: z.object({ code: z.literal("INVALID_OTP") }) })
+                .object({ error: z.object({ code: z.literal(code) }) })
                 .passthrough()
                 .parse(predecessorResult).error.code,
-            ).toBe("INVALID_OTP");
+            ).toBe(code);
           } else {
             expect(
               z.object({ error: z.null() }).passthrough().parse(predecessorResult).error,
@@ -182,6 +183,17 @@ export function passwordlessNumericScenarios(plugin: "passwordless" | "phone" | 
           };
         }
 
+        if (plugin !== "magic-link" && mode === "length-nan") {
+          expect(issued.error).toMatchObject({
+            status: 500,
+            code: "FAILED_TO_CREATE_VERIFICATION",
+          });
+          const remaining = await storedVerification(ctx, identifier);
+          expect(remaining).toHaveLength(1);
+          expect(remaining[0]?.value).toBe(":0");
+          expect((await client.getSession()).data).toBeNull();
+          return { issued, rows: remaining.length };
+        }
         expect(issued.error).toBeNull();
 
         const delivery = z
@@ -359,18 +371,21 @@ export function passwordlessNumericScenarios(plugin: "passwordless" | "phone" | 
           );
         const nextKey = plugin === "magic-link" ? `magic-link:${nextCode}` : key;
         const nextStored = await storedVerification(ctx, nextKey);
-        expect(nextStored).toHaveLength(plugin !== "magic-link" && budget === Infinity ? 2 : 1);
-        expect(nextStored[0]?.id).not.toBe(stored[0]?.id);
+        expect(nextStored).toHaveLength(1);
+        if (plugin === "magic-link") {
+          expect(nextStored[0]?.id).not.toBe(stored[0]?.id);
+        } else {
+          expect(nextStored[0]?.id).toBe(stored[0]?.id);
+        }
         if (orderedPhoneRotation) {
           expect(Date.parse(z.string().parse(nextStored[0]?.createdAt))).toBeGreaterThan(
             Date.parse(z.string().parse(livePhoneRows[0]?.createdAt)),
           );
           expect(nextStored[0]?.value).toBe(`${nextCode}:0`);
-          expect(nextStored[1]).toEqual(livePhoneRows[0]);
           expect((await client.getSession()).data).toBeNull();
         }
 
-        // Rotation appends a row when a live proof remains; consumption clears the identifier.
+        // Resending replaces the previous generation before consumption.
         const verified = await consume(nextCode);
 
         if (budget === 0) {

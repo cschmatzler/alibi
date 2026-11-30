@@ -93,8 +93,7 @@ pub trait DatabaseHooks<S: AuthSchema, B: HookBackend>: Send + Sync {
         Ok(())
     }
 
-    /// Observe the null result of an executed update. Before-hook cancellation
-    /// and input conversion failures do not invoke this callback.
+    /// Legacy callback retained for custom adapters. Bundled adapters skip after hooks on misses.
     async fn after_update_user_missing(
         &self,
         _id: &str,
@@ -144,8 +143,7 @@ pub trait DatabaseHooks<S: AuthSchema, B: HookBackend>: Send + Sync {
         Ok(HookControl::Continue)
     }
 
-    /// Observe an update that ran its before hooks but found no persisted row.
-    /// A before-hook veto does not invoke this callback.
+    /// Legacy callback retained for custom adapters. Bundled adapters skip after hooks on misses.
     async fn after_update_session_missing(
         &self,
         _token: &str,
@@ -211,8 +209,7 @@ pub trait DatabaseHooks<S: AuthSchema, B: HookBackend>: Send + Sync {
         Ok(())
     }
 
-    /// Observe the null result of an executed account update. Vetoes and
-    /// parameter conversion failures do not invoke this callback.
+    /// Legacy callback retained for custom adapters. Bundled adapters skip after hooks on misses.
     async fn after_update_account_missing(
         &self,
         _id: &str,
@@ -306,8 +303,8 @@ pub trait DatabaseHooks<S: AuthSchema, B: HookBackend>: Send + Sync {
         Ok(())
     }
 
-    /// Identifier updates invoke after hooks even when the adapter matched no
-    /// row. Actual physical snapshots bridge the existing model callback.
+    /// Identifier updates pass the stored snapshot to after hooks.
+    /// Actual physical snapshots bridge the existing model callback.
     async fn after_update_verification_record(
         &self,
         snapshot: Option<&crate::verification::VerificationSnapshot>,
