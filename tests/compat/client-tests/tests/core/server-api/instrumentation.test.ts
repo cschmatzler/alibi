@@ -80,10 +80,16 @@ for (const transport of ["direct", "http", "http-hooks"] as const) {
   });
 }
 
-compatScenario(
-  "user create and update hooks export database spans under the owning plugin",
-  async (ctx) => {
-    const result = { created: "From hook", updated: "Updated", stored: "Updated" };
+for (const afterCommit of [false, true]) {
+  const name = afterCommit
+    ? "user write observers export database spans after committing the transaction"
+    : "user create and update hooks export database spans under the owning plugin";
+  compatScenario(name, async (ctx) => {
+    const result = {
+      created: afterCommit ? "Original user" : "From hook",
+      updated: "Updated",
+      stored: "Updated",
+    };
     const app = {
       name: "app request",
       scope: "application",
@@ -112,21 +118,30 @@ compatScenario(
     const expected = [
       {
         result,
-        completed: [
-          "db create.before user",
-          "db create user",
-          "db update.before user",
-          "db update user",
-          "db findOne user",
-          app.name,
-        ],
+        completed: afterCommit
+          ? [
+              "db create user",
+              "db update user",
+              "db findOne user",
+              "db create.after user",
+              "db update.after user",
+              app.name,
+            ]
+          : [
+              "db create.before user",
+              "db create user",
+              "db update.before user",
+              "db update user",
+              "db findOne user",
+              app.name,
+            ],
         spans: [
           app,
           operationSpan("create"),
-          hookSpan("create.before"),
+          hookSpan(afterCommit ? "create.after" : "create.before"),
           operationSpan("findOne"),
           operationSpan("update"),
-          hookSpan("update.before"),
+          hookSpan(afterCommit ? "update.after" : "update.before"),
         ],
       },
       { result, completed: [app.name], spans: [app] },
@@ -134,9 +149,13 @@ compatScenario(
     return assertExactJsonModel(expected, async () => {
       const response = await ctx
         .actor()
-        .fetch(`${ctx.baseURL}/api/auth/__test/instrumentation?transport=database-hooks`);
+        .fetch(
+          `${ctx.baseURL}/api/auth/__test/instrumentation?transport=${
+            afterCommit ? "database-after-hooks" : "database-hooks"
+          }`,
+        );
       expect(response.status).toBe(200);
       return response;
     });
-  },
-);
+  });
+}

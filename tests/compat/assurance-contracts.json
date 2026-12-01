@@ -1728,6 +1728,23 @@
       ]
     },
     {
+      "id": "database-after-hook-instrumentation",
+      "claim": "User creation and update callbacks run with database hook spans after the transaction commits. The spans retain their application parent and plugin owner. The instance switch suppresses the spans while preserving the database results.",
+      "upstream": [
+        { "id": "npm:better-auth/dist/db/with-hooks.mjs#unmeasured-control-flow:1306:1664:ForOfStatement" },
+        { "id": "npm:better-auth/dist/db/with-hooks.mjs#unmeasured-control-flow:1371:1391:OptionalMemberExpression" },
+        { "id": "npm:better-auth/dist/db/with-hooks.mjs#unmeasured-control-flow:1371:1398:OptionalMemberExpression" },
+        { "id": "npm:better-auth/dist/db/with-hooks.mjs#unmeasured-control-flow:2787:3145:ForOfStatement" },
+        { "id": "npm:better-auth/dist/db/with-hooks.mjs#unmeasured-control-flow:2852:2872:OptionalMemberExpression" },
+        { "id": "npm:better-auth/dist/db/with-hooks.mjs#unmeasured-control-flow:2852:2879:OptionalMemberExpression" }
+      ],
+      "scenarios": ["user write observers export database spans after committing the transaction"],
+      "mutations": [
+        "npm:better-auth/dist/db/with-hooks.mjs#negate-condition:1407:1412",
+        "npm:better-auth/dist/db/with-hooks.mjs#negate-condition:2888:2893"
+      ]
+    },
+    {
       "id": "in-memory-user-operation-instrumentation",
       "claim": "In-memory user creation, update, and lookup emit database operation and collection attributes under the application span. The instance switch suppresses the database spans while preserving the returned values.",
       "upstream": [

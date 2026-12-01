@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 
+import { runWithTransaction } from "@better-auth/core/context";
 import { memoryAdapter } from "@better-auth/memory-adapter";
 import { trace } from "@opentelemetry/api";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
@@ -12,6 +13,7 @@ let observation: { exporter: InMemorySpanExporter; provider: NodeTracerProvider 
 export async function instrumentationFixture(options: BetterAuthOptions, transport: string | null) {
   const hasTransportHooks = transport === "http-hooks";
   const hasDatabaseHooks = transport === "database-hooks";
+  const hasDatabaseAfterHooks = transport === "database-after-hooks";
   if (!observation) {
     const exporter = new InMemorySpanExporter();
     const provider = new NodeTracerProvider({
@@ -38,20 +40,22 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
                 async onResponse() {},
               }
             : {}),
-          ...(hasDatabaseHooks
+          ...(hasDatabaseHooks || hasDatabaseAfterHooks
             ? {
                 init() {
                   return {
                     options: {
                       databaseHooks: {
-                        user: {
-                          create: {
-                            async before() {
-                              return { data: { name: "From hook" } };
+                        user: hasDatabaseAfterHooks
+                          ? { create: { async after() {} }, update: { async after() {} } }
+                          : {
+                              create: {
+                                async before() {
+                                  return { data: { name: "From hook" } };
+                                },
+                              },
+                              update: { async before() {} },
                             },
-                          },
-                          update: { async before() {} },
-                        },
                       },
                     },
                   };
@@ -77,16 +81,21 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
       .getTracer("application")
       .startActiveSpan("app request", async (span) => {
         try {
-          if (hasDatabaseHooks) {
-            const { internalAdapter } = await auth.$context;
-            const created = await internalAdapter.createUser({
-              name: "Original user",
-              email: "trace-hooks@example.test",
-              emailVerified: false,
-            });
-            const updated = await internalAdapter.updateUser(created!.id, { name: "Updated" });
-            const stored = await internalAdapter.findUserById(created!.id);
-            return { created: created?.name, updated: updated?.name, stored: stored?.name };
+          if (hasDatabaseHooks || hasDatabaseAfterHooks) {
+            const { adapter, internalAdapter } = await auth.$context;
+            const exercise = async () => {
+              const created = await internalAdapter.createUser({
+                name: "Original user",
+                email: "trace-hooks@example.test",
+                emailVerified: false,
+              });
+              const updated = await internalAdapter.updateUser(created!.id, { name: "Updated" });
+              const stored = await internalAdapter.findUserById(created!.id);
+              return { created: created?.name, updated: updated?.name, stored: stored?.name };
+            };
+            return await (hasDatabaseAfterHooks
+              ? runWithTransaction(adapter, exercise)
+              : exercise());
           }
           if (transport === "http" || hasTransportHooks) {
             const response = await auth.handler(

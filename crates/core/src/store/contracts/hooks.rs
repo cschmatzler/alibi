@@ -202,6 +202,11 @@ pub enum AdapterEvent<S: AuthSchema> {
 /// roll back committed writes. Typed physical storage hooks remain separate.
 #[async_trait]
 pub trait AdapterAfterHook<S: AuthSchema>: Send + Sync {
+    /// Select the events handled by this observer. By default it receives every write event.
+    fn observes(&self, _event: &AdapterEvent<S>) -> bool {
+        true
+    }
+
     async fn after_write(
         &self,
         event: &AdapterEvent<S>,

@@ -1,11 +1,14 @@
 use crate::TestSchema;
 use alibi::endpoint::{EndpointCall, EndpointHook, EndpointOptions, EndpointResponse};
 use alibi::plugins::SessionManagementPlugin;
-use alibi::store::{StatelessSchema, UserCreateHook, UserUpdateHook, UserUpdateHookResult};
+use alibi::store::{
+    AdapterAfterHook, AdapterEvent, StatelessSchema, UserCreateHook, UserUpdateHook,
+    UserUpdateHookResult, transaction,
+};
 use alibi::{
     Alibi, AuthBuilder, AuthConfig, AuthContext, AuthError, AuthInitContext, AuthPlugin,
-    AuthRequest, AuthResponse, AuthResult, AuthRoute, AuthTransaction, AuthUser, CreateUser,
-    HttpMethod, UpdateUser,
+    AuthRequest, AuthResponse, AuthResult, AuthRoute, AuthStore, AuthTransaction, AuthUser,
+    CreateUser, HttpMethod, UpdateUser,
 };
 use axum::{Json, Router, extract::Query, routing::get};
 use opentelemetry::{
@@ -33,6 +36,7 @@ impl EndpointHook<StatelessSchema> for BeforeHook {
 struct AfterPlugin {
     transport_hooks: bool,
     database_hooks: bool,
+    database_after_hooks: bool,
 }
 
 struct TraceUserHooks;
@@ -60,6 +64,24 @@ impl UserUpdateHook<StatelessSchema> for TraceUserHooks {
         _transaction: Option<&dyn AuthTransaction<StatelessSchema>>,
     ) -> AuthResult<UserUpdateHookResult> {
         Ok(UserUpdateHookResult::Continue)
+    }
+}
+
+#[async_trait::async_trait]
+impl AdapterAfterHook<StatelessSchema> for TraceUserHooks {
+    fn observes(&self, event: &AdapterEvent<StatelessSchema>) -> bool {
+        matches!(
+            event,
+            AdapterEvent::UserCreated(_) | AdapterEvent::UserUpdated(_)
+        )
+    }
+
+    async fn after_write(
+        &self,
+        _event: &AdapterEvent<StatelessSchema>,
+        _database: &dyn AuthStore<StatelessSchema>,
+    ) -> AuthResult<()> {
+        Ok(())
     }
 }
 
@@ -93,6 +115,9 @@ impl AuthPlugin<StatelessSchema> for AfterPlugin {
         if self.database_hooks {
             context.register_user_create_hook(Arc::new(TraceUserHooks));
             context.register_user_update_hook(Arc::new(TraceUserHooks));
+        }
+        if self.database_after_hooks {
+            context.register_adapter_after_hook(Arc::new(TraceUserHooks));
         }
         Ok(())
     }
@@ -154,11 +179,13 @@ async fn probe(config: AuthConfig, query: TraceQuery) -> AuthResult<Json<Value>>
         let mut config = config.clone();
         config.experimental.instrumentation.enabled = enabled;
         let database_hooks = query.transport.as_deref() == Some("database-hooks");
+        let database_after_hooks = query.transport.as_deref() == Some("database-after-hooks");
         let auth = AuthBuilder::<StatelessSchema>::in_memory(config)
             .endpoint_hook(BeforeHook)
             .plugin(AfterPlugin {
                 transport_hooks: query.transport.as_deref() == Some("http-hooks"),
                 database_hooks,
+                database_after_hooks,
             })
             .build()
             .await?;
@@ -167,6 +194,10 @@ async fn probe(config: AuthConfig, query: TraceQuery) -> AuthResult<Json<Value>>
             Context::current_with_span(global::tracer("application").start("app request"));
         let result = if database_hooks {
             run_database_hooks(auth.context())
+                .with_context(context.clone())
+                .await
+        } else if database_after_hooks {
+            run_database_after_hooks(auth.context())
                 .with_context(context.clone())
                 .await
         } else if matches!(query.transport.as_deref(), Some("http" | "http-hooks")) {
@@ -259,4 +290,37 @@ async fn run_database_hooks(context: &AuthContext<StatelessSchema>) -> AuthResul
         200,
         &json!({ "created": created.name(), "updated": updated.name(), "stored": stored.as_ref().and_then(AuthUser::name) }),
     )?)
+}
+
+async fn run_database_after_hooks(
+    context: &AuthContext<StatelessSchema>,
+) -> AuthResult<AuthResponse> {
+    let result = transaction(context.database.as_ref(), |database| {
+        Box::pin(async move {
+            let created = database
+                .create_user_record(
+                    CreateUser::new()
+                        .with_name("Original user")
+                        .with_email("trace-after-hooks@example.test"),
+                )
+                .await?;
+            let updated = database
+                .update_user_record(
+                    created.id().as_ref(),
+                    UpdateUser {
+                        name: Some("Updated".into()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let stored = database.get_user_by_id(created.id().as_ref()).await?;
+            Ok(json!({
+                "created": created.name(),
+                "updated": updated.name(),
+                "stored": stored.as_ref().and_then(AuthUser::name),
+            }))
+        })
+    })
+    .await?;
+    Ok(AuthResponse::json(200, &result)?)
 }

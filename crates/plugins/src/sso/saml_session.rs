@@ -9,11 +9,11 @@ pub(super) struct ExtendSamlSession<S: AuthSchema>(pub AuthContext<S>);
 
 #[async_trait::async_trait]
 impl<S: AuthSchema> AdapterAfterHook<S> for ExtendSamlSession<S> {
-    async fn after_write(
-        &self,
-        event: &AdapterEvent<S>,
-        _: &dyn AuthStore<S>,
-    ) -> AuthResult<()> {
+    fn observes(&self, event: &AdapterEvent<S>) -> bool {
+        matches!(event, AdapterEvent::SessionUpdated(_))
+    }
+
+    async fn after_write(&self, event: &AdapterEvent<S>, _: &dyn AuthStore<S>) -> AuthResult<()> {
         if let AdapterEvent::SessionUpdated(record) = event
             && let Err(error) = self.extend(record.stored()).await
         {

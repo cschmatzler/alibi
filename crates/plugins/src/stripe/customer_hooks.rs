@@ -62,6 +62,14 @@ pub(super) struct UserCustomerSync {
 
 #[async_trait::async_trait]
 impl<S: AuthSchema> AdapterAfterHook<S> for UserCustomerSync {
+    fn observes(&self, event: &AdapterEvent<S>) -> bool {
+        match event {
+            AdapterEvent::UserCreated(_) => self.create_on_signup,
+            AdapterEvent::UserUpdated(_) => true,
+            _ => false,
+        }
+    }
+
     async fn after_write(
         &self,
         event: &AdapterEvent<S>,

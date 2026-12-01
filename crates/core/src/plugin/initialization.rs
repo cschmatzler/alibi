@@ -167,7 +167,10 @@ impl<S: AuthSchema> AuthInitContext<S> {
         let mut callbacks = self
             .extensions
             .cloned_or_default::<crate::store::AdapterCallbacks<S>>();
-        callbacks.0.push(callback);
+        callbacks.0.push((
+            callback,
+            self.extensions.cloned_or_default::<InitializingPlugin>().0,
+        ));
         self.extensions.insert(callbacks);
     }
 

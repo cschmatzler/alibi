@@ -1,6 +1,7 @@
 use crate::AdapterRecord;
 #[cfg(test)]
 use crate::AuthUser;
+use crate::instrumentation::AuthSpan;
 use crate::store::{
     AdapterAfterHook, AdapterEvent, SessionCreatedHook, UserCreateStep, UserCreationDefaults,
     UserUpdateStep,
@@ -1947,7 +1948,9 @@ impl<S: AuthSchema> Clone for SessionCreatedCallbacks<S> {
     }
 }
 
-pub(crate) struct AdapterCallbacks<S: AuthSchema>(pub(crate) Vec<Arc<dyn AdapterAfterHook<S>>>);
+type RegisteredAdapterCallback<S> = (Arc<dyn AdapterAfterHook<S>>, Option<&'static str>);
+
+pub(crate) struct AdapterCallbacks<S: AuthSchema>(pub(crate) Vec<RegisteredAdapterCallback<S>>);
 
 impl<S: AuthSchema> Default for AdapterCallbacks<S> {
     fn default() -> Self {
@@ -2118,8 +2121,9 @@ impl<S: AuthSchema> PluginStore<S> {
         session: S::Session,
     ) -> AuthResult<AdapterRecord<S::Session>> {
         let public = crate::utils::json::to_js_value(&crate::SessionView::from(&session))?;
-        let physical =
-            crate::utils::json::to_js_value(&self.projection_context.trusted_session_view(&session)?)?;
+        let physical = crate::utils::json::to_js_value(
+            &self.projection_context.trusted_session_view(&session)?,
+        )?;
         let supports_json = self.inner.supports_native_json();
         let additional = if supports_json {
             session.additional_js_fields()?
@@ -2225,8 +2229,26 @@ impl<S: AuthSchema> PluginStore<S> {
             .extensions
             .get::<AdapterCallbacks<S>>()
         {
-            for callback in &callbacks.0 {
-                callback.after_write(&event, self).await?;
+            let (phase, collection) = match &event {
+                AdapterEvent::UserCreated(_) => ("create.after", "user"),
+                AdapterEvent::UserUpdated(_) => ("update.after", "user"),
+                AdapterEvent::AccountCreated(_) => ("create.after", "account"),
+                AdapterEvent::AccountUpdated(_) => ("update.after", "account"),
+                AdapterEvent::SessionCreated(_) => ("create.after", "session"),
+                AdapterEvent::SessionUpdated(_) => ("update.after", "session"),
+            };
+            for (callback, plugin) in &callbacks.0 {
+                if !callback.observes(&event) {
+                    continue;
+                }
+                AuthSpan::database_hook(
+                    self.config.experimental.instrumentation.enabled,
+                    phase,
+                    collection,
+                    *plugin,
+                )
+                .run_result(callback.after_write(&event, self))
+                .await?;
             }
         }
         Ok(())
