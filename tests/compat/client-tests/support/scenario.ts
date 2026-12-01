@@ -36,10 +36,12 @@ function configuredClient(
 
 import {
   assuranceEvent,
+  mergeScenarioCoverage,
   type ScenarioCoverage,
   type ScenarioOutcome,
   scenarioCoverage,
   setAssurancePhase,
+  withClientCoverage,
 } from "./assurance/evidence";
 import { RUST_BASE_URL, requireHealthy, TS_BASE_URL } from "./config";
 import {
@@ -325,11 +327,20 @@ async function runScenario(
 
   await scenarioCoverage("begin", label, scenarioName);
 
+  let clientCoverage: ScenarioCoverage | undefined;
   try {
+    const observation = await withClientCoverage(
+      label,
+      scenarioName,
+      () => scenario(context),
+      (coverage) => {
+        clientCoverage = coverage;
+      },
+    );
     return {
       oauthURL: health.oauthBaseURL ?? baseURL.replace("localhost", "127.0.0.1"),
       startedAt,
-      observation: normalizeClientValue(await scenario(context)),
+      observation: normalizeClientValue(observation),
       finishedAt: Date.now(),
       traces,
       physicalObservations,
@@ -337,7 +348,7 @@ async function runScenario(
   } finally {
     const coverage = await scenarioCoverage("end", label, scenarioName);
     if (coverage) {
-      onCoverage(coverage);
+      onCoverage(clientCoverage ? mergeScenarioCoverage(coverage, clientCoverage) : coverage);
     }
   }
 }

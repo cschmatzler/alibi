@@ -100,17 +100,17 @@ export async function filesUnder(directory: string, ignore = new Set<string>()):
   return files;
 }
 
-export async function packageRoots() {
+export async function packageRoots(directory = REFERENCE_ROOT) {
   const required = new Set<string>(ORACLE_PACKAGES);
   const optional = Object.keys(upstreamPin.additionalPublishedIntegrities);
   const roots = await Promise.all(
     [...new Set([...required, ...optional])].map(async (name) => {
       let root: string;
       try {
-        root = await realpath(join(REFERENCE_ROOT, "node_modules", name));
+        root = await realpath(join(directory, "node_modules", name));
       } catch (error) {
         if (
-          !required.has(name) &&
+          (directory !== REFERENCE_ROOT || !required.has(name)) &&
           error &&
           typeof error === "object" &&
           "code" in error &&

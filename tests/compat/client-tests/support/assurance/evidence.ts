@@ -47,6 +47,57 @@ export function assurancePhase() {
   return phase;
 }
 
+type ClientScenarioRunner = <T>(
+  role: "TS" | "Rust",
+  scenario: string,
+  work: () => Promise<T>,
+  observe: (coverage: ScenarioCoverage) => void,
+) => Promise<T>;
+
+export function withClientCoverage<T>(
+  role: "TS" | "Rust",
+  scenario: string,
+  work: () => Promise<T>,
+  observe: (coverage: ScenarioCoverage) => void,
+): Promise<T> {
+  if (
+    process.env.COMPAT_ASSURANCE_CLIENT_WORKER !== "1" ||
+    (role === "Rust" && !process.env.COMPAT_ASSURANCE_RIGHT_BRIDGE)
+  ) {
+    return work();
+  }
+  const runner = (globalThis as { __compatRunClientScenario?: ClientScenarioRunner })
+    .__compatRunClientScenario;
+  if (!runner) throw new Error("Missing SDK worker coverage preload");
+  return runner(role, scenario, work, observe);
+}
+
+export function mergeScenarioCoverage(
+  server: ScenarioCoverage,
+  client: ScenarioCoverage,
+): ScenarioCoverage {
+  if (
+    client.schemaVersion !== server.schemaVersion ||
+    client.runId !== server.runId ||
+    client.version !== server.version ||
+    client.inventoryDigest !== server.inventoryDigest ||
+    client.scenario !== server.scenario ||
+    client.mutation !== server.mutation
+  ) {
+    throw new Error("SDK and server coverage have mismatched provenance");
+  }
+  const hits = { ...server.hits };
+  for (const [id, count] of Object.entries(client.hits)) {
+    hits[id] = (hits[id] ?? 0) + count;
+  }
+  return {
+    ...server,
+    hits,
+    loaded: [...new Set([...server.loaded, ...client.loaded])].sort(),
+    mutationHits: server.mutationHits + client.mutationHits,
+  };
+}
+
 const bridgeSchema = z
   .object({
     runId: z.string(),

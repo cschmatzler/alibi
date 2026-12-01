@@ -8,6 +8,7 @@ import { expect, test } from "vitest";
 import { serveFixture } from "../../reference-server/http.ts";
 import { command, digest, upstreamPin, writeJSON } from "../support/assurance/common";
 import { CoverageScope } from "../support/assurance/coverage-scope";
+import { mergeScenarioCoverage, type ScenarioCoverage } from "../support/assurance/evidence";
 import { generateCase, generatedCaseSchema, reduceActions } from "../support/assurance/generated";
 import {
   type Inventory,
@@ -636,6 +637,38 @@ test("a dedicated Vitest worker credits only work between its coverage boundarie
   scope.active = null;
   await work();
   expect(counter.hits).toBe(1);
+});
+
+test("SDK coverage combines only with its matching server phase", () => {
+  const server: ScenarioCoverage = {
+    schemaVersion: 1,
+    runId: "run",
+    version: upstreamPin.version,
+    inventoryDigest: "inventory",
+    scenario: "session",
+    hits: { "shared#function:0": 1, "server#branch:0:0": 2 },
+    loaded: ["server", "shared"],
+    mutation: "mutation",
+    mutationHits: 1,
+  };
+  const sdk = {
+    ...server,
+    hits: { "shared#function:0": 3, "sdk#function:0": 2 },
+    loaded: ["sdk", "shared"],
+    mutationHits: 2,
+  };
+  expect(mergeScenarioCoverage(server, sdk)).toEqual({
+    ...server,
+    hits: { "shared#function:0": 4, "server#branch:0:0": 2, "sdk#function:0": 2 },
+    loaded: ["sdk", "server", "shared"],
+    mutationHits: 3,
+  });
+  expect(() => mergeScenarioCoverage(server, { ...sdk, mutation: null })).toThrow(
+    "mismatched provenance",
+  );
+  expect(() => mergeScenarioCoverage(server, { ...sdk, scenario: "different" })).toThrow(
+    "mismatched provenance",
+  );
 });
 
 test("response mutation preserves fetch metadata independently of its changed header", async () => {

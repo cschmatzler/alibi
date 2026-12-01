@@ -63,6 +63,8 @@ function nativeStorage() {
 }
 
 type ExpoClientModule = {
+  setupExpoFocusManager(): { subscribe(listener: (state: boolean) => void): () => void };
+  setupExpoOnlineManager(): { subscribe(listener: (state: boolean) => void): () => void };
   expoClient(options: {
     storage: ReturnType<typeof nativeStorage>;
     webBrowserOptions: { preferEphemeralSession: boolean };
@@ -198,9 +200,13 @@ compatScenario("Expo reloads its mounted session on foreground and reconnect", a
     },
   });
   let unsubscribe: (() => void) | undefined;
+  let stopFocus: (() => void) | undefined;
+  let stopOnline: (() => void) | undefined;
   try {
     const moduleURL = pathToFileURL(requireReference.resolve("@better-auth/expo/client")).href;
-    const { expoClient } = (await import(/* @vite-ignore */ moduleURL)) as ExpoClientModule;
+    const { expoClient, setupExpoFocusManager, setupExpoOnlineManager } = (await import(
+      /* @vite-ignore */ moduleURL
+    )) as ExpoClientModule;
     const baseURL = `${ctx.baseURL}${authProfilePath("expo")}`;
     const actor = ctx.actor("expo-events", "expo");
     const storage = nativeStorage();
@@ -234,15 +240,26 @@ compatScenario("Expo reloads its mounted session on foreground and reconnect", a
     expect(appStateListener).toBeTypeOf("function");
     const initialReads = sessionReads;
 
+    const focusEvents: boolean[] = [];
+    const onlineEvents: boolean[] = [];
+    stopFocus = setupExpoFocusManager().subscribe((state) => focusEvents.push(state));
+    stopOnline = setupExpoOnlineManager().subscribe((state) => onlineEvents.push(state));
     const network = (isInternetReachable: boolean) => networkListener!({ isInternetReachable });
     const appState = (state: string) => appStateListener!(state);
     network(false);
+    network(false);
+    appState("background");
     appState("background");
     appState("active");
+    appState("active");
+    expect(onlineEvents).toEqual([false]);
+    expect(focusEvents).toEqual([false, true]);
     await setImmediate();
     expect(sessionReads).toBe(initialReads);
 
     network(true);
+    network(true);
+    expect(onlineEvents).toEqual([false, true]);
     await expect.poll(() => sessionReads).toBe(initialReads + 1);
     await expect.poll(() => client.useSession.get().isRefetching).toBe(false);
     expect(session()).toMatchObject({ user: { email } });
@@ -256,6 +273,8 @@ compatScenario("Expo reloads its mounted session on foreground and reconnect", a
     return { reconnectReads: 1, foregroundReads: 1 };
   } finally {
     try {
+      stopFocus?.();
+      stopOnline?.();
       unsubscribe?.();
       await expect
         .poll(() => [appStateListener, networkListener], { timeout: 3_000 })

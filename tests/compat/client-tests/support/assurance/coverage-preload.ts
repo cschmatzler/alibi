@@ -10,9 +10,9 @@ import { createInstrumenter } from "istanbul-lib-instrument";
 
 import { collectCliExit, setCliRunner } from "../../../reference-server/fixtures/cli-runner.ts";
 import { serveFixture, setRequestScope } from "../../../reference-server/http.ts";
-import { digest, packageRoots, readJSON, upstreamPin, writeJSON } from "./common.ts";
+import { CLIENT_ROOT, digest, packageRoots, readJSON, upstreamPin, writeJSON } from "./common.ts";
 import { CoverageScope } from "./coverage-scope.ts";
-import { coverageSchema } from "./evidence.ts";
+import { coverageSchema, type ScenarioCoverage } from "./evidence.ts";
 import type { Inventory } from "./inventory";
 
 const runId = process.env.COMPAT_ASSURANCE_RUN_ID;
@@ -22,15 +22,18 @@ const instrumentCache = process.env.COMPAT_ASSURANCE_INSTRUMENT_CACHE;
 const programReceipt = process.env.COMPAT_ASSURANCE_PROGRAM_COVERAGE;
 const programToken = process.env.COMPAT_ASSURANCE_PROGRAM_TOKEN;
 const vitestWorker = process.env.COMPAT_ASSURANCE_VITEST_WORKER === "1";
+const clientWorker = process.env.COMPAT_ASSURANCE_CLIENT_WORKER === "1";
 
 if (
   !runId ||
   !inventoryPath ||
-  (!readyPath && !(programReceipt && programToken)) ||
+  (!readyPath && !clientWorker && !(programReceipt && programToken)) ||
+  (clientWorker && (readyPath || programReceipt || programToken || vitestWorker)) ||
   (vitestWorker && (readyPath || !programReceipt || !programToken))
 ) {
   throw new Error("Coverage preload requires an owned run, inventory, and receipt path");
 }
+const ownedRunId = runId;
 
 const inventory = (await readJSON(inventoryPath)) as Inventory;
 
@@ -42,7 +45,10 @@ if (
   throw new Error("Coverage preload received an unpinned inventory");
 }
 
-const roots = await packageRoots();
+const referenceRoots = await packageRoots();
+const roots = clientWorker
+  ? [...referenceRoots, ...(await packageRoots(CLIENT_ROOT))]
+  : referenceRoots;
 const expected = new Map(inventory.sources.map((source) => [source.id, source]));
 const loaded = new Set<string>();
 const mutationId = process.env.COMPAT_ASSURANCE_SOURCE_MUTATION;
@@ -61,10 +67,11 @@ const runtime = globalThis as typeof globalThis & {
 
 const scope = new CoverageScope(vitestWorker);
 let mutationHits = 0;
+let mutationActive = !clientWorker;
 
 Object.defineProperty(runtime, "__compatApplySourceMutation", {
   value: () => {
-    if (!scope.accepts()) return false;
+    if (!mutationActive || !scope.accepts()) return false;
     mutationHits++;
     return true;
   },
@@ -180,12 +187,15 @@ function clearCounters() {
   });
 }
 
-function snapshot(scenario: string) {
+function snapshot(scenario: string, sourceMutation = mutation?.id ?? null): ScenarioCoverage {
   const hits: Record<string, number> = { ...programHits };
   const add = (id: string, count: number) => {
     if (count > 0) hits[id] = (hits[id] ?? 0) + count;
   };
   for (const [source, coverage] of Object.entries(runtime.__compatCoverage ?? {})) {
+    // Both SDK phases share the module cache. A rewritten file's counter IDs
+    // belong to the mutant, even when the reference phase runs the original expression.
+    if (clientWorker && !sourceMutation && source === mutation?.source) continue;
     for (const [id, arms] of Object.entries(coverage.b)) {
       arms.forEach((count, arm) => add(`${source}#branch:${id}:${arm}`, count));
     }
@@ -195,18 +205,40 @@ function snapshot(scenario: string) {
   }
   return {
     schemaVersion: 1,
-    runId,
+    runId: ownedRunId,
     version: upstreamPin.version,
     inventoryDigest: inventory.digest,
     scenario,
     hits,
     loaded: [...loaded].sort(),
-    mutation: mutation?.id ?? null,
+    mutation: sourceMutation,
     mutationHits,
   };
 }
 
-if (programReceipt && programToken) {
+if (clientWorker) {
+  Object.defineProperty(runtime, "__compatRunClientScenario", {
+    value: async <T>(
+      role: "TS" | "Rust",
+      scenario: string,
+      work: () => Promise<T>,
+      observe: (coverage: ScenarioCoverage) => void,
+    ) => {
+      if (scope.active !== null) throw new Error("Overlapping SDK scenario coverage");
+      scope.active = crypto.randomUUID();
+      mutationActive = role === "Rust";
+      clearCounters();
+      try {
+        return await scope.run(work);
+      } finally {
+        const coverage = snapshot(scenario, mutationActive ? (mutation?.id ?? null) : null);
+        scope.active = null;
+        mutationActive = false;
+        observe(coverage);
+      }
+    },
+  });
+} else if (programReceipt && programToken) {
   const finish = () => {
     writeFileSync(programReceipt, JSON.stringify(snapshot(programToken)), {
       flag: "wx",

@@ -1965,6 +1965,25 @@
       ]
     },
     {
+      "id": "expo-native-session-events",
+      "claim": "The published Expo client reloads its mounted auth session on foreground and reconnect, suppresses reads while offline, and ignores duplicate native focus and connectivity events.",
+      "upstream": [
+        { "id": "git:packages/expo/src/focus-manager.ts#export:923:1129:setupExpoFocusManager" },
+        { "id": "git:packages/expo/src/online-manager.ts#export:958:1170:setupExpoOnlineManager" },
+        { "id": "npm:@better-auth/expo/dist/client.d.ts#export:1329:1384:setupExpoFocusManager" },
+        { "id": "npm:@better-auth/expo/dist/client.d.ts#export:1392:1449:setupExpoOnlineManager" },
+        { "id": "npm:@better-auth/expo/dist/client.js#export:25727:25748:setupExpoFocusManager" },
+        { "id": "npm:@better-auth/expo/dist/client.js#export:25750:25772:setupExpoOnlineManager" },
+        { "source": "git:packages/expo/test/expo.test.ts", "kind": "upstream-test", "name": "ExpoFocusManager duplicate notification prevention > should not notify listeners when setFocused is called with the same value" },
+        { "source": "git:packages/expo/test/expo.test.ts", "kind": "upstream-test", "name": "ExpoOnlineManager duplicate notification prevention > should not notify listeners when setOnline is called with the same value" }
+      ],
+      "scenarios": ["Expo reloads its mounted session on foreground and reconnect"],
+      "mutations": [
+        "npm:@better-auth/expo/dist/client.js#negate-condition:13609:13635",
+        "npm:@better-auth/expo/dist/client.js#negate-condition:14352:14376"
+      ]
+    },
+    {
       "id": "mcp-expired-jwks-cache",
       "claim": "MCP applies the five-minute freshness boundary and the thirty-second retry cooldown. It refuses a stale key set at ten minutes. An unknown key cannot use the stale fallback.",
       "upstream": [

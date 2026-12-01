@@ -268,6 +268,11 @@ Choose `--fixture-env dev`, `development`, `test`, or `test-flag`. The default
 `test-flag` mode starts the fixtures with `NODE_ENV=production` and `TEST=0`.
 The mutation baseline, variants, and confirmation use the same environment.
 
+The runner records published SDK code executed in Vitest and merges it with the
+matching server coverage. Each scenario phase has its own coverage window.
+During a source mutation replay, the reference SDK evaluates the original
+expression and the comparison SDK evaluates the mutation.
+
 After the clean baseline, the runner can try a mutation against a few scenarios
 that reached the upstream source line or observed the response field. A focused
 replay counts only when the scenario reaches the mutation and fails a behavioral

@@ -9,6 +9,7 @@ import { serveFixture } from "../../../reference-server/http.ts";
 import { writeArtifact } from "../../../support/files.ts";
 import {
   activeChildren,
+  CACHE_ROOT,
   CLIENT_ROOT,
   command,
   COMPAT_ROOT,
@@ -29,6 +30,8 @@ export type FixtureEnvironment = z.infer<typeof fixtureEnvironmentSchema> | "oau
 export type ManagedFixture = {
   url: string;
   bridge?: string;
+  inventoryPath: string;
+  mutation?: string;
   stop(): Promise<void>;
 };
 
@@ -203,7 +206,7 @@ export async function startFixture(options: {
         "coverage bridge",
       );
     }
-    return { url, bridge, stop };
+    return { url, bridge, inventoryPath: options.inventoryPath, mutation: options.mutation, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -350,8 +353,21 @@ export async function runSuite(options: {
       return (await stat(absolute)).isDirectory() ? `${absolute}${sep}` : absolute;
     }),
   );
+  const instrumentedClient = !!options.left.bridge;
+  const instrumentCache = join(CACHE_ROOT, "sdk-instrumented");
+  if (instrumentedClient) await mkdir(instrumentCache, { recursive: true });
   const output = await command(
-    ["nub", "exec", "vitest", "run", "--no-file-parallelism", ...filters],
+    [
+      "nub",
+      "exec",
+      "vitest",
+      "run",
+      "--no-file-parallelism",
+      ...(instrumentedClient
+        ? [`--execArgv=--import=${join(CLIENT_ROOT, "support/assurance/coverage-preload.ts")}`]
+        : []),
+      ...filters,
+    ],
     {
       timeoutMs: options.timeoutMs ?? 1_800_000,
       env: {
@@ -368,6 +384,10 @@ export async function runSuite(options: {
         COMPAT_ASSURANCE_EVENTS: eventsPath,
         COMPAT_ASSURANCE_LEFT_BRIDGE: options.left.bridge,
         COMPAT_ASSURANCE_RIGHT_BRIDGE: options.right.bridge,
+        COMPAT_ASSURANCE_CLIENT_WORKER: instrumentedClient ? "1" : undefined,
+        COMPAT_ASSURANCE_INVENTORY: instrumentedClient ? options.left.inventoryPath : undefined,
+        COMPAT_ASSURANCE_INSTRUMENT_CACHE: instrumentedClient ? instrumentCache : undefined,
+        COMPAT_ASSURANCE_SOURCE_MUTATION: instrumentedClient ? options.right.mutation : undefined,
       },
     },
   );
