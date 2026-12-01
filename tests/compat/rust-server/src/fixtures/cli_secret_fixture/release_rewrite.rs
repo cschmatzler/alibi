@@ -27,11 +27,20 @@ enum Credentials {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum ActionsFile {
+    Relative,
+    Missing,
+}
+
+#[derive(Deserialize)]
 pub(super) struct RewriteCase {
     context: Value,
     replies: VecDeque<Value>,
     #[serde(default)]
     credentials: Credentials,
+    #[serde(rename = "actionsFile")]
+    actions_file: Option<ActionsFile>,
 }
 
 #[derive(Default)]
@@ -125,14 +134,19 @@ async fn observe(
     cases: Vec<RewriteCase>,
 ) -> AuthResult<Vec<Value>> {
     let mut observations = Vec::new();
+    let workspace = directory.join("workspace");
+    tokio::fs::create_dir(&workspace).await.map_err(io_error)?;
     for (index, case) in cases.into_iter().enumerate() {
         let context = directory.join(format!("context-{index}.json"));
         let output = directory.join(format!("rewrites-{index}.json"));
-        let actions = directory.join(format!("actions-{index}.txt"));
+        let actions_name = format!("actions-{index}.txt");
+        let actions = directory.join(&actions_name);
         tokio::fs::write(&context, serde_json::to_vec(&case.context)?)
             .await
             .map_err(io_error)?;
-        tokio::fs::write(&actions, "").await.map_err(io_error)?;
+        if !matches!(case.actions_file, Some(ActionsFile::Missing)) {
+            tokio::fs::write(&actions, "").await.map_err(io_error)?;
+        }
         let gateway = Arc::new(Mutex::new(Gateway {
             replies: case.replies,
             ..Gateway::default()
@@ -151,8 +165,15 @@ async fn observe(
             .arg(&context)
             .arg("--output")
             .arg(&output)
-            .env("GITHUB_WORKSPACE", directory)
-            .env("GITHUB_OUTPUT", &actions)
+            .current_dir(directory)
+            .env("GITHUB_WORKSPACE", &workspace)
+            .env(
+                "GITHUB_OUTPUT",
+                case.actions_file.as_ref().map_or_else(
+                    || actions.as_os_str(),
+                    |_| std::ffi::OsStr::new(&actions_name),
+                ),
+            )
             .env("AI_GATEWAY_BASE_URL", endpoint)
             .env("NODE_ENV", "production")
             .env_remove("AI_GATEWAY_API_KEY")
@@ -177,8 +198,12 @@ async fn observe(
         }
         let requests = std::mem::take(&mut gateway.lock().await.requests);
         _ = receipt.insert("requests".into(), requests.into());
-        let actions = tokio::fs::read_to_string(actions).await.map_err(io_error)?;
-        _ = receipt.insert("actions".into(), normalize_actions(&actions).into());
+        let actions = match tokio::fs::read_to_string(actions).await {
+            Ok(actions) => Value::String(normalize_actions(&actions)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Null,
+            Err(error) => return Err(io_error(error)),
+        };
+        _ = receipt.insert("actions".into(), actions);
         observations.push(receipt.into());
     }
     Ok(observations)

@@ -7,7 +7,7 @@ use alibi_core::utils::javascript::{is_whitespace, string_to_number, trim};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::value::RawValue;
-use std::{path::Path, sync::LazyLock};
+use std::sync::LazyLock;
 
 const CUBIC_OPEN: &str = "<!-- This is an auto-generated description by cubic. -->";
 const CUBIC_CLOSE: &str = "<!-- End of auto-generated description by cubic. -->";
@@ -101,7 +101,7 @@ async fn recommend(reader: &Reader, force: bool, number: u64) -> Result<(), Stri
         ("description", &description),
         ("changed_files", &files.join("\n")),
     ] {
-        output(name, value)?;
+        set_output(name, value)?;
     }
     Ok(())
 }
@@ -137,7 +137,7 @@ fn eligible_bump(
     if force {
         println!("FORCE mode: skip gates bypassed");
         if has_manual {
-            output("has_existing", "true")?;
+            set_output("has_existing", "true")?;
         }
         if !touches_packages {
             return skip("no publishable package files changed");
@@ -152,7 +152,7 @@ fn eligible_bump(
         return skip("no package files changed");
     }
     if has_auto {
-        output("has_existing", "true")?;
+        set_output("has_existing", "true")?;
     }
     let bump = if bump == "skip" { "patch" } else { bump };
     let patch_only = pr.base_ref == "main" || is_maintenance_branch(&pr.base_ref);
@@ -179,12 +179,8 @@ fn skip(reason: &str) -> Result<Option<&'static str>, String> {
 }
 
 fn skipped(reason: &str) -> Result<(), String> {
-    output("skip", "true")?;
-    output("skip_reason", reason)
-}
-
-fn output(name: &str, value: &str) -> Result<(), String> {
-    set_output(Path::new("."), name, value)
+    set_output("skip", "true")?;
+    set_output("skip_reason", reason)
 }
 
 #[expect(

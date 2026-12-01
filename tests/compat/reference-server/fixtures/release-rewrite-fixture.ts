@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -53,21 +53,25 @@ export async function releaseRewriteFixture(request: Request) {
     context: unknown;
     replies: unknown[];
     credentials?: "api-key" | "both" | "oidc" | "none";
+    actionsFile?: "relative" | "missing";
   }[];
   return withReleaseSource(async (checkout) => {
     const script = join(checkout, "compat-release-rewrite.mjs");
     await writeFile(script, program);
     const observations = [];
+    const workspace = join(checkout, "workspace");
+    await mkdir(workspace);
     for (const [index, input] of cases.entries()) {
       const context = join(checkout, `context-${index}.json`);
       const output = join(checkout, `rewrites-${index}.json`);
       const replies = join(checkout, `replies-${index}.json`);
       const requests = join(checkout, `requests-${index}.json`);
-      const actions = join(checkout, `actions-${index}.txt`);
+      const actionsName = `actions-${index}.txt`;
+      const actions = join(checkout, actionsName);
       await Promise.all([
         writeFile(context, JSON.stringify(input.context)),
         writeFile(replies, JSON.stringify(input.replies)),
-        writeFile(actions, ""),
+        input.actionsFile !== "missing" && writeFile(actions, ""),
       ]);
       const credentials = input.credentials ?? "api-key";
       const result = await collectCliExit(
@@ -77,7 +81,8 @@ export async function releaseRewriteFixture(request: Request) {
           env: {
             PATH: process.env.PATH,
             NO_COLOR: "1",
-            GITHUB_OUTPUT: actions,
+            GITHUB_WORKSPACE: workspace,
+            GITHUB_OUTPUT: input.actionsFile ? actionsName : actions,
             NODE_ENV: "production",
             AI_GATEWAY_API_KEY: ["api-key", "both"].includes(credentials)
               ? "fixture-token"
@@ -100,9 +105,12 @@ export async function releaseRewriteFixture(request: Request) {
           .replace(context, "<context>")
           .trimEnd(),
         requests: JSON.parse(await readFile(requests, "utf8")),
-        actions: (await readFile(actions, "utf8")).replace(
-          /ghadelimiter_[\da-f-]+/g,
-          "<delimiter>",
+        actions: await readFile(actions, "utf8").then(
+          (contents) => contents.replace(/ghadelimiter_[\da-f-]+/g, "<delimiter>"),
+          (error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+            return null;
+          },
         ),
       });
     }

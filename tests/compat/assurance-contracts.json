@@ -2796,6 +2796,22 @@
       ]
     },
     {
+      "id": "release-tooling-actions-output",
+      "claim": "The release command resolves a relative GitHub Actions output file from the process directory and reports a missing file after writing the rewrite artifact.",
+      "upstream": [
+        { "id": "git:packages/release-tooling/src/actions-output.ts#export:70:254:setOutput" }
+      ],
+      "scenarios": [
+        "release rewrite resolves Actions files from the process directory and preserves artifacts on missing output"
+      ],
+      "mutations": [
+        "wire:ca1b425998ecbbe7e1d76ceb",
+        "wire:8b25d82de578b3924c62107f",
+        "wire:670b75b91d257ad2a2ddc984",
+        "wire:686145620f0c20ff095dba2f"
+      ]
+    },
+    {
       "id": "release-tooling-deep-json",
       "claim": "Release rendering preserves Node syntax diagnostics across deeply nested JSON inputs, reports shallow schema errors, and renders using the last duplicate property.",
       "upstream": [

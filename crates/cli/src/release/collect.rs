@@ -163,7 +163,7 @@ async fn collect_release(
         ("manifest_path", manifest_file.as_str()),
         ("context_path", context_file.as_str()),
     ] {
-        set_output(&git.directory, name, value)?;
+        set_output(name, value)?;
     }
     Ok(())
 }

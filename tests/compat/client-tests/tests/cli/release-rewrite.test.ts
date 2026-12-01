@@ -254,3 +254,39 @@ compatScenario(
   [],
   120_000,
 );
+
+compatScenario(
+  "release rewrite resolves Actions files from the process directory and preserves artifacts on missing output",
+  async (ctx) => {
+    const context = { alpha: entry("Alpha raw", 12) };
+    const replies = [
+      { rewrites: { alpha: copy("Alpha copy") } },
+      { reviews: { alpha: review(true) } },
+    ];
+    const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/release-rewrite`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([
+        { context, replies, actionsFile: "relative" },
+        { context, replies, actionsFile: "missing" },
+      ]),
+    });
+    expect(response.status).toBe(200);
+    const receipts = await response.json();
+    expect(receipts).toHaveLength(2);
+    const [relative, missing] = receipts;
+    const body = JSON.stringify({ rewrites: [{ id: "alpha", ...copy("Alpha copy") }] }, null, 2);
+    expect(relative.code).toBe(0);
+    expect(relative.body).toBe(body);
+    expect(relative.diagnostic).toBe("");
+    expect(relative.actions).toBe("fallbacks<<<delimiter>\n[]\n<delimiter>\n");
+    expect(missing.code).toBe(1);
+    expect(missing.body).toBe(body);
+    expect(missing.actions).toBeNull();
+    expect(missing.diagnostic).toBe("Missing file at path: actions-1.txt");
+    expect(missing.stdout).toMatch(/Wrote AI release-note rewrites to <output>\n$/);
+    return receipts;
+  },
+  [],
+  120_000,
+);

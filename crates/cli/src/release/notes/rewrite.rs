@@ -43,7 +43,7 @@ pub(in crate::release) fn run(context_path: &Path, output: &Path) -> Result<(), 
     std::fs::write(workspace.join(output), contents).map_err(|error| error.to_string())?;
     println!("Wrote AI release-note rewrites to {}", output.display());
     let fallbacks = serde_json::to_string(&fallbacks).map_err(encode_error)?;
-    crate::release::history::set_output(&workspace, "fallbacks", &fallbacks)
+    crate::release::history::set_output("fallbacks", &fallbacks)
 }
 
 #[derive(Default)]

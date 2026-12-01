@@ -4,7 +4,7 @@ use indexmap::IndexSet;
 use semver::Version;
 use serde_json::Value;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub(super) const PRE_RELEASE_STATE: &str = ".changeset/pre.json";
@@ -157,14 +157,10 @@ pub(super) fn candidate(version: &Version, reference: &str) -> Result<(), String
         let previous = previous_tag(&git, version, reference)?;
         version_commit(&git, &previous, version, reference)?
     };
-    set_output(
-        &git.directory,
-        "release",
-        if commit.is_some() { "true" } else { "false" },
-    )?;
-    set_output(&git.directory, "version", &version.to_string())?;
+    set_output("release", if commit.is_some() { "true" } else { "false" })?;
+    set_output("version", &version.to_string())?;
     if let Some(commit) = commit {
-        set_output(&git.directory, "version_commit", &commit)?;
+        set_output("version_commit", &commit)?;
     }
     Ok(())
 }
@@ -251,25 +247,26 @@ fn package_version(git: &Git, reference: &str) -> Result<Option<String>, String>
         .map(str::to_owned))
 }
 
-pub(super) fn set_output(workspace: &Path, name: &str, value: &str) -> Result<(), String> {
+pub(super) fn set_output(name: &str, value: &str) -> Result<(), String> {
     if let Some(path) = std::env::var_os("GITHUB_OUTPUT").filter(|path| !path.is_empty()) {
-        let path = workspace.join(path);
-        let mut file = std::fs::OpenOptions::new()
+        let path = PathBuf::from(path);
+        if !path.exists() {
+            return Err(format!("Missing file at path: {}", path.display()));
+        }
+        let delimiter = format!("ghadelimiter_{}", uuid::Uuid::new_v4());
+        let newline = if cfg!(windows) { "\r\n" } else { "\n" };
+        let record = format!("{name}<<{delimiter}{newline}{value}{newline}{delimiter}{newline}");
+        std::fs::OpenOptions::new()
             .append(true)
+            .create(true)
             .open(&path)
+            .and_then(|mut file| file.write_all(record.as_bytes()))
             .map_err(|error| {
                 format!(
-                    "Could not open GitHub Actions output file {}: {error}",
+                    "Could not write GitHub Actions output file {}: {error}",
                     path.display()
                 )
             })?;
-        let delimiter = format!("ghadelimiter_{}", uuid::Uuid::new_v4());
-        let newline = if cfg!(windows) { "\r\n" } else { "\n" };
-        write!(
-            file,
-            "{name}<<{delimiter}{newline}{value}{newline}{delimiter}{newline}"
-        )
-        .map_err(|error| error.to_string())?;
     }
     println!(
         "Set output {name} ({} characters)",
