@@ -1,4 +1,4 @@
-use super::parse_semver;
+use super::{parse_semver, schema_error};
 use alibi_core::utils::javascript::trim;
 use semver::Version;
 use serde_json::Value;
@@ -72,16 +72,7 @@ fn prerelease_changesets(content: &str, reference: &str) -> Result<HashSet<Strin
         |message: String| format!("Invalid changeset pre-release state at {reference}\n{message}");
     let state: Value = serde_json::from_str(content).map_err(|error| invalid(error.to_string()))?;
     let diagnostic = |expected: &str, received: Option<&Value>, path: &str| {
-        let kind = match received {
-            None => "undefined",
-            Some(Value::Null) => "null",
-            Some(Value::Bool(_)) => "boolean",
-            Some(Value::Number(_)) => "number",
-            Some(Value::String(_)) => "string",
-            Some(Value::Array(_)) => "array",
-            Some(Value::Object(_)) => "object",
-        };
-        let mut message = format!("✖ Invalid input: expected {expected}, received {kind}");
+        let mut message = format!("✖ {}", schema_error::invalid_type(expected, received));
         if !path.is_empty() {
             message.push_str("\n  → at ");
             message.push_str(path);

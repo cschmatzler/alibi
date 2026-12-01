@@ -282,7 +282,7 @@ async fn observe_artifact(
         Err(error) => return Err(io_error(error)),
     };
     let stderr = String::from_utf8_lossy(&result.stderr);
-    let diagnostic = if result.status.success() {
+    let diagnostic = if result.status.success() || manifest.is_some() {
         stderr.trim_end()
     } else {
         stderr.lines().next().unwrap_or_default()

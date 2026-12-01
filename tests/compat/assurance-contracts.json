@@ -2529,7 +2529,7 @@
     },
     {
       "id": "release-tooling-render",
-      "claim": "The release renderer groups visible entries, prints shared migrations once, preserves package and contributor ordering, falls back on invalid generated copy, and rejects invalid rewrite artifacts before writing Markdown.",
+      "claim": "The release renderer groups visible entries, prints shared migrations once, preserves package and contributor ordering, falls back on invalid generated copy, and reports the invalid fields in rewrite artifacts before writing Markdown.",
       "upstream": [
         {
           "id": "git:packages/release-tooling/src/release-notes/render.ts#export:1762:5711:formatReleaseBody"
@@ -2539,6 +2539,12 @@
         },
         {
           "id": "git:packages/release-tooling/src/release-notes/render.ts#export:8936:9295:applyReleaseRewrites"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:2520:2614:releaseRewritesSchema"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:580:721:releaseRewriteKeySchema"
         }
       ],
       "scenarios": [

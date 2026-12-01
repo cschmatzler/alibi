@@ -30,7 +30,9 @@ async function observeArtifact(
   const diagnostic =
     result.code === 0
       ? result.stderr.trimEnd()
-      : (result.stderr.split("\n")[0] ?? "").replace(/^Error: /, "");
+      : (result.stderr.split(manifest === undefined ? /\n/ : /\n {4}at /)[0] ?? "")
+          .replace(/^Error: /, "")
+          .trimEnd();
   return {
     code: result.code,
     body,

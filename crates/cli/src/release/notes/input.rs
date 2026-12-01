@@ -1,3 +1,4 @@
+use super::super::schema_error;
 use semver::Version;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use std::collections::BTreeMap;
@@ -113,7 +114,15 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
 }
 
 pub(super) fn read_manifest(path: &Path) -> Result<Manifest, String> {
-    let manifest = read_json(path).and_then(|manifest: Manifest| {
+    let manifest = read_json(path).and_then(|input: serde_json::Value| {
+        if input
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|version| super::super::strict_version(version).is_none())
+        {
+            return Err("✖ must be a strict semantic version\n  → at version".into());
+        }
+        let manifest = serde_json::from_value(input).map_err(|error| error.to_string())?;
         validate_manifest(&manifest)?;
         Ok(manifest)
     });
@@ -186,21 +195,108 @@ fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
 }
 
 pub(super) fn read_rewrites(path: &Path) -> Result<Rewrites, String> {
-    let rewrites = read_json(path).and_then(|input: Rewrites| {
-        if input.rewrites.len() > 250 {
-            return Err("rewrites must contain at most 250 entries".into());
-        }
-        if input
-            .rewrites
-            .iter()
-            .any(|rewrite| !valid_rewrite_key(&rewrite.id))
-        {
-            return Err("rewrite IDs must be nonempty and must not be prototype properties".into());
-        }
-        Ok(input)
+    let rewrites = read_json(path).and_then(|input: serde_json::Value| {
+        validate_rewrites(&input)?;
+        serde_json::from_value(input).map_err(|error| error.to_string())
     });
     rewrites
         .map_err(|error| format!("AI rewrite output must contain a valid rewrites array\n{error}"))
+}
+
+fn validate_rewrites(input: &serde_json::Value) -> Result<(), String> {
+    use serde_json::Value;
+
+    let Some(object) = input.as_object() else {
+        return Err(format!(
+            "✖ {}",
+            schema_error::invalid_type("object", Some(input))
+        ));
+    };
+    let mut issues = Vec::new();
+    if let Some(message) = extra_rewrite_keys(object, &["rewrites"]) {
+        issues.push((0, message, String::new()));
+    }
+    let field = object.get("rewrites");
+    if let Some(rows) = field.and_then(Value::as_array) {
+        if rows.len() > 250 {
+            issues.push((
+                1,
+                "Too big: expected array to have <=250 items".into(),
+                "rewrites".into(),
+            ));
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let path = format!("rewrites[{index}]");
+            let Some(rewrite) = row.as_object() else {
+                issues.push((2, schema_error::invalid_type("object", Some(row)), path));
+                continue;
+            };
+            if let Some(message) = extra_rewrite_keys(rewrite, &["id", "title", "migration"]) {
+                issues.push((2, message, path.clone()));
+            }
+            for name in ["id", "title", "migration"] {
+                let value = rewrite.get(name);
+                let message = match value {
+                    Some(Value::String(value)) if name == "id" && value.is_empty() => {
+                        Some("Too small: expected string to have >=1 characters".into())
+                    }
+                    Some(Value::String(value)) if name == "id" && !valid_rewrite_key(value) => {
+                        Some("must not be a prototype property".into())
+                    }
+                    Some(Value::String(_)) => None,
+                    Some(Value::Null) if name == "migration" => None,
+                    _ => Some(schema_error::invalid_type("string", value)),
+                };
+                if let Some(message) = message {
+                    issues.push((3, message, format!("{path}.{name}")));
+                }
+            }
+        }
+    } else {
+        issues.push((
+            1,
+            schema_error::invalid_type("array", field),
+            "rewrites".into(),
+        ));
+    }
+    if issues.is_empty() {
+        return Ok(());
+    }
+    issues.sort_by_key(|(depth, _, _)| *depth);
+    let lines = issues
+        .into_iter()
+        .map(|(_, issue, path)| {
+            if path.is_empty() {
+                format!("✖ {issue}")
+            } else {
+                format!("✖ {issue}\n  → at {path}")
+            }
+        })
+        .collect::<Vec<_>>();
+    Err(lines.join("\n"))
+}
+
+fn extra_rewrite_keys(
+    object: &serde_json::Map<String, serde_json::Value>,
+    fields: &[&str],
+) -> Option<String> {
+    let mut names: Vec<_> = object
+        .keys()
+        .filter(|name| !fields.contains(&name.as_str()))
+        .collect();
+    names.sort_by_cached_key(|name| {
+        alibi_core::utils::json::array_index(name.as_str()).unwrap_or(u32::MAX)
+    });
+    let label = match names.len() {
+        0 => return None,
+        1 => "key",
+        _ => "keys",
+    };
+    let values = names
+        .into_iter()
+        .map(|name| format!("\"{name}\""))
+        .collect::<Vec<_>>();
+    Some(format!("Unrecognized {label}: {}", values.join(", ")))
 }
 
 fn valid_rewrite_key(key: &str) -> bool {

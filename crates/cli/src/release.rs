@@ -1,6 +1,7 @@
 mod header;
 mod history;
 mod notes;
+mod schema_error;
 
 use clap::{Args, Subcommand};
 use semver::Version;

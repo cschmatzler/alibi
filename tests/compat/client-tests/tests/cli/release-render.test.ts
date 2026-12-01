@@ -203,17 +203,55 @@ compatScenario(
       {
         manifest: base,
         rewrites: { rewrites: [{ ...rewrite, body: "Unexpected field" }] },
-        diagnostic: "AI rewrite output must contain a valid rewrites array",
+        diagnostic:
+          'AI rewrite output must contain a valid rewrites array\n✖ Unrecognized key: "body"\n  → at rewrites[0]',
       },
       {
         manifest: base,
         rewrites: { rewrites: [{ ...rewrite, id: "__proto__" }] },
-        diagnostic: "AI rewrite output must contain a valid rewrites array",
+        diagnostic:
+          "AI rewrite output must contain a valid rewrites array\n✖ must not be a prototype property\n  → at rewrites[0].id",
+      },
+      {
+        manifest: base,
+        rewrites: { rewrites: [{ ...rewrite, id: "" }] },
+        diagnostic:
+          "AI rewrite output must contain a valid rewrites array\n✖ Too small: expected string to have >=1 characters\n  → at rewrites[0].id",
+      },
+      {
+        manifest: base,
+        rewrites: null,
+        diagnostic:
+          "AI rewrite output must contain a valid rewrites array\n✖ Invalid input: expected object, received null",
+      },
+      {
+        manifest: base,
+        rewrites: { rewrites: [null, { title: false, extra: 1 }] },
+        diagnostic: [
+          "AI rewrite output must contain a valid rewrites array",
+          "✖ Invalid input: expected object, received null",
+          "  → at rewrites[0]",
+          '✖ Unrecognized key: "extra"',
+          "  → at rewrites[1]",
+          "✖ Invalid input: expected string, received undefined",
+          "  → at rewrites[1].id",
+          "✖ Invalid input: expected string, received boolean",
+          "  → at rewrites[1].title",
+          "✖ Invalid input: expected string, received undefined",
+          "  → at rewrites[1].migration",
+        ].join("\n"),
+      },
+      {
+        manifest: base,
+        rewrites: { rewrites: Array.from({ length: 251 }, () => rewrite) },
+        diagnostic:
+          "AI rewrite output must contain a valid rewrites array\n✖ Too big: expected array to have <=250 items\n  → at rewrites",
       },
       {
         manifest: { ...base, version: "1.7.0+build" },
         rewrites: { rewrites: [] },
-        diagnostic: "Invalid release manifest <manifest>",
+        diagnostic:
+          "Invalid release manifest <manifest>\n✖ must be a strict semantic version\n  → at version",
       },
       {
         manifest: { ...base, packageMetadata: {} },
