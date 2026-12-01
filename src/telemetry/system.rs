@@ -1,3 +1,6 @@
+mod fingerprint;
+pub use fingerprint::SystemTelemetry;
+
 const VENDORS: &[(&str, &[&str])] = &[
     ("cloudflare", &["CF_PAGES", "CF_PAGES_URL", "CF_ACCOUNT_ID"]),
     ("vercel", &["VERCEL", "VERCEL_URL", "VERCEL_ENV"]),

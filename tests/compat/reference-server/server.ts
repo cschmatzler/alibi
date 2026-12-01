@@ -45,7 +45,7 @@ import { createCaptchaFixture } from "./fixtures/captcha-fixture";
 import { casingFixture } from "./fixtures/casing-fixture";
 import { cimdDiscoveryFixture } from "./fixtures/cimd-discovery-fixture";
 import { cimdValidation } from "./fixtures/cimd-validation-fixture";
-import { adapterGeneratedRowsFixture, adapterSuiteFixture } from "./fixtures/adapter-generated-rows";
+import { adapterGeneratedRowsFixture, adapterSuiteFixture, adapterTransactionsFixture } from "./fixtures/adapter-generated-rows";
 import { cliCheckFixture } from "./fixtures/cli-check-fixture";
 import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
 import { releaseCollectionFixture } from "./fixtures/release-collection-fixture";
@@ -86,6 +86,7 @@ import {
   telemetryTransportFixture,
   telemetryVendorFixture,
   telemetryRuntimeFixture,
+  telemetrySystemFixture,
 } from "./fixtures/telemetry-fixture.ts";
 import { createJwtKeyringFixture } from "./fixtures/jwt-keyring-fixture";
 import { createRemoteJwtFixture } from "./fixtures/jwt-remote-fixture";
@@ -3319,6 +3320,9 @@ const server = await serveFixture({
       if (url.pathname === "/api/auth/__test/adapter-generated-rows" && request.method === "GET") {
         return adapterGeneratedRowsFixture();
       }
+      if (url.pathname === "/api/auth/__test/adapter-transactions" && request.method === "GET") {
+        return adapterTransactionsFixture();
+      }
       if (url.pathname === "/api/auth/__test/adapter-suite" && request.method === "GET") {
         return adapterSuiteFixture();
       }
@@ -3345,6 +3349,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/telemetry/auth-config" && request.method === "GET") {
         return telemetryAuthConfigFixture();
+      }
+      if (url.pathname === "/api/auth/__test/telemetry/system" && request.method === "GET") {
+        return telemetrySystemFixture();
       }
       if (url.pathname === "/api/auth/__test/telemetry/runtime" && request.method === "GET") {
         return telemetryRuntimeFixture();

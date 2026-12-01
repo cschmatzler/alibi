@@ -1,0 +1,6 @@
+[
+  { "label": "host" },
+  { "label": "unknown", "portable": true, "env": {} },
+  { "label": "vercel", "portable": true, "env": { "VERCEL": "1" } },
+  { "label": "workerd", "portable": true, "env": { "VERCEL": "1" }, "workerd": true }
+]

@@ -2,6 +2,7 @@
 
 mod fixtures;
 mod suite;
+mod transactions;
 
 use alibi_core::utils::json::array_index;
 pub use fixtures::{
@@ -15,6 +16,7 @@ pub use suite::{
     AdapterSuiteContext, AdapterSuiteDriver, AdapterSuiteOptions, AdapterSuiteStats,
     run_adapter_suites,
 };
+pub use transactions::verify_memory_adapter_rollback;
 
 pub type RowsByModel<Row> = IndexMap<String, Vec<Row>>;
 

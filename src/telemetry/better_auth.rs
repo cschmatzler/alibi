@@ -1,6 +1,6 @@
 //! Better Auth's opt-in event envelope and delivery policy.
 
-use super::{TelemetryEvent, project};
+use super::{JavaScriptRuntime, TelemetryEvent, TelemetryFingerprint, project};
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Serialize;
@@ -69,12 +69,40 @@ impl BetterAuthTelemetry {
         .await
     }
 
+    /// Detect project, runtime and host information for the initialization event.
+    pub async fn create_detected(
+        options: BetterAuthTelemetryOptions,
+        tracker: Option<Arc<dyn BetterAuthTelemetryTracker>>,
+        config: serde_json::Value,
+        javascript: JavaScriptRuntime<'_>,
+    ) -> Self {
+        Self::create_inner(
+            options,
+            tracker,
+            async move {
+                serde_json::to_value(TelemetryFingerprint::discover(config, javascript).await)
+                    .unwrap_or_default()
+            },
+            |name| std::env::var(name).ok(),
+        )
+        .await
+    }
+
     /// Construct telemetry using an application-provided environment lookup.
     #[doc(hidden)]
     pub async fn create_with_environment(
         options: BetterAuthTelemetryOptions,
         tracker: Option<Arc<dyn BetterAuthTelemetryTracker>>,
         fingerprint: serde_json::Value,
+        get: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        Self::create_inner(options, tracker, std::future::ready(fingerprint), get).await
+    }
+
+    async fn create_inner(
+        options: BetterAuthTelemetryOptions,
+        tracker: Option<Arc<dyn BetterAuthTelemetryTracker>>,
+        fingerprint: impl Future<Output = serde_json::Value>,
         get: impl Fn(&str) -> Option<String>,
     ) -> Self {
         let endpoint = get("BETTER_AUTH_TELEMETRY_ENDPOINT").filter(|url| !url.is_empty());
@@ -104,6 +132,7 @@ impl BetterAuthTelemetry {
             tracker: Some((id, delivery)),
         };
         let background = telemetry.clone();
+        let fingerprint = fingerprint.await;
         let mut initialization = Box::pin(async move {
             background
                 .publish(TelemetryEvent::new("init", fingerprint))

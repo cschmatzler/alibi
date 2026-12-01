@@ -948,6 +948,19 @@
       ]
     },
     {
+      "id": "published-adapter-memory-transaction-suite",
+      "claim": "The bundled adapter transaction case generates two fixtures, observes the first one inside the transaction, verifies rollback, and runs its hard cleanup only when the adapter supports transactions.",
+      "upstream": [
+        { "id": "git:packages/test-utils/src/adapter/suites/transactions.ts#export:226:1356:transactionsTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/transactions.d.mts#export:233:1107:transactionsTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/transactions.mjs#export:1054:1075:transactionsTestSuite" }
+      ],
+      "scenarios": ["the adapter transaction suite checks rollback and skips unavailable transactions"],
+      "mutations": [
+        "npm:@better-auth/test-utils/dist/adapter/suites/transactions.mjs#negate-condition:397:440"
+      ]
+    },
+    {
       "id": "test-utils-scim-http-lifecycle",
       "claim": "The test utility runs the SCIM User and Group lifecycle over HTTP, returns the resource identity and locations, observes each completed checkpoint when requested, and verifies that a failed projection rolls back membership.",
       "upstream": [
@@ -2634,6 +2647,20 @@
       "mutations": [
         "wire:f8408b1906b8665feaf6932b",
         "wire:e5bdef026a9de3191956abea"
+      ]
+    },
+    {
+      "id": "telemetry-host-and-portable-system-information",
+      "claim": "Telemetry initialization includes platform, architecture, CPU, memory, and container information on a live host. Redirected stdout omits isTTY. The portable detector reports the deployment vendor and returns null for host-only fields.",
+      "upstream": [
+        { "id": "git:packages/telemetry/src/detectors/detect-system-info.ts#export:1621:1898:detectSystemInfo" }
+      ],
+      "scenarios": ["telemetry reports live host data and retains null fields in the portable entry point"],
+      "mutations": [
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:10687:10698",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:10736:10747",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:10864:10878",
+        "npm:@better-auth/telemetry/dist/index.mjs#negate-condition:9222:9288"
       ]
     },
     {

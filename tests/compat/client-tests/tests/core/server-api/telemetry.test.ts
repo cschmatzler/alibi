@@ -239,3 +239,43 @@ compatScenario(
   [],
   60_000,
 );
+
+compatScenario(
+  "telemetry reports live host data and retains null fields in the portable entry point",
+  async (ctx) => {
+    const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/telemetry/system`);
+    expect(response.status).toBe(200);
+    const { host: live, ...portable } = await response.json();
+    for (const field of ["systemPlatform", "systemRelease", "systemArchitecture"]) {
+      expect(typeof live[field]).toBe("string");
+      expect(live[field].length).toBeGreaterThan(0);
+    }
+    expect(live.cpuCount).toBeGreaterThan(0);
+    expect(typeof live.cpuModel).toBe("string");
+    expect(live.memory).toBeGreaterThan(0);
+    expect(live.hasCpuSpeed).toBe(true);
+    expect(typeof live.isWSL).toBe("boolean");
+    expect(typeof live.isDocker).toBe("boolean");
+    expect(live).not.toHaveProperty("isTTY");
+    const unavailable = {
+      systemPlatform: null,
+      systemRelease: null,
+      systemArchitecture: null,
+      cpuCount: null,
+      cpuModel: null,
+      cpuSpeed: null,
+      memory: null,
+      isWSL: null,
+      isDocker: null,
+      isTTY: null,
+    };
+    expect(portable).toEqual({
+      unknown: { deploymentVendor: null, ...unavailable },
+      vercel: { deploymentVendor: "vercel", ...unavailable },
+      workerd: { deploymentVendor: "cloudflare", ...unavailable },
+    });
+    return { live, portable };
+  },
+  [],
+  60_000,
+);

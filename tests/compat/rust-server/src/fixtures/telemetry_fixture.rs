@@ -1,7 +1,7 @@
 use alibi::telemetry::{
     BetterAuthTelemetry, BetterAuthTelemetryEvent, BetterAuthTelemetryOptions,
     BetterAuthTelemetryTracker, JavaScriptRuntime, ProjectTelemetry, RuntimeTelemetry,
-    TelemetryEvent, get_telemetry_auth_config,
+    SystemTelemetry, TelemetryEvent, get_telemetry_auth_config,
 };
 use alibi::{AuthError, AuthResult};
 use axum::{
@@ -58,6 +58,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/api/auth/__test/telemetry/vendors", get(vendor_fixture))
         .route("/api/auth/__test/telemetry/runtime", get(runtime_fixture))
+        .route("/api/auth/__test/telemetry/system", get(system_fixture))
         .route(
             "/api/auth/__test/telemetry/containers",
             get(container_fixture),
@@ -497,5 +498,73 @@ async fn runtime_fixture() -> AuthResult<Json<Value>> {
             (case.label, json!({ "node": runtime, "default": runtime }))
         })
         .collect();
+    Ok(Json(Value::Object(results)))
+}
+
+#[derive(Default)]
+struct CapturedSystem(Mutex<Option<Value>>);
+
+#[async_trait::async_trait]
+impl BetterAuthTelemetryTracker for CapturedSystem {
+    async fn track(&self, event: BetterAuthTelemetryEvent) -> AuthResult<()> {
+        if event.event.event_type == "init" {
+            let mut observed = self
+                .0
+                .lock()
+                .map_err(|_| AuthError::internal("System telemetry fixture lock poisoned"))?;
+            *observed = event.event.payload.get("systemInfo").cloned();
+        }
+        Ok(())
+    }
+}
+
+async fn system_fixture() -> AuthResult<Json<Value>> {
+    #[derive(Deserialize)]
+    struct Case {
+        label: String,
+        #[serde(default)]
+        portable: bool,
+        #[serde(default)]
+        env: std::collections::BTreeMap<String, String>,
+        #[serde(default)]
+        workerd: bool,
+    }
+    let source = include_bytes!("../../../fixtures/telemetry-system.json");
+    let cases: Vec<Case> = serde_json::from_slice(source)?;
+    let mut results = serde_json::Map::new();
+    for case in cases {
+        let system = if case.portable {
+            let system =
+                SystemTelemetry::portable_with(case.workerd, |name| case.env.get(name).cloned());
+            serde_json::to_value(system)?
+        } else {
+            let tracker = Arc::new(CapturedSystem::default());
+            _ = BetterAuthTelemetry::create_detected(
+                BetterAuthTelemetryOptions {
+                    enabled: true,
+                    skip_test_check: true,
+                    ..BetterAuthTelemetryOptions::default()
+                },
+                Some(tracker.clone()),
+                json!({}),
+                JavaScriptRuntime::default(),
+            )
+            .await;
+            let mut observed = tracker
+                .0
+                .lock()
+                .map_err(|_| AuthError::internal("System telemetry fixture lock poisoned"))?
+                .take()
+                .and_then(|system| system.as_object().cloned())
+                .ok_or_else(|| AuthError::internal("Missing system telemetry initialization"))?;
+            _ = observed.remove("deploymentVendor");
+            let has_speed = observed
+                .remove("cpuSpeed")
+                .is_some_and(|speed| speed.is_u64());
+            _ = observed.insert("hasCpuSpeed".into(), has_speed.into());
+            Value::Object(observed)
+        };
+        _ = results.insert(case.label, system);
+    }
     Ok(Json(Value::Object(results)))
 }

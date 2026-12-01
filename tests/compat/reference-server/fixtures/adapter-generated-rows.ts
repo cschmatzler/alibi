@@ -13,6 +13,10 @@ export function adapterSuiteFixture() {
   return runAdapterProbe("adapter-suite-probe");
 }
 
+export function adapterTransactionsFixture() {
+  return runAdapterProbe("adapter-transactions-probe");
+}
+
 async function runAdapterProbe(file: string) {
   const directory = await mkdtemp(join(tmpdir(), "alibi-adapter-probe-"));
   const receipt = join(directory, "observations.json");

@@ -188,6 +188,10 @@ export function telemetryRuntimeFixture() {
   return telemetryProbeCases("telemetry-runtime", "telemetry-runtime");
 }
 
+export function telemetrySystemFixture() {
+  return telemetryProbeCases("telemetry-system", "telemetry-system");
+}
+
 async function telemetryProbeCases(fixture: string, probe: string) {
   const cases = JSON.parse(
     await readFile(new URL(`../../fixtures/${fixture}.json`, import.meta.url), "utf8"),

@@ -1,5 +1,6 @@
 mod adapter_generated_rows;
 mod adapter_suite;
+mod adapter_transactions;
 
 use crate::{TestSchema, backend};
 use alibi::config::{CookieAttributes, CookieOverride, DatabaseIdStrategy, SameSite};
@@ -24,6 +25,7 @@ pub(crate) fn router(config: AuthConfig) -> Router<Arc<Alibi<TestSchema>>> {
         .route("/api/auth/__test/test-utils", get(move || probe(config)))
         .route("/api/auth/__test/test-utils/cleanup", get(cleanup_probe))
         .route("/api/auth/__test/adapter-suite", get(adapter_suite::probe))
+        .route("/api/auth/__test/adapter-transactions", get(adapter_transactions::probe))
         .route("/api/auth/__test/adapter-generated-rows", get(adapter_generated_rows::probe))
         .route(
             "/api/auth/__test/test-utils/defaults",

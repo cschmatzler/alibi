@@ -2,6 +2,7 @@
 
 mod auth_config;
 mod better_auth;
+mod fingerprint;
 mod project;
 mod runtime;
 mod system;
@@ -12,12 +13,13 @@ pub use better_auth::{
     BetterAuthTelemetry, BetterAuthTelemetryEvent, BetterAuthTelemetryOptions,
     BetterAuthTelemetryTracker,
 };
+pub use fingerprint::TelemetryFingerprint;
 pub use project::{ProjectTelemetry, TelemetryComponent};
 pub use runtime::{JavaScriptRuntime, RuntimeTelemetry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
-pub use system::{ContainerTelemetry, deployment_vendor, deployment_vendor_with};
+pub use system::{ContainerTelemetry, SystemTelemetry, deployment_vendor, deployment_vendor_with};
 
 /// An initialization or application-defined event delivered to the installed sink.
 /// Application payloads are supplied by trusted host code, never HTTP requests.
