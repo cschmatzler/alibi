@@ -75,6 +75,24 @@ async function signup(ctx: ScenarioContext, name: string) {
 
 type Actor = Awaited<ReturnType<typeof signup>>;
 
+const invitationClock = {
+  organizationInvitationAuthPath: "/__test/profiles/org-member-removal-hooks/api/auth",
+  organizationInvitationLifetimeMs: 172_800_000,
+};
+
+async function observeSessions(...actors: Actor[]) {
+  for (const actor of actors) {
+    const current = await actor.client.getSession();
+    expect(current.error).toBeNull();
+    const session = current.data!.session;
+    expect(session.userId).toBe(actor.userId);
+    const lifetime = new Date(session.expiresAt).getTime() - new Date(session.createdAt).getTime();
+    const sevenDays = 604_800_000;
+    expect(lifetime).toBeGreaterThanOrEqual(sevenDays - 5);
+    expect(lifetime).toBeLessThanOrEqual(sevenDays + 5);
+  }
+}
+
 async function select(actor: Actor, organizationId: string, teamId: string) {
   const activeOrganization = await actor.client.$fetch("/organization/set-active", {
     method: "POST",
@@ -567,7 +585,10 @@ compatScenario(
       "org-member-removal-hooks-teams-disabled",
       "org-member-removal-hooks-team-page-one",
     ] as const) {
-      const { owner, target, org, original, ownTeam, team, users } = await setup(ctx, profile);
+      const { owner, target, foreign, sibling, org, original, ownTeam, team, users } = await setup(
+        ctx,
+        profile,
+      );
       const second = await team(owner, org.id, `${profile}-team-second`);
       const configured = ctx.actor(`${profile}-configured`, profile);
       const signedIn = await configured.client.signIn.email({
@@ -575,6 +596,7 @@ compatScenario(
         password: "password123",
       });
       expect(signedIn.error).toBeNull();
+      await observeSessions(owner, target, sibling, foreign, { ...owner, ...configured });
 
       await configure(ctx, "record");
       const before = await state(ctx);
@@ -611,6 +633,8 @@ compatScenario(
     return observations;
   },
   ["POST /organization/remove-member"],
+  30_000,
+  invitationClock,
 );
 
 compatScenario(
@@ -878,7 +902,10 @@ compatScenario(
     withSqlGuard(ctx, async () => {
       const observations = [];
       for (const mode of ["sql-member-abort", "sql-team-abort"]) {
-        const { owner, target, foreign, org, original, ownTeam, users } = await setup(ctx, mode);
+        const { owner, target, foreign, sibling, org, original, ownTeam, users } = await setup(
+          ctx,
+          mode,
+        );
         const configured = ctx.actor(`${mode}-no-hooks`, "org-member-removal-no-hooks");
         const foreignConfigured = ctx.actor(`${mode}-foreign`, "org-member-removal-no-hooks");
         const guest = ctx.actor(`${mode}-guest`, "org-member-removal-no-hooks");
@@ -893,6 +920,14 @@ compatScenario(
           password: "password123",
         });
         expect(foreignSignIn.error).toBeNull();
+        await observeSessions(
+          owner,
+          target,
+          sibling,
+          foreign,
+          { ...owner, ...configured },
+          { ...foreign, ...foreignConfigured },
+        );
 
         await configure(ctx, mode, {
           memberId: original.id,
@@ -947,6 +982,8 @@ compatScenario(
       return observations;
     }),
   ["POST /organization/remove-member"],
+  30_000,
+  invitationClock,
 );
 
 compatScenario(

@@ -52,6 +52,7 @@ export type ComparisonContext = {
   };
   /** Configured lifetime for the invitation lifecycle fixture's issued responses. */
   readonly organizationInvitationLifetimeMs?: number;
+  readonly organizationInvitationAuthPath?: string;
   readonly leftBaseURL: string;
   readonly rightBaseURL: string;
   readonly leftOAuthURL?: string | undefined;
@@ -977,9 +978,11 @@ export function compareValues(
 
   const invitationLifetime = context.organizationInvitationLifetimeMs;
   if (invitationLifetime !== undefined) {
+    const authPath =
+      context.organizationInvitationAuthPath ?? "/__test/profiles/org-invite-life/api/auth";
     for (const { a, b, path, left, right } of tracePairs) {
       if (
-        path !== "/__test/profiles/org-invite-life/api/auth/organization/invite-member" ||
+        path !== `${authPath}/organization/invite-member` ||
         a.method !== "POST" ||
         a.responseStatus !== 200 ||
         b.responseStatus !== 200 ||
