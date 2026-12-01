@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { createAuthClient } from "better-auth/client";
 import {
@@ -14,6 +14,7 @@ import { ZodError } from "zod";
 
 import { writeArtifact } from "../../support/files.ts";
 import { hashLabel } from "../../support/files.ts";
+import { CLIENT_ROOT } from "./assurance/common";
 import {
   type ComparisonContext,
   compareValues,
@@ -406,10 +407,11 @@ export function compatScenario(
   const register = requiresEnvironment && !process.env[requiresEnvironment] ? test.skip : test;
   register(
     scenarioName,
-    async () => {
+    async ({ task }) => {
       const seed = `${Date.now()}-${crypto.randomUUID()}`;
       const outcome: ScenarioOutcome = {
         name: scenarioName,
+        file: relative(CLIENT_ROOT, task.file.filepath),
         status: "failed",
         coverage: {},
       };

@@ -22,6 +22,7 @@ export type ScenarioCoverage = z.infer<typeof coverageSchema>;
 
 export type ScenarioOutcome = {
   name: string;
+  file?: string;
   status: "passed" | "failed";
   failure?:
     | "comparison"

@@ -272,11 +272,15 @@ The runner records published SDK code executed in Vitest and merges it with the
 matching server coverage. Each scenario phase has its own coverage window.
 During a source mutation replay, the reference SDK evaluates the original
 expression and the comparison SDK evaluates the mutation.
+Fixture and SDK processes share instrumented code keyed by the pinned inventory,
+Node version, transform implementation, and exact input bytes. Coverage windows,
+fixture state, and execution receipts belong to each run.
 
 After the clean baseline, the runner first replays the selected scenarios named
 by the mutation's contracts. When a mutation has no selected contract scenario,
 the runner can try a few scenarios that reached the upstream source line or
-observed the response field. A focused replay counts only when the scenario
+observed the response field. Focused replays open the files recorded for those
+scenarios by the clean baseline. A focused replay counts only when the scenario
 reaches the mutation and fails a behavioral assertion. The runner replays the
 full selected suite when the focused replay does not detect the mutation. Clean
 runs of the full selected suite remain required before and after the campaign.
@@ -334,6 +338,17 @@ dependencies of the reference server's dependencies. It inventories the rest
 from their integrity-pinned npm archives. The policy excludes zero packages and
 zero surfaces. The report gives each package's total and pending entries by kind
 and retains the identifiers for individual gaps.
+An explicit named re-export can share the contract of the same upstream binding
+when its relative module or pinned package entrypoint resolves uniquely. Runtime
+exports and declaration exports resolve through their respective module files.
+The report records the binding used for each derived mapping. A test file can share the mappings of
+its tests once every discovered test in the file has a contract. Package exports,
+ambiguous bindings, and files with no discovered tests still require a mapping.
+The runner measures optional access when it can preserve short-circuiting,
+receivers, and native diagnostics. It measures loop conditions and entry into
+iterator loops and exception handlers. `measuredControlFlow` links each original
+source anchor to the measured branch arms. Explicit contracts keep their scenario
+and mutation requirements.
 Equivalent mutations require explicit, reviewed reasons; survivors are never
 automatically classified as equivalent.
 

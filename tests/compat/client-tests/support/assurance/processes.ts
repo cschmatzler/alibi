@@ -9,7 +9,6 @@ import { serveFixture } from "../../../reference-server/http.ts";
 import { writeArtifact } from "../../../support/files.ts";
 import {
   activeChildren,
-  CACHE_ROOT,
   CLIENT_ROOT,
   command,
   COMPAT_ROOT,
@@ -78,7 +77,6 @@ export async function startFixture(options: {
   role: string;
   inventoryPath: string;
   instrument?: boolean;
-  instrumentCache?: string;
   mutation?: string;
   rustExecutable?: string;
   rustBackend?: "sqlx" | "seaorm";
@@ -140,7 +138,6 @@ export async function startFixture(options: {
         COMPAT_ASSURANCE_INVENTORY: options.inventoryPath,
         COMPAT_ASSURANCE_BRIDGE_FILE: bridge,
         COMPAT_ASSURANCE_SOURCE_MUTATION: options.mutation,
-        COMPAT_ASSURANCE_INSTRUMENT_CACHE: options.instrumentCache,
       },
       stdout: log.fd,
       stderr: log.fd,
@@ -300,6 +297,7 @@ export const suiteSchema = z
       z
         .object({
           name: z.string(),
+          file: z.string().min(1).optional(),
           status: z.enum(["passed", "failed"]),
           failure: z
             .enum([
@@ -354,8 +352,6 @@ export async function runSuite(options: {
     }),
   );
   const instrumentedClient = !!options.left.bridge;
-  const instrumentCache = join(CACHE_ROOT, "sdk-instrumented");
-  if (instrumentedClient) await mkdir(instrumentCache, { recursive: true });
   const output = await command(
     [
       "nub",
@@ -386,7 +382,6 @@ export async function runSuite(options: {
         COMPAT_ASSURANCE_RIGHT_BRIDGE: options.right.bridge,
         COMPAT_ASSURANCE_CLIENT_WORKER: instrumentedClient ? "1" : undefined,
         COMPAT_ASSURANCE_INVENTORY: instrumentedClient ? options.left.inventoryPath : undefined,
-        COMPAT_ASSURANCE_INSTRUMENT_CACHE: instrumentedClient ? instrumentCache : undefined,
         COMPAT_ASSURANCE_SOURCE_MUTATION: instrumentedClient ? options.right.mutation : undefined,
       },
     },

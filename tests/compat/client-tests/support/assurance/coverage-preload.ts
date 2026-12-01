@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,16 @@ import { createInstrumenter } from "istanbul-lib-instrument";
 
 import { collectCliExit, setCliRunner } from "../../../reference-server/fixtures/cli-runner.ts";
 import { serveFixture, setRequestScope } from "../../../reference-server/http.ts";
-import { CLIENT_ROOT, digest, packageRoots, readJSON, upstreamPin, writeJSON } from "./common.ts";
+import {
+  CACHE_ROOT,
+  CLIENT_ROOT,
+  digest,
+  packageRoots,
+  readJSON,
+  upstreamPin,
+  writeJSON,
+} from "./common.ts";
+import { instrumentControlFlow } from "./control-flow.ts";
 import { CoverageScope } from "./coverage-scope.ts";
 import { coverageSchema, type ScenarioCoverage } from "./evidence.ts";
 import type { Inventory } from "./inventory";
@@ -18,7 +27,6 @@ import type { Inventory } from "./inventory";
 const runId = process.env.COMPAT_ASSURANCE_RUN_ID;
 const readyPath = process.env.COMPAT_ASSURANCE_BRIDGE_FILE;
 const inventoryPath = process.env.COMPAT_ASSURANCE_INVENTORY;
-const instrumentCache = process.env.COMPAT_ASSURANCE_INSTRUMENT_CACHE;
 const programReceipt = process.env.COMPAT_ASSURANCE_PROGRAM_COVERAGE;
 const programToken = process.env.COMPAT_ASSURANCE_PROGRAM_TOKEN;
 const vitestWorker = process.env.COMPAT_ASSURANCE_VITEST_WORKER === "1";
@@ -45,11 +53,30 @@ if (
   throw new Error("Coverage preload received an unpinned inventory");
 }
 
+const instrumentCache = join(
+  CACHE_ROOT,
+  "instrumented",
+  digest(
+    JSON.stringify([
+      inventory.digest,
+      process.version,
+      digest(readFileSync(new URL(import.meta.url))),
+    ]),
+  ),
+);
+mkdirSync(instrumentCache, { recursive: true, mode: 0o700 });
+
 const referenceRoots = await packageRoots();
 const roots = clientWorker
   ? [...referenceRoots, ...(await packageRoots(CLIENT_ROOT))]
   : referenceRoots;
 const expected = new Map(inventory.sources.map((source) => [source.id, source]));
+const controlProbes = Map.groupBy(
+  inventory.surfaces.flatMap(({ id, source, controlProbe }) =>
+    controlProbe ? [{ id, source, probe: controlProbe }] : [],
+  ),
+  ({ source }) => source,
+);
 const loaded = new Set<string>();
 const mutationId = process.env.COMPAT_ASSURANCE_SOURCE_MUTATION;
 
@@ -66,8 +93,29 @@ const runtime = globalThis as typeof globalThis & {
 };
 
 const scope = new CoverageScope(vitestWorker);
+let controlHits: Record<string, number> = Object.create(null);
 let mutationHits = 0;
 let mutationActive = !clientWorker;
+
+function hitControlFlow(id: string) {
+  if (scope.accepts()) controlHits[id] = (controlHits[id] ?? 0) + 1;
+}
+
+Object.defineProperties(runtime, {
+  __compatEnterControlFlow: { value: hitControlFlow },
+  __compatObserveNullable: {
+    value: (entered: string, shortCircuited: string, value: unknown) => {
+      hitControlFlow(value === null || value === undefined ? shortCircuited : entered);
+      return value;
+    },
+  },
+  __compatObserveCondition: {
+    value: (truthy: string, falsy: string, value: unknown) => {
+      hitControlFlow(value ? truthy : falsy);
+      return value;
+    },
+  },
+});
 
 Object.defineProperty(runtime, "__compatApplySourceMutation", {
   value: () => {
@@ -105,19 +153,21 @@ function instrumentSource(text: string, id: string): string {
       coverageVariable: "__compatCoverage",
     }).instrumentSync(text, id);
 
-  if (!instrumentCache) return compile();
-  // Cache only the transform. Source integrity is checked before every use.
-  // Different mutation expressions find distinct entries.
+  // Only transformed code is shared. Runs keep independent process state and receipts.
+  // Source integrity and the exact mutated or pristine input determine the cache key.
   const path = join(instrumentCache, `${digest(JSON.stringify([id, digest(text)]))}.txt`);
   try {
-    return readFileSync(path, "utf8");
+    const saved = readFileSync(path, "utf8");
+    const checksum = saved.slice(0, 64);
+    const output = saved.slice(65);
+    if (saved.charAt(64) === "\n" && digest(output) === checksum) return output;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
   const output = compile();
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-  writeFileSync(temporary, output, { mode: 0o600 });
+  writeFileSync(temporary, `${digest(output)}\n${output}`, { mode: 0o600 });
   renameSync(temporary, path);
   return output;
 }
@@ -157,6 +207,8 @@ registerHooks({
         text.slice(0, mutation.start) +
         `(globalThis.__compatApplySourceMutation() ? (${mutation.replacement}) : (${mutation.original}))` +
         text.slice(mutation.end);
+    } else {
+      contents = instrumentControlFlow(contents, controlProbes.get(id) ?? []);
     }
 
     contents = instrumentSource(contents, id);
@@ -182,6 +234,7 @@ function clearCounters() {
         hits.fill(0);
       }
     }
+    controlHits = Object.create(null);
     mutationHits = 0;
     programHits = Object.create(null);
   });
@@ -192,6 +245,7 @@ function snapshot(scenario: string, sourceMutation = mutation?.id ?? null): Scen
   const add = (id: string, count: number) => {
     if (count > 0) hits[id] = (hits[id] ?? 0) + count;
   };
+  for (const [id, count] of Object.entries(controlHits)) add(id, count);
   for (const [source, coverage] of Object.entries(runtime.__compatCoverage ?? {})) {
     // Both SDK phases share the module cache. A rewritten file's counter IDs
     // belong to the mutant, even when the reference phase runs the original expression.
@@ -292,7 +346,6 @@ async function startBridge(path: string) {
           COMPAT_ASSURANCE_RUN_ID: runId,
           COMPAT_ASSURANCE_INVENTORY: inventoryPath,
           COMPAT_ASSURANCE_SOURCE_MUTATION: mutation?.id,
-          COMPAT_ASSURANCE_INSTRUMENT_CACHE: instrumentCache,
           COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
           COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
           COMPAT_ASSURANCE_VITEST_WORKER: probe ? "1" : undefined,

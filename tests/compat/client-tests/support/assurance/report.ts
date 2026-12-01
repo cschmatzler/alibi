@@ -1,9 +1,10 @@
 import { z } from "zod";
 
 import { digest, upstreamPin } from "./common";
+import { controlFlowArms } from "./control-flow";
 import { coverageSchema } from "./evidence";
 import { exactJsonDetections, exactJsonPairSchema } from "./exact-json";
-import type { Inventory, Source, Surface } from "./inventory";
+import { exportAliasEdges, type Inventory, type Source, type Surface } from "./inventory";
 import {
   type Campaign,
   classifyMutation,
@@ -500,6 +501,31 @@ export function assuranceReportForRuns(
       gaps,
     };
   });
+  const aliases = exportAliasEdges(inventory);
+  const pendingAliases = [...mapped].filter((id) => !excludedIds.has(id));
+  const derivedExportMappings: { id: string; from: string }[] = [];
+  for (const from of pendingAliases) {
+    for (const id of aliases.get(from) ?? []) {
+      if (mapped.has(id) || excludedIds.has(id)) continue;
+      mapped.add(id);
+      pendingAliases.push(id);
+      derivedExportMappings.push({ id, from });
+    }
+  }
+  derivedExportMappings.sort((left, right) => left.id.localeCompare(right.id));
+  const testsBySource = Map.groupBy(
+    inventory.surfaces.filter((surface) => surface.kind === "upstream-test"),
+    (surface) => surface.source,
+  );
+  const derivedTestFileMappings: { id: string; tests: string[] }[] = [];
+  for (const file of included) {
+    if (file.kind !== "test-file" || mapped.has(file.id)) continue;
+    const tests = testsBySource.get(file.source)?.map((test) => test.id);
+    if (tests?.length && tests.every((id) => mapped.has(id) && !excludedIds.has(id))) {
+      mapped.add(file.id);
+      derivedTestFileMappings.push({ id: file.id, tests });
+    }
+  }
   const summarize = (kind: Surface["kind"]) => {
     const all = included.filter((surface) => surface.kind === kind);
     return {
@@ -508,7 +534,16 @@ export function assuranceReportForRuns(
       missing: all.filter((surface) => !hits.has(surface.id)).map((surface) => surface.id),
     };
   };
-  const semantic = included.filter((surface) => !["branch", "function"].includes(surface.kind));
+  const measuredControlFlow = included.flatMap(({ id, controlProbe }) => {
+    if (!controlProbe) return [];
+    const arms = controlFlowArms(id, controlProbe);
+    return arms.every((arm) => surfaces.has(arm) && !excludedIds.has(arm)) ? [{ id, arms }] : [];
+  });
+  const measuredControlFlowIds = new Set(measuredControlFlow.map(({ id }) => id));
+  const semantic = included.filter(
+    (surface) =>
+      !["branch", "function"].includes(surface.kind) && !measuredControlFlowIds.has(surface.id),
+  );
   const unmapped = semantic
     .filter((surface) => !mapped.has(surface.id))
     .map((surface) => surface.id);
@@ -581,6 +616,9 @@ export function assuranceReportForRuns(
       unresolvedMutations: unresolvedMutations.length,
     },
     contracts,
+    derivedExportMappings,
+    derivedTestFileMappings,
+    measuredControlFlow,
     packages,
     branches,
     functions,

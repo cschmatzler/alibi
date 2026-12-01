@@ -1,7 +1,7 @@
-import { copyFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { copyFile } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { writeJSON } from "./common";
+import { CLIENT_ROOT, writeJSON } from "./common";
 import type { Inventory, SourceMutation } from "./inventory";
 import {
   type FixtureEnvironment,
@@ -59,12 +59,31 @@ export function validSuite(suite: SuiteResult): boolean {
 }
 
 export function matchingSuites(left: SuiteResult, right: SuiteResult): boolean {
+  const leftFiles = new Map(left.outcomes.map(({ name, file }) => [name, file]));
   return (
     left.runId === right.runId &&
     left.inventoryDigest === right.inventoryDigest &&
     left.harnessDigest === right.harnessDigest &&
-    JSON.stringify([...left.registered].sort()) === JSON.stringify([...right.registered].sort())
+    JSON.stringify([...left.registered].sort()) === JSON.stringify([...right.registered].sort()) &&
+    right.outcomes.every(({ name, file }) => {
+      const expected = leftFiles.get(name);
+      return expected === undefined || file === expected;
+    })
   );
+}
+
+/** Use the baseline's actual Vitest file for each owner. Missing provenance keeps the original filters. */
+export function focusedReplayPaths(baseline: SuiteResult, names: readonly string[]): string[] {
+  const filesByName = new Map(baseline.outcomes.map(({ name, file }) => [name, file]));
+  const selected: string[] = [];
+  for (const name of names) {
+    const file = filesByName.get(name);
+    if (!file || isAbsolute(file) || !file.endsWith(".test.ts")) return baseline.paths;
+    const normalized = relative(CLIENT_ROOT, resolve(CLIENT_ROOT, file));
+    if (normalized !== file || normalized.startsWith(`..${sep}`)) return baseline.paths;
+    selected.push(file);
+  }
+  return selected.length ? [...new Set(selected)] : baseline.paths;
 }
 
 /** A shortlist is only a way to find an observable failure sooner. */
@@ -235,14 +254,11 @@ export async function mutationCampaign(options: {
   env?: Record<string, string | undefined>;
 }): Promise<Campaign> {
   const owned: ManagedFixture[] = [];
-  const instrumentCache = join(options.directory, "instrumented");
-  await mkdir(instrumentCache, { recursive: true, mode: 0o700 });
   const start = async (role: string, mutation?: string) => {
     const fixture = await startFixture({
       ...options,
       role,
       instrument: true,
-      instrumentCache,
       mutation,
     });
     owned.push(fixture);
@@ -333,7 +349,6 @@ export async function mutationCampaign(options: {
               ...options,
               directory: output,
               instrument: true,
-              instrumentCache,
             };
             const [oracle, candidate] = await Promise.allSettled([
               startFixture({ ...fixtureOptions, role: "oracle" }),
@@ -349,6 +364,7 @@ export async function mutationCampaign(options: {
               return await runSuite({
                 ...options,
                 directory: output,
+                paths: focused ? focusedReplayPaths(baseline, focused) : options.paths,
                 left: oracle.value,
                 right: candidate.value,
                 env: {

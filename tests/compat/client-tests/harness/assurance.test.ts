@@ -2,16 +2,20 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
 
 import { expect, test } from "vitest";
 
 import { serveFixture } from "../../reference-server/http.ts";
 import { command, digest, upstreamPin, writeJSON } from "../support/assurance/common";
+import { controlFlowArms, instrumentControlFlow } from "../support/assurance/control-flow";
 import { CoverageScope } from "../support/assurance/coverage-scope";
 import { mergeScenarioCoverage, type ScenarioCoverage } from "../support/assurance/evidence";
 import { generateCase, generatedCaseSchema, reduceActions } from "../support/assurance/generated";
 import {
+  exportAliasEdges,
   type Inventory,
+  publishedEntrypoints,
   runtimeEvidence,
   type Source,
   sourceSurfaces,
@@ -19,6 +23,7 @@ import {
 import {
   type Campaign,
   classifyMutation,
+  focusedReplayPaths,
   type Mutation,
   planMutationScenarios,
 } from "../support/assurance/mutations";
@@ -53,8 +58,184 @@ test("upstream inventory discovers undeclared options, test templates and unmeas
     { ...source, path: "unloaded.mjs" },
     "export function decision(x) { if (x) return x?.field; return null; }",
   );
-  expect(runtime.surfaces.filter((surface) => surface.kind === "branch")).toHaveLength(2);
+  expect(
+    runtime.surfaces.filter(
+      (surface) => surface.kind === "branch" && surface.id.includes("#branch:"),
+    ),
+  ).toHaveLength(2);
+  expect(runtime.surfaces.filter((surface) => surface.controlProbe)).toHaveLength(1);
   expect(runtime.surfaces.some((surface) => surface.kind === "unmeasured-control-flow")).toBe(true);
+});
+
+test("named re-exports share their binding across uniquely resolved upstream modules", () => {
+  const contents = [
+    ["src/implementation.ts", "export function write() { return 1; }"],
+    ["src/ambiguous.ts", "export function write() { return 2; }"],
+    ["src/ambiguous.tsx", "export function write() { return 3; }"],
+    [
+      "src/barrel.ts",
+      `export { write as publish } from "./implementation.js";
+       export { write as uncertain } from "./ambiguous.js";
+       export { write as foreign } from "../sibling.js";
+       export * from "./implementation.js";`,
+    ],
+    [
+      "src/index.ts",
+      `import { publish as binding } from "./barrel.js";
+       export { binding as store };`,
+    ],
+  ] as const;
+  const sources: Source[] = contents.map(([path, text]) => ({
+    id: `git:${path}`,
+    package: "example",
+    path,
+    origin: "repository",
+    sha256: digest(text),
+  }));
+  const sibling: Source = {
+    ...sources[0]!,
+    id: "git:sibling.js",
+    package: "other",
+    path: "sibling.js",
+  };
+  const surfaces = contents.flatMap(([, text], index) => sourceSurfaces(sources[index]!, text));
+  surfaces.push(...sourceSurfaces(sibling, "export function write() { return 4; }"));
+  const inventory: Inventory = {
+    schemaVersion: 1,
+    version: upstreamPin.version,
+    commit: upstreamPin.commit,
+    digest: "inventory",
+    sources: [...sources, sibling],
+    surfaces,
+    mutations: [],
+  };
+  const get = (name: string) => surfaces.find((entry) => entry.name === name)!.id;
+  const aliases = exportAliasEdges(inventory);
+  expect(aliases.get(get("publish"))).toEqual(new Set([get("write"), get("store")]));
+  expect(aliases.get(get("uncertain"))).toBeUndefined();
+  expect(aliases.get(get("foreign"))).toBeUndefined();
+  expect(aliases.get(get("* from ./implementation.js"))).toBeUndefined();
+});
+
+test("published aliases follow pinned entrypoints for runtime code and declarations", () => {
+  const manifest: Source = {
+    id: "npm:@example/implementation/package.json",
+    package: "@example/implementation",
+    path: "package.json",
+    origin: "published",
+    sha256: "manifest",
+    entrypoints: publishedEntrypoints({
+      ".": { types: "./dist/index.d.mts", import: "./dist/index.mjs", default: "./dist/index.mjs" },
+      "./ambiguous": { browser: "./dist/browser.mjs", default: "./dist/index.mjs" },
+      "./blocked": { browser: null, default: "./dist/index.mjs" },
+    }),
+  };
+  const files = [
+    [
+      manifest.package,
+      "index.mjs",
+      `const local = 1; export { local as exposed, local as alsoExposed };`,
+    ],
+    [manifest.package, "index.d.mts", `export declare const exposed: number;`],
+    [
+      "example",
+      "index.mjs",
+      `export { exposed as alias } from "@example/implementation";
+       export { exposed as ambiguous } from "@example/implementation/ambiguous";
+       export { exposed as blocked } from "@example/implementation/blocked";`,
+    ],
+    ["example", "index.d.mts", `export { exposed as typedAlias } from "@example/implementation";`],
+  ] as const;
+  const entries = files.map(([pkg, file, text]) => {
+    const source: Source = {
+      id: `npm:${pkg}/dist/${file}`,
+      package: pkg,
+      path: `dist/${file}`,
+      origin: "published",
+      sha256: digest(text),
+    };
+    return { source, surfaces: sourceSurfaces(source, text) };
+  });
+  const edges = exportAliasEdges({
+    schemaVersion: 1,
+    version: upstreamPin.version,
+    commit: upstreamPin.commit,
+    digest: "inventory",
+    sources: [manifest, ...entries.map(({ source }) => source)],
+    surfaces: entries.flatMap(({ surfaces }) => surfaces),
+    mutations: [],
+  });
+  const [runtime, types, importer, typedImporter] = entries;
+  expect(edges.get(importer!.surfaces[0]!.id)).toEqual(new Set([runtime!.surfaces[0]!.id]));
+  expect(edges.get(runtime!.surfaces[1]!.id)).toEqual(new Set([runtime!.surfaces[0]!.id]));
+  expect(edges.get(typedImporter!.surfaces[0]!.id)).toEqual(new Set([types!.surfaces[0]!.id]));
+  expect(edges.has(importer!.surfaces[1]!.id)).toBe(false);
+  expect(edges.has(importer!.surfaces[2]!.id)).toBe(false);
+});
+
+test("control-flow probes preserve short circuits, receivers, loop bodies and catch behavior", () => {
+  const text = `
+    let evaluated = 0;
+    const owner = { value: 3, read() { return this.value; } };
+    const read = (input) => input?.value;
+    const load = () => { evaluated++; return owner; };
+    const called = () => 4;
+    let total = 0;
+    for (const n of [1, 2]) total += n;
+    while (total > 1) total--;
+    try { throw new Error("fixture"); } catch { total++; }
+    let diagnostic;
+    const received = { invalid: 0 };
+    try { received?.invalid(); } catch (error) { diagnostic = error.message; }
+    globalThis.result = [read(owner), read(null), load()?.value, owner?.read(), owner.read?.(), called?.(), evaluated, total, diagnostic];
+  `;
+  const source: Source = {
+    id: "npm:probe/dist/index.mjs",
+    package: "probe",
+    path: "dist/index.mjs",
+    origin: "published",
+    sha256: digest(text),
+  };
+  const { surfaces } = runtimeEvidence(source, text);
+  const probes = surfaces.flatMap(({ id, controlProbe }) =>
+    controlProbe ? [{ id, probe: controlProbe }] : [],
+  );
+  const counts = new Map<string, number>();
+  const hit = (id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
+  const context = {
+    result: null,
+    __compatEnterControlFlow: hit,
+    __compatObserveNullable(entered: string, shortCircuited: string, value: unknown) {
+      hit(value === null || value === undefined ? shortCircuited : entered);
+      return value;
+    },
+    __compatObserveCondition(truthy: string, falsy: string, value: unknown) {
+      hit(value ? truthy : falsy);
+      return value;
+    },
+  };
+  runInNewContext(instrumentControlFlow(text, probes), context);
+  expect(context.result).toEqual([
+    3,
+    undefined,
+    3,
+    3,
+    3,
+    4,
+    1,
+    2,
+    "received?.invalid is not a function",
+  ]);
+  const read = probes.find(({ probe }) => text.slice(probe.start, probe.end) === "input")!;
+  expect(controlFlowArms(read.id, read.probe).map((id) => counts.get(id))).toEqual([1, 1]);
+  const loops = surfaces.filter((entry) => entry.name === "ForOfStatement entered");
+  expect(loops.map(({ id }) => counts.get(id))).toEqual([2]);
+  const whileLoop = probes.find(({ probe }) => probe.kind === "condition")!;
+  expect(controlFlowArms(whileLoop.id, whileLoop.probe).map((id) => counts.get(id))).toEqual([
+    2, 1,
+  ]);
+  const handlers = surfaces.filter((entry) => entry.name === "CatchClause entered");
+  expect(handlers.map(({ id }) => counts.get(id))).toEqual([1, 1]);
 });
 
 function suite(): SuiteResult {
@@ -101,6 +282,23 @@ const mutation: Mutation = {
   pointer: ["ok"],
   scenario: "owner",
 };
+
+test("focused mutation replay opens only the baseline files of its selected scenarios", () => {
+  const baseline = suite();
+  baseline.paths = ["tests"];
+  baseline.outcomes[0]!.file = "tests/owner.test.ts";
+  baseline.outcomes.push(
+    { name: "same file", status: "passed", file: "tests/owner.test.ts", coverage: {} },
+    { name: "other file", status: "passed", file: "tests/other.test.ts", coverage: {} },
+  );
+  expect(focusedReplayPaths(baseline, ["owner", "same file", "other file"])).toEqual([
+    "tests/owner.test.ts",
+    "tests/other.test.ts",
+  ]);
+  expect(focusedReplayPaths(baseline, ["owner", "missing"])).toEqual(baseline.paths);
+  baseline.outcomes[0]!.file = "../foreign.test.ts";
+  expect(focusedReplayPaths(baseline, ["owner"])).toEqual(baseline.paths);
+});
 
 test("mutation detection requires a reached behavioral failure and clean matching execution", () => {
   const baseline = suite();

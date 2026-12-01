@@ -1,10 +1,11 @@
 import { readdir, readFile, rm } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 
 import { parse } from "@babel/parser";
 import { createInstrumenter } from "istanbul-lib-instrument";
 
 import { digest, filesUnder, upstreamPin, writeJSON } from "./common";
+import { controlFlowArms, instrumentControlFlow, type ControlProbe } from "./control-flow";
 import { upstreamSource, verifiedPublishedRoots, withPublishedArchive } from "./source";
 
 type Node = {
@@ -21,6 +22,7 @@ export type Source = {
   path: string;
   origin: "published" | "repository";
   sha256: string;
+  entrypoints?: Record<string, { runtime: string[]; types: string[] }>;
 };
 
 export type Surface = {
@@ -42,6 +44,9 @@ export type Surface = {
   end?: number;
   snippetHash?: string;
   dynamic?: boolean;
+  reexport?: { specifier: string; name: string };
+  localExport?: { name: string; types: boolean; declaration: boolean };
+  controlProbe?: ControlProbe;
 };
 
 export type SourceMutation = {
@@ -175,19 +180,24 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
   }
 
   const program = root.program as Node;
+  const topLevel = new Set(program.body as Node[]);
+  const imports = new Map<string, NonNullable<Surface["reexport"]>>();
 
-  for (const value of program.body as Node[]) {
-    if (
-      value.type === "ImportDeclaration" &&
-      node(value.source) &&
-      ["vitest", "bun:test", "node:test"].includes(String(value.source.value))
-    ) {
-      for (const specifier of value.specifiers as Node[]) {
-        const imported = named(specifier.imported);
-        const local = named(specifier.local);
-        if (local && imported && ["test", "it", "describe", "suite"].includes(imported)) {
-          bindings.set(local, ["describe", "suite"].includes(imported) ? "suite" : "case");
-        }
+  for (const value of topLevel) {
+    if (value.type !== "ImportDeclaration") continue;
+    const from = named(value.source);
+    if (!from) continue;
+    for (const specifier of value.specifiers as Node[]) {
+      const imported =
+        specifier.type === "ImportDefaultSpecifier" ? "default" : named(specifier.imported);
+      const local = named(specifier.local);
+      if (!local || !imported) continue;
+      imports.set(local, { specifier: from, name: imported });
+      if (
+        ["vitest", "bun:test", "node:test"].includes(from) &&
+        ["test", "it", "describe", "suite"].includes(imported)
+      ) {
+        bindings.set(local, ["describe", "suite"].includes(imported) ? "suite" : "case");
       }
     }
   }
@@ -299,14 +309,38 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
         for (const item of declarations) {
           const name = named(item.id);
           if (name) {
-            result.push(surface(source, text, item, "export", name));
+            const entry = surface(source, text, item, "export", name);
+            if (topLevel.has(value)) {
+              entry.localExport = {
+                name,
+                types:
+                  value.exportKind === "type" ||
+                  declaration.type === "TSInterfaceDeclaration" ||
+                  declaration.type === "TSTypeAliasDeclaration",
+                declaration: true,
+              };
+            }
+            result.push(entry);
           }
         }
       }
       for (const specifier of (value.specifiers as Node[]) ?? []) {
         const name = named(specifier.exported);
         if (name) {
-          result.push(surface(source, text, specifier, "export", name));
+          const entry = surface(source, text, specifier, "export", name);
+          const original = named(specifier.local);
+          if (specifier.type === "ExportSpecifier" && original && topLevel.has(value)) {
+            const from = named(value.source);
+            const reexport = from ? { specifier: from, name: original } : imports.get(original);
+            if (reexport) entry.reexport = reexport;
+            else
+              entry.localExport = {
+                name: original,
+                types: value.exportKind === "type" || specifier.exportKind === "type",
+                declaration: false,
+              };
+          }
+          result.push(entry);
         }
       }
     }
@@ -328,6 +362,177 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
   return result;
 }
 
+function relativeModulePaths(source: Source, specifier: string): string[] {
+  if ((!specifier.startsWith("./") && !specifier.startsWith("../")) || /[?#\0]/.test(specifier)) {
+    return [];
+  }
+  const path = posix.join(posix.dirname(source.path), specifier);
+  const ext = posix.extname(path);
+  const base = ext ? path.slice(0, -ext.length) : path;
+  if (/\.d\.[cm]?ts$/.test(source.path)) {
+    switch (ext) {
+      case ".mjs":
+        return [`${base}.d.mts`];
+      case ".cjs":
+        return [`${base}.d.cts`];
+      case ".js":
+        return [`${base}.d.ts`];
+      default:
+        return /\.d\.[cm]?ts$/.test(path) ? [path] : [];
+    }
+  }
+  if (source.origin === "published") return [path];
+  switch (ext) {
+    case ".js":
+      return [path, `${base}.ts`, `${base}.tsx`];
+    case ".mjs":
+      return [path, `${base}.mts`];
+    case ".cjs":
+      return [path, `${base}.cts`];
+    case "":
+      return [path, `${path}.ts`, `${path}.tsx`, `${path}/index.ts`, `${path}/index.tsx`];
+    default:
+      return [path];
+  }
+}
+
+export function publishedEntrypoints(exports: unknown): NonNullable<Source["entrypoints"]> {
+  const entries =
+    exports && typeof exports === "object" && !Array.isArray(exports)
+      ? Object.entries(exports)
+      : [];
+  const subpaths: [string, unknown][] = entries.some(([name]) => name.startsWith("."))
+    ? entries
+    : [[".", exports]];
+  const result: NonNullable<Source["entrypoints"]> = Object.create(null);
+  for (const [name, target] of subpaths) {
+    if (!(name === "." || name.startsWith("./")) || name.includes("*")) continue;
+    const runtime = new Set<string>();
+    const types = new Set<string>();
+    let runtimeBlocked = false;
+    let typesBlocked = false;
+    const collect = (value: unknown, typesCondition = false) => {
+      if (typeof value === "string") {
+        const path = value.startsWith("./") ? value.slice(2) : "";
+        const declarations = typesCondition || /\.d\.[cm]?ts$/.test(path);
+        if (path && !/[?#*\\]/.test(path) && posix.normalize(path) === path) {
+          (declarations ? types : runtime).add(path);
+        } else if (declarations) typesBlocked = true;
+        else runtimeBlocked = true;
+      } else if (value && typeof value === "object") {
+        for (const [condition, child] of Object.entries(value)) {
+          collect(child, typesCondition || condition === "types" || condition.startsWith("types@"));
+        }
+      } else if (typesCondition) typesBlocked = true;
+      else runtimeBlocked = true;
+    };
+    collect(target);
+    result[name] = {
+      runtime: runtimeBlocked ? [] : [...runtime].sort(),
+      types: typesBlocked ? [] : [...types].sort(),
+    };
+  }
+  return result;
+}
+
+function publishedPackageReference(specifier: string) {
+  const segments = specifier.split("/");
+  const packageSegments = specifier.startsWith("@") ? 2 : 1;
+  const packageName = segments.slice(0, packageSegments).join("/");
+  if (!packageName || segments.length < packageSegments || /[?#:\\]/.test(specifier)) return;
+  const subpath = segments.slice(packageSegments);
+  return { packageName, entrypoint: subpath.length ? `./${subpath.join("/")}` : "." };
+}
+
+/** Index only named exports that resolve to the same unambiguous binding. */
+export function exportAliasEdges(inventory: Inventory): ReadonlyMap<string, Set<string>> {
+  const sourceKey = (source: Source, path = source.path) =>
+    JSON.stringify([source.origin, source.package, path]);
+  const exportKey = (source: string, name: string) => JSON.stringify([source, name]);
+  const sources = new Map(inventory.sources.map((source) => [source.id, source]));
+  const modules = Map.groupBy(inventory.sources, (source) => sourceKey(source));
+  const exports = Map.groupBy(
+    inventory.surfaces.filter((entry) => entry.kind === "export"),
+    (entry) => exportKey(entry.source, entry.name),
+  );
+  const edges = new Map<string, Set<string>>();
+  const connect = (from: string, to: string) => {
+    const existing = edges.get(from);
+    if (existing) existing.add(to);
+    else edges.set(from, new Set([to]));
+  };
+  const connectPair = (from: string, to: string) => {
+    connect(from, to);
+    connect(to, from);
+  };
+
+  const localBindings = Map.groupBy(
+    inventory.surfaces.filter((entry) => entry.kind === "export" && entry.localExport),
+    (entry) => JSON.stringify([entry.source, entry.localExport!.name, entry.localExport!.types]),
+  );
+  for (const [first, ...others] of localBindings.values()) {
+    if (!first || !others.length) continue;
+    if ([first, ...others].filter((entry) => entry.localExport!.declaration).length > 1) continue;
+    for (const alias of others) connectPair(first.id, alias.id);
+  }
+
+  for (const entry of inventory.surfaces) {
+    if (entry.kind !== "export" || !entry.reexport) continue;
+    const source = sources.get(entry.source);
+    if (!source) continue;
+    const { specifier, name } = entry.reexport;
+    let targetPackage = source;
+    let paths = relativeModulePaths(source, specifier);
+    if (!paths.length && source.origin === "published") {
+      const reference = publishedPackageReference(specifier);
+      if (!reference) continue;
+      const manifest = sources.get(`npm:${reference.packageName}/package.json`);
+      const entrypoint = manifest?.entrypoints?.[reference.entrypoint];
+      if (!manifest || !entrypoint) continue;
+      targetPackage = manifest;
+      paths = /\.d\.[cm]?ts$/.test(source.path) ? entrypoint.types : entrypoint.runtime;
+      if (paths.length !== 1) continue;
+    }
+    const targets = paths.flatMap((path) => modules.get(sourceKey(targetPackage, path)) ?? []);
+    const [target] = targets;
+    if (targets.length !== 1 || !target || target.id === entry.source) continue;
+    const definitions = exports.get(exportKey(target.id, name));
+    if (definitions?.length !== 1) continue;
+    connectPair(entry.id, definitions[0]!.id);
+  }
+  return edges;
+}
+
+function controlProbe(value: Node, inCallee: boolean): ControlProbe | undefined {
+  if (value.type === "OptionalCallExpression") return;
+  if (value.type === "OptionalMemberExpression") {
+    // Wrapping a callable operand can alter native TypeError diagnostics even when
+    // receiver binding and short-circuiting are otherwise preserved.
+    if (value.optional !== true || inCallee) return;
+    const operand = value.object;
+    if (!node(operand) || operand.type === "Super") return;
+    // Keep an earlier optional segment within the original short-circuit chain.
+    if (operand.type === "OptionalMemberExpression" || operand.type === "OptionalCallExpression") {
+      return;
+    }
+    return { kind: "nullable", start: operand.start, end: operand.end };
+  }
+  if (
+    ["ForStatement", "WhileStatement", "DoWhileStatement"].includes(value.type) &&
+    node(value.test)
+  ) {
+    return { kind: "condition", start: value.test.start, end: value.test.end };
+  }
+  if (node(value.body)) {
+    return {
+      kind: "body",
+      start: value.body.start,
+      end: value.body.end,
+      block: value.body.type === "BlockStatement",
+    };
+  }
+}
+
 export function runtimeEvidence(source: Source, text: string) {
   const instrumenter = createInstrumenter({
     esModules: true,
@@ -337,6 +542,7 @@ export function runtimeEvidence(source: Source, text: string) {
   instrumenter.instrumentSync(text, source.id);
   const coverage = instrumenter.lastFileCoverage();
   const surfaces: Surface[] = [];
+  const controlProbes: { id: string; probe: ControlProbe; entry: Surface }[] = [];
 
   for (const [id, branch] of Object.entries(coverage.branchMap)) {
     branch.locations.forEach((location, arm) =>
@@ -377,7 +583,7 @@ export function runtimeEvidence(source: Source, text: string) {
     });
   }
 
-  function visit(value: Node) {
+  function visit(value: Node, inCallee = false) {
     if (
       [
         "OptionalMemberExpression",
@@ -390,7 +596,10 @@ export function runtimeEvidence(source: Source, text: string) {
         "CatchClause",
       ].includes(value.type)
     ) {
-      surfaces.push(surface(source, text, value, "unmeasured-control-flow", value.type));
+      const entry = surface(source, text, value, "unmeasured-control-flow", value.type);
+      const probe = controlProbe(value, inCallee);
+      if (probe) controlProbes.push({ id: entry.id, probe, entry });
+      surfaces.push(entry);
     }
 
     if (["IfStatement", "ConditionalExpression"].includes(value.type) && node(value.test)) {
@@ -434,12 +643,53 @@ export function runtimeEvidence(source: Source, text: string) {
       add(value, "omit-effect", "undefined");
     }
 
-    for (const child of children(value)) {
-      visit(child);
-    }
+    const callee = ["CallExpression", "NewExpression", "OptionalCallExpression"].includes(
+      value.type,
+    )
+      ? value.callee
+      : value.type === "TaggedTemplateExpression"
+        ? value.tag
+        : undefined;
+    for (const child of children(value)) visit(child, inCallee || child === callee);
   }
 
   visit(ast(text, false));
+
+  if (controlProbes.length) {
+    // Probes add no line breaks or decision nodes. Keep the existing branch and
+    // function identities only when Istanbul agrees about the original counters.
+    const shape = (file: typeof coverage) =>
+      JSON.stringify([
+        Object.entries(file.branchMap).map(([id, branch]) => [
+          id,
+          branch.type,
+          branch.loc.start?.line,
+          branch.locations.map((location) => location.start?.line),
+        ]),
+        Object.entries(file.fnMap).map(([id, fn]) => [id, fn.name, fn.loc.start.line]),
+      ]);
+    let keepsCounters = false;
+    try {
+      instrumenter.instrumentSync(instrumentControlFlow(text, controlProbes), source.id);
+      keepsCounters = shape(coverage) === shape(instrumenter.lastFileCoverage());
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (keepsCounters) {
+      for (const { id, probe, entry } of controlProbes) {
+        entry.controlProbe = probe;
+        for (const arm of controlFlowArms(id, probe)) {
+          surfaces.push({
+            id: arm,
+            source: source.id,
+            kind: "branch",
+            name: `${entry.name} ${arm.slice(arm.lastIndexOf("#") + 1)}`,
+            line: entry.line,
+          });
+        }
+      }
+    }
+  }
   return { surfaces, mutations };
 }
 
@@ -450,12 +700,14 @@ async function buildInventory(): Promise<Inventory> {
 
   const collectPublished = async (name: string, root: string) => {
     const text = await readFile(join(root, "package.json"), "utf8");
+    const metadata = JSON.parse(text) as { exports?: unknown; bin?: unknown };
     const manifest: Source = {
       id: `npm:${name}/package.json`,
       package: name,
       path: "package.json",
       origin: "published",
       sha256: digest(text),
+      entrypoints: publishedEntrypoints(metadata.exports),
     };
     sources.push(manifest);
     surfaces.push({
@@ -465,7 +717,6 @@ async function buildInventory(): Promise<Inventory> {
       name,
       line: 1,
     });
-    const metadata = JSON.parse(text) as { exports?: unknown; bin?: unknown };
     const exports = metadata.exports;
 
     if (exports && typeof exports === "object") {
@@ -620,7 +871,7 @@ async function buildInventory(): Promise<Inventory> {
     sources,
     surfaces,
     mutations,
-    instrumentation: "istanbul-lib-instrument@6.0.3:__compatCoverage",
+    instrumentation: "istanbul-lib-instrument@6.0.3:__compatCoverage+control-flow-v1",
   };
   return {
     schemaVersion: 1,
