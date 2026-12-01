@@ -46,6 +46,7 @@ import { casingFixture } from "./fixtures/casing-fixture";
 import { cimdDiscoveryFixture } from "./fixtures/cimd-discovery-fixture";
 import { cimdValidation } from "./fixtures/cimd-validation-fixture";
 import { adapterGeneratedRowsFixture, adapterSuiteFixture, adapterTransactionsFixture } from "./fixtures/adapter-generated-rows";
+import { autoChangesetFixture } from "./fixtures/auto-changeset-fixture";
 import { cliCheckFixture } from "./fixtures/cli-check-fixture";
 import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
 import { releaseCollectionFixture } from "./fixtures/release-collection-fixture";
@@ -3326,6 +3327,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/adapter-suite" && request.method === "GET") {
         return adapterSuiteFixture();
+      }
+      if (url.pathname === "/api/auth/__test/auto-changeset" && request.method === "POST") {
+        return autoChangesetFixture(request);
       }
       if (url.pathname === "/api/auth/__test/release-rewrite" && request.method === "POST") {
         return releaseRewriteFixture(request);

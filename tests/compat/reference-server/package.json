@@ -75,5 +75,12 @@
     "@types/pg": "8.20.0",
     "vitest": "5.0.4"
   },
-  "packageManager": "nub@0.9.6"
+  "packageManager": "nub@0.9.6",
+  "overrides": {
+    "@octokit/core": "7.0.7",
+    "@octokit/endpoint": "11.0.4",
+    "@octokit/graphql": "9.0.4",
+    "@octokit/request": "10.0.15",
+    "@octokit/request-error": "7.1.1"
+  }
 }

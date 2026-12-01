@@ -1,10 +1,9 @@
 mod context;
-mod gateway;
 
 use super::approve_rewrite;
 use super::input::{Rewrite, Rewrites};
+use crate::release::gateway::{Failure, Gateway, Phase};
 use context::{Context, Entry};
-use gateway::{Failure, Gateway, Phase};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::{Value, json};

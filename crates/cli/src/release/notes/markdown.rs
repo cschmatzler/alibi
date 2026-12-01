@@ -10,7 +10,7 @@ pub(super) fn unsupported_inline(value: &str) -> bool {
         || to_mdast(value, &ParseOptions::gfm()).map_or(true, |node| unsupported(&node, false))
 }
 
-pub(super) fn unsupported_description(value: &str) -> bool {
+pub(in crate::release) fn unsupported_description(value: &str) -> bool {
     to_mdast(value, &ParseOptions::gfm()).map_or(true, |node| unsupported(&node, true))
 }
 

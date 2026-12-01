@@ -2772,6 +2772,30 @@
       ]
     },
     {
+      "id": "release-tooling-auto-changeset",
+      "claim": "Automatic changesets skip promotion, private packages and existing manual changesets, enforce patch-only branches, and preserve the generated or deterministic description after paginated GitHub reads.",
+      "upstream": [
+        { "id": "git:packages/release-tooling/src/changesets/recommend.ts#export:1468:5400:recommendChangeset" },
+        { "id": "git:packages/release-tooling/src/changesets/rewrite.ts#export:1430:1662:createChangesetFallback" },
+        { "id": "git:packages/release-tooling/src/changesets/rewrite.ts#export:1671:2130:rewriteChangesetDescription" },
+        { "id": "git:packages/release-tooling/test/changeset-recommend.test.ts#upstream-test:474:1164:changeset recommendation > skips private release-tooling changes" }
+      ],
+      "scenarios": [
+        "automatic changesets apply branch policy and report generated and fallback descriptions"
+      ],
+      "mutations": [
+        "wire:db62214281523d7cd70790cc",
+        "wire:2e9e30d8a1b9dfdcfb9453c9",
+        "wire:a8dbdb17c06ec17bf47a923c",
+        "wire:d184ce4319c36adb47622703",
+        "wire:fad46fe77143c94dca7e6283",
+        "wire:b2e4b7b2b5b0bdc90eec025a",
+        "wire:9b5db22af6d9f3b43b80dbfa",
+        "wire:a49d2c787de36e4ec79e1832",
+        "wire:278a2a979cb9d10c638c6f7f"
+      ]
+    },
+    {
       "id": "release-tooling-json-syntax",
       "claim": "Malformed release manifests, rewrites, comment fallbacks, and changeset state produce the Node JSON syntax message with exit code one and leave output artifacts absent.",
       "upstream": [

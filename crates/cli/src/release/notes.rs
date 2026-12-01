@@ -1,6 +1,6 @@
 pub(super) mod comment;
 mod input;
-mod markdown;
+pub(super) mod markdown;
 pub(super) mod rewrite;
 
 use super::FILTERED_DOMAINS;

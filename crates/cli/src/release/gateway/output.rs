@@ -1,5 +1,5 @@
 use super::{Failure, Phase};
-use crate::release::notes::markdown::trim;
+use alibi_core::utils::javascript::trim;
 use serde_json::{Map, Value};
 
 pub(super) fn decode(
@@ -43,7 +43,16 @@ pub(super) fn decode(
     let mut issues = Issues::default();
     if let Some(root) = issues.object(Some(&mut value), "") {
         let field = phase.field();
-        if let Some(rows) = issues.object(root.get_mut(field), field) {
+        if matches!(phase, Phase::Changeset) {
+            if let Some(Value::String(description)) = root.get_mut(field) {
+                *description = trim(description).to_owned();
+                for code in crate::release::changeset::description_issues(description) {
+                    issues.push(field, code);
+                }
+            } else {
+                issues.push(field, "invalid_type");
+            }
+        } else if let Some(rows) = issues.object(root.get_mut(field), field) {
             for id in ids {
                 let path = format!("{field}.{id}");
                 if let Some(row) = issues.object(rows.get_mut(*id), &path) {
@@ -60,6 +69,10 @@ pub(super) fn decode(
     let Value::Object(mut root) = value else {
         unreachable!("output was validated")
     };
+    if matches!(phase, Phase::Changeset) {
+        println!("AI generation: {} ({usage} tokens)", phase.model());
+        return Ok(root);
+    }
     let Some(Value::Object(rows)) = root.remove(phase.field()) else {
         unreachable!("output was validated")
     };

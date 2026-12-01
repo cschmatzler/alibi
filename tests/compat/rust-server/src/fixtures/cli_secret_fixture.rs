@@ -1,3 +1,4 @@
+mod auto_changeset;
 mod release_rewrite;
 
 use crate::TestSchema;
@@ -30,6 +31,7 @@ pub(crate) fn router() -> Router<Arc<Alibi<TestSchema>>> {
             post(release_conventional_header),
         )
         .route("/api/auth/__test/release-render", post(release_render))
+        .route("/api/auth/__test/auto-changeset", post(auto_changeset::probe))
         .route("/api/auth/__test/release-rewrite", post(release_rewrite::probe))
         .route("/api/auth/__test/release-history", get(release_history))
         .route("/api/auth/__test/release-collection", get(release_collection))

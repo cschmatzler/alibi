@@ -17,6 +17,7 @@ pub(super) enum Phase {
     Review,
     Repair,
     ReviewRepair,
+    Changeset,
 }
 
 impl Phase {
@@ -26,20 +27,28 @@ impl Phase {
             Self::Review => "release_note_reviews",
             Self::Repair => "release_note_repairs",
             Self::ReviewRepair => "release_note_repair_reviews",
+            Self::Changeset => "changeset_description",
         }
     }
 
     fn instructions(self) -> String {
         let step = match self {
-            Self::Write => include_str!("prompts/rewrite.prompt.md"),
-            Self::Repair => include_str!("prompts/repair.prompt.md"),
-            Self::Review | Self::ReviewRepair => include_str!("prompts/review.prompt.md"),
+            Self::Changeset => return include_str!("gateway/prompts/changeset.prompt.md").into(),
+            Self::Write => include_str!("gateway/prompts/rewrite.prompt.md"),
+            Self::Repair => include_str!("gateway/prompts/repair.prompt.md"),
+            Self::Review | Self::ReviewRepair => {
+                include_str!("gateway/prompts/review.prompt.md")
+            }
         };
-        format!("{step}\n{}", include_str!("prompts/entry.prompt.md"))
+        format!(
+            "{step}\n{}",
+            include_str!("gateway/prompts/entry.prompt.md")
+        )
     }
 
     fn description(self) -> &'static str {
         match self {
+            Self::Changeset => "A user-focused changeset description",
             Self::Write => "User-focused release-note titles and migration instructions",
             Self::Repair => "Release-note rewrites corrected from reviewer feedback",
             Self::Review | Self::ReviewRepair => "Factual and actionable release-note review",
@@ -51,18 +60,25 @@ impl Phase {
     }
 
     fn model(self) -> &'static str {
-        if self.is_review() {
-            "openai/gpt-6.1-sol"
-        } else {
-            "anthropic/claude-sonnet-5.5"
+        match self {
+            Self::Changeset => "anthropic/claude-haiku-5.5",
+            Self::Review | Self::ReviewRepair => "openai/gpt-6.1-sol",
+            Self::Repair | Self::Write => "anthropic/claude-sonnet-5.5",
         }
     }
 
     fn field(self) -> &'static str {
-        if self.is_review() {
-            "reviews"
-        } else {
-            "rewrites"
+        match self {
+            Self::Changeset => "description",
+            Self::Review | Self::ReviewRepair => "reviews",
+            Self::Repair | Self::Write => "rewrites",
+        }
+    }
+
+    fn max_tokens(self) -> u32 {
+        match self {
+            Self::Changeset => 1_200,
+            _ => MAX_TOKENS,
         }
     }
 }
@@ -102,7 +118,7 @@ impl Gateway {
         ids: &[&str],
     ) -> Result<Map<String, Value>, Failure> {
         let body = json!({
-            "maxOutputTokens": MAX_TOKENS,
+            "maxOutputTokens": phase.max_tokens(),
             "temperature": 0,
             "toolChoice": { "type": "auto" },
             "responseFormat": {
@@ -119,6 +135,16 @@ impl Gateway {
             .await
             .map_err(|_| format!("AI generation {} timed out", phase.name()))??;
         output::decode(phase, ids, &raw)
+    }
+
+    pub(super) async fn changeset(&self, prompt: String) -> Result<String, Failure> {
+        let mut result = self.generate(Phase::Changeset, prompt, &[]).await?;
+        let Some(Value::String(description)) = result.remove(Phase::Changeset.field()) else {
+            return Err(Failure::from(
+                "Missing generated changeset description".to_owned(),
+            ));
+        };
+        Ok(description)
     }
 
     async fn request(&self, phase: Phase, body: &Value) -> Result<Value, Failure> {
@@ -194,6 +220,17 @@ fn strict_object(properties: Map<String, Value>) -> Map<String, Value> {
 }
 
 fn schema(phase: Phase, ids: &[&str]) -> Value {
+    if matches!(phase, Phase::Changeset) {
+        return json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": { "description": {
+                "type": "string", "minLength": 1, "maxLength": 2000,
+                "description": "A user-focused changeset description of at most 200 words",
+            } },
+            "required": ["description"], "additionalProperties": false,
+        });
+    }
     let fields = if phase.is_review() {
         Map::from_iter([
             (

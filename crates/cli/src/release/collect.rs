@@ -1,5 +1,4 @@
-mod github;
-
+use super::github::{Reader, parse_repository};
 use super::history::{
     Git, PRE_RELEASE_STATE, changeset_ids, prerelease_changesets, previous_tag, set_output,
     valid_changeset_id, version_commit,
@@ -9,7 +8,6 @@ use super::{
     resolve_domain, resolve_package,
 };
 use alibi_core::utils::javascript::trim;
-use github::Reader;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use semver::Version;
@@ -60,10 +58,7 @@ pub(super) fn run(args: Args) -> Result<(), String> {
     let version = release_version(&args.version)?;
     let repository = environment("GITHUB_REPOSITORY")
         .ok_or_else(|| "GITHUB_REPOSITORY is required".to_owned())?;
-    let (owner, repo) = repository
-        .split_once('/')
-        .filter(|(owner, repo)| !owner.is_empty() && !repo.is_empty() && !repo.contains('/'))
-        .ok_or_else(|| format!("Invalid GitHub repository: {repository}"))?;
+    let (owner, repo) = parse_repository(&repository)?;
     let git = Git::new("HEAD")?;
     let commit = if !args.commit_ref.is_empty() {
         args.commit_ref

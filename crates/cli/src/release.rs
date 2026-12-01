@@ -1,4 +1,7 @@
+mod changeset;
 mod collect;
+mod gateway;
+mod github;
 mod header;
 mod history;
 mod notes;
@@ -52,6 +55,8 @@ pub(crate) enum Command {
         #[arg(long)]
         branch: String,
     },
+    /// Recommend a changeset for a GitHub pull request.
+    AutoChangeset,
     /// Collect raw release notes, a manifest and a rewrite context from Git history.
     Collect(collect::Args),
     /// Generate and review release-note rewrites with AI Gateway.
@@ -102,6 +107,7 @@ pub(crate) fn run(command: Command) -> Result<(), String> {
         Command::Candidate { version, branch } => {
             return history::candidate(&release_version(&version)?, &branch);
         }
+        Command::AutoChangeset => return changeset::run(),
         Command::Collect(args) => return collect::run(args),
         Command::Rewrite { context, output } => return notes::rewrite::run(&context, &output),
         Command::Render {
