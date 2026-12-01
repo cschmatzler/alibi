@@ -366,6 +366,9 @@ export function createTracingFetch(
       const keyringInput = verificationInput as
         | Partial<RequestWindow["jwtKeyringInput"] & { profile: unknown; operation: unknown }>
         | undefined;
+      const applicationKey = (verificationInput as { key?: unknown } | undefined)?.key;
+      const isApplicationKeyVerification =
+        request.method === "POST" && url.pathname === "/__test/api-key-storage/verify";
       const entry: TraceEntry = {
         [requestWindow]: {
           startedAt,
@@ -435,6 +438,13 @@ export function createTracingFetch(
               })()
             : {}),
           ...(verificationObserverDigest ? { verificationObserverDigest } : {}),
+          ...(isApplicationKeyVerification && typeof applicationKey === "string"
+            ? {
+                applicationApiKeyHash: createHash("sha256")
+                  .update(applicationKey)
+                  .digest("base64url"),
+              }
+            : {}),
           ...(inputOwner ? { inputOwner } : {}),
           ...(url.pathname.endsWith("/sign-in/email")
             ? (() => {
@@ -466,6 +476,7 @@ export function createTracingFetch(
         responseCookies: responseCookies(response),
         responseBodyShape: bodyShape(responseText),
         ...(url.pathname === "/__test/server-api/bearer" ||
+        isApplicationKeyVerification ||
         url.pathname === "/__test/api-key/create" ||
         (request.method === "GET" && url.pathname === "/__test/verification-publications") ||
         (request.method === "POST" &&

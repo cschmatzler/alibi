@@ -24,6 +24,8 @@ export type RequestWindow = {
   verificationInput?: unknown;
   /** Integrity of the original complete parsed observer response, separate from compared output. */
   verificationObserverDigest?: string;
+  /** Digest of the credential sent to the application API-key verification fixture. */
+  applicationApiKeyHash?: string;
   /** Original remote signer input and signed response, before any client projection. */
   remoteJwtSigning?: { input: unknown; response: unknown; digest: string };
   /** Complete callback receipt from the real signer observer. */

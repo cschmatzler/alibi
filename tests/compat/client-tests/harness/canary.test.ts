@@ -7,7 +7,12 @@ import { expect, test } from "vitest";
 
 import { serveFixture } from "../../reference-server/http.ts";
 import { compareValues } from "../support/compare";
-import { createTracingFetch, requestWindow, type TraceEntry } from "../support/trace";
+import {
+  createTracingFetch,
+  requestWindow,
+  type RequestWindow,
+  type TraceEntry,
+} from "../support/trace";
 
 // Negative controls go through HTTP, the real SDK, tracing and the production comparator.
 // They must fail comparison even though both HTTP responses report success.
@@ -1334,6 +1339,69 @@ test("clock evidence cannot approve another field, entity or a changed lifetime"
       ),
     ).toBe(true);
   }
+});
+
+test("API-key usage dates come from verification of the issued credential", () => {
+  const secret = "sample-credential";
+  const digest = createHash("sha256").update(secret).digest("base64url");
+  const side = (first: number) => {
+    const identity = { id: "key", referenceId: "owner", configId: "default", enabled: true };
+    const date = (offset: number) => new Date(first + offset).toISOString();
+    const usage = (offset: number) => ({
+      ...identity,
+      remaining: offset === 0 ? 2 : 1,
+      lastRefillAt: date(0),
+      lastRequest: date(offset),
+      updatedAt: date(offset),
+    });
+    const root = {
+      observation: { persisted: usage(100) },
+      traces: [
+        {
+          method: "POST",
+          path: "/__test/profiles/api-key-storage-secondary/api/auth/api-key/create",
+          responseStatus: 200,
+          responseBody: { ...identity, remaining: null, key: secret },
+        },
+        ...[0, 100].map((offset) => ({
+          method: "POST",
+          path: "/__test/api-key-storage/verify?profile=api-key-storage-secondary",
+          responseStatus: 200,
+          responseBody: { valid: true, error: null, key: usage(offset) },
+        })),
+      ],
+    };
+    const windows: RequestWindow[] = [
+      { startedAt: 0, finishedAt: 5, inputDates: {} },
+      ...[0, 100].map((offset) => ({
+        startedAt: first + offset,
+        finishedAt: first + offset + 5,
+        inputDates: {},
+        applicationApiKeyHash: digest,
+      })),
+    ];
+    return { root, windows };
+  };
+  const left = side(50);
+  const right = side(5_050);
+  const context = {
+    leftBaseURL: "http://localhost:1",
+    rightBaseURL: "http://localhost:2",
+    leftStartedAt: 0,
+    rightStartedAt: 0,
+    leftRequestWindows: left.windows,
+    rightRequestWindows: right.windows,
+  };
+  expect(compareValues(left.root, right.root, context)).toEqual([]);
+  right.windows[1]!.applicationApiKeyHash = "another-key";
+  expect(compareValues(left.root, right.root, context).map(({ path }) => path)).toContain(
+    "observation.persisted.lastRefillAt",
+  );
+  right.windows[1]!.applicationApiKeyHash = digest;
+  right.windows[2]!.finishedAt -= 10;
+  expect(compareValues(left.root, right.root, context).map(({ path }) => path)).toContain(
+    "observation.persisted.lastRequest",
+  );
 });
 
 test("discarded successful bodies and response policy headers remain observable", async () => {

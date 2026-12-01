@@ -317,15 +317,38 @@ for (const profile of profiles) {
         },
       });
       const due = await snapshot(ctx);
+      const usageDates = (row: Data) => ({
+        lastRefillAt: row.lastRefillAt,
+        lastRequest: row.lastRequest,
+        updatedAt: row.updatedAt,
+      });
       const consumed = [];
+      let firstRefill: string | undefined;
       for (let count = 0; count < 3; count++) {
+        const startedAt = Date.now();
         const value = await s.verify(quota.data!.key);
-        expect(value.body).toMatchObject({ valid: true, error: null });
+        const finishedAt = Date.now();
+        expect(value.body).toMatchObject({ valid: true, error: null, key: { id: quota.data!.id } });
+        const dates = usageDates((value.body as Data).key);
+        const withinVerification = (date: string) => {
+          expect(Date.parse(date)).toBeGreaterThanOrEqual(startedAt);
+          expect(Date.parse(date)).toBeLessThanOrEqual(finishedAt);
+        };
+        if (count === 0) {
+          withinVerification(dates.lastRefillAt);
+          firstRefill = dates.lastRefillAt;
+        }
+        expect(dates.lastRefillAt).toBe(firstRefill);
+        withinVerification(dates.lastRequest);
+        withinVerification(dates.updatedAt);
         await control(ctx, { action: "drain" });
-        consumed.push({ value, state: await snapshot(ctx) });
-        expect(cached(consumed.at(-1)!.state, s.store, quota.data!.id)!.value.remaining).toBe(
-          2 - count,
-        );
+        const state = await snapshot(ctx);
+        for (const index of ["hash", "id"]) {
+          const current = cached(state, s.store, quota.data!.id, index)!.value;
+          expect(current.remaining).toBe(2 - count);
+          expect(usageDates(current)).toEqual(dates);
+        }
+        consumed.push({ value, state });
       }
       const exhaustedState = await snapshot(ctx);
       const exhausted = await s.verify(quota.data!.key);
@@ -340,6 +363,11 @@ for (const profile of profiles) {
         patch: { expiresAt: "1970-01-01T00:00:00.000Z" },
       });
       const beforeExpiry = await snapshot(ctx);
+      for (const index of ["hash", "id"]) {
+        expect(usageDates(cached(beforeExpiry, s.store, quota.data!.id, index)!.value)).toEqual(
+          usageDates(cached(exhaustedState, s.store, quota.data!.id, index)!.value),
+        );
+      }
       const expired = await s.verify(quota.data!.key);
       expect((expired.body as Data).error.code).toBe("KEY_EXPIRED");
       await control(ctx, { action: "drain" });

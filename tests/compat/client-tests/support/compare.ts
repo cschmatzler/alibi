@@ -922,6 +922,69 @@ export function compareValues(
         })
       : [];
 
+  const applicationApiKeys = new Map<string, { left: string; right: string }>();
+  const apiKeyOwner = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+    JSON.stringify([a.id, b.id, a.referenceId, b.referenceId, a.configId, b.configId]);
+  for (const pair of tracePairs) {
+    if (
+      pair.a.method !== "POST" ||
+      pair.a.path !== pair.b.path ||
+      pair.a.responseStatus !== 200 ||
+      pair.b.responseStatus !== 200
+    ) {
+      continue;
+    }
+
+    const a = pair.a.responseBody;
+    const b = pair.b.responseBody;
+    if (!record(a) || !record(b)) continue;
+
+    if (
+      /^\/__test\/profiles\/api-key-storage-[^/]+\/api\/auth\/api-key\/create$/.test(pair.path) &&
+      apiKeyRow(a) &&
+      apiKeyRow(b) &&
+      typeof a.id === "string" &&
+      typeof b.id === "string" &&
+      typeof a.referenceId === "string" &&
+      typeof b.referenceId === "string" &&
+      typeof a.key === "string" &&
+      typeof b.key === "string"
+    ) {
+      applicationApiKeys.set(apiKeyOwner(a, b), {
+        left: createHash("sha256").update(a.key).digest("base64url"),
+        right: createHash("sha256").update(b.key).digest("base64url"),
+      });
+    } else if (
+      pair.path === "/__test/api-key-storage/verify" &&
+      a.valid === true &&
+      b.valid === true &&
+      record(a.key) &&
+      record(b.key)
+    ) {
+      const issued = applicationApiKeys.get(apiKeyOwner(a.key, b.key));
+      if (
+        !issued ||
+        issued.left !== pair.left.applicationApiKeyHash ||
+        issued.right !== pair.right.applicationApiKeyHash
+      ) {
+        continue;
+      }
+
+      const owners = dateOwners(a.key, b.key);
+      for (const field of ["lastRefillAt", "lastRequest", "updatedAt"]) {
+        const av = a.key[field];
+        const bv = b.key[field];
+        if (
+          isDate(av) &&
+          isDate(bv) &&
+          inWindows(Date.parse(av), Date.parse(bv), pair.left, pair.right)
+        ) {
+          approveDate(owners, field, av, bv);
+        }
+      }
+    }
+  }
+
   // Salesforce creates the session during the callback and issues a new
   // provider token during refresh. Both requests have their own clocks.
   const salesforceCallbacks = new Map<string, (typeof tracePairs)[number]>();
