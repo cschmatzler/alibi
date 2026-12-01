@@ -1,7 +1,7 @@
 use super::parse_semver;
 use alibi_core::utils::javascript::trim;
 use semver::Version;
-use serde::Deserialize;
+use serde_json::Value;
 use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -67,9 +67,52 @@ impl Git {
     }
 }
 
-#[derive(Deserialize)]
-struct PreRelease {
-    changesets: HashSet<String>,
+fn prerelease_changesets(content: &str, reference: &str) -> Result<HashSet<String>, String> {
+    let invalid =
+        |message: String| format!("Invalid changeset pre-release state at {reference}\n{message}");
+    let state: Value = serde_json::from_str(content).map_err(|error| invalid(error.to_string()))?;
+    let diagnostic = |expected: &str, received: Option<&Value>, path: &str| {
+        let kind = match received {
+            None => "undefined",
+            Some(Value::Null) => "null",
+            Some(Value::Bool(_)) => "boolean",
+            Some(Value::Number(_)) => "number",
+            Some(Value::String(_)) => "string",
+            Some(Value::Array(_)) => "array",
+            Some(Value::Object(_)) => "object",
+        };
+        let mut message = format!("✖ Invalid input: expected {expected}, received {kind}");
+        if !path.is_empty() {
+            message.push_str("\n  → at ");
+            message.push_str(path);
+        }
+        message
+    };
+    let object = state
+        .as_object()
+        .ok_or_else(|| invalid(diagnostic("object", Some(&state), "")))?;
+    let changesets = object.get("changesets");
+    let rows = changesets
+        .and_then(Value::as_array)
+        .ok_or_else(|| invalid(diagnostic("array", changesets, "changesets")))?;
+    let mut consumed = HashSet::new();
+    let mut issues = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        if let Some(id) = row.as_str() {
+            _ = consumed.insert(id.to_owned());
+        } else {
+            issues.push(diagnostic(
+                "string",
+                Some(row),
+                &format!("changesets[{index}]"),
+            ));
+        }
+    }
+    if issues.is_empty() {
+        Ok(consumed)
+    } else {
+        Err(invalid(issues.join("\n")))
+    }
 }
 
 pub(super) fn check_changesets(reference: &str) -> Result<(), String> {
@@ -79,9 +122,8 @@ pub(super) fn check_changesets(reference: &str) -> Result<(), String> {
     let state = git.read_file(reference, PRE_RELEASE_STATE)?;
     let consumed = state
         .as_deref()
-        .map(serde_json::from_str::<PreRelease>)
-        .transpose()
-        .map_err(|error| format!("Invalid changeset pre-release state at {reference}\n{error}"))?;
+        .map(|content| prerelease_changesets(content, reference))
+        .transpose()?;
     for path in files.lines().map(trim) {
         let id = path.strip_prefix(".changeset/").unwrap_or(path);
         let id = id.strip_suffix(".md").unwrap_or(id);
@@ -90,9 +132,7 @@ pub(super) fn check_changesets(reference: &str) -> Result<(), String> {
             || !id
                 .bytes()
                 .all(|byte| matches!(byte, b'_' | b'-') || byte.is_ascii_alphanumeric())
-            || consumed
-                .as_ref()
-                .is_some_and(|state| state.changesets.contains(id))
+            || consumed.as_ref().is_some_and(|state| state.contains(id))
         {
             continue;
         }
@@ -195,11 +235,10 @@ fn package_version(git: &Git, reference: &str) -> Result<Option<String>, String>
     let Some(content) = git.read_file(reference, PACKAGE_MANIFEST)? else {
         return Ok(None);
     };
-    let json: serde_json::Value =
-        serde_json::from_str(&content).map_err(|error| error.to_string())?;
+    let json: Value = serde_json::from_str(&content).map_err(|error| error.to_string())?;
     Ok(json
         .get("version")
-        .and_then(serde_json::Value::as_str)
+        .and_then(Value::as_str)
         .map(str::to_owned))
 }
 

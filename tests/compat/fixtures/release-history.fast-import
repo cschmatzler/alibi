@@ -102,4 +102,48 @@ MANIFEST
 reset refs/tags/v1.8.0-beta.2
 from :6
 
+commit refs/heads/state-null
+committer Release Fixture <release@example.test> 1700000360 +0000
+data <<MESSAGE
+Replace the changeset prerelease state
+MESSAGE
+from :2
+M 100644 inline .changeset/pre.json
+data <<STATE
+null
+STATE
+
+commit refs/heads/state-empty
+committer Release Fixture <release@example.test> 1700000360 +0000
+data <<MESSAGE
+Replace the changeset prerelease state
+MESSAGE
+from :2
+M 100644 inline .changeset/pre.json
+data <<STATE
+{}
+STATE
+
+commit refs/heads/state-string
+committer Release Fixture <release@example.test> 1700000360 +0000
+data <<MESSAGE
+Replace the changeset prerelease state
+MESSAGE
+from :2
+M 100644 inline .changeset/pre.json
+data <<STATE
+{"changesets":"Ready"}
+STATE
+
+commit refs/heads/state-mixed
+committer Release Fixture <release@example.test> 1700000360 +0000
+data <<MESSAGE
+Replace the changeset prerelease state
+MESSAGE
+from :2
+M 100644 inline .changeset/pre.json
+data <<STATE
+{"changesets":[null,1,"Ready",false]}
+STATE
+
 done

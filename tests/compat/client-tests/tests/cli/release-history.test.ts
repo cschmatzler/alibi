@@ -33,6 +33,30 @@ compatScenario(
       invalidVersion: receipt(1, "Invalid version\n✖ must be a strict semantic version"),
       consumed: receipt(0),
       pending: receipt(1, "Release contains unconsumed changesets:\nA-extra\nZeta"),
+      stateNull: receipt(
+        1,
+        "Invalid changeset pre-release state at state-null\n✖ Invalid input: expected object, received null",
+      ),
+      stateEmpty: receipt(
+        1,
+        "Invalid changeset pre-release state at state-empty\n✖ Invalid input: expected array, received undefined\n  → at changesets",
+      ),
+      stateString: receipt(
+        1,
+        "Invalid changeset pre-release state at state-string\n✖ Invalid input: expected array, received string\n  → at changesets",
+      ),
+      stateMixed: receipt(
+        1,
+        [
+          "Invalid changeset pre-release state at state-mixed",
+          "✖ Invalid input: expected string, received null",
+          "  → at changesets[0]",
+          "✖ Invalid input: expected string, received number",
+          "  → at changesets[1]",
+          "✖ Invalid input: expected string, received boolean",
+          "  → at changesets[3]",
+        ].join("\n"),
+      ),
       candidate: candidate("1.7.29", "a2ffc55edb7e987e6e09ec83f9c080f8319c177c"),
       published: candidate("1.7.28"),
       beta: candidate("1.8.0-beta.3", "e5eee497efc6b0a42301e98642b357cb4664209c"),

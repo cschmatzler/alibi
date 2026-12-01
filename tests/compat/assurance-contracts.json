@@ -2552,7 +2552,7 @@
     },
     {
       "id": "release-tooling-history",
-      "claim": "Release checks validate semantic versions, distinguish consumed and pending changesets, and resolve untagged stable and beta release commits across retries. The CLI writes named Actions outputs and logs their lengths.",
+      "claim": "Release checks validate semantic versions, distinguish consumed and pending changesets, report invalid prerelease-state fields, and resolve untagged stable and beta release commits across retries. The CLI writes named Actions outputs and logs their lengths.",
       "upstream": [
         {
           "id": "git:packages/release-tooling/src/actions-output.ts#export:70:254:setOutput"
@@ -2565,6 +2565,11 @@
         },
         {
           "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:74:218:releaseVersionSchema"
+        },
+        {
+          "source": "git:packages/release-tooling/src/release-notes/schema.ts",
+          "kind": "export",
+          "name": "prereleaseStateSchema"
         }
       ],
       "scenarios": [

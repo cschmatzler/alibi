@@ -397,11 +397,15 @@ async fn release_history() -> AuthResult<Json<Value>> {
 
 async fn observe_release_history(executable: &str, workspace: &Path) -> AuthResult<Value> {
     import_release_history(workspace).await?;
-    let cases: [(&str, &[&str]); 9] = [
+    let cases: [(&str, &[&str]); 13] = [
         ("validVersion", &["validate", "--version", "1.8.0-beta.3"]),
         ("invalidVersion", &["validate", "--version", "1.8.0+build"]),
         ("consumed", &["check-changesets", "--branch", "main"]),
         ("pending", &["check-changesets", "--branch", "release"]),
+        ("stateNull", &["check-changesets", "--branch", "state-null"]),
+        ("stateEmpty", &["check-changesets", "--branch", "state-empty"]),
+        ("stateString", &["check-changesets", "--branch", "state-string"]),
+        ("stateMixed", &["check-changesets", "--branch", "state-mixed"]),
         (
             "candidate",
             &["candidate", "--version", "1.7.29", "--branch", "release"],
