@@ -1,6 +1,12 @@
-//! Adapter conformance cleanup helpers for application-owned fixture data.
+//! Adapter conformance helpers for application-owned fixture data.
+
+mod fixtures;
 
 use alibi_core::utils::json::array_index;
+pub use fixtures::{
+    AdapterFixtureModel, AdapterFixtureRow, InsertedAdapterFixtures, generate_adapter_fixture,
+    insert_adapter_fixtures,
+};
 use indexmap::IndexMap;
 use std::future::Future;
 

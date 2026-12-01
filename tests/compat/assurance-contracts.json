@@ -911,6 +911,23 @@
       ]
     },
     {
+      "id": "published-adapter-linked-fixtures",
+      "claim": "The published adapter fixture helper generates the four core models and returns one tuple or a list of tuples. Inserted sessions and accounts reference the user ID returned by the adapter.",
+      "upstream": [
+        { "id": "git:packages/test-utils/src/adapter/create-test-suite.ts#export:3287:3913:InsertRandomFn" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/create-test-suite.d.mts#export:1691:2203:InsertRandomFn" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/create-test-suite.mjs#unmeasured-control-flow:8090:9552:ForStatement" }
+      ],
+      "scenarios": [
+        "adapter test fixtures generate core rows and link inserted sessions and accounts to saved users"
+      ],
+      "mutations": [
+        "wire:a37b459ba676233afbbc0c78",
+        "wire:dc59649392336c4d4694914e",
+        "wire:6b3d9c5672afd8acff29a719"
+      ]
+    },
+    {
       "id": "test-utils-scim-http-lifecycle",
       "claim": "The test utility runs the SCIM User and Group lifecycle over HTTP, returns the resource identity and locations, observes each completed checkpoint when requested, and verifies that a failed projection rolls back membership.",
       "upstream": [

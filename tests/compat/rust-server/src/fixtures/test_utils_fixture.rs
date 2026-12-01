@@ -1,3 +1,5 @@
+mod adapter_generated_rows;
+
 use crate::{TestSchema, backend};
 use alibi::config::{CookieAttributes, CookieOverride, DatabaseIdStrategy, SameSite};
 use alibi::plugins::test_utils::adapter::{CleanupResult, RowsByModel, cleanup_rows};
@@ -20,6 +22,7 @@ pub(crate) fn router(config: AuthConfig) -> Router<Arc<Alibi<TestSchema>>> {
     Router::new()
         .route("/api/auth/__test/test-utils", get(move || probe(config)))
         .route("/api/auth/__test/test-utils/cleanup", get(cleanup_probe))
+        .route("/api/auth/__test/adapter-generated-rows", get(adapter_generated_rows::probe))
         .route(
             "/api/auth/__test/test-utils/defaults",
             get(move || defaults(defaults_config)),

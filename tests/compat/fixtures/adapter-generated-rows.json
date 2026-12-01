@@ -1,0 +1,165 @@
+{
+    "generated": {
+        "user": {
+            "id": "RAW-1",
+            "createdAt": true,
+            "updatedAt": true,
+            "email": "user-out-raw-1@email.com",
+            "emailVerified": true,
+            "name": "user-OUT-RAW-1",
+            "image": null
+        },
+        "session": {
+            "id": "RAW-2",
+            "createdAt": true,
+            "updatedAt": true,
+            "expiresAt": true,
+            "token": true,
+            "userId": true,
+            "ipAddress": "127.0.0.1",
+            "userAgent": "Some User Agent"
+        },
+        "verification": {
+            "id": "RAW-3",
+            "createdAt": true,
+            "updatedAt": true,
+            "expiresAt": true,
+            "identifier": true,
+            "value": true
+        },
+        "account": {
+            "id": "RAW-4",
+            "createdAt": true,
+            "updatedAt": true,
+            "accountId": true,
+            "providerId": "test",
+            "userId": true,
+            "accessToken": true,
+            "refreshToken": true,
+            "idToken": true,
+            "accessTokenExpiresAt": true,
+            "refreshTokenExpiresAt": true,
+            "scope": "test"
+        }
+    },
+    "inserted": {
+        "session": [
+            {
+                "name": "user-OUT-RAW-6",
+                "email": "user-out-raw-6@email.com",
+                "emailVerified": true,
+                "image": null,
+                "createdAt": true,
+                "updatedAt": true,
+                "id": "saved-RAW-6"
+            },
+            {
+                "expiresAt": true,
+                "token": true,
+                "createdAt": true,
+                "updatedAt": true,
+                "ipAddress": "127.0.0.1",
+                "userAgent": "Some User Agent",
+                "userId": "saved-RAW-6",
+                "id": "RAW-7"
+            }
+        ],
+        "accounts": [
+            [
+                {
+                    "name": "user-OUT-RAW-8",
+                    "email": "user-out-raw-8@email.com",
+                    "emailVerified": true,
+                    "image": null,
+                    "createdAt": true,
+                    "updatedAt": true,
+                    "id": "saved-RAW-8"
+                },
+                {
+                    "accountId": true,
+                    "providerId": "test",
+                    "userId": "saved-RAW-8",
+                    "accessToken": true,
+                    "refreshToken": true,
+                    "idToken": true,
+                    "accessTokenExpiresAt": true,
+                    "refreshTokenExpiresAt": true,
+                    "scope": "test",
+                    "createdAt": true,
+                    "updatedAt": true,
+                    "id": "RAW-9"
+                }
+            ],
+            [
+                {
+                    "name": "user-OUT-RAW-10",
+                    "email": "user-out-raw-10@email.com",
+                    "emailVerified": true,
+                    "image": null,
+                    "createdAt": true,
+                    "updatedAt": true,
+                    "id": "saved-RAW-10"
+                },
+                {
+                    "accountId": true,
+                    "providerId": "test",
+                    "userId": "saved-RAW-10",
+                    "accessToken": true,
+                    "refreshToken": true,
+                    "idToken": true,
+                    "accessTokenExpiresAt": true,
+                    "refreshTokenExpiresAt": true,
+                    "scope": "test",
+                    "createdAt": true,
+                    "updatedAt": true,
+                    "id": "RAW-11"
+                }
+            ]
+        ],
+        "zero": [],
+        "creationOrder": [
+            [
+                "user",
+                "RAW-6",
+                6
+            ],
+            [
+                "session",
+                "RAW-7",
+                7
+            ],
+            [
+                "user",
+                "RAW-8",
+                9
+            ],
+            [
+                "account",
+                "RAW-9",
+                9
+            ],
+            [
+                "user",
+                "RAW-10",
+                11
+            ],
+            [
+                "account",
+                "RAW-11",
+                11
+            ]
+        ]
+    },
+    "idProjections": [
+        "RAW-1",
+        "RAW-1",
+        "RAW-5",
+        "RAW-5",
+        "RAW-6",
+        "RAW-6",
+        "RAW-8",
+        "RAW-8",
+        "RAW-10",
+        "RAW-10"
+    ]
+}
