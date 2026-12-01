@@ -15,6 +15,7 @@ import { generateCase, generatedCaseSchema, reduceActions } from "../support/ass
 import {
   exportAliasEdges,
   type Inventory,
+  matchingOptionDeclarations,
   publishedEntrypoints,
   runtimeEvidence,
   type Source,
@@ -171,6 +172,52 @@ test("published aliases follow pinned entrypoints for runtime code and declarati
   expect(edges.get(typedImporter!.surfaces[0]!.id)).toEqual(new Set([types!.surfaces[0]!.id]));
   expect(edges.has(importer!.surfaces[1]!.id)).toBe(false);
   expect(edges.has(importer!.surfaces[2]!.id)).toBe(false);
+});
+
+test("only unchanged emitted option declarations in the matching module share an anchor", () => {
+  const contents = [
+    [
+      "repository",
+      "packages/example/src/options.ts",
+      "export type WidgetOptions = { /** Limit */ limit?: number; path: string; tag: 'x' };",
+    ],
+    [
+      "published",
+      "dist/options.d.mts",
+      'export type WidgetOptions = { limit?: number; path?: string; tag: "x" };',
+    ],
+    [
+      "published",
+      "dist/other.d.mts",
+      "export type WidgetOptions = { limit?: number; path: string };",
+    ],
+  ] as const;
+  const sources: Source[] = contents.map(([origin, path, text]) => ({
+    id: `${origin}:${path}`,
+    package: "example",
+    path,
+    origin,
+    sha256: digest(text),
+  }));
+  const surfaces = contents.flatMap(([, , text], index) => sourceSurfaces(sources[index]!, text));
+  const pairs = matchingOptionDeclarations({
+    schemaVersion: 1,
+    version: upstreamPin.version,
+    commit: upstreamPin.commit,
+    digest: "inventory",
+    sources,
+    surfaces,
+    mutations: [],
+  });
+  expect(
+    pairs.map(([left, right]) => [
+      surfaces.find(({ id }) => id === left)!.name,
+      surfaces.find(({ id }) => id === right)!.name,
+    ]),
+  ).toEqual([
+    ["WidgetOptions.limit", "WidgetOptions.limit"],
+    ["WidgetOptions.tag", "WidgetOptions.tag"],
+  ]);
 });
 
 test("control-flow probes preserve short circuits, receivers, loop bodies and catch behavior", () => {

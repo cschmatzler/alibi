@@ -22,7 +22,7 @@ import {
 import { instrumentControlFlow } from "./control-flow.ts";
 import { CoverageScope } from "./coverage-scope.ts";
 import { coverageSchema, type ScenarioCoverage } from "./evidence.ts";
-import type { Inventory } from "./inventory";
+import type { RuntimeInventory, RuntimeMutations } from "./inventory";
 
 const runId = process.env.COMPAT_ASSURANCE_RUN_ID;
 const readyPath = process.env.COMPAT_ASSURANCE_BRIDGE_FILE;
@@ -43,7 +43,7 @@ if (
 }
 const ownedRunId = runId;
 
-const inventory = (await readJSON(inventoryPath)) as Inventory;
+const inventory = (await readJSON(inventoryPath)) as RuntimeInventory;
 
 if (
   inventory.version !== upstreamPin.version ||
@@ -71,21 +71,19 @@ const roots = clientWorker
   ? [...referenceRoots, ...(await packageRoots(CLIENT_ROOT))]
   : referenceRoots;
 const expected = new Map(inventory.sources.map((source) => [source.id, source]));
-const controlProbes = Map.groupBy(
-  inventory.surfaces.flatMap(({ id, source, controlProbe }) =>
-    controlProbe ? [{ id, source, probe: controlProbe }] : [],
-  ),
-  ({ source }) => source,
-);
+const controlProbes = Map.groupBy(inventory.controlProbes, ({ source }) => source);
 const loaded = new Set<string>();
 const mutationId = process.env.COMPAT_ASSURANCE_SOURCE_MUTATION;
 
-const mutation = mutationId
-  ? inventory.mutations.find((candidate) => candidate.id === mutationId)
-  : undefined;
+const mutation = mutationId ? await loadMutation(mutationId) : undefined;
 
-if (mutationId && !mutation) {
-  throw new Error("Unknown source mutation; regenerate the independent inventory");
+async function loadMutation(id: string) {
+  const registry = (await readJSON(inventoryPath + ".mutations")) as RuntimeMutations;
+  if (registry.inventoryDigest !== inventory.digest)
+    throw new Error("Stale source mutation registry");
+  const mutation = registry.mutations.find((candidate) => candidate.id === id);
+  if (!mutation) throw new Error("Unknown source mutation; regenerate the independent inventory");
+  return mutation;
 }
 
 const runtime = globalThis as typeof globalThis & {

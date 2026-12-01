@@ -275,6 +275,8 @@ expression and the comparison SDK evaluates the mutation.
 Fixture and SDK processes share instrumented code keyed by the pinned inventory,
 Node version, transform implementation, and exact input bytes. Coverage windows,
 fixture state, and execution receipts belong to each run.
+Workers read a runtime manifest with source hashes and probe locations. Only a
+source mutation replay loads the mutation definitions.
 
 After the clean baseline, the runner first replays the selected scenarios named
 by the mutation's contracts. When a mutation has no selected contract scenario,
@@ -341,7 +343,9 @@ and retains the identifiers for individual gaps.
 An explicit named re-export can share the contract of the same upstream binding
 when its relative module or pinned package entrypoint resolves uniquely. Runtime
 exports and declaration exports resolve through their respective module files.
-The report records the binding used for each derived mapping. A test file can share the mappings of
+An option in a published declaration can share the mapping of its source option
+when the module, qualified name and declaration shape match uniquely. The report
+records the source of each derived mapping. A test file can share the mappings of
 its tests once every discovered test in the file has a contract. Package exports,
 ambiguous bindings, and files with no discovered tests still require a mapping.
 The runner measures optional access when it can preserve short-circuiting,

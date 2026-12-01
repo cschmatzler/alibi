@@ -18,7 +18,7 @@ import {
   writeJSON,
 } from "./common";
 import { generateCase, generatedCaseSchema, reduceActions } from "./generated";
-import { writeInventory } from "./inventory";
+import { writeInventory, writeRuntimeInventory } from "./inventory";
 import {
   type Campaign,
   cleanSuite,
@@ -271,6 +271,12 @@ if (verb === "generate") {
         ? fixtureEnvironmentSchema.parse(values["fixture-env"] ?? "test-flag")
         : undefined;
 
+    const runtimeInventoryPath = join(directory, "runtime-inventory.json");
+    await writeRuntimeInventory(
+      runtimeInventoryPath,
+      inventory,
+      (verb === "run" || verb === "mutate") && !values["skip-mutations"],
+    );
     const owned: ManagedFixture[] = [];
     const mode = values["reference-only"] || verb === "mutate" ? "reference-only" : "parity";
     const env: Record<string, string | undefined> = {
@@ -327,7 +333,7 @@ if (verb === "generate") {
       const left = await startFixture({
         directory,
         runId,
-        inventoryPath,
+        inventoryPath: runtimeInventoryPath,
         role: "oracle",
         instrument: true,
         fixtureEnvironment,
@@ -369,7 +375,7 @@ ${cliBuild.stderr}`);
       const right = await startFixture({
         directory,
         runId,
-        inventoryPath,
+        inventoryPath: runtimeInventoryPath,
         role: "candidate",
         instrument: mode === "reference-only",
         rustExecutable: candidate?.executable,
@@ -468,7 +474,7 @@ ${cliBuild.stderr}`);
             directory: join(directory, "campaign"),
             runId,
             inventory,
-            inventoryPath,
+            inventoryPath: runtimeInventoryPath,
             paths,
             budget,
             jobs,

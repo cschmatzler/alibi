@@ -4,7 +4,13 @@ import { digest, upstreamPin } from "./common";
 import { controlFlowArms } from "./control-flow";
 import { coverageSchema } from "./evidence";
 import { exactJsonDetections, exactJsonPairSchema } from "./exact-json";
-import { exportAliasEdges, type Inventory, type Source, type Surface } from "./inventory";
+import {
+  exportAliasEdges,
+  matchingOptionDeclarations,
+  type Inventory,
+  type Source,
+  type Surface,
+} from "./inventory";
 import {
   type Campaign,
   classifyMutation,
@@ -513,6 +519,15 @@ export function assuranceReportForRuns(
     }
   }
   derivedExportMappings.sort((left, right) => left.id.localeCompare(right.id));
+  const derivedOptionMappings: { id: string; from: string }[] = [];
+  for (const [left, right] of matchingOptionDeclarations(inventory)) {
+    if (excludedIds.has(left) || excludedIds.has(right) || mapped.has(left) === mapped.has(right))
+      continue;
+    const [id, from] = mapped.has(left) ? [right, left] : [left, right];
+    mapped.add(id);
+    derivedOptionMappings.push({ id, from });
+  }
+  derivedOptionMappings.sort((left, right) => left.id.localeCompare(right.id));
   const testsBySource = Map.groupBy(
     inventory.surfaces.filter((surface) => surface.kind === "upstream-test"),
     (surface) => surface.source,
@@ -617,6 +632,7 @@ export function assuranceReportForRuns(
     },
     contracts,
     derivedExportMappings,
+    derivedOptionMappings,
     derivedTestFileMappings,
     measuredControlFlow,
     packages,

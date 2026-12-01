@@ -43,6 +43,7 @@ export type Surface = {
   start?: number;
   end?: number;
   snippetHash?: string;
+  declarationHash?: string;
   dynamic?: boolean;
   reexport?: { specifier: string; name: string };
   localExport?: { name: string; types: boolean; declaration: boolean };
@@ -70,6 +71,51 @@ export type Inventory = {
   surfaces: Surface[];
   mutations: SourceMutation[];
 };
+
+export type RuntimeInventory = Pick<Inventory, "version" | "commit" | "digest"> & {
+  sources: Pick<Source, "id" | "sha256">[];
+  controlProbes: { id: string; source: string; probe: ControlProbe }[];
+};
+
+export type RuntimeMutations = {
+  inventoryDigest: string;
+  mutations: SourceMutation[];
+};
+
+const declarationMetadata = new Set([
+  "start",
+  "end",
+  "loc",
+  "extra",
+  "leadingComments",
+  "trailingComments",
+  "innerComments",
+]);
+
+/** A fixture worker needs load anchors and probe coordinates. The full inventory stays with the report. */
+export async function writeRuntimeInventory(
+  path: string,
+  inventory: Inventory,
+  withMutations: boolean,
+) {
+  const { version, commit, digest } = inventory;
+  const runtime: RuntimeInventory = {
+    version,
+    commit,
+    digest,
+    sources: inventory.sources
+      .filter(({ origin, path }) => origin === "published" && /\.[cm]?js$/.test(path))
+      .map(({ id, sha256 }) => ({ id, sha256 })),
+    controlProbes: inventory.surfaces.flatMap(({ id, source, controlProbe }) =>
+      controlProbe ? [{ id, source, probe: controlProbe }] : [],
+    ),
+  };
+  await writeJSON(path, runtime);
+  if (withMutations) {
+    const registry: RuntimeMutations = { inventoryDigest: digest, mutations: inventory.mutations };
+    await writeJSON(path + ".mutations", registry);
+  }
+}
 
 function node(value: unknown): value is Node {
   return !!value && typeof value === "object" && "type" in value && typeof value.type === "string";
@@ -218,7 +264,13 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
       const name =
         named(value.key) ?? text.slice((value.key as Node).start, (value.key as Node).end);
       parent = `${parent}.${name}`;
-      result.push(surface(source, text, value, "option", parent));
+      const signature = JSON.stringify(value, (key, entry: unknown) =>
+        declarationMetadata.has(key) ? undefined : entry,
+      );
+      result.push({
+        ...surface(source, text, value, "option", parent),
+        declarationHash: digest(signature),
+      });
     }
     for (const child of children(value)) {
       options(child, parent);
@@ -501,6 +553,37 @@ export function exportAliasEdges(inventory: Inventory): ReadonlyMap<string, Set<
     connectPair(entry.id, definitions[0]!.id);
   }
   return edges;
+}
+
+/** An unchanged emitted option declaration is separately listed in the published archive. */
+export function matchingOptionDeclarations(inventory: Inventory): ReadonlyArray<[string, string]> {
+  const moduleKey = new Map<string, string>();
+  for (const source of inventory.sources) {
+    const stem =
+      source.origin === "repository"
+        ? /^packages\/[^/]+\/src\/(.+)\.[cm]?tsx?$/.exec(source.path)?.[1]
+        : /^dist\/(.+)\.d\.[cm]?ts$/.exec(source.path)?.[1];
+    if (stem) moduleKey.set(source.id, JSON.stringify([source.package, stem]));
+  }
+  const modules = Map.groupBy(moduleKey, ([, key]) => key);
+  const sources = new Map(inventory.sources.map(({ id, origin }) => [id, origin]));
+  const options = Map.groupBy(
+    inventory.surfaces.filter(
+      ({ kind, source, declarationHash }) =>
+        kind === "option" &&
+        declarationHash &&
+        modules.get(moduleKey.get(source) ?? "")?.length === 2,
+    ),
+    ({ source, name }) => JSON.stringify([moduleKey.get(source), name]),
+  );
+  const pairs: [string, string][] = [];
+  for (const matches of options.values()) {
+    const [left, right] = matches;
+    if (matches.length !== 2 || !left || !right) continue;
+    if (sources.get(left.source) === sources.get(right.source)) continue;
+    if (left.declarationHash === right.declarationHash) pairs.push([left.id, right.id]);
+  }
+  return pairs;
 }
 
 function controlProbe(value: Node, inCallee: boolean): ControlProbe | undefined {
