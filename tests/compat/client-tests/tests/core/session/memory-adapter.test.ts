@@ -1,7 +1,139 @@
 import { expect } from "vitest";
 
+import {
+  memoryRelationError,
+  memoryRelationOperands,
+  memoryRelationOperators,
+} from "../../../../fixtures/memory-relations";
 import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { compatScenario } from "../../../support/scenario";
+
+compatScenario(
+  "all four memory predicates match JavaScript coercion across mixed operand types",
+  async (ctx) => {
+    const nativeOperators: Record<
+      (typeof memoryRelationOperators)[number],
+      (a: number, b: number) => boolean
+    > = {
+      lt: (a, b) => a < b,
+      lte: (a, b) => a <= b,
+      gt: (a, b) => a > b,
+      gte: (a, b) => a >= b,
+    };
+    const expected = memoryRelationOperands.map(({ label, value }) => {
+      const row: Record<string, string> = { label };
+      for (const operator of memoryRelationOperators) {
+        row[operator] = memoryRelationOperands
+          .map((right) => {
+            if (right.value === null || right.value === undefined) return "0";
+            try {
+              return nativeOperators[operator](value as number, right.value as number) ? "1" : "0";
+            } catch (error) {
+              if (!(error instanceof TypeError) || error.message !== memoryRelationError)
+                throw error;
+              return "E";
+            }
+          })
+          .join("");
+      }
+      return row;
+    });
+    return assertExactJsonModel(expected, async () => {
+      const response = await ctx
+        .actor()
+        .fetch(`${ctx.baseURL}/api/auth/__test/memory-adapter/custom-relations`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/json");
+      return response;
+    });
+  },
+);
+
+compatScenario("memory adapter diagnostics preserve operation steps and payloads", async (ctx) => {
+  const model = "widget";
+  const where = [
+    { operator: "eq", connector: "AND", field: "id", value: "fixed", mode: "sensitive" },
+  ];
+  const created = { id: "fixed", name: "Fixture", count: 2 };
+  const updated = { ...created, name: "Updated" };
+  const incremented = { ...created, name: "Counted", count: 5 };
+  type Json = Parameters<typeof assertExactJsonModel>[0];
+  const steps = (operation: string, records: [string, Record<string, Json>][]) =>
+    records.map(([action, fields], index) => ({
+      operation,
+      action,
+      step: index + 1,
+      steps: records.length,
+      fields: { model, ...fields },
+    }));
+  const expected = [
+    ...steps("create", [
+      ["Unsafe Input", { data: created }],
+      ["Parsed Input", { data: created }],
+      ["DB Result", { res: created }],
+      ["Parsed Result", { data: created }],
+    ]),
+    ...steps("findOne", [
+      ["", { where, select: ["name"] }],
+      ["DB Result", { data: { name: "Fixture" } }],
+      ["Parsed Result", { data: { name: "Fixture" } }],
+    ]),
+    ...steps("findMany", [
+      ["", { where, limit: 3, offset: 0, sortBy: { field: "count", direction: "desc" } }],
+      ["DB Result", { data: [created] }],
+      ["Parsed Result", { data: [created] }],
+    ]),
+    ...steps("count", [
+      ["", { where }],
+      ["", { data: 1 }],
+    ]),
+    ...steps("update", [
+      ["Unsafe Input", { data: { name: "Updated" } }],
+      ["Parsed Input", { data: { name: "Updated" } }],
+      ["DB Result", { data: updated }],
+      ["Parsed Result", { data: updated }],
+    ]),
+    ...steps("updateMany", [
+      ["Unsafe Input", { data: { count: 3 } }],
+      ["Parsed Input", { data: { count: 3 } }],
+      ["DB Result", { data: 1 }],
+      ["Parsed Result", { data: 1 }],
+    ]),
+    ...steps("incrementOne", [
+      ["IncrementOne", { where, increment: { count: 2 }, set: { name: "Counted" } }],
+      ["DB Result", { data: incremented }],
+      ["Parsed Result", { data: incremented }],
+    ]),
+    ...steps("consumeOne", [
+      ["ConsumeOne", { where }],
+      ["DB Result", { data: incremented }],
+      ["Parsed Result", { data: incremented }],
+    ]),
+    ...steps("delete", [
+      ["", { where }],
+      ["DB Result", {}],
+    ]),
+    ...steps("deleteMany", [
+      ["DeleteMany", { where }],
+      ["DB Result", { data: 0 }],
+    ]),
+    ...steps("findOne", [
+      ["", { where }],
+      ["DB Result", { data: null }],
+      ["Parsed Result", { data: null }],
+    ]),
+    ...steps("delete", [
+      ["", { where: [] }],
+      ["DB Result", {}],
+    ]),
+  ];
+  return assertExactJsonModel(expected, async () => {
+    const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/memory-adapter/debug`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/json");
+    return response;
+  });
+});
 
 compatScenario(
   "the memory adapter retains, lists, and revokes server-side sessions",

@@ -63,12 +63,20 @@ pub(crate) async fn router(config: &AuthConfig) -> AuthResult<Router> {
             get(custom_filter_probe),
         )
         .route(
+            "/api/auth/__test/memory-adapter/custom-relations",
+            get(memory_relations_probe),
+        )
+        .route(
             "/api/auth/__test/memory-adapter/custom-serial",
             get(custom_serial_probe),
         )
         .route(
             "/api/auth/__test/memory-adapter/custom-model",
             get(custom_model_probe),
+        )
+        .route(
+            "/api/auth/__test/memory-adapter/debug",
+            get(memory_debug_probe),
         )
         .route(
             "/api/auth/__test/memory-adapter/membership",
@@ -82,6 +90,147 @@ pub(crate) async fn router(config: &AuthConfig) -> AuthResult<Router> {
             "/api/auth/__test/memory-adapter/transactions",
             get(transaction_probe),
         ))
+}
+
+async fn memory_relations_probe() -> AuthResult<Json<Value>> {
+    use alibi::store::memory::{MemoryAdapter, MemoryOperator, MemoryPredicate};
+    use alibi::utils::json::JsValue;
+
+    #[derive(serde::Deserialize)]
+    struct Input {
+        label: String,
+        #[serde(default = "missing")]
+        value: JsValue,
+        number: Option<String>,
+        date: Option<i64>,
+    }
+    fn missing() -> JsValue {
+        JsValue::Undefined
+    }
+    let inputs: Vec<Input> =
+        serde_json::from_str(include_str!("../../../fixtures/memory-relations.json"))
+            .map_err(|error| AuthError::internal(error.to_string()))?;
+    let operands = inputs
+        .into_iter()
+        .map(|input| {
+            let value = match (input.number.as_deref(), input.date) {
+                (Some(number), _) => JsValue::Number(
+                    number
+                        .parse()
+                        .map_err(|_| AuthError::internal("Invalid fixture number"))?,
+                ),
+                (None, Some(date)) => JsValue::Date(
+                    chrono::DateTime::from_timestamp_millis(date)
+                        .ok_or_else(|| AuthError::internal("Invalid fixture date"))?,
+                ),
+                (None, None) => input.value,
+            };
+            Ok((input.label, value))
+        })
+        .collect::<AuthResult<Vec<_>>>()?;
+
+    let mut observations = Vec::new();
+    for (label, left) in &operands {
+        let adapter = MemoryAdapter::default();
+        _ = adapter.create(
+            "widget",
+            [("tag".into(), left.clone())].into_iter().collect(),
+        )?;
+        let mut row = serde_json::Map::new();
+        _ = row.insert("label".into(), json!(label));
+        for (name, operator) in [
+            ("lt", MemoryOperator::LessThan),
+            ("lte", MemoryOperator::LessThanOrEqual),
+            ("gt", MemoryOperator::GreaterThan),
+            ("gte", MemoryOperator::GreaterThanOrEqual),
+        ] {
+            let mut comparisons = String::new();
+            for (_, right) in &operands {
+                let filter = [MemoryPredicate {
+                    operator,
+                    ..MemoryPredicate::equal("tag", right.clone())
+                }];
+                comparisons.push(match adapter.find("widget", &filter) {
+                    Ok(rows) if rows.is_empty() => '0',
+                    Ok(_) => '1',
+                    Err(error)
+                        if error.error_payload().2
+                            == "Cannot convert object to primitive value" =>
+                    {
+                        'E'
+                    }
+                    Err(error) => return Err(error),
+                });
+            }
+            _ = row.insert(name.into(), Value::String(comparisons));
+        }
+        observations.push(Value::Object(row));
+    }
+    Ok(Json(Value::Array(observations)))
+}
+
+async fn memory_debug_probe() -> AuthResult<Json<Value>> {
+    use alibi::store::memory::{
+        MemoryAdapter, MemoryDebugLogs, MemoryPredicate, MemoryQuery, MemorySort,
+        MemorySortDirection,
+    };
+    use alibi::utils::json::JsValue;
+
+    let adapter = MemoryAdapter::default().with_debug_logs(MemoryDebugLogs::Capture);
+    let model = "widget";
+    let filter = [MemoryPredicate::equal(
+        "id",
+        JsValue::String("fixed".into()),
+    )];
+    _ = adapter.create(
+        model,
+        memory_record(json!({ "id": "fixed", "name": "Fixture", "count": 2 })),
+    )?;
+    _ = adapter.find_one(model, &filter, Some(&["name".into()]), &[])?;
+    _ = adapter.find_many(
+        model,
+        MemoryQuery {
+            filter: &filter,
+            limit: Some(3.0),
+            offset: Some(0.0),
+            sort: Some(MemorySort {
+                field: &"count".into(),
+                direction: MemorySortDirection::Descending,
+            }),
+            ..MemoryQuery::default()
+        },
+    )?;
+    _ = adapter.count(model, &filter)?;
+    _ = adapter.update(model, &filter, &memory_record(json!({ "name": "Updated" })))?;
+    _ = adapter.update_many(model, &filter, &memory_record(json!({ "count": 3 })))?;
+    _ = adapter.increment_one(
+        model,
+        &filter,
+        &[("count".into(), 2.0)],
+        &memory_record(json!({ "name": "Counted" })),
+    )?;
+    _ = adapter.consume_one(model, &filter)?;
+    adapter.delete(model, &filter)?;
+    _ = adapter.delete_many(model, &filter)?;
+    _ = adapter.find_one(model, &filter, None, &[])?;
+    _ = adapter.update(model, &[], &memory_record(json!({ "name": "Unused" })))?;
+    adapter.delete(model, &[])?;
+
+    Ok(Json(Value::Array(
+        adapter
+            .take_debug_logs()
+            .into_iter()
+            .map(|entry| {
+                json!({
+                    "operation": entry.operation.name(),
+                    "step": entry.step,
+                    "steps": entry.steps,
+                    "action": entry.action,
+                "fields": JsValue::Object(entry.fields),
+                })
+            })
+            .collect(),
+    )))
 }
 
 async fn auth_router(config: AuthConfig) -> AuthResult<Router> {

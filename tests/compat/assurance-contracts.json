@@ -384,6 +384,38 @@
       ]
     },
     {
+      "id": "memory-adapter-relational-coercion",
+      "claim": "The four ordered memory predicates match JavaScript relational coercion across all pairs of 26 operands, including ordinary objects, nested arrays, errors, dates, and nullish guards.",
+      "upstream": [
+        { "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:46:6" },
+        { "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:46:7" },
+        { "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:46:8" },
+        { "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:46:9" }
+      ],
+      "scenarios": ["all four memory predicates match JavaScript coercion across mixed operand types"],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#boundary:9180:9201",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#boundary:9255:9277",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#boundary:9330:9351",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#boundary:9405:9427"
+      ]
+    },
+    {
+      "id": "memory-adapter-debug-capture",
+      "claim": "The memory adapter captures each operation's ordered diagnostic steps and payloads, including empty deletes and missing reads.",
+      "upstream": [
+        { "id": "git:packages/memory-adapter/src/memory-adapter.ts#option:539:587:MemoryAdapterConfig.debugLogs" },
+        { "id": "npm:@better-auth/memory-adapter/dist/index.d.mts#option:208:256:MemoryAdapterConfig.debugLogs" },
+        { "id": "git:packages/core/src/db/adapter/types.ts#export:3960:4050:AdapterTestDebugLogs" },
+        { "id": "npm:@better-auth/core/dist/db/adapter/types.d.mts#export:3869:3961:AdapterTestDebugLogs" }
+      ],
+      "scenarios": ["memory adapter diagnostics preserve operation steps and payloads"],
+      "mutations": [
+        "npm:@better-auth/core/dist/db/adapter/factory.mjs#negate-condition:2174:2239",
+        "npm:@better-auth/core/dist/db/adapter/factory.mjs#negate-condition:2396:2434"
+      ]
+    },
+    {
       "id": "memory-custom-model-guarded-mutations",
       "claim": "Shared custom model collections support guarded updates, unfiltered bulk counts, atomic consume and increment, zero-based absent counters, rollback, and commit to the caller's original database.",
       "upstream": [

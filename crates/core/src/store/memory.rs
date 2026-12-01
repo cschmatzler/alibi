@@ -1,9 +1,12 @@
 //! Shared in-memory records for application-defined models.
 
+mod debug;
+
 use crate::store::{memory_transaction::merge_rows, memory_user_sort};
 use crate::utils::javascript::slice_index;
 use crate::utils::json::{JsDateReference, JsObject, JsString, JsValue};
 use crate::{AuthError, AuthResult};
+pub use debug::{MemoryDebugEntry, MemoryDebugLogs, MemoryOperation};
 use indexmap::{IndexMap, IndexSet};
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -175,6 +178,7 @@ pub struct MemoryAdapter {
     database: MemoryDatabase,
     serial_ids: bool,
     default_find_many_limit: f64,
+    debug: Option<Arc<debug::DebugState>>,
 }
 
 impl Default for MemoryAdapter {
@@ -190,6 +194,7 @@ impl MemoryAdapter {
             database,
             serial_ids: false,
             default_find_many_limit: 100.0,
+            debug: None,
         }
     }
 
@@ -207,20 +212,49 @@ impl MemoryAdapter {
         self
     }
 
+    /// Configure optional diagnostics for the adapter's database operations.
+    #[must_use]
+    pub fn with_debug_logs(mut self, mode: MemoryDebugLogs) -> Self {
+        self.debug = debug::DebugState::new(mode);
+        self
+    }
+
+    /// Return and clear the entries recorded in capture mode.
+    pub fn take_debug_logs(&self) -> Vec<MemoryDebugEntry> {
+        self.debug
+            .as_deref()
+            .map_or_else(Vec::new, debug::DebugState::take)
+    }
+
+    fn debug_call<'a>(
+        &'a self,
+        operation: MemoryOperation,
+        model: &'a str,
+    ) -> debug::DebugCall<'a> {
+        debug::DebugCall::new(self.debug.as_deref(), operation, model)
+    }
+
     /// Insert a record into the model, creating its collection when needed.
     /// # Errors
     /// Returns an error when the database's lock is poisoned.
     pub fn create(&self, model: &str, mut row: JsObject) -> AuthResult<JsObject> {
-        let mut tables = self.database.lock()?;
-        if self.serial_ids {
-            let rows: &[JsObject] = tables.get(model).map_or(&[], Vec::as_slice);
-            let id = self.database.reserve_serial_id(model, rows)?;
-            _ = row.insert("id".into(), JsValue::Number(id));
+        let debug = self.debug_call(MemoryOperation::Create, model);
+        debug.data(1, "Unsafe Input", || JsValue::Object(row.clone()));
+        debug.data(2, "Parsed Input", || JsValue::Object(row.clone()));
+        {
+            let mut tables = self.database.lock()?;
+            if self.serial_ids {
+                let rows: &[JsObject] = tables.get(model).map_or(&[], Vec::as_slice);
+                let id = self.database.reserve_serial_id(model, rows)?;
+                _ = row.insert("id".into(), JsValue::Number(id));
+            }
+            tables
+                .entry(model.to_owned())
+                .or_default()
+                .push(row.clone());
         }
-        tables
-            .entry(model.to_owned())
-            .or_default()
-            .push(row.clone());
+        debug.emit(3, "DB Result", || [("res", JsValue::Object(row.clone()))]);
+        debug.data(4, "Parsed Result", || JsValue::Object(row.clone()));
         Ok(row)
     }
 
@@ -228,6 +262,7 @@ impl MemoryAdapter {
     /// # Errors
     /// Returns an error when the model or filter is invalid or the lock is poisoned.
     pub fn find(&self, model: &str, filter: &[MemoryPredicate]) -> AuthResult<Vec<JsObject>> {
+        validate_filter(filter)?;
         self.read(model, filter, None, &[])
     }
 
@@ -238,7 +273,6 @@ impl MemoryAdapter {
         select: Option<&[JsString]>,
         joins: &[MemoryJoin<'_>],
     ) -> AuthResult<Vec<JsObject>> {
-        validate_filter(filter)?;
         let database = self.database.lock()?;
         let rows = database.get(model).ok_or_else(|| unknown_model(model))?;
         let rows: Vec<_> = matching_rows(rows, filter)?
@@ -261,23 +295,80 @@ impl MemoryAdapter {
         select: Option<&[JsString]>,
         joins: &[MemoryJoin<'_>],
     ) -> AuthResult<Option<JsObject>> {
-        Ok(self.read(model, filter, select, joins)?.into_iter().next())
+        let debug = self.debug_call(MemoryOperation::FindOne, model);
+        validate_filter(filter)?;
+        debug.emit(1, "", || {
+            [
+                ("where", debug::predicates(filter)),
+                (
+                    "select",
+                    select.map_or(JsValue::Undefined, |fields| {
+                        JsValue::Array(fields.iter().cloned().map(JsValue::String).collect())
+                    }),
+                ),
+                ("join", debug::joins(joins, self.default_find_many_limit)),
+            ]
+        });
+        let result = self.read(model, filter, select, joins)?.into_iter().next();
+        debug.data(2, "DB Result", || debug::row(result.as_ref()));
+        debug.data(3, "Parsed Result", || debug::row(result.as_ref()));
+        Ok(result)
     }
 
     /// Count all matching records before applying a page limit.
     /// # Errors
     /// Returns an error when the model or filter is invalid or the lock is poisoned.
     pub fn count(&self, model: &str, filter: &[MemoryPredicate]) -> AuthResult<usize> {
+        let debug = self.debug_call(MemoryOperation::Count, model);
         validate_filter(filter)?;
-        let database = self.database.lock()?;
-        let rows = database.get(model).ok_or_else(|| unknown_model(model))?;
-        Ok(matching_rows(rows, filter)?.len())
+        debug.emit(1, "", || [("where", debug::predicates(filter))]);
+        let count = {
+            let database = self.database.lock()?;
+            let rows = database.get(model).ok_or_else(|| unknown_model(model))?;
+            matching_rows(rows, filter)?.len()
+        };
+        debug.data(2, "", || JsValue::Number(count as f64));
+        Ok(count)
     }
 
     /// Select fields, order the results, and apply JavaScript slice pagination.
     /// # Errors
     /// Returns an error when the query cannot read or order the model.
     pub fn find_many(&self, model: &str, query: MemoryQuery<'_>) -> AuthResult<Vec<JsObject>> {
+        let debug = self.debug_call(MemoryOperation::FindMany, model);
+        validate_filter(query.filter)?;
+        let limit = query.limit.unwrap_or(self.default_find_many_limit);
+        debug.emit(1, "", || {
+            [
+                ("where", debug::predicates(query.filter)),
+                ("limit", JsValue::Number(limit)),
+                (
+                    "sortBy",
+                    query.sort.map_or(JsValue::Undefined, |sort| {
+                        let direction = match sort.direction {
+                            MemorySortDirection::Ascending => "asc",
+                            MemorySortDirection::Descending => "desc",
+                        };
+                        JsValue::Object(
+                            [
+                                ("field".into(), JsValue::String(sort.field.clone())),
+                                ("direction".into(), JsValue::String(direction.into())),
+                            ]
+                            .into_iter()
+                            .collect(),
+                        )
+                    }),
+                ),
+                (
+                    "offset",
+                    query.offset.map_or(JsValue::Undefined, JsValue::Number),
+                ),
+                (
+                    "join",
+                    debug::joins(query.joins, self.default_find_many_limit),
+                ),
+            ]
+        });
         let mut rows = self.read(model, query.filter, query.select, query.joins)?;
         if let Some(sort) = query.sort
             && rows.len() > 1
@@ -288,10 +379,10 @@ impl MemoryAdapter {
             .offset
             .map_or(0, |offset| slice_index(offset, rows.len()));
         drop(rows.drain(..start));
-        rows.truncate(slice_index(
-            query.limit.unwrap_or(self.default_find_many_limit),
-            rows.len(),
-        ));
+        rows.truncate(slice_index(limit, rows.len()));
+        let logged_rows = || JsValue::Array(rows.iter().cloned().map(JsValue::Object).collect());
+        debug.data(2, "DB Result", logged_rows);
+        debug.data(3, "Parsed Result", logged_rows);
         Ok(rows)
     }
 
@@ -305,16 +396,23 @@ impl MemoryAdapter {
         filter: &[MemoryPredicate],
         patch: &JsObject,
     ) -> AuthResult<Option<JsObject>> {
+        let debug = self.debug_call(MemoryOperation::Update, model);
+        validate_filter(filter)?;
         if filter.is_empty() {
             return Ok(None);
         }
-        self.mutate(model, filter, |rows, indices| {
+        debug.data(1, "Unsafe Input", || JsValue::Object(patch.clone()));
+        debug.data(2, "Parsed Input", || JsValue::Object(patch.clone()));
+        let result = self.mutate(model, filter, |rows, indices| {
             let first = indices.first().copied();
             for index in indices {
                 rows[index].extend(patch.clone());
             }
             first.map(|index| rows[index].clone())
-        })
+        })?;
+        debug.data(3, "DB Result", || debug::row(result.as_ref()));
+        debug.data(4, "Parsed Result", || debug::row(result.as_ref()));
+        Ok(result)
     }
 
     /// Update every matching record and return the affected count.
@@ -326,21 +424,32 @@ impl MemoryAdapter {
         filter: &[MemoryPredicate],
         patch: &JsObject,
     ) -> AuthResult<usize> {
-        self.mutate(model, filter, |rows, indices| {
+        let debug = self.debug_call(MemoryOperation::UpdateMany, model);
+        validate_filter(filter)?;
+        debug.data(1, "Unsafe Input", || JsValue::Object(patch.clone()));
+        debug.data(2, "Parsed Input", || JsValue::Object(patch.clone()));
+        let count = self.mutate(model, filter, |rows, indices| {
             for index in &indices {
                 rows[*index].extend(patch.clone());
             }
             indices.len()
-        })
+        })?;
+        debug.data(3, "DB Result", || JsValue::Number(count as f64));
+        debug.data(4, "Parsed Result", || JsValue::Number(count as f64));
+        Ok(count)
     }
 
     /// Remove matching records when a filter is supplied.
     /// # Errors
     /// Returns an error when the model or filter is invalid or the lock is poisoned.
     pub fn delete(&self, model: &str, filter: &[MemoryPredicate]) -> AuthResult<()> {
+        let debug = self.debug_call(MemoryOperation::Delete, model);
+        validate_filter(filter)?;
+        debug.emit(1, "", || [("where", debug::predicates(filter))]);
         if !filter.is_empty() {
-            _ = self.delete_many(model, filter)?;
+            _ = self.delete_matching(model, filter)?;
         }
+        debug.emit(2, "DB Result", || []);
         Ok(())
     }
 
@@ -348,6 +457,15 @@ impl MemoryAdapter {
     /// # Errors
     /// Returns an error when the model or filter is invalid or the lock is poisoned.
     pub fn delete_many(&self, model: &str, filter: &[MemoryPredicate]) -> AuthResult<usize> {
+        let debug = self.debug_call(MemoryOperation::DeleteMany, model);
+        validate_filter(filter)?;
+        debug.emit(1, "DeleteMany", || [("where", debug::predicates(filter))]);
+        let count = self.delete_matching(model, filter)?;
+        debug.data(2, "DB Result", || JsValue::Number(count as f64));
+        Ok(count)
+    }
+
+    fn delete_matching(&self, model: &str, filter: &[MemoryPredicate]) -> AuthResult<usize> {
         self.mutate(model, filter, |rows, indices| {
             let count = indices.len();
             let mut matching = indices.into_iter().peekable();
@@ -369,9 +487,15 @@ impl MemoryAdapter {
         model: &str,
         filter: &[MemoryPredicate],
     ) -> AuthResult<Option<JsObject>> {
-        self.mutate(model, filter, |rows, indices| {
+        let debug = self.debug_call(MemoryOperation::ConsumeOne, model);
+        validate_filter(filter)?;
+        debug.emit(1, "ConsumeOne", || [("where", debug::predicates(filter))]);
+        let result = self.mutate(model, filter, |rows, indices| {
             indices.first().map(|index| rows.remove(*index))
-        })
+        })?;
+        debug.data(2, "DB Result", || debug::row(result.as_ref()));
+        debug.data(3, "Parsed Result", || debug::row(result.as_ref()));
+        Ok(result)
     }
 
     /// Apply increments and then assignments to the first matching record.
@@ -385,7 +509,29 @@ impl MemoryAdapter {
         increments: &[(JsString, f64)],
         set: &JsObject,
     ) -> AuthResult<Option<JsObject>> {
-        self.mutate(model, filter, |rows, indices| {
+        if increments.is_empty() && set.is_empty() {
+            return Err(AuthError::bad_request(
+                "incrementOne requires a non-empty `increment` or `set`; both were empty.",
+            ));
+        }
+        let debug = self.debug_call(MemoryOperation::IncrementOne, model);
+        validate_filter(filter)?;
+        debug.emit(1, "IncrementOne", || {
+            [
+                ("where", debug::predicates(filter)),
+                (
+                    "increment",
+                    JsValue::Object(
+                        increments
+                            .iter()
+                            .map(|(key, value)| (key.clone(), JsValue::Number(*value)))
+                            .collect(),
+                    ),
+                ),
+                ("set", JsValue::Object(set.clone())),
+            ]
+        });
+        let result = self.mutate(model, filter, |rows, indices| {
             let row = rows.get_mut(*indices.first()?)?;
             for (field, delta) in increments {
                 let previous = match row.get(field) {
@@ -396,7 +542,10 @@ impl MemoryAdapter {
             }
             row.extend(set.clone());
             Some(row.clone())
-        })
+        })?;
+        debug.data(2, "DB Result", || debug::row(result.as_ref()));
+        debug.data(3, "Parsed Result", || debug::row(result.as_ref()));
+        Ok(result)
     }
 
     fn mutate<R>(
@@ -405,7 +554,6 @@ impl MemoryAdapter {
         filter: &[MemoryPredicate],
         apply: impl FnOnce(&mut Vec<JsObject>, Vec<usize>) -> R,
     ) -> AuthResult<R> {
-        validate_filter(filter)?;
         let mut database = self.database.lock()?;
         let rows = database
             .get_mut(model)
@@ -431,6 +579,7 @@ impl MemoryAdapter {
             },
             serial_ids: self.serial_ids,
             default_find_many_limit: self.default_find_many_limit,
+            debug: self.debug.as_deref().and_then(debug::DebugState::fork),
         };
         let result = work(&snapshot).await?;
         let changed = snapshot.database.lock()?;
@@ -683,11 +832,21 @@ fn matches(row: &JsObject, filter: &[MemoryPredicate]) -> AuthResult<bool> {
 }
 
 fn matches_term(row: &JsObject, term: &MemoryPredicate) -> AuthResult<bool> {
-    use MemoryOperator::{Contains, EndsWith, In, NotIn, StartsWith};
+    use MemoryOperator::{
+        Contains, EndsWith, GreaterThan, GreaterThanOrEqual, In, LessThan, LessThanOrEqual, NotIn,
+        StartsWith,
+    };
 
     let lhs = row.get(&term.field).unwrap_or(&JsValue::Undefined);
     let rhs = &term.value;
     let op = term.operator;
+    if matches!(
+        op,
+        LessThan | LessThanOrEqual | GreaterThan | GreaterThanOrEqual
+    ) {
+        return crate::user_query::matches_relational_operand(lhs, rhs, op.native())
+            .map_err(AuthError::bad_request);
+    }
     let insensitive = term.mode == MemoryMatchMode::Insensitive
         && (matches!(rhs, JsValue::String(_))
             || rhs
@@ -841,6 +1000,78 @@ fn unknown_model(model: &str) -> AuthError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn debug_capture_keeps_operation_steps_and_transaction_instances() -> AuthResult<()> {
+        let adapter = MemoryAdapter::default().with_debug_logs(MemoryDebugLogs::Capture);
+        let row: JsObject = [
+            ("id".into(), JsValue::String("fixture".into())),
+            ("counter".into(), JsValue::Number(1.0)),
+        ]
+        .into_iter()
+        .collect();
+        let filter = [MemoryPredicate::equal(
+            "id",
+            JsValue::String("fixture".into()),
+        )];
+        let change = [("counter".into(), JsValue::Number(2.0))]
+            .into_iter()
+            .collect();
+        let _ = adapter.create("record", row.clone())?;
+        let _ = adapter.find_one("record", &filter, None, &[])?;
+        let _ = adapter.find_many("record", MemoryQuery::default())?;
+        let _ = adapter.count("record", &filter)?;
+        let _ = adapter.update("record", &[], &change)?;
+        let _ = adapter.update("record", &filter, &change)?;
+        let _ = adapter.update_many("record", &filter, &change)?;
+        let _ = adapter.increment_one(
+            "record",
+            &filter,
+            &[("counter".into(), 1.0)],
+            &JsObject::new(),
+        )?;
+        let _ = adapter.consume_one("record", &filter)?;
+        adapter.delete("record", &filter)?;
+        let _ = adapter.delete_many("record", &filter)?;
+
+        let entries = adapter.take_debug_logs();
+        assert_eq!(entries.len(), 30);
+        assert!(
+            entries
+                .chunk_by(|a, b| a.sequence == b.sequence)
+                .all(|steps| {
+                    steps
+                        .iter()
+                        .zip(1..=steps.len() as u8)
+                        .all(|(entry, step)| {
+                            entry.step == step && usize::from(entry.steps) == steps.len()
+                        })
+                })
+        );
+        assert_eq!(
+            entries[0].fields.get("data"),
+            Some(&JsValue::Object(row.clone()))
+        );
+        assert_eq!(
+            entries[2].fields.get("res"),
+            Some(&JsValue::Object(row.clone()))
+        );
+        assert_eq!(
+            entries[4].fields.get("where"),
+            Some(&debug::predicates(&filter))
+        );
+        assert!(adapter.take_debug_logs().is_empty());
+
+        adapter
+            .transaction(async |snapshot| {
+                let _ = snapshot.create("record", row)?;
+                assert_eq!(snapshot.take_debug_logs().len(), 4);
+                Ok(())
+            })
+            .await?;
+        assert!(adapter.take_debug_logs().is_empty());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn transactions_copy_date_references_and_preserve_aliases() -> AuthResult<()> {

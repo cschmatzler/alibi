@@ -8,7 +8,7 @@ use crate::utils::{
     json::{JsString, JsValue},
 };
 use chrono::{DateTime, Utc};
-use std::cmp::Ordering;
+use std::{borrow::Cow, cmp::Ordering};
 
 fn string_field(user: &impl AuthUser, field: &str) -> Option<String> {
     match field {
@@ -61,12 +61,38 @@ fn matches_search(user: &impl AuthUser, params: &ListUsersParams) -> bool {
     }
 }
 
-fn relational_primitive(value: &JsValue) -> Option<JsValue> {
+fn relational_primitive(value: &JsValue) -> Result<Cow<'_, JsValue>, &'static str> {
     match value {
-        JsValue::Array(_) => value.coerce_js_string().ok().map(JsValue::String),
-        JsValue::Object(_) => None,
-        _ => Some(value.clone()),
+        JsValue::Array(_) | JsValue::Object(_) => value
+            .coerce_js_string()
+            .map(|value| Cow::Owned(JsValue::String(value))),
+        _ => Ok(Cow::Borrowed(value)),
     }
+}
+
+pub(crate) fn matches_relational_operand(
+    lhs: &JsValue,
+    rhs: &JsValue,
+    operator: &str,
+) -> Result<bool, &'static str> {
+    if matches!(rhs, JsValue::Null | JsValue::Undefined) {
+        return Ok(false);
+    }
+    let lhs = relational_primitive(lhs)?;
+    let rhs = relational_primitive(rhs)?;
+    let comparison = match (lhs.as_ref(), rhs.as_ref()) {
+        (JsValue::String(lhs), JsValue::String(rhs)) => {
+            Some(lhs.code_units().cmp(rhs.code_units()))
+        }
+        (lhs, rhs) => operand_number(lhs)
+            .and_then(|lhs| operand_number(rhs).and_then(|rhs| lhs.partial_cmp(&rhs))),
+    };
+    Ok(comparison.is_some_and(|ordering| match operator {
+        "lt" => ordering.is_lt(),
+        "lte" => ordering.is_le(),
+        "gt" => ordering.is_gt(),
+        _ => ordering.is_ge(),
+    }))
 }
 
 fn operand_number(value: &JsValue) -> Option<f64> {
@@ -97,25 +123,8 @@ pub(crate) fn matches_native_operand(lhs: &JsValue, rhs: &JsValue, operator: &st
             let found = values.iter().any(equal);
             if operator == "in" { found } else { !found }
         }),
-        "lt" | "lte" | "gt" | "gte" if matches!(rhs, JsValue::Null | JsValue::Undefined) => false,
         "lt" | "lte" | "gt" | "gte" => {
-            let (Some(lhs), Some(rhs)) = (relational_primitive(lhs), relational_primitive(rhs))
-            else {
-                return false;
-            };
-            let comparison = match (&lhs, &rhs) {
-                (JsValue::String(lhs), JsValue::String(rhs)) => {
-                    Some(lhs.code_units().cmp(rhs.code_units()))
-                }
-                _ => operand_number(&lhs)
-                    .and_then(|lhs| operand_number(&rhs).and_then(|rhs| lhs.partial_cmp(&rhs))),
-            };
-            comparison.is_some_and(|ordering| match operator {
-                "lt" => ordering.is_lt(),
-                "lte" => ordering.is_le(),
-                "gt" => ordering.is_gt(),
-                _ => ordering.is_ge(),
-            })
+            matches_relational_operand(lhs, rhs, operator).unwrap_or(false)
         }
         "contains" | "starts_with" | "ends_with" => {
             let JsValue::String(lhs) = lhs else {

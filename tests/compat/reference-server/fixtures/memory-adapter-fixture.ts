@@ -1,6 +1,12 @@
 import { memoryAdapter } from "@better-auth/memory-adapter";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 
+import {
+  memoryRelationError,
+  memoryRelationOperands,
+  memoryRelationOperators,
+} from "../../fixtures/memory-relations";
+
 export function memoryAdapterFixture(options: BetterAuthOptions) {
   const makeProfile = (name: "memory-adapter" | "memory-adapter-serial") => {
     const basePath = `/__test/profiles/${name}/api/auth`;
@@ -38,11 +44,20 @@ export function memoryAdapterFixture(options: BetterAuthOptions) {
     if (request.method === "GET" && pathname === "/api/auth/__test/memory-adapter/custom-filters") {
       return customFilterProbe();
     }
+    if (
+      request.method === "GET" &&
+      pathname === "/api/auth/__test/memory-adapter/custom-relations"
+    ) {
+      return memoryRelationsProbe();
+    }
     if (request.method === "GET" && pathname === "/api/auth/__test/memory-adapter/custom-serial") {
       return customSerialProbe();
     }
     if (request.method === "GET" && pathname === "/api/auth/__test/memory-adapter/custom-model") {
       return customModelProbe();
+    }
+    if (request.method === "GET" && pathname === "/api/auth/__test/memory-adapter/debug") {
+      return memoryDebugProbe();
     }
     if (request.method === "GET" && pathname === "/api/auth/__test/memory-adapter/membership") {
       return membershipProbe(options);
@@ -57,6 +72,130 @@ export function memoryAdapterFixture(options: BetterAuthOptions) {
       .find(({ basePath }) => pathname.startsWith(`${basePath}/`))
       ?.auth.handler(request);
   };
+}
+
+async function memoryRelationsProbe() {
+  const observations = [];
+  for (const { label, value } of memoryRelationOperands) {
+    const adapter = memoryAdapter({ widget: [{ id: label, tag: value }] })(widgetOptions(false));
+    type Filter = NonNullable<Parameters<typeof adapter.findMany>[0]["where"]>[number];
+    const row: Record<string, string> = { label };
+    for (const operator of memoryRelationOperators) {
+      let comparisons = "";
+      for (const right of memoryRelationOperands) {
+        try {
+          const matches = await adapter.findMany({
+            model: "widget",
+            select: ["id"],
+            where: [{ field: "tag", operator, value: right.value as Filter["value"] }],
+          });
+          comparisons += matches.length === 1 ? "1" : "0";
+        } catch (error) {
+          if (!(error instanceof TypeError) || error.message !== memoryRelationError) throw error;
+          comparisons += "E";
+        }
+      }
+      row[operator] = comparisons;
+    }
+    observations.push(row);
+  }
+  return Response.json(observations);
+}
+
+async function memoryDebugProbe() {
+  const model = "widget";
+  const adapter = memoryAdapter(
+    { widget: [] },
+    { debugLogs: { isRunningAdapterTests: true } },
+  )({
+    plugins: [
+      {
+        id: "debug-widget",
+        schema: {
+          widget: {
+            fields: {
+              count: { type: "number" },
+              name: { type: "string" },
+            },
+          },
+        },
+      },
+    ],
+  });
+  const { adapterTestDebugLogs: log } = adapter as typeof adapter & {
+    adapterTestDebugLogs: { printDebugLogs(): void; resetDebugLogs(): void };
+  };
+  const where = [{ field: "id", value: "fixed" }];
+  const entries: {
+    operation: string;
+    step: number;
+    steps: number;
+    action: string;
+    fields: unknown;
+  }[] = [];
+  const operation = async (execute: () => Promise<unknown>) => {
+    await execute();
+    const printed: unknown[] = [];
+    const original = console.log;
+    try {
+      console.log = (...args) => {
+        printed.push(...args);
+      };
+      log.printDebugLogs();
+    } finally {
+      console.log = original;
+      log.resetDebugLogs();
+    }
+    const clean = (value: string) => value.replace(/\x1b\[[0-9;]*m/g, "");
+    let sequence: string | undefined;
+    for (let index = 0; index < printed.length; index++) {
+      const raw = printed[index];
+      if (typeof raw !== "string") continue;
+      const stamp = /^\s*#(\d+) \[(\d+)\/(\d+)\]$/.exec(clean(raw));
+      if (!stamp) continue;
+      if (sequence !== undefined && sequence !== stamp[1])
+        throw new Error("Mixed adapter operations");
+      sequence = stamp[1];
+      const message = printed[index + 1];
+      const title = typeof message === "string" && /^(\w+)(?: \(([^)]+)\))?:$/.exec(clean(message));
+      if (!title) throw new Error("Invalid memory adapter log message");
+      entries.push({
+        operation: title[1]!,
+        step: Number(stamp[2]),
+        steps: Number(stamp[3]),
+        action: title[2] ?? "",
+        fields: structuredClone(printed[index + 2]),
+      });
+    }
+  };
+
+  await operation(() =>
+    adapter.create({ model, data: { id: "fixed", name: "Fixture", count: 2 }, forceAllowId: true }),
+  );
+  await operation(() => adapter.findOne({ model, where, select: ["name"] }));
+  await operation(() =>
+    adapter.findMany({
+      model,
+      where,
+      limit: 3,
+      offset: 0,
+      sortBy: { field: "count", direction: "desc" },
+    }),
+  );
+  await operation(() => adapter.count({ model, where }));
+  await operation(() => adapter.update({ model, where, update: { name: "Updated" } }));
+  await operation(() => adapter.updateMany({ model, where, update: { count: 3 } }));
+  await operation(() =>
+    adapter.incrementOne({ model, where, increment: { count: 2 }, set: { name: "Counted" } }),
+  );
+  await operation(() => adapter.consumeOne({ model, where }));
+  await operation(() => adapter.delete({ model, where }));
+  await operation(() => adapter.deleteMany({ model, where }));
+  await operation(() => adapter.findOne({ model, where }));
+  await operation(() => adapter.update({ model, where: [], update: { name: "Unused" } }));
+  await operation(() => adapter.delete({ model, where: [] }));
+
+  return Response.json(entries);
 }
 
 async function serialForceProbe(options: BetterAuthOptions) {
