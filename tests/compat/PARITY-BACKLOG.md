@@ -36,6 +36,7 @@ The reference is Better Auth **1.7.29**, including its published companion packa
 
 ## Verification coverage
 
+- Seven managed SQLx shards with matching inputs passed all 3,648 distinct SDK scenarios. The combined report counted 25,069 unmapped obligations, 13,065 unreached branch arms, 2,566 unreached functions, and 10,896 unresolved mutations. All 214 declared routes were present. [Assurance runner](README.md#assurance-of-the-combined-suite)
 - The full SDK run at `336206b66` recorded 3,286 passing scenarios and four failures before its 30-minute deadline. A custom quota fixture retained state after reset, and three SSO profiles lost their migrated SQLite databases after the idle pool retired its last connection. The managed SQLx run and the SeaORM rerun each passed all six cases covering quota reset, mapped SSO storage, SSO dates, and the custom two-factor table. [Quota scenario](client-tests/tests/core/request/custom-rate-storage.test.ts) · [SSO storage scenarios](client-tests/tests/plugins/sso/storage-schema.test.ts)
 - The combined campaign before the CLI and telemetry integration passed 425 scenarios, proved 26 contracts, and detected 8,263 mutations across all 23 packages. The report recorded 25,161 unmapped obligations and 63,223 unresolved mutation checks with zero exclusions and zero missing declared routes. The broader scenario selection discovered more response mutations. [Assurance runner](README.md#assurance-of-the-combined-suite)
 

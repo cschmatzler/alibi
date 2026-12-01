@@ -59,6 +59,7 @@ compatScenario(
         expect(await ctx.readVerificationState({ identifier })).toHaveLength(1);
         await control(stage, error);
         let cookies: string[] = [];
+        const changeStartedAt = Date.now();
         const failed = await actor.client.emailOtp.changeEmail(
           { newEmail: target, otp },
           {
@@ -68,6 +69,7 @@ compatScenario(
             },
           },
         );
+        const changeFinishedAt = Date.now();
         expect(failed.data).toBeNull();
         expect(failed.error?.status).toBe(error === "coded" ? 403 : 500);
         expect(cookies).toEqual([]);
@@ -114,6 +116,13 @@ compatScenario(
         expect(authority.data?.session.id).toBe(before.sessions[0]!.id);
         expect(authority.data?.user.email).toBe(stage === "before" ? email : target);
         expect(authority.data?.session.token).toBe(signup.data!.token!);
+        const updatedAt = new Date(authority.data!.user.updatedAt).getTime();
+        if (stage === "before") {
+          expect(updatedAt).toBe(new Date(signup.data!.user.updatedAt).getTime());
+        } else {
+          expect(updatedAt).toBeGreaterThanOrEqual(changeStartedAt);
+          expect(updatedAt).toBeLessThanOrEqual(changeFinishedAt);
+        }
         expect(await readUserState(ctx, foreign.data!.user.id)).toEqual(foreignBefore);
         const replay = await actor.client.emailOtp.changeEmail({ newEmail: target, otp });
         expect(replay.error?.status).toBe(400);

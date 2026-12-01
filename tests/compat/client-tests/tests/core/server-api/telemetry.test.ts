@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { expect } from "vitest";
+import { z } from "zod";
 
 import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { compatScenario } from "../../../support/scenario";
@@ -186,12 +187,16 @@ compatScenario(
 compatScenario(
   "telemetry reports auth settings and callback presence while limiting configuration fields",
   async (ctx) => {
-    const cases = JSON.parse(
-      await readFile(
-        new URL("../../../../fixtures/telemetry-auth-configuration.json", import.meta.url),
-        "utf8",
-      ),
-    ) as Record<string, { expected: unknown }>;
+    const cases = z
+      .record(z.string(), z.object({ expected: z.json() }))
+      .parse(
+        JSON.parse(
+          await readFile(
+            new URL("../../../../fixtures/telemetry-auth-configuration.json", import.meta.url),
+            "utf8",
+          ),
+        ),
+      );
     const expected = Object.fromEntries(
       Object.entries(cases).map(([name, { expected }]) => [name, expected]),
     );

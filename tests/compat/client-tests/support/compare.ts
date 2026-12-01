@@ -839,6 +839,24 @@ export function compareValues(
         }
       }
 
+      const otpChangePath = "/__test/profiles/otp-change-hooks/api/auth";
+      if (
+        trace.path === `${otpChangePath}/email-otp/change-email` &&
+        trace.path === other.path &&
+        trace.method === "POST" &&
+        trace.responseStatus === other.responseStatus &&
+        (trace.responseStatus === 403 || trace.responseStatus === 500) &&
+        left.sessionCookie &&
+        right.sessionCookie
+      ) {
+        // A failure in the after hook can follow a committed mailbox update.
+        const owner = cookieOwners.get(JSON.stringify([left.sessionCookie, right.sessionCookie]));
+        if (owner?.authPath === otpChangePath) {
+          const key = JSON.stringify([owner.leftUser, owner.rightUser]);
+          updates.set(key, [...(updates.get(key) ?? []), { ...owner, left, right }]);
+        }
+      }
+
       for (const [key, a] of Object.entries(left.inputDates)) {
         const b = right.inputDates[key];
         if (

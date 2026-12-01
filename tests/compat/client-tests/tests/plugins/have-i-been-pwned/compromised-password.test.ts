@@ -530,10 +530,12 @@ compatScenario(
     expect(session.data?.user.id).toBe(signup.data!.user.id);
 
     const clean = await range(ctx, `${suffix(password)}:0`);
+    const changeStartedAt = Date.now();
     const accepted = await owner.client.changePassword({
       currentPassword: original,
       newPassword: password,
     });
+    const changeFinishedAt = Date.now();
     expect(accepted.error).toBeNull();
 
     const admitted = await state(ctx);
@@ -543,6 +545,13 @@ compatScenario(
     const account = admitted.accounts.find((row) => row.userId === signup.data!.user.id)!;
     expect(await verifyPassword({ hash: String(account.password), password })).toBe(true);
     expect(admitted.events[2]!.hash).toBe(account.password);
+    expect(typeof account.updatedAt).toBe("string");
+    const updatedAt = new Date(String(account.updatedAt));
+    expect(updatedAt.toISOString()).toBe(account.updatedAt);
+    expect(updatedAt.getTime()).toBeGreaterThanOrEqual(changeStartedAt);
+    expect(updatedAt.getTime()).toBeLessThanOrEqual(changeFinishedAt);
+    const accountIndex = admitted.accounts.indexOf(account);
+    const evidence = observed(admitted);
 
     await unchanged(ctx, other);
     return {
@@ -560,7 +569,12 @@ compatScenario(
       session,
       clean,
       accepted,
-      admitted: observed(admitted),
+      admitted: {
+        ...evidence,
+        accounts: evidence.accounts.map((row, index) =>
+          index === accountIndex ? { ...row, updatedAt: { duringPasswordChange: true } } : row,
+        ),
+      },
     };
   },
   ["POST /change-password"],
