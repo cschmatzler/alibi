@@ -483,3 +483,68 @@ compatScenario(
   [],
   120_000,
 );
+
+compatScenario(
+  "release rendering validates deeply nested JSON and preserves duplicate property order",
+  async (ctx) => {
+    const valid = { ...manifest([entry("deep", "Preserve release notes")]), version: "1.7.29" };
+    const encoded = JSON.stringify(valid);
+    const rewrites = { rewrites: [] };
+    const nested = (depth: number, inner: string) => "[".repeat(depth) + inner + "]".repeat(depth);
+    const rejected = (diagnostic: string) => ({ code: 1, body: null, stdout: "", diagnostic });
+    const cases = [
+      { manifest: valid, rewrites, manifestSource: nested(8192, "null") },
+      {
+        manifest: valid,
+        rewrites,
+        manifestSource: encoded.replace(/}$/, `,"ignored":${nested(8192, "{}")}}`),
+      },
+      {
+        manifest: valid,
+        rewrites,
+        manifestSource: `{"entries":${nested(8192, "{}")},${encoded.slice(1)}`,
+      },
+      { manifest: valid, rewrites, manifestSource: nested(8000, '{"é😶":\r\n1e-}') },
+      { manifest: valid, rewrites, manifestSource: nested(28_000, "[]") + " true" },
+      { manifest: valid, rewrites, rewritesSource: nested(10_000, '"\\u00z0"') },
+      { manifest: valid, rewrites, rewritesSource: `{"rewrites":[${nested(8192, "null")}]}` },
+    ];
+    return assertExactJsonModel(
+      [
+        rejected(
+          "Invalid release manifest <manifest>\n✖ Invalid input: expected object, received array",
+        ),
+        rejected('Invalid release manifest <manifest>\n✖ Unrecognized key: "ignored"'),
+        {
+          code: 0,
+          diagnostic: "",
+          stdout: "Wrote AI-rewritten release notes to <output>\n",
+          body: [
+            "## `better-auth`",
+            "",
+            "### Bug Fixes",
+            "",
+            "- Preserve release notes",
+            "",
+            `For detailed changes, see [\`CHANGELOG\`](${github}/blob/aabbccdd/packages/better-auth/CHANGELOG.md)`,
+            "",
+            `**Full changelog:** [\`v1.6.29...v1.7.29\`](${github}/compare/v1.6.29...v1.7.29)`,
+          ].join("\n"),
+        },
+        rejected(
+          "SyntaxError: Exponent part is missing a number in JSON at position 8012 (line 2 column 4)",
+        ),
+        rejected(
+          "SyntaxError: Unexpected non-whitespace character after JSON at position 56003 (line 1 column 56004)",
+        ),
+        rejected("SyntaxError: Bad Unicode escape in JSON at position 10005 (line 1 column 10006)"),
+        rejected(
+          "AI rewrite output must contain a valid rewrites array\n✖ Invalid input: expected object, received array\n  → at rewrites[0]",
+        ),
+      ],
+      () => observe(ctx, cases),
+    );
+  },
+  [],
+  120_000,
+);

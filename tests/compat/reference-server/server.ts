@@ -45,7 +45,12 @@ import { createCaptchaFixture } from "./fixtures/captcha-fixture";
 import { casingFixture } from "./fixtures/casing-fixture";
 import { cimdDiscoveryFixture } from "./fixtures/cimd-discovery-fixture";
 import { cimdValidation } from "./fixtures/cimd-validation-fixture";
-import { adapterGeneratedRowsFixture, adapterSuiteFixture, adapterTransactionsFixture } from "./fixtures/adapter-generated-rows";
+import {
+  adapterCaseInsensitiveFixture,
+  adapterGeneratedRowsFixture,
+  adapterSuiteFixture,
+  adapterTransactionsFixture,
+} from "./fixtures/adapter-generated-rows";
 import { autoChangesetFixture } from "./fixtures/auto-changeset-fixture";
 import { cliCheckFixture } from "./fixtures/cli-check-fixture";
 import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
@@ -3324,6 +3329,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/adapter-transactions" && request.method === "GET") {
         return adapterTransactionsFixture();
+      }
+      if (url.pathname === "/api/auth/__test/adapter-case-insensitive" && request.method === "GET") {
+        return adapterCaseInsensitiveFixture();
       }
       if (url.pathname === "/api/auth/__test/adapter-suite" && request.method === "GET") {
         return adapterSuiteFixture();

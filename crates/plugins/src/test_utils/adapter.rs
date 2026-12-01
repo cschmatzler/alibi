@@ -1,10 +1,12 @@
 //! Adapter conformance helpers for application-owned fixture data.
 
+mod case_insensitive;
 mod fixtures;
 mod suite;
 mod transactions;
 
 use alibi_core::utils::json::array_index;
+pub use case_insensitive::{memory_case_insensitive_suite, verify_memory_case_insensitive};
 pub use fixtures::{
     AdapterFixtureModel, AdapterFixtureRow, InsertedAdapterFixtures, generate_adapter_fixture,
     insert_adapter_fixtures,

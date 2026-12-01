@@ -1,6 +1,7 @@
 pub(super) enum JsonDiagnosis {
     Unexpected,
     At(&'static str),
+    DepthLimit,
     Unsupported,
 }
 
@@ -22,7 +23,7 @@ impl ParseFailure {
                 Some(b'"') => "Unexpected string in JSON",
                 Some(_) => return unexpected_token(input, position),
             },
-            JsonDiagnosis::Unsupported => return None,
+            JsonDiagnosis::DepthLimit | JsonDiagnosis::Unsupported => return None,
         };
         let (mut line, mut column, mut after_cr) = (1, 1, false);
         for unit in prefix.encode_utf16() {

@@ -26,7 +26,9 @@ use serde::{
 use serde_json::{Number, Value};
 use std::{
     any::{Any, TypeId},
+    borrow::Cow,
     fmt,
+    ops::Range,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -692,6 +694,21 @@ impl<'de> Deserializer<'de> for JsValue {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Container {
+    Array,
+    Object,
+}
+
+impl Container {
+    fn closing(self) -> u8 {
+        match self {
+            Self::Array => b']',
+            Self::Object => b'}',
+        }
+    }
+}
+
 struct Parser<'a> {
     input: &'a str,
     position: usize,
@@ -818,77 +835,98 @@ impl Parser<'_> {
             }
         }
     }
+    fn object_key(&mut self, first: bool) -> Result<JsString, ParseFailure> {
+        self.whitespace();
+        let message = if first {
+            "Expected property name or '}' in JSON"
+        } else {
+            "Expected double-quoted property name in JSON"
+        };
+        let key = self.string(JsonDiagnosis::At(message))?;
+        self.whitespace();
+        if !self.take(b':') {
+            return Err(self.error(
+                "expected JSON colon",
+                JsonDiagnosis::At("Expected ':' after property name in JSON"),
+            ));
+        }
+        Ok(key)
+    }
+
+    fn more(&mut self, container: Container) -> Result<bool, ParseFailure> {
+        self.whitespace();
+        if self.take(container.closing()) {
+            return Ok(false);
+        }
+        if self.take(b',') {
+            return Ok(true);
+        }
+        let (legacy, message) = match container {
+            Container::Array => (
+                "expected JSON array delimiter",
+                "Expected ',' or ']' after array element in JSON",
+            ),
+            Container::Object => (
+                "expected JSON object delimiter",
+                "Expected ',' or '}' after property value in JSON",
+            ),
+        };
+        Err(self.error(legacy, JsonDiagnosis::At(message)))
+    }
+
+    fn container(&self) -> Option<Container> {
+        match self.peek() {
+            Some(b'[') => Some(Container::Array),
+            Some(b'{') => Some(Container::Object),
+            _ => None,
+        }
+    }
+
     fn value(&mut self, depth: usize) -> Result<JsValue, ParseFailure> {
         self.whitespace();
-        match self.peek() {
-            Some(b'"') => self.string(JsonDiagnosis::Unexpected).map(JsValue::String),
-            Some(b'{') => {
-                if depth >= 127 {
-                    return Err(self.error("recursion limit exceeded", JsonDiagnosis::Unsupported));
-                }
-                self.position += 1;
-                self.whitespace();
+        let Some(container) = self.container() else {
+            return self.scalar();
+        };
+        if depth >= 127 {
+            return Err(self.error("recursion limit exceeded", JsonDiagnosis::DepthLimit));
+        }
+        self.position += 1;
+        self.whitespace();
+        match container {
+            Container::Object => {
                 let mut values = IndexMap::new();
-                if self.take(b'}') {
-                    return Ok(JsValue::Object(values));
-                }
-                let mut first = true;
-                loop {
-                    self.whitespace();
-                    let message = if first {
-                        "Expected property name or '}' in JSON"
-                    } else {
-                        "Expected double-quoted property name in JSON"
-                    };
-                    let key = self.string(JsonDiagnosis::At(message))?;
-                    first = false;
-                    self.whitespace();
-                    if !self.take(b':') {
-                        return Err(self.error(
-                            "expected JSON colon",
-                            JsonDiagnosis::At("Expected ':' after property name in JSON"),
-                        ));
-                    }
-                    let value = self.value(depth + 1)?;
-                    _ = values.insert(key, value);
-                    self.whitespace();
-                    if self.take(b'}') {
-                        break;
-                    }
-                    if !self.take(b',') {
-                        return Err(self.error(
-                            "expected JSON object delimiter",
-                            JsonDiagnosis::At("Expected ',' or '}' after property value in JSON"),
-                        ));
+                if !self.take(container.closing()) {
+                    let mut first = true;
+                    loop {
+                        let key = self.object_key(first)?;
+                        first = false;
+                        let value = self.value(depth + 1)?;
+                        _ = values.insert(key, value);
+                        if !self.more(container)? {
+                            break;
+                        }
                     }
                 }
                 Ok(JsValue::Object(values))
             }
-            Some(b'[') => {
-                if depth >= 127 {
-                    return Err(self.error("recursion limit exceeded", JsonDiagnosis::Unsupported));
-                }
-                self.position += 1;
-                self.whitespace();
+            Container::Array => {
                 let mut values = Vec::new();
-                if self.take(b']') {
-                    return Ok(JsValue::Array(values));
-                }
-                loop {
-                    values.push(self.value(depth + 1)?);
-                    self.whitespace();
-                    if self.take(b']') {
-                        break;
-                    }
-                    if !self.take(b',') {
-                        return Err(self.error(
-                            "expected JSON array delimiter",
-                            JsonDiagnosis::At("Expected ',' or ']' after array element in JSON"),
-                        ));
+                if !self.take(container.closing()) {
+                    loop {
+                        values.push(self.value(depth + 1)?);
+                        if !self.more(container)? {
+                            break;
+                        }
                     }
                 }
                 Ok(JsValue::Array(values))
             }
+        }
+    }
+
+    fn scalar(&mut self) -> Result<JsValue, ParseFailure> {
+        match self.peek() {
+            Some(b'"') => self.string(JsonDiagnosis::Unexpected).map(JsValue::String),
             Some(b't') => self.literal("true", JsValue::Bool(true)),
             Some(b'f') => self.literal("false", JsValue::Bool(false)),
             Some(b'n') => self.literal("null", JsValue::Null),
@@ -896,6 +934,56 @@ impl Parser<'_> {
             _ => Err(self.error("expected JSON value", JsonDiagnosis::Unexpected)),
         }
     }
+
+    // Scan all tokens without putting nested JSON containers on the call stack.
+    fn scan_depth(&mut self, project_at: Option<usize>) -> Result<Vec<Range<usize>>, ParseFailure> {
+        let mut parents = Vec::new();
+        let mut projected = Vec::new();
+        'value: loop {
+            self.whitespace();
+            if let Some(container) = self.container() {
+                self.position += 1;
+                let content = self.position;
+                self.whitespace();
+                if !self.take(container.closing()) {
+                    if matches!(container, Container::Object) {
+                        _ = self.object_key(true)?;
+                    }
+                    let start = (project_at == Some(parents.len())).then_some(content);
+                    parents.push((container, start));
+                    continue;
+                }
+            } else {
+                _ = self.scalar()?;
+            }
+            while let Some(&(parent, start)) = parents.last() {
+                if self.more(parent)? {
+                    if matches!(parent, Container::Object) {
+                        _ = self.object_key(false)?;
+                    }
+                    continue 'value;
+                }
+                if let Some(start) = start {
+                    projected.push(start..self.position - 1);
+                }
+                _ = parents.pop();
+            }
+            self.finish()?;
+            return Ok(projected);
+        }
+    }
+
+    fn finish(&mut self) -> Result<(), ParseFailure> {
+        self.whitespace();
+        if self.position != self.input.len() {
+            return Err(self.error(
+                "trailing JSON input",
+                JsonDiagnosis::At("Unexpected non-whitespace character after JSON"),
+            ));
+        }
+        Ok(())
+    }
+
     fn literal(&mut self, text: &str, value: JsValue) -> Result<JsValue, ParseFailure> {
         for byte in text.bytes() {
             if !self.take(byte) {
@@ -955,13 +1043,7 @@ fn parse_structure(input: &str, reject_leading_zero: bool) -> Result<JsValue, Pa
         reject_leading_zero,
     };
     let value = parser.value(0)?;
-    parser.whitespace();
-    if parser.position != input.len() {
-        return Err(parser.error(
-            "trailing JSON input",
-            JsonDiagnosis::At("Unexpected non-whitespace character after JSON"),
-        ));
-    }
+    parser.finish()?;
     Ok(value)
 }
 
@@ -977,7 +1059,47 @@ pub fn parse_value(input: &str) -> Result<JsValue, serde_json::Error> {
 /// Return the Node.js diagnostic for malformed JSON recognized by this parser.
 #[must_use]
 pub fn javascript_json_diagnostic(input: &str) -> Option<String> {
-    parse_structure(input, true).err()?.javascript(input)
+    match parse_structure(input, true).err()? {
+        failure if matches!(failure.diagnosis, JsonDiagnosis::DepthLimit) => {
+            let mut parser = Parser {
+                input,
+                position: 0,
+                reject_leading_zero: true,
+            };
+            parser.scan_depth(None).err()?.javascript(input)
+        }
+        failure => failure.javascript(input),
+    }
+}
+
+/// Check the syntax of an entire JSON input and omit the contents of containers at the given depth.
+/// The root has depth zero. Retain the original string when there are no contents to omit.
+///
+/// # Errors
+/// Returns a JavaScript JSON syntax diagnostic for malformed input.
+pub fn project_json_depth(input: &str, depth: usize) -> Result<Cow<'_, str>, String> {
+    let mut parser = Parser {
+        input,
+        position: 0,
+        reject_leading_zero: true,
+    };
+    let projected = parser.scan_depth(Some(depth)).map_err(|failure| {
+        failure
+            .javascript(input)
+            .unwrap_or_else(|| failure.legacy.to_owned())
+    })?;
+    if projected.is_empty() {
+        return Ok(Cow::Borrowed(input));
+    }
+    let removed = projected.iter().map(Range::len).sum::<usize>();
+    let mut result = String::with_capacity(input.len() - removed);
+    let mut position = 0;
+    for range in projected {
+        result.push_str(&input[position..range.start]);
+        position = range.end;
+    }
+    result.push_str(&input[position..]);
+    Ok(Cow::Owned(result))
 }
 
 /// # Errors

@@ -2796,6 +2796,45 @@
       ]
     },
     {
+      "id": "release-tooling-deep-json",
+      "claim": "Release rendering preserves Node syntax diagnostics across deeply nested JSON inputs, reports shallow schema errors, and renders using the last duplicate property.",
+      "upstream": [
+        { "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:5026:5266:parseSchema" },
+        { "id": "git:packages/release-tooling/src/release-notes/render.ts#export:8936:9295:applyReleaseRewrites" }
+      ],
+      "scenarios": [
+        "release rendering validates deeply nested JSON and preserves duplicate property order"
+      ],
+      "mutations": [
+        "wire:ba21beea80cfcc38b60a14c5",
+        "wire:eac124b6e99125fb4af3d39a",
+        "wire:836c1bd7250399809ae9ca86"
+      ]
+    },
+    {
+      "id": "adapter-case-insensitive-memory",
+      "claim": "The bundled case-insensitive suite verifies all twelve memory adapter cases, including case-sensitive lookup, seven comparison operators, counts, updates, deletion, and fixture cleanup.",
+      "upstream": [
+        { "id": "git:packages/test-utils/src/adapter/suites/case-insensitive.ts#export:330:8476:caseInsensitiveTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/case-insensitive.d.mts#export:187:1670:caseInsensitiveTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/case-insensitive.mjs#export:7655:7679:caseInsensitiveTestSuite" }
+      ],
+      "scenarios": [
+        "the adapter case-insensitive suite verifies all twelve memory query cases and removes its fixtures"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8161:8174",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8378:8391",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8523:8536",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8674:8687",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8826:8839",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8967:8980",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:9458:9471",
+        "wire:2d5def355130382902c0cfab",
+        "wire:3e28b02044e64e0034f8f8bc"
+      ]
+    },
+    {
       "id": "release-tooling-json-syntax",
       "claim": "Malformed release manifests, rewrites, comment fallbacks, and changeset state produce the Node JSON syntax message with exit code one and leave output artifacts absent.",
       "upstream": [

@@ -127,12 +127,22 @@ fn environment(name: &str) -> Option<String> {
 }
 
 fn parse_json(content: &str) -> Result<serde_json::Value, String> {
-    serde_json::from_str(content).map_err(|error| {
-        alibi_core::utils::json::javascript_json_diagnostic(content).map_or_else(
+    use alibi_core::utils::json::{javascript_json_diagnostic, project_json_depth};
+
+    match serde_json::from_str(content) {
+        Ok(value) => Ok(value),
+        Err(error) if error.to_string().starts_with("recursion limit exceeded") => {
+            // Release schemas consume shallow values. Scan the entire document for Node's
+            // diagnostics and retain every level the schemas can inspect.
+            let projected = project_json_depth(content, 126)
+                .map_err(|diagnostic| format!("SyntaxError: {diagnostic}"))?;
+            serde_json::from_str(projected.as_ref()).map_err(|error| error.to_string())
+        }
+        Err(error) => Err(javascript_json_diagnostic(content).map_or_else(
             || error.to_string(),
             |message| format!("SyntaxError: {message}"),
-        )
-    })
+        )),
+    }
 }
 
 fn parse_semver(value: &str) -> Option<Version> {
