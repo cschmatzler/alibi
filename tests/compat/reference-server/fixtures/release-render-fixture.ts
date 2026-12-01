@@ -30,7 +30,7 @@ async function observeArtifact(
   const diagnostic =
     result.code === 0
       ? result.stderr.trimEnd()
-      : (result.stderr.split(manifest === undefined ? /\n/ : /\n {4}at /)[0] ?? "")
+      : (result.stderr.split(/\n {4}at /)[0] ?? "")
           .replace(/^Error: /, "")
           .trimEnd();
   return {
@@ -102,7 +102,7 @@ export async function releaseCommentFixture(request: Request) {
       if (input.mode === "wrap") {
         args.push("--body", path);
         if (input.source) args.push("--source", input.source);
-        if (input.fallbacks) args.push("--fallbacks", JSON.stringify(input.fallbacks));
+        if (input.fallbacks !== undefined) args.push("--fallbacks", JSON.stringify(input.fallbacks));
         if (input.merged) args.push("--merged");
       } else {
         args.push("--comment", path);

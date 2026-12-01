@@ -1,7 +1,9 @@
+use super::super::schema_error::{Issues, Path as IssuePath, invalid_type};
 use super::{input, markdown};
 use ::markdown::{ParseOptions, mdast::Node, to_mdast};
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Deserialize;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const PROTOCOL: &str = "<!-- better-auth-release-notes:v1 -->";
@@ -97,22 +99,46 @@ fn read(path: &Path) -> Result<String, String> {
 }
 
 fn parse_fallbacks(json: &str) -> Result<Vec<Fallback>, String> {
-    let fallbacks: Vec<Fallback> = serde_json::from_str(json)
-        .map_err(|error| format!("Invalid release-note fallbacks\n{error}"))?;
-    if fallbacks.len() > 250
-        || fallbacks.iter().any(|entry| {
-            let title = entry.title.encode_utf16().count();
-            let reason = markdown::trim(&entry.reason).encode_utf16().count();
-            !(1..=500).contains(&title)
-                || !(1..=500).contains(&reason)
-                || entry
-                    .pr_number
-                    .is_some_and(|number| !input::valid_pr_number(number))
-        })
-    {
-        return Err("Invalid release-note fallbacks".into());
+    fn error(error: impl std::fmt::Display) -> String {
+        format!("Invalid release-note fallbacks\n{error}")
     }
-    Ok(fallbacks)
+
+    let fallbacks: Value = serde_json::from_str(json).map_err(error)?;
+    let mut issues = Issues::default();
+    let root = IssuePath::default();
+    if let Some(rows) = fallbacks.as_array() {
+        if rows.len() > 250 {
+            issues.push(&root, "Too big: expected array to have <=250 items");
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let path = root.index(index);
+            let Some(entry) = issues.object(&path, Some(row), &["title", "prNumber", "reason"])
+            else {
+                continue;
+            };
+            let title_path = path.field("title");
+            if let Some(title) = input::nonempty_text(&mut issues, &title_path, entry.get("title"))
+            {
+                input::max_text_length(&mut issues, &title_path, title, 500);
+            }
+            input::validate_pr_number(&mut issues, &path.field("prNumber"), entry.get("prNumber"));
+            let reason_path = path.field("reason");
+            if let Some(reason) = issues.string(&reason_path, entry.get("reason")) {
+                let reason = markdown::trim(reason);
+                if reason.is_empty() {
+                    issues.push(
+                        &reason_path,
+                        "Too small: expected string to have >=1 characters",
+                    );
+                }
+                input::max_text_length(&mut issues, &reason_path, reason, 500);
+            }
+        }
+    } else {
+        issues.push(&root, invalid_type("array", Some(&fallbacks)));
+    }
+    issues.finish().map_err(error)?;
+    serde_json::from_value(fallbacks).map_err(error)
 }
 
 fn validate_identity(identity: &Identity) -> Result<(), String> {

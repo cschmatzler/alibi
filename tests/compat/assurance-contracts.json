@@ -2601,13 +2601,16 @@
     },
     {
       "id": "release-tooling-comment",
-      "claim": "Release review comments preserve the approved Markdown and its Unicode text, carry draft or merged instructions, and reject stale, duplicate, reserved, or out-of-order workflow markers.",
+      "claim": "Release review comments preserve approved Markdown and Unicode text, carry draft or merged instructions, and report invalid workflow markers and fallback fields.",
       "upstream": [
         {
           "id": "git:packages/release-tooling/src/release-notes/comment.ts#export:2568:3951:wrapReleaseNotesComment"
         },
         {
           "id": "git:packages/release-tooling/src/release-notes/comment.ts#export:3960:4831:extractReleaseNotesComment"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:3538:3739:releaseRewriteFallbacksSchema"
         }
       ],
       "scenarios": [

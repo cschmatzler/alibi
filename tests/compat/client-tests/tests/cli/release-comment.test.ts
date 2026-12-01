@@ -104,6 +104,61 @@ compatScenario(
         expected: success(rawComment),
       },
       {
+        input: { ...identity, mode: "wrap", text: notes, fallbacks: { title: "Unexpected" } },
+        expected: failure(
+          "Invalid release-note fallbacks\n✖ Invalid input: expected array, received object",
+        ),
+      },
+      {
+        input: { ...identity, mode: "wrap", text: notes, fallbacks: null },
+        expected: failure(
+          "Invalid release-note fallbacks\n✖ Invalid input: expected array, received null",
+        ),
+      },
+      {
+        input: {
+          ...identity,
+          mode: "wrap",
+          text: notes,
+          fallbacks: [
+            null,
+            { title: "", prNumber: 1.5, reason: " \uFEFF\t ", extra: true },
+            { title: "😀".repeat(501), reason: "😀".repeat(501) },
+          ],
+        },
+        expected: failure(
+          [
+            "Invalid release-note fallbacks",
+            "✖ Invalid input: expected object, received null",
+            "  → at [0]",
+            '✖ Unrecognized key: "extra"',
+            "  → at [1]",
+            "✖ Too small: expected string to have >=1 characters",
+            "  → at [1].title",
+            "✖ Invalid input: expected int, received number",
+            "  → at [1].prNumber",
+            "✖ Too small: expected string to have >=1 characters",
+            "  → at [1].reason",
+            "✖ Too big: expected string to have <=500 characters",
+            "  → at [2].title",
+            "✖ Invalid input: expected number, received undefined",
+            "  → at [2].prNumber",
+            "✖ Too big: expected string to have <=500 characters",
+            "  → at [2].reason",
+          ].join("\n"),
+        ),
+      },
+      {
+        input: {
+          ...identity,
+          mode: "wrap",
+          text: notes,
+          source: "raw",
+          fallbacks: [{ title: "😀".repeat(500), prNumber: null, reason: ` ${"😀".repeat(500)} ` }],
+        },
+        expected: success(rawComment),
+      },
+      {
         input: { ...identity, mode: "extract", text: aiComment },
         expected: success(notes),
       },
@@ -121,7 +176,7 @@ compatScenario(
       },
       {
         input: { ...identity, mode: "wrap", text: notes, version: "1.7.29+build" },
-        expected: failure("Invalid release version"),
+        expected: failure("Invalid release version\n✖ must be a strict semantic version"),
       },
       {
         input: { ...identity, mode: "wrap", text: notes, head: "main" },

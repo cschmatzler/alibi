@@ -314,7 +314,7 @@ fn validate_reference_url(issues: &mut Issues, path: &IssuePath, text: &str) {
     }
 }
 
-fn validate_pr_number(issues: &mut Issues, path: &IssuePath, value: Option<&Value>) {
+pub(super) fn validate_pr_number(issues: &mut Issues, path: &IssuePath, value: Option<&Value>) {
     if matches!(value, Some(Value::Null)) {
         return;
     }
@@ -338,7 +338,7 @@ fn validate_pr_number(issues: &mut Issues, path: &IssuePath, value: Option<&Valu
     }
 }
 
-fn nonempty_text<'a>(
+pub(super) fn nonempty_text<'a>(
     issues: &mut Issues,
     path: &IssuePath,
     value: Option<&'a Value>,
@@ -350,7 +350,7 @@ fn nonempty_text<'a>(
     Some(text)
 }
 
-fn max_text_length(issues: &mut Issues, path: &IssuePath, text: &str, limit: usize) {
+pub(super) fn max_text_length(issues: &mut Issues, path: &IssuePath, text: &str, limit: usize) {
     if text.chars().count() > limit {
         issues.push(
             path,
@@ -412,8 +412,4 @@ fn validate_rewrite_key(issues: &mut Issues, path: &IssuePath, value: Option<&Va
     ) {
         issues.push(path, "must not be a prototype property");
     }
-}
-
-pub(super) fn valid_pr_number(number: f64) -> bool {
-    number.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&number)
 }

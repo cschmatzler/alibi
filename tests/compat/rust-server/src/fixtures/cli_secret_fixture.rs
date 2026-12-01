@@ -282,11 +282,7 @@ async fn observe_artifact(
         Err(error) => return Err(io_error(error)),
     };
     let stderr = String::from_utf8_lossy(&result.stderr);
-    let diagnostic = if result.status.success() || manifest.is_some() {
-        stderr.trim_end()
-    } else {
-        stderr.lines().next().unwrap_or_default()
-    };
+    let diagnostic = stderr.trim_end();
     let diagnostic = manifest.map_or_else(
         || diagnostic.to_owned(),
         |path| diagnostic.replace(path.to_string_lossy().as_ref(), "<manifest>"),
@@ -314,10 +310,15 @@ struct CommentInput {
 enum CommentOperation {
     Wrap {
         source: Option<String>,
-        fallbacks: Option<Vec<Value>>,
+        #[serde(default, deserialize_with = "provided_json")]
+        fallbacks: Option<Value>,
         merged: Option<bool>,
     },
     Extract,
+}
+
+fn provided_json<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(value).map(Some)
 }
 
 async fn release_comment(Json(cases): Json<Vec<CommentInput>>) -> AuthResult<Json<Vec<Value>>> {
