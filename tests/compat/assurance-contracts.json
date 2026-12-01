@@ -786,6 +786,175 @@
       ]
     },
     {
+      "id": "test-utils-scim-http-lifecycle",
+      "claim": "The test utility runs the SCIM User and Group lifecycle over HTTP, returns the resource identity and locations, observes each completed checkpoint when requested, and verifies that a failed projection rolls back membership.",
+      "upstream": [
+        {
+          "id": "git:packages/test-utils/src/scim-lifecycle.ts#source-file"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "export",
+          "name": "SCIMLifecycleCheckpoint"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "export",
+          "name": "SCIMLifecycleOptions"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "export",
+          "name": "SCIMLifecycleResult"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "export",
+          "name": "runSCIMLifecycle"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.baseURL"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.token"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.testId"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.projectionFailure"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.projectionFailure.enable"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.projectionFailure.disable"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.onCheckpoint"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "export",
+          "name": "SCIMLifecycleCheckpoint"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "export",
+          "name": "SCIMLifecycleOptions"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "export",
+          "name": "SCIMLifecycleResult"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "export",
+          "name": "runSCIMLifecycle"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.baseURL"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.token"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.testId"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.projectionFailure"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.projectionFailure.enable"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.projectionFailure.disable"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.d.mts",
+          "kind": "option",
+          "name": "SCIMLifecycleOptions.onCheckpoint"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMServiceProviderConfig.patch"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMServiceProviderConfig.patch.supported"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMServiceProviderConfig.filter"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMServiceProviderConfig.filter.supported"
+        },
+        {
+          "source": "git:packages/test-utils/src/scim-lifecycle.ts",
+          "kind": "option",
+          "name": "SCIMServiceProviderConfig.meta"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/scim.mjs",
+          "kind": "export",
+          "name": "runSCIMLifecycle"
+        },
+        {
+          "id": "npm:@better-auth/test-utils/dist/scim.mjs#unmeasured-control-flow:2072:2101:OptionalCallExpression"
+        },
+        {
+          "id": "npm:@better-auth/test-utils/dist/scim.mjs#unmeasured-control-flow:7317:7351:OptionalMemberExpression"
+        },
+        {
+          "id": "npm:@better-auth/test-utils/dist/scim.mjs#unmeasured-control-flow:7317:7353:OptionalCallExpression"
+        }
+      ],
+      "scenarios": [
+        "SCIM test utility runs the lifecycle without a projection failure control",
+        "SCIM test utility observes the membership projection rollback",
+        "SCIM test utility runs the lifecycle without a checkpoint observer"
+      ],
+      "mutations": [
+        "npm:@better-auth/test-utils/dist/scim.mjs#negate-condition:1317:1337",
+        "npm:@better-auth/test-utils/dist/scim.mjs#negate-condition:1477:1497",
+        "npm:@better-auth/test-utils/dist/scim.mjs#negate-condition:639:653",
+        "npm:@better-auth/test-utils/dist/scim.mjs#negate-condition:7185:7210"
+      ]
+    },
+    {
       "id": "telemetry-opt-in-and-test-settings",
       "claim": "A configured telemetry tracker receives enabled publications. Test suppression and its explicit bypass follow the process flags, and configured projects keep the first computed anonymous ID.",
       "upstream": [

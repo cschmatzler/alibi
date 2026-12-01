@@ -1,3 +1,5 @@
+mod lifecycle;
+
 use alibi::AuthUser;
 use alibi::endpoint::{EndpointOptions, ServerEndpoint};
 use alibi::integrations::axum::AxumIntegration;
@@ -45,18 +47,28 @@ pub(crate) async fn router(
     );
     let restart_auth = Arc::new(tokio::sync::Mutex::new(auth.clone()));
     let http_auth = restart_auth.clone();
+    let running_lifecycle = Arc::new(AtomicBool::new(false));
+    let omit_empty_content_type = running_lifecycle.clone();
     let router = Router::new().nest(
         path,
         Router::new().fallback(move |request: axum::extract::Request| {
             let auth = http_auth.clone();
+            let omit_empty_content_type = omit_empty_content_type.clone();
             async move {
                 let auth = auth.lock().await.clone();
-                auth.clone()
+                let mut response = auth
+                    .clone()
                     .axum_router()
                     .with_state(auth)
                     .oneshot(request)
                     .await
-                    .unwrap()
+                    .unwrap();
+                if response.status() == axum::http::StatusCode::NO_CONTENT
+                    && omit_empty_content_type.load(Ordering::SeqCst)
+                {
+                    _ = response.headers_mut().remove(axum::http::header::CONTENT_TYPE);
+                }
+                response
             }
         }),
     );
@@ -96,6 +108,11 @@ pub(crate) async fn router(
             Box::pin(async move { *restart_auth.lock().await = auth })
         }
     };
+    let router = router.merge(lifecycle::router(
+        &base.base_url,
+        projection_fails.clone(),
+        running_lifecycle,
+    ));
     let router = router.route(
         "/__test/server-api/scim",
         post(move |Query(query): Query<HashMap<String, String>>, bytes: axum::body::Bytes| {

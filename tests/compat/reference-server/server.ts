@@ -3428,6 +3428,7 @@ const server = await serveFixture({
       if (ssoDateResponse) return ssoDateResponse;
       if (
         url.pathname === "/__test/server-api/scim" ||
+        url.pathname === "/__test/server-api/scim/lifecycle" ||
         url.pathname.startsWith("/__test/profiles/scim/api/auth/")
       ) {
         const scim = await (scimControl ??= scimFixture(authOptions));

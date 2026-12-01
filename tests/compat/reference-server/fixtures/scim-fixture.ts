@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { scim } from "@better-auth/scim";
+import { type SCIMLifecycleCheckpoint, runSCIMLifecycle } from "@better-auth/test-utils/scim";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 
@@ -64,6 +65,7 @@ export async function scimFixture(base: BetterAuthOptions) {
   const initialScimOptions = options.plugins[0]!.options;
   const projectionStates: unknown[] = [];
   let projectionFails = false;
+  let runningLifecycle = false;
   const identityStates: unknown[] = [];
   let identityFails = false;
   const roleMapped: unknown[] = [];
@@ -74,7 +76,50 @@ export async function scimFixture(base: BetterAuthOptions) {
   let userReadAttributes = "";
   const handle = async (request: Request): Promise<Response | undefined> => {
     const path = new URL(request.url).pathname;
-    if (path.startsWith("/__test/profiles/scim/api/auth/")) return auth.handler(request);
+    if (path.startsWith("/__test/profiles/scim/api/auth/")) {
+      const response = await auth.handler(request);
+      if (runningLifecycle && response.status === 204) response.headers.delete("content-type");
+      return response;
+    }
+    if (path === "/__test/server-api/scim/lifecycle" && request.method === "POST") {
+      const { testId, checkRollback, observeCheckpoints } = (await request.json()) as {
+        testId: string;
+        checkRollback: boolean;
+        observeCheckpoints: boolean;
+      };
+      const checkpoints: SCIMLifecycleCheckpoint[] = [];
+      const { baseURL } = await auth.$context;
+      runningLifecycle = true;
+      const result = await runSCIMLifecycle({
+        baseURL: `${baseURL.slice(0, -"/api/auth".length)}/`,
+        token: "group-reader",
+        testId,
+        projectionFailure: checkRollback
+          ? {
+              enable: () => {
+                projectionFails = true;
+              },
+              disable: () => {
+                projectionFails = false;
+              },
+            }
+          : undefined,
+        onCheckpoint: observeCheckpoints
+          ? (checkpoint) => {
+              checkpoints.push(checkpoint);
+            }
+          : undefined,
+      }).finally(() => {
+        runningLifecycle = false;
+      });
+      return fixtureJson({
+        user: { id: result.userId, location: result.userLocation },
+        group: { id: result.groupId, location: result.groupLocation },
+        reprovisionedUser: { id: result.reprovisionedUserId },
+        checkpoints,
+        failureEnabled: projectionFails,
+      });
+    }
     if (path === "/__test/server-api/scim") {
       const query = new URL(request.url).searchParams;
       if (query.get("operation") === "discovery-sdk") {

@@ -1,5 +1,6 @@
 //! Server-only helpers for integration tests with a dedicated auth instance.
 pub mod adapter;
+pub mod scim;
 
 use alibi_core::field_policy::FieldValues;
 use alibi_core::user_validation::UserValidationSource;
