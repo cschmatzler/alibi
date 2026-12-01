@@ -1,0 +1,235 @@
+import { expect } from "vitest";
+
+import { assertExactJsonModel } from "../../support/assurance/exact-json";
+import { compatScenario, type ScenarioContext } from "../../support/scenario";
+
+const repository = "better-auth/better-auth";
+const github = `https://github.com/${repository}`;
+const main = "better-auth";
+const stripe = "@better-auth/stripe";
+const i18n = "@better-auth/i18n";
+
+function entry(rewriteKey: string, title: string, fields: Record<string, unknown> = {}) {
+  return {
+    id: `${rewriteKey}:${String(fields.packageName ?? main)}`,
+    rewriteKey,
+    title,
+    changesetDescription: null,
+    prNumber: null,
+    author: "unknown",
+    commitAuthors: [],
+    domain: "core",
+    packageName: main,
+    changeType: "fix",
+    breaking: false,
+    ...fields,
+  };
+}
+
+function manifest(entries: ReturnType<typeof entry>[]) {
+  return {
+    repository,
+    version: "1.7.0",
+    commitRef: "aabbccdd",
+    previousTag: "v1.6.29",
+    packageMetadata: {
+      [main]: {
+        newPackage: false,
+        referenceLabel: "CHANGELOG",
+        referenceUrl: `${github}/blob/aabbccdd/packages/better-auth/CHANGELOG.md`,
+      },
+      [stripe]: {
+        newPackage: false,
+        referenceLabel: "CHANGELOG",
+        referenceUrl: `${github}/blob/aabbccdd/packages/stripe/CHANGELOG.md`,
+      },
+      [i18n]: {
+        newPackage: true,
+        referenceLabel: "README",
+        referenceUrl: `${github}/blob/aabbccdd/packages/i18n/README.md`,
+      },
+    },
+    entries,
+  };
+}
+
+function link(number: number) {
+  return `([#${number}](${github}/pull/${number}))`;
+}
+
+async function observe(ctx: ScenarioContext, cases: { manifest: unknown; rewrites: unknown }[]) {
+  const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/release-render`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(cases),
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")?.split(";")[0]).toBe("application/json");
+  return response;
+}
+
+compatScenario(
+  "release rendering preserves package order, approved actions, and deterministic Markdown",
+  async (ctx) => {
+    const shared = {
+      prNumber: 12,
+      changesetDescription: "Set `cookieMode` before deploying.",
+      author: "octocat",
+      commitAuthors: ["octocat", "Ada"],
+      changeType: "breaking",
+      breaking: true,
+    };
+    const input = {
+      manifest: manifest([
+        entry("pr-12", "Use signed cookies", { ...shared, packageName: stripe }),
+        entry("pr-13", "Zebra rendering", { prNumber: 13, changeType: "feat" }),
+        entry("pr-14", "Read [the guide](/docs) and notify @team", { prNumber: 14 }),
+        entry("pr-15", "Correct invoice metadata", { prNumber: 15, packageName: stripe }),
+        entry("pr-16", "Hidden docs update", { domain: "docs", author: "hidden" }),
+        entry("pr-17", "Change `Config`\r\n\r\nNotify @team", {
+          prNumber: 17,
+          packageName: i18n,
+          changeType: "breaking",
+          breaking: true,
+          changesetDescription: "Update **locale** settings.\n\n- Preserve `locale`.",
+          commitAuthors: ["Zephyr", "ada"],
+        }),
+        entry("pr-18", "Plain www.", { prNumber: 18 }),
+        entry("pr-12", "Use signed cookies", shared),
+        entry("local", "Éclair rendering", { changeType: "feat" }),
+      ]),
+      rewrites: {
+        rewrites: [
+          { id: "pr-12", title: " Require signed cookies ", migration: " Set `cookieMode` now. " },
+          { id: "pr-13", title: "Accelerate reports", migration: null },
+          { id: "pr-14", title: "Notify &#64;team", migration: null },
+          { id: "pr-15", title: "Correct invoice metadata", migration: "Use ``foreign`` now." },
+          { id: "pr-17", title: "Change locale configuration", migration: "\t" },
+          { id: "pr-18", title: "Plain w&#119;w.", migration: null },
+        ],
+      },
+    };
+    const body = [
+      "**Blog post:** [Better Auth 1.7](https://better-auth.com/blog/1-7)",
+      "",
+      "> [!IMPORTANT]",
+      "> **Action required**",
+      ">",
+      `> - Set \`cookieMode\` now. ${link(12)}`,
+      `> - \`\`Change \`Config\` Notify @team\`\` ${link(17)}`,
+      ">",
+      ">   Update **locale** settings.",
+      ">",
+      ">   - Preserve `locale`.",
+      "",
+      "## `better-auth`",
+      "",
+      "### ❗ Breaking Changes",
+      "",
+      `- Require signed cookies ${link(12)}`,
+      "",
+      "### Features",
+      "",
+      "- Éclair rendering",
+      `- Accelerate reports ${link(13)}`,
+      "",
+      "### Bug Fixes",
+      "",
+      `- \`Plain www.\` ${link(18)}`,
+      `- \`Read [the guide](/docs) and notify @team\` ${link(14)}`,
+      "",
+      `For detailed changes, see [\`CHANGELOG\`](${github}/blob/aabbccdd/packages/better-auth/CHANGELOG.md)`,
+      "",
+      "## `@better-auth/stripe`",
+      "",
+      "### ❗ Breaking Changes",
+      "",
+      `- Require signed cookies ${link(12)}`,
+      "",
+      "### Bug Fixes",
+      "",
+      `- Correct invoice metadata ${link(15)}`,
+      "",
+      `For detailed changes, see [\`CHANGELOG\`](${github}/blob/aabbccdd/packages/stripe/CHANGELOG.md)`,
+      "",
+      "## `@better-auth/i18n` ✨",
+      "",
+      "### ❗ Breaking Changes",
+      "",
+      `- \`\`Change \`Config\` Notify @team\`\` ${link(17)}`,
+      "",
+      `For package details, see [\`README\`](${github}/blob/aabbccdd/packages/i18n/README.md)`,
+      "",
+      "## Contributors",
+      "",
+      "Thanks to everyone who contributed to this release:",
+      "",
+      "@Ada, @ada, @octocat, @Zephyr",
+      "",
+      `**Full changelog:** [\`v1.6.29...v1.7.0\`](${github}/compare/v1.6.29...v1.7.0)`,
+    ].join("\n");
+    const diagnostic = [
+      "Using deterministic copy for pr-14: AI rewrite pr-14 title contains unsupported Markdown",
+      "Using deterministic copy for pr-15: AI rewrite pr-15 migration quotes code that is not in the changeset",
+      "Using deterministic copy for pr-17: Breaking AI rewrite pr-17 must have a single-line migration",
+      "Using deterministic copy for pr-18: AI rewrite pr-18 title contains unsupported Markdown",
+    ].join("\n");
+    return assertExactJsonModel(
+      [{ code: 0, body, stdout: "Wrote AI-rewritten release notes to <output>\n", diagnostic }],
+      () => observe(ctx, [input]),
+    );
+  },
+  [],
+  120_000,
+);
+
+compatScenario(
+  "release rendering rejects invalid artifacts before writing to disk",
+  async (ctx) => {
+    const base = manifest([entry("local", "Corrected defaults")]);
+    const rewrite = { id: "local", title: "Corrected defaults", migration: null };
+    const cases = [
+      {
+        manifest: base,
+        rewrites: { rewrites: [{ ...rewrite, id: "unrelated" }] },
+        diagnostic: "AI rewrite IDs did not match the manifest: expected local, received unrelated",
+      },
+      {
+        manifest: base,
+        rewrites: { rewrites: [rewrite, rewrite] },
+        diagnostic:
+          "AI rewrite IDs did not match the manifest: expected local, received local, local",
+      },
+      {
+        manifest: base,
+        rewrites: { rewrites: [{ ...rewrite, body: "Unexpected field" }] },
+        diagnostic: "AI rewrite output must contain a valid rewrites array",
+      },
+      {
+        manifest: base,
+        rewrites: { rewrites: [{ ...rewrite, id: "__proto__" }] },
+        diagnostic: "AI rewrite output must contain a valid rewrites array",
+      },
+      {
+        manifest: { ...base, version: "1.7.0+build" },
+        rewrites: { rewrites: [] },
+        diagnostic: "Invalid release manifest <manifest>",
+      },
+      {
+        manifest: { ...base, packageMetadata: {} },
+        rewrites: { rewrites: [] },
+        diagnostic: "Release manifest is missing metadata for better-auth",
+      },
+    ];
+    return assertExactJsonModel(
+      cases.map(({ diagnostic }) => ({ code: 1, body: null, stdout: "", diagnostic })),
+      () =>
+        observe(
+          ctx,
+          cases.map(({ manifest, rewrites }) => ({ manifest, rewrites })),
+        ),
+    );
+  },
+  [],
+  120_000,
+);

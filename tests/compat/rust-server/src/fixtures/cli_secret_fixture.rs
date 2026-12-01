@@ -7,7 +7,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::process::{Output, Stdio};
 use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::sync::OnceCell;
 
@@ -25,6 +27,9 @@ pub(crate) fn router() -> Router<Arc<Alibi<TestSchema>>> {
             "/api/auth/__test/release-conventional-header",
             post(release_conventional_header),
         )
+        .route("/api/auth/__test/release-render", post(release_render))
+        .route("/api/auth/__test/release-history", get(release_history))
+        .route("/api/auth/__test/release-comment", post(release_comment))
 }
 
 async fn build_cli() -> AuthResult<String> {
@@ -217,4 +222,300 @@ async fn release_conventional_header(
         }
     }
     Ok(Json(parsed))
+}
+
+#[derive(Deserialize)]
+struct RenderInput {
+    manifest: Value,
+    rewrites: Value,
+}
+
+async fn release_render(Json(cases): Json<Vec<RenderInput>>) -> AuthResult<Json<Vec<Value>>> {
+    let executable = CLI.get_or_try_init(build_cli).await?;
+    let path = std::env::temp_dir().join(format!("alibi-release-render-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir(&path).await.map_err(io_error)?;
+    let result = observe_release_render(executable, &path, cases).await;
+    _ = tokio::fs::remove_dir_all(&path).await;
+    result.map(Json)
+}
+
+async fn observe_release_render(
+    executable: &str,
+    directory: &Path,
+    cases: Vec<RenderInput>,
+) -> AuthResult<Vec<Value>> {
+    let mut results = Vec::with_capacity(cases.len());
+    for (index, input) in cases.into_iter().enumerate() {
+        let manifest = directory.join(format!("manifest-{index}.json"));
+        let rewrites = directory.join(format!("rewrites-{index}.json"));
+        let output = directory.join(format!("release-{index}.md"));
+        tokio::fs::write(&manifest, serde_json::to_vec(&input.manifest)?)
+            .await
+            .map_err(io_error)?;
+        tokio::fs::write(&rewrites, serde_json::to_vec(&input.rewrites)?)
+            .await
+            .map_err(io_error)?;
+        let result = Command::new(executable)
+            .args(["release", "render", "--manifest"])
+            .arg(&manifest)
+            .arg("--rewrites")
+            .arg(&rewrites)
+            .arg("--output")
+            .arg(&output)
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(io_error)?;
+        results.push(observe_artifact(result, &output, Some(&manifest)).await?);
+    }
+    Ok(results)
+}
+
+async fn observe_artifact(
+    result: Output,
+    output: &Path,
+    manifest: Option<&Path>,
+) -> AuthResult<Value> {
+    let body = match tokio::fs::read_to_string(output).await {
+        Ok(body) => Some(body),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(io_error(error)),
+    };
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let diagnostic = if result.status.success() {
+        stderr.trim_end()
+    } else {
+        stderr.lines().next().unwrap_or_default()
+    };
+    let diagnostic = manifest.map_or_else(
+        || diagnostic.to_owned(),
+        |path| diagnostic.replace(path.to_string_lossy().as_ref(), "<manifest>"),
+    );
+    Ok(json!({
+        "code": result.status.code(),
+        "body": body,
+        "stdout": String::from_utf8_lossy(&result.stdout)
+            .replace(output.to_string_lossy().as_ref(), "<output>"),
+        "diagnostic": diagnostic,
+    }))
+}
+
+#[derive(Deserialize)]
+struct CommentInput {
+    version: String,
+    head: String,
+    text: String,
+    #[serde(flatten)]
+    operation: CommentOperation,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+enum CommentOperation {
+    Wrap {
+        source: Option<String>,
+        fallbacks: Option<Vec<Value>>,
+        merged: Option<bool>,
+    },
+    Extract,
+}
+
+async fn release_comment(Json(cases): Json<Vec<CommentInput>>) -> AuthResult<Json<Vec<Value>>> {
+    let executable = CLI.get_or_try_init(build_cli).await?;
+    let path = std::env::temp_dir().join(format!("alibi-release-comment-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir(&path).await.map_err(io_error)?;
+    let result = observe_release_comment(executable, &path, cases).await;
+    _ = tokio::fs::remove_dir_all(&path).await;
+    result.map(Json)
+}
+
+async fn observe_release_comment(
+    executable: &str,
+    directory: &Path,
+    cases: Vec<CommentInput>,
+) -> AuthResult<Vec<Value>> {
+    let mut results = Vec::with_capacity(cases.len());
+    for (index, input) in cases.into_iter().enumerate() {
+        let body = directory.join(format!("comment-{index}.md"));
+        let output = directory.join(format!("notes-{index}.md"));
+        tokio::fs::write(&body, input.text)
+            .await
+            .map_err(io_error)?;
+        let mut command = Command::new(executable);
+        command.args(["release", "comment"]);
+        match input.operation {
+            CommentOperation::Wrap {
+                source,
+                fallbacks,
+                merged,
+            } => {
+                command.args(["wrap", "--body"]).arg(&body);
+                if let Some(source) = source {
+                    command.args(["--source", &source]);
+                }
+                if let Some(fallbacks) = fallbacks {
+                    command.args(["--fallbacks", &serde_json::to_string(&fallbacks)?]);
+                }
+                if merged == Some(true) {
+                    command.arg("--merged");
+                }
+            }
+            CommentOperation::Extract => {
+                command.args(["extract", "--comment"]).arg(&body);
+            }
+        }
+        let result = command
+            .args([
+                "--head",
+                &input.head,
+                "--version",
+                &input.version,
+                "--output",
+            ])
+            .arg(&output)
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(io_error)?;
+        results.push(observe_artifact(result, &output, None).await?);
+    }
+    Ok(results)
+}
+
+fn io_error(error: std::io::Error) -> AuthError {
+    AuthError::internal(error.to_string())
+}
+
+async fn release_history() -> AuthResult<Json<Value>> {
+    let executable = CLI.get_or_try_init(build_cli).await?;
+    let path = std::env::temp_dir().join(format!("alibi-release-history-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir(&path).await.map_err(io_error)?;
+    let result = observe_release_history(executable, &path).await;
+    _ = tokio::fs::remove_dir_all(&path).await;
+    result.map(Json)
+}
+
+async fn observe_release_history(executable: &str, workspace: &Path) -> AuthResult<Value> {
+    import_release_history(workspace).await?;
+    let cases: [(&str, &[&str]); 9] = [
+        ("validVersion", &["validate", "--version", "1.8.0-beta.3"]),
+        ("invalidVersion", &["validate", "--version", "1.8.0+build"]),
+        ("consumed", &["check-changesets", "--branch", "main"]),
+        ("pending", &["check-changesets", "--branch", "release"]),
+        (
+            "candidate",
+            &["candidate", "--version", "1.7.29", "--branch", "release"],
+        ),
+        (
+            "published",
+            &["candidate", "--version", "1.7.28", "--branch", "release"],
+        ),
+        (
+            "beta",
+            &["candidate", "--version", "1.8.0-beta.3", "--branch", "beta"],
+        ),
+        (
+            "missing",
+            &["candidate", "--version", "1.7.30", "--branch", "release"],
+        ),
+        (
+            "missingTag",
+            &["candidate", "--version", "1.0.0", "--branch", "release"],
+        ),
+    ];
+    let mut results = serde_json::Map::new();
+    for (name, args) in cases {
+        let actions = workspace.join(format!("actions-output-{name}"));
+        tokio::fs::write(&actions, "").await.map_err(io_error)?;
+        let result = Command::new(executable)
+            .arg("release")
+            .args(args)
+            .env("GITHUB_WORKSPACE", workspace)
+            .env("GITHUB_OUTPUT", &actions)
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(io_error)?;
+        let actions = tokio::fs::read_to_string(actions).await.map_err(io_error)?;
+        _ = results.insert(
+            name.into(),
+            json!({
+                "code": result.status.code(),
+                "stdout": String::from_utf8_lossy(&result.stdout),
+                "diagnostic": String::from_utf8_lossy(&result.stderr).trim_end(),
+                "actions": normalize_actions(&actions),
+            }),
+        );
+    }
+    Ok(Value::Object(results))
+}
+
+async fn import_release_history(workspace: &Path) -> AuthResult<()> {
+    let init = Command::new("git")
+        .args([
+            "init",
+            "--quiet",
+            "--object-format=sha1",
+            "--initial-branch=main",
+        ])
+        .current_dir(workspace)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(io_error)?;
+    if !init.status.success() {
+        return Err(AuthError::internal("Release history Git init failed"));
+    }
+    let mut import = Command::new("git")
+        .args(["fast-import", "--quiet"])
+        .current_dir(workspace)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(io_error)?;
+    let mut stdin = import
+        .stdin
+        .take()
+        .ok_or_else(|| AuthError::internal("Missing Git import input"))?;
+    stdin
+        .write_all(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fixtures/release-history.fast-import"
+        )))
+        .await
+        .map_err(io_error)?;
+    drop(stdin);
+    if !import
+        .wait_with_output()
+        .await
+        .map_err(io_error)?
+        .status
+        .success()
+    {
+        return Err(AuthError::internal("Release history Git import failed"));
+    }
+    Ok(())
+}
+
+fn normalize_actions(actions: &str) -> String {
+    use std::fmt::Write as _;
+    let mut normalized = String::new();
+    let mut delimiter = None;
+    for line in actions.lines() {
+        if let Some((name, marker)) = line.split_once("<<").filter(|(_, marker)| {
+            marker
+                .strip_prefix("ghadelimiter_")
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+        }) {
+            delimiter = Some(marker);
+            _ = writeln!(normalized, "{name}<<<delimiter>");
+        } else if delimiter == Some(line) {
+            delimiter = None;
+            normalized.push_str("<delimiter>\n");
+        } else {
+            _ = writeln!(normalized, "{line}");
+        }
+    }
+    normalized
 }

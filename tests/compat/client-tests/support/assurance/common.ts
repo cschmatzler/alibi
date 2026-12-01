@@ -238,6 +238,7 @@ export async function harnessDigest() {
     join(CLIENT_ROOT, "nub.lock"),
     join(CLIENT_ROOT, "vitest.config.ts"),
     join(COMPAT_ROOT, "missing-companion-routes.json"),
+    ...(await filesUnder(join(COMPAT_ROOT, "fixtures"))),
     ...(await filesUnder(join(CLIENT_ROOT, "support"))),
     ...(await filesUnder(join(CLIENT_ROOT, "tests"))),
     ...(await filesUnder(join(CLIENT_ROOT, "environment"))),
@@ -277,7 +278,7 @@ export async function candidateSourceDigest() {
         path &&
         path !== "tests/compat/assurance-contracts.json" &&
         (path.endsWith(".rs") ||
-          /^(?:crates\/|src\/|tests\/(?:compat|fixtures)\/).+\.(?:der|html|js|json|pem|sql)$/.test(
+          /^(?:crates\/|src\/|tests\/(?:compat|fixtures)\/).+\.(?:der|fast-import|html|js|json|pem|sql)$/.test(
             path,
           ) ||
           /(?:^|\/)(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?)$/.test(path)),

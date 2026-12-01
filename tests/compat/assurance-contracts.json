@@ -2234,6 +2234,73 @@
       ]
     },
     {
+      "id": "release-tooling-render",
+      "claim": "The release renderer groups visible entries, prints shared migrations once, preserves package and contributor ordering, falls back on invalid generated copy, and rejects invalid rewrite artifacts before writing Markdown.",
+      "upstream": [
+        {
+          "id": "git:packages/release-tooling/src/release-notes/render.ts#export:1762:5711:formatReleaseBody"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/render.ts#export:7234:8341:validateGeneratedReleaseRewrite"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/render.ts#export:8936:9295:applyReleaseRewrites"
+        }
+      ],
+      "scenarios": [
+        "release rendering preserves package order, approved actions, and deterministic Markdown",
+        "release rendering rejects invalid artifacts before writing to disk"
+      ],
+      "mutations": [
+        "wire:92acf93881bb5a9ab0f4e0c6",
+        "wire:a45d6eba0e4c2be859856d73"
+      ]
+    },
+    {
+      "id": "release-tooling-history",
+      "claim": "Release checks validate semantic versions, distinguish consumed and pending changesets, and resolve untagged stable and beta release commits across retries. The CLI writes named Actions outputs and logs their lengths.",
+      "upstream": [
+        {
+          "id": "git:packages/release-tooling/src/actions-output.ts#export:70:254:setOutput"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/collect.ts#export:6152:6691:findPendingChangesets"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/collect.ts#export:8117:8425:findUnreleasedVersionCommit"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:74:218:releaseVersionSchema"
+        }
+      ],
+      "scenarios": [
+        "release checks committed changesets and finds the original version commit across retries"
+      ],
+      "mutations": [
+        "wire:f8408b1906b8665feaf6932b",
+        "wire:e5bdef026a9de3191956abea"
+      ]
+    },
+    {
+      "id": "release-tooling-comment",
+      "claim": "Release review comments preserve the approved Markdown and its Unicode text, carry draft or merged instructions, and reject stale, duplicate, reserved, or out-of-order workflow markers.",
+      "upstream": [
+        {
+          "id": "git:packages/release-tooling/src/release-notes/comment.ts#export:2568:3951:wrapReleaseNotesComment"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/comment.ts#export:3960:4831:extractReleaseNotesComment"
+        }
+      ],
+      "scenarios": [
+        "release comments preserve approved Markdown and reject stale or ambiguous markers"
+      ],
+      "mutations": [
+        "wire:a0d3ec04c1e6d03fdec22cfd",
+        "wire:faaa6020a59ca3ff1d4fd286"
+      ]
+    },
+    {
       "id": "api-key-custom-expiration-policy",
       "claim": "Disabling custom expiration rejects caller-supplied lifetimes on create and update. The configured default is stored at creation and survives an unrelated update.",
       "upstream": [

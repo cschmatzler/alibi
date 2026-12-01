@@ -1,0 +1,105 @@
+commit refs/heads/main
+mark :1
+committer Release Fixture <release@example.test> 1700000000 +0000
+data <<MESSAGE
+Tag the previous stable release
+MESSAGE
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.7.28"}
+MANIFEST
+M 100644 inline .changeset/Ready.md
+data <<CHANGESET
+Already released.
+CHANGESET
+M 100644 inline .changeset/README.md
+data <<README
+Changeset instructions.
+README
+M 100644 inline .changeset/config.json
+data <<CONFIG
+{}
+CONFIG
+M 100644 inline .changeset/pre.json
+data <<STATE
+{"changesets":["Ready"],"mode":"pre"}
+STATE
+
+reset refs/tags/v1.7.28
+from :1
+
+commit refs/heads/release
+mark :2
+committer Release Fixture <release@example.test> 1700000060 +0000
+data <<MESSAGE
+Bump Better Auth to 1.7.29
+MESSAGE
+from :1
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.7.29"}
+MANIFEST
+M 100644 inline .changeset/Zeta.md
+data <<CHANGESET
+A pending change.
+CHANGESET
+M 100644 inline .changeset/A-extra.md
+data <<CHANGESET
+Another pending change.
+CHANGESET
+
+commit refs/heads/release
+mark :3
+committer Release Fixture <release@example.test> 1700000120 +0000
+data <<MESSAGE
+Retry after a documentation update
+MESSAGE
+from :2
+M 100644 inline README.md
+data <<README
+Follow-up documentation.
+README
+
+commit refs/heads/beta
+mark :4
+committer Release Fixture <release@example.test> 1700000180 +0000
+data <<MESSAGE
+Publish the first beta
+MESSAGE
+from :2
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.8.0-beta.1"}
+MANIFEST
+
+reset refs/tags/v1.8.0-beta.1
+from :4
+
+commit refs/heads/beta
+mark :5
+committer Release Fixture <release@example.test> 1700000240 +0000
+data <<MESSAGE
+Bump the target branch to beta.3
+MESSAGE
+from :4
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.8.0-beta.3"}
+MANIFEST
+
+commit refs/heads/unrelated
+mark :6
+committer Release Fixture <release@example.test> 1700000300 +0000
+data <<MESSAGE
+Publish a beta on a different branch
+MESSAGE
+from :1
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.8.0-beta.2"}
+MANIFEST
+
+reset refs/tags/v1.8.0-beta.2
+from :6
+
+done

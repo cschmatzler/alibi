@@ -1,8 +1,12 @@
 mod header;
+mod history;
+mod notes;
 
 use clap::{Args, Subcommand};
+use semver::Version;
 use serde_json::json;
 use std::io::{self, Write};
+use std::path::PathBuf;
 
 const DOMAIN_ORDER: &[&str] = &[
     "core",
@@ -18,6 +22,7 @@ const DOMAIN_ORDER: &[&str] = &[
     "devtools",
 ];
 const FILTERED_DOMAINS: &[&str] = &["docs", "devops"];
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -27,6 +32,37 @@ pub(crate) enum Command {
     ParseHeader {
         #[arg(allow_hyphen_values = true)]
         message: String,
+    },
+    /// Validate a strict release version.
+    Validate {
+        #[arg(long)]
+        version: String,
+    },
+    /// Check a Git ref for unconsumed changesets.
+    CheckChangesets {
+        #[arg(long)]
+        branch: String,
+    },
+    /// Find the untagged commit that first introduced a release version.
+    Candidate {
+        #[arg(long)]
+        version: String,
+        #[arg(long)]
+        branch: String,
+    },
+    /// Render release notes from a manifest and an optional set of reviewed rewrites.
+    Render {
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        rewrites: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Prepare or read a release review comment on disk.
+    Comment {
+        #[command(subcommand)]
+        command: notes::comment::Command,
     },
 }
 
@@ -48,10 +84,39 @@ pub(crate) fn run(command: Command) -> Result<(), String> {
     let output = match command {
         Command::Classify(args) => classify(args),
         Command::ParseHeader { message } => header::parse(&message)?,
+        Command::Validate { version } => return release_version(&version).map(|_| ()),
+        Command::CheckChangesets { branch } => return history::check_changesets(&branch),
+        Command::Candidate { version, branch } => {
+            return history::candidate(&release_version(&version)?, &branch);
+        }
+        Command::Render {
+            manifest,
+            rewrites,
+            output,
+        } => return notes::run(&manifest, &rewrites, &output),
+        Command::Comment { command } => return notes::comment::run(command),
     };
     let mut stdout = io::stdout().lock();
     serde_json::to_writer(&mut stdout, &output).map_err(|error| error.to_string())?;
     writeln!(stdout).map_err(|error| error.to_string())
+}
+
+fn parse_semver(value: &str) -> Option<Version> {
+    let version = Version::parse(value).ok()?;
+    (value.len() <= 256
+        && [version.major, version.minor, version.patch]
+            .into_iter()
+            .all(|part| part <= MAX_SAFE_INTEGER))
+    .then_some(version)
+}
+
+fn strict_version(value: &str) -> Option<Version> {
+    parse_semver(value).filter(|version| version.build.is_empty())
+}
+
+fn release_version(value: &str) -> Result<Version, String> {
+    strict_version(value)
+        .ok_or_else(|| "Invalid version\n✖ must be a strict semantic version".into())
 }
 
 fn classify(args: ClassifyArgs) -> serde_json::Value {

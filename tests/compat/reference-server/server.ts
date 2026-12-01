@@ -51,6 +51,11 @@ import {
   releaseClassificationFixture,
   releaseConventionalHeaderFixture,
 } from "./fixtures/release-classification-fixture";
+import {
+  releaseCommentFixture,
+  releaseHistoryFixture,
+  releaseRenderFixture,
+} from "./fixtures/release-render-fixture";
 import { createClientIpFixture } from "./fixtures/client-ip-fixture";
 import { cloudflareProviderFixture } from "./fixtures/cloudflare-provider-fixture";
 import { cognitoProviderFixture } from "./fixtures/cognito-provider-fixture";
@@ -3306,6 +3311,15 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/release-conventional-header" && request.method === "POST") {
         return releaseConventionalHeaderFixture(request);
+      }
+      if (url.pathname === "/api/auth/__test/release-render" && request.method === "POST") {
+        return releaseRenderFixture(request);
+      }
+      if (url.pathname === "/api/auth/__test/release-history" && request.method === "GET") {
+        return releaseHistoryFixture();
+      }
+      if (url.pathname === "/api/auth/__test/release-comment" && request.method === "POST") {
+        return releaseCommentFixture(request);
       }
       if (url.pathname === "/api/auth/__test/cli-check" && request.method === "GET") {
         return cliCheckFixture();
