@@ -218,6 +218,25 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
             .map(HttpRequestAction::Respond))
     }
 
+    /// Path patterns for middleware that runs on a matched HTTP endpoint,
+    /// after body and origin checks and before logical endpoint hooks. Patterns
+    /// accept literal segments, `:name` parameters, `*` and a trailing `**`.
+    fn http_middleware_paths(&self) -> Vec<&str> {
+        Vec::new()
+    }
+
+    /// Run one registered middleware. A response stops endpoint dispatch and
+    /// remains visible to HTTP response hooks. Direct calls skip HTTP middleware.
+    async fn on_http_middleware(
+        &self,
+        _pattern: &str,
+        _request: &AuthRequest,
+        _params: &HashMap<String, String>,
+        _ctx: &AuthContext<S>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        Ok(None)
+    }
+
     /// Observe the routed HTTP response before transport middleware (including CORS).
     /// Hooks run in registration order; the first replacement stops this chain.
     /// Early HTTP request-hook responses skip this stage. Errors escape dispatch;

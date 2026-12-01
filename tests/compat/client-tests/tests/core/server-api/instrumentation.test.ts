@@ -80,6 +80,85 @@ for (const transport of ["direct", "http", "http-hooks"] as const) {
   });
 }
 
+compatScenario(
+  "HTTP route middleware runs before endpoint dispatch and records its own spans",
+  async (ctx) => {
+    const app = {
+      name: "app request",
+      scope: "application",
+      version: null,
+      parent: null,
+      attributes: {},
+    };
+    const authSpan = (name: string, parent: string, attributes: Record<string, string>) => ({
+      name,
+      scope: "better-auth",
+      version: "1.7.29",
+      parent,
+      attributes,
+    });
+    const calls: { path: string; params: Record<string, string> }[] = [
+      { path: "/**", params: { _: "get-session" } },
+      { path: "/:endpoint", params: { endpoint: "get-session" } },
+      { path: "/get-session", params: {} },
+    ];
+    const route = { "http.route": "/get-session", "better_auth.operation_id": "getSession" };
+    const endpoint = authSpan("GET /get-session", app.name, route);
+    const handler = authSpan("handler /get-session", endpoint.name, route);
+    const before = authSpan("hook before /get-session user", endpoint.name, {
+      ...route,
+      "better_auth.hook.type": "before",
+      "better_auth.context": "user",
+    });
+    const after = authSpan("hook after /get-session plugin:trace-fixture", endpoint.name, {
+      ...route,
+      "better_auth.hook.type": "after",
+      "better_auth.context": "plugin:trace-fixture",
+    });
+    const middleware = calls.map(({ path }) =>
+      authSpan(`middleware ${path} trace-fixture`, app.name, {
+        "http.route": path,
+        "better_auth.hook.type": "middleware",
+        "better_auth.context": "plugin:trace-fixture",
+      }),
+    );
+    for (const [mode, count, status] of [
+      ["", 3, 200],
+      ["-stop", 2, 202],
+      ["-direct", 0, 200],
+      ["-missing", 0, 404],
+    ] as const) {
+      const result = {
+        status,
+        body: status === 202 ? { from: "middleware" } : null,
+        calls: calls.slice(0, count),
+      };
+      const routeSpans = status === 200 ? [endpoint, handler, after, before] : [];
+      const finished = status === 200 ? [before, handler, after, endpoint] : [];
+      const matched = middleware.slice(0, count);
+      await assertExactJsonModel(
+        [
+          {
+            result,
+            completed: [...matched, ...finished, app].map(({ name }) => name),
+            spans: [app, ...routeSpans, ...matched],
+          },
+          { result, completed: [app.name], spans: [app] },
+        ],
+        async () => {
+          const response = await ctx
+            .actor()
+            .fetch(
+              `${ctx.baseURL}/api/auth/__test/instrumentation?transport=http-middleware${mode}`,
+            );
+          expect(response.status).toBe(200);
+          return response;
+        },
+      );
+    }
+  },
+);
+
 compatScenario("OpenTelemetry records endpoint hook errors and redirects", async (ctx) => {
   const cases = [
     {

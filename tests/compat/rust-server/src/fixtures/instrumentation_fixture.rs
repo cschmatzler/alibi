@@ -20,7 +20,7 @@ use opentelemetry::{
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy)]
 enum BeforeError {
@@ -77,6 +77,8 @@ struct AfterPlugin {
     transport_hooks: bool,
     database_hooks: bool,
     database_after_hooks: bool,
+    middleware_calls: Option<Arc<Mutex<Vec<Value>>>>,
+    stop_middleware: bool,
 }
 
 struct TraceUserHooks;
@@ -151,6 +153,38 @@ impl AuthPlugin<StatelessSchema> for AfterPlugin {
         self.endpoint_hooks()
     }
 
+    fn http_middleware_paths(&self) -> Vec<&str> {
+        if self.middleware_calls.is_some() {
+            vec!["/get-session", "/:endpoint", "/**"]
+        } else {
+            Vec::new()
+        }
+    }
+
+    async fn on_http_middleware(
+        &self,
+        path: &str,
+        _request: &AuthRequest,
+        params: &HashMap<String, String>,
+        _context: &AuthContext<StatelessSchema>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        let calls = self
+            .middleware_calls
+            .as_ref()
+            .ok_or_else(|| AuthError::internal("Unconfigured tracing middleware"))?;
+        calls
+            .lock()
+            .map_err(|_| AuthError::internal("Tracing fixture lock failed"))?
+            .push(json!({ "path": path, "params": params }));
+        if path == "/:endpoint" && self.stop_middleware {
+            return Ok(Some(AuthResponse::json(
+                202,
+                &json!({ "from": "middleware" }),
+            )?));
+        }
+        Ok(None)
+    }
+
     async fn on_init(&self, context: &mut AuthInitContext<StatelessSchema>) -> AuthResult<()> {
         if self.database_hooks {
             context.register_user_create_hook(Arc::new(TraceUserHooks));
@@ -220,6 +254,10 @@ async fn probe(config: AuthConfig, query: TraceQuery) -> AuthResult<Json<Value>>
         config.experimental.instrumentation.enabled = enabled;
         let database_hooks = query.transport.as_deref() == Some("database-hooks");
         let database_after_hooks = query.transport.as_deref() == Some("database-after-hooks");
+        let transport = query.transport.as_deref();
+        let middleware_calls = transport
+            .is_some_and(|name| name.starts_with("http-middleware"))
+            .then(|| Arc::new(Mutex::new(Vec::new())));
         let before_error = match query.transport.as_deref() {
             Some("before-api-error") => Some(BeforeError::Api),
             Some("before-redirect") => Some(BeforeError::Redirect),
@@ -233,6 +271,8 @@ async fn probe(config: AuthConfig, query: TraceQuery) -> AuthResult<Json<Value>>
                 transport_hooks: query.transport.as_deref() == Some("http-hooks"),
                 database_hooks,
                 database_after_hooks,
+                middleware_calls: middleware_calls.clone(),
+                stop_middleware: transport == Some("http-middleware-stop"),
             })
             .build()
             .await?;
@@ -247,8 +287,22 @@ async fn probe(config: AuthConfig, query: TraceQuery) -> AuthResult<Json<Value>>
             run_database_after_hooks(auth.context())
                 .with_context(context.clone())
                 .await
-        } else if matches!(query.transport.as_deref(), Some("http" | "http-hooks")) {
-            auth.handle_request(AuthRequest::new(HttpMethod::Get, "/api/auth/get-session"))
+        } else if matches!(
+            transport,
+            Some(
+                "http"
+                    | "http-hooks"
+                    | "http-middleware"
+                    | "http-middleware-stop"
+                    | "http-middleware-missing"
+            )
+        ) {
+            let path = if transport == Some("http-middleware-missing") {
+                "/api/auth/absent-route"
+            } else {
+                "/api/auth/get-session"
+            };
+            auth.handle_request(AuthRequest::new(HttpMethod::Get, path))
                 .with_context(context.clone())
                 .await
         } else {
@@ -280,7 +334,19 @@ async fn probe(config: AuthConfig, query: TraceQuery) -> AuthResult<Json<Value>>
         };
         context.span().end();
         let result = result?;
-        let value: Value = serde_json::from_slice(&result.body)?;
+        let value = if let Some(calls) = middleware_calls {
+            let body: Value = if result.body.is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_slice(&result.body)?
+            };
+            let calls = calls
+                .lock()
+                .map_err(|_| AuthError::internal("Tracing fixture lock failed"))?;
+            json!({ "status": result.status, "body": body, "calls": *calls })
+        } else {
+            serde_json::from_slice(&result.body)?
+        };
         let spans = exporter
             .get_finished_spans()
             .map_err(|error| AuthError::internal(error.to_string()))?;

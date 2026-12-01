@@ -15,6 +15,7 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
   const hasTransportHooks = transport === "http-hooks";
   const hasDatabaseHooks = transport === "database-hooks";
   const hasDatabaseAfterHooks = transport === "database-after-hooks";
+  const hasRouteMiddleware = transport?.startsWith("http-middleware") ?? false;
   const beforeError =
     transport === "before-api-error" ||
     transport === "before-redirect" ||
@@ -31,6 +32,7 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
   const { exporter, provider } = observation;
   const results = [];
   for (const enabled of [undefined, false]) {
+    const calls: { path: string; params: unknown }[] = [];
     const auth = betterAuth({
       baseURL: options.baseURL,
       secret: options.secret,
@@ -53,6 +55,19 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
             ? {
                 async onRequest() {},
                 async onResponse() {},
+              }
+            : {}),
+          ...(hasRouteMiddleware
+            ? {
+                middlewares: ["/get-session", "/:endpoint", "/**"].map((path) => ({
+                  path,
+                  middleware: createAuthMiddleware(async ({ params }) => {
+                    calls.push({ path, params });
+                    if (path === "/:endpoint" && transport === "http-middleware-stop") {
+                      return Response.json({ from: "middleware" }, { status: 202 });
+                    }
+                  }),
+                })),
               }
             : {}),
           ...(hasDatabaseHooks || hasDatabaseAfterHooks
@@ -113,6 +128,20 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
             return await (hasDatabaseAfterHooks
               ? runWithTransaction(adapter, exercise)
               : exercise());
+          }
+          if (hasRouteMiddleware) {
+            if (transport === "http-middleware-direct") {
+              return {
+                status: 200,
+                body: await auth.api.getSession({ headers: new Headers() }),
+                calls,
+              };
+            }
+            const route =
+              transport === "http-middleware-missing" ? "/absent-route" : "/get-session";
+            const response = await auth.handler(new Request(`${options.baseURL}/api/auth${route}`));
+            const text = await response.text();
+            return { status: response.status, body: text ? JSON.parse(text) : null, calls };
           }
           if (transport === "http" || hasTransportHooks) {
             const response = await auth.handler(
@@ -175,7 +204,11 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
               }
             : {}),
         }))
-        .sort((left, right) => left.name.localeCompare(right.name, "en")),
+        .sort((left, right) => {
+          const a = left.name.toLowerCase();
+          const b = right.name.toLowerCase();
+          return a === b ? 0 : a < b ? -1 : 1;
+        }),
     });
   }
   return Response.json(results);

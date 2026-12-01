@@ -1646,6 +1646,18 @@
       ]
     },
     {
+      "id": "http-route-middleware-instrumentation",
+      "claim": "Matching route middleware runs before HTTP endpoint dispatch, from catch-all to literal paths, with its own parameters and span. A returned response stops dispatch. Unknown routes and direct calls skip middleware, and instrumentation opt-out preserves middleware behavior.",
+      "upstream": [
+        { "id": "npm:better-auth/dist/api/index.mjs#unmeasured-control-flow:5147:5170:OptionalMemberExpression" },
+        { "id": "npm:better-auth/dist/api/index.mjs#unmeasured-control-flow:5147:5642:OptionalCallExpression" }
+      ],
+      "scenarios": ["HTTP route middleware runs before endpoint dispatch and records its own spans"],
+      "mutations": [
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#negate-condition:1710:1766"
+      ]
+    },
+    {
       "id": "endpoint-hook-error-instrumentation",
       "claim": "Rejected before hooks set error status and record exceptions in both the hook and endpoint spans. Redirects set the response status attribute and complete without an exception. Disabling instrumentation preserves the hook result.",
       "upstream": [

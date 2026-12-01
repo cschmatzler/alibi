@@ -7,6 +7,7 @@ use super::{
     with_request_hook_context_value,
 };
 use alibi_core::instrumentation::{AuthSpan, http_method_name};
+use std::collections::HashMap;
 struct HttpEndpointTrace {
     span: Arc<AuthSpan>,
     operation_id: String,
@@ -359,6 +360,10 @@ impl<S: AuthSchema> Alibi<S> {
             .with_auth_config(Arc::clone(&context.config))
             .check_request_origin(&internal_req)?;
 
+        if let Some(response) = self.run_http_middlewares(&internal_req, context).await? {
+            return Ok(response);
+        }
+
         let context_path = plugin_route
             .as_ref()
             .map_or_else(
@@ -493,18 +498,7 @@ impl<S: AuthSchema> Alibi<S> {
                     && let Some(response) = plugin
                         .on_http_endpoint(&internal_req, context)
                         .await
-                        .map_err(|error| {
-                            if alibi_core::endpoint::is_endpoint_api_error(&error)
-                                || matches!(
-                                    error,
-                                    AuthError::CallbackFailure(_) | AuthError::Encryption(_)
-                                )
-                            {
-                                error
-                            } else {
-                                AuthError::CallbackFailure(Box::new(error))
-                            }
-                        })?
+                        .map_err(wrap_unhandled_http_error)?
                 {
                     return match response {
                         HttpEndpointResponse::Value(response) => Ok(response),
@@ -568,6 +562,52 @@ impl<S: AuthSchema> Alibi<S> {
         }))
         .await
     }
+
+    async fn run_http_middlewares(
+        &self,
+        request: &AuthRequest,
+        context: &AuthContext<S>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        let mut matched = Vec::new();
+        for plugin in &self.plugins {
+            for pattern in plugin.http_middleware_paths() {
+                if let Some((order, params)) = match_http_middleware(pattern, request.path()) {
+                    matched.push((order, plugin, pattern, params));
+                }
+            }
+        }
+        // The upstream router visits catch-all, parameter and literal edges in that order.
+        // Stable ordering retains registration order at the same route.
+        matched.sort_by(|left, right| left.0.cmp(&right.0));
+        for (_, plugin, pattern, params) in matched {
+            let span = AuthSpan::http_middleware(
+                context.config.experimental.instrumentation.enabled,
+                plugin.name(),
+                pattern,
+            );
+            let result = span
+                .run_result(plugin.on_http_middleware(pattern, request, &params, context))
+                .await
+                .map_err(wrap_unhandled_http_error)?;
+            if result.is_some() {
+                return Ok(result);
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn wrap_unhandled_http_error(error: AuthError) -> AuthError {
+    if alibi_core::endpoint::is_endpoint_api_error(&error)
+        || matches!(
+            error,
+            AuthError::CallbackFailure(_) | AuthError::Encryption(_)
+        )
+    {
+        error
+    } else {
+        AuthError::CallbackFailure(Box::new(error))
+    }
 }
 
 /// A callback failure's cause, for hosts that rethrow application errors.
@@ -594,4 +634,77 @@ fn route_path_matches(pattern: &str, path: &str) -> bool {
         }
     }
     path_parts.next().is_none()
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum MiddlewareRoutePart {
+    CatchAll,
+    Parameter,
+    Literal,
+    OptionalTerminal,
+    Terminal,
+}
+
+fn match_http_middleware(
+    pattern: &str,
+    path: &str,
+) -> Option<(Vec<MiddlewareRoutePart>, HashMap<String, String>)> {
+    use MiddlewareRoutePart::{CatchAll, Literal, OptionalTerminal, Parameter, Terminal};
+    fn segments(value: &str) -> impl Iterator<Item = &str> {
+        value
+            .trim_matches('/')
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+    }
+    let mut pattern = segments(pattern).peekable();
+    let mut path = segments(path);
+    let mut params = HashMap::new();
+    let mut order = Vec::new();
+    let mut unnamed = 0;
+    while let Some(segment) = pattern.next() {
+        if segment == "**" || segment.starts_with("**:") {
+            if pattern.peek().is_some() {
+                return None;
+            }
+            let remainder = path.collect::<Vec<_>>().join("/");
+            let name = segment.strip_prefix("**:");
+            if name.is_some() && remainder.is_empty() {
+                return None;
+            }
+            params.insert(name.unwrap_or("_").into(), remainder);
+            order.extend([
+                CatchAll,
+                if name.is_none() {
+                    OptionalTerminal
+                } else {
+                    Terminal
+                },
+            ]);
+            return Some((order, params));
+        }
+        match (segment, path.next()) {
+            ("*", actual) if actual.is_some() || pattern.peek().is_none() => {
+                if let Some(actual) = actual {
+                    params.insert(unnamed.to_string(), actual.into());
+                }
+                unnamed += 1;
+                order.push(Parameter);
+                if pattern.peek().is_none() {
+                    order.push(OptionalTerminal);
+                    return path.next().is_none().then_some((order, params));
+                }
+            }
+            (segment, Some(actual)) if segment.starts_with(':') => {
+                params.insert(segment[1..].into(), actual.into());
+                order.push(Parameter);
+            }
+            (segment, Some(actual)) if segment == actual => order.push(Literal),
+            _ => return None,
+        }
+    }
+    if path.next().is_some() {
+        return None;
+    }
+    order.push(Terminal);
+    Some((order, params))
 }

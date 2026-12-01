@@ -78,6 +78,21 @@ impl AuthSpan {
         Self::start(format!("{phase} {plugin}"), attributes)
     }
 
+    #[must_use]
+    pub fn http_middleware(enabled: bool, plugin: &str, pattern: &str) -> Self {
+        if !enabled {
+            return Self::from_context(None);
+        }
+        Self::start(
+            format!("middleware {pattern} {plugin}"),
+            vec![
+                KeyValue::new(HOOK_TYPE, "middleware"),
+                KeyValue::new(HTTP_ROUTE, pattern.to_owned()),
+                KeyValue::new(HOOK_CONTEXT, format!("plugin:{plugin}")),
+            ],
+        )
+    }
+
     pub(crate) fn database_operation(
         enabled: bool,
         operation: &'static str,
