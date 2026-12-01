@@ -1,0 +1,148 @@
+import { expect } from "vitest";
+
+import { TS_BASE_URL } from "../../../support/config";
+import { authProfilePath } from "../../../support/profiles";
+import { compatScenario } from "../../../support/scenario";
+
+const profile = "generic-oauth-presets";
+const profileControl = "/__test/generic-preset-transport";
+const grantControl = "/__test/generic-discovery/control";
+
+type Account = {
+  id: string;
+  userId: string;
+  providerId: string;
+  accountId: string;
+  accessToken: string;
+  refreshToken: string;
+};
+type Receipt = { path: string; body: [string, string][] };
+
+compatScenario(
+  "generic HubSpot and Slack refresh grants preserve account ownership and token rotation",
+  async (ctx) => {
+    const configuration = await fetch(`${ctx.baseURL}${profileControl}/config`);
+    expect([200, 404]).toContain(configuration.status);
+    await configuration.arrayBuffer();
+    const profileOrigin = configuration.ok ? ctx.baseURL : TS_BASE_URL;
+    const configureGrant = async (json: unknown) => {
+      expect((await ctx.rawRequest({ path: grantControl, method: "POST", json })).status).toBe(200);
+    };
+    const state = async () => {
+      const response = await ctx.rawRequest({ path: "/__test/social-provider/state" });
+      expect(response.status).toBe(200);
+      return response.body as { users: unknown[]; accounts: Account[]; sessions: unknown[] };
+    };
+    const results = [];
+    for (const provider of ["hubspot", "slack"] as const) {
+      const actor = ctx.actor(`refresh-${provider}`, profile);
+      const email = ctx.uniqueEmail(`refresh-${provider}`);
+      const subject = ctx.uniqueToken(`refresh-${provider}`);
+      const configured = await fetch(`${profileOrigin}${profileControl}/control`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider,
+          value:
+            provider === "hubspot"
+              ? { user_id: subject, user: email }
+              : { sub: subject, name: "Slack Refresh Owner", email },
+        }),
+      });
+      expect(configured.status).toBe(200);
+      await configured.arrayBuffer();
+      const originalRefresh = `fixture-refresh-${provider}`;
+      await configureGrant({
+        tokenResponse: {
+          access_token: "fixture-access",
+          refresh_token: originalRefresh,
+          token_type: "Bearer",
+          scope: "identity email",
+        },
+      });
+      const start = await actor.client.$fetch<{ url: string }>("/sign-in/social", {
+        method: "POST",
+        body: { provider, callbackURL: "/refresh-success", disableRedirect: true },
+      });
+      expect(start.error).toBeNull();
+      const authorization = new URL(start.data!.url);
+      const query = new URLSearchParams({
+        code: "fixture-code",
+        state: authorization.searchParams.get("state")!,
+      });
+      const callback = await actor.fetch(
+        `${ctx.baseURL}${authProfilePath(profile)}/callback/${provider}?${query}`,
+        { redirect: "manual" },
+      );
+      expect(callback.status).toBe(302);
+      expect(callback.headers.get("location")).toBe("/refresh-success");
+      const session = await actor.client.getSession();
+      expect(session.error).toBeNull();
+      expect(session.data?.user.email).toBe(email);
+      const before = await state();
+      const account = before.accounts.find(({ userId }) => userId === session.data?.user.id);
+      expect(account).toMatchObject({
+        providerId: provider,
+        accountId: subject,
+        accessToken: "fixture-access",
+        refreshToken: originalRefresh,
+      });
+      const refresh = () => actor.client.refreshToken({ accountId: account!.id });
+      const replacement = `fixture-rotated-${provider}`;
+      await configureGrant({
+        tokenResponse: {
+          access_token: "rotated-access",
+          refresh_token: replacement,
+          token_type: "Bearer",
+          scope: "updated",
+        },
+      });
+      const rotated = await refresh();
+      expect(rotated.error).toBeNull();
+      expect(rotated.data).toMatchObject({
+        accessToken: "rotated-access",
+        refreshToken: replacement,
+      });
+      await configureGrant({
+        tokenResponse: { access_token: "next-access", token_type: "Bearer", scope: "next" },
+      });
+      const retained = await refresh();
+      expect(retained.error).toBeNull();
+      expect(retained.data).not.toHaveProperty("accessTokenExpiresAt");
+      const after = await state();
+      expect(after.users).toEqual(before.users);
+      expect(after.sessions).toEqual(before.sessions);
+      expect(after.accounts.find(({ id }) => id === account!.id)).toMatchObject({
+        accessToken: "next-access",
+        refreshToken: replacement,
+      });
+      expect(after.accounts.filter(({ id }) => id !== account!.id)).toEqual(
+        before.accounts.filter(({ id }) => id !== account!.id),
+      );
+      await configureGrant({
+        tokenStatus: 400,
+        tokenResponse: { error: "invalid_grant", error_description: "replacement refused" },
+      });
+      const refused = await refresh();
+      expect(refused.error).not.toBeNull();
+      expect(await state()).toEqual(after);
+      const observed = await ctx.rawRequest({ path: "/__test/generic-discovery/receipts" });
+      expect(observed.status).toBe(200);
+      const forms = (observed.body as Receipt[])
+        .filter(({ path }) => path === `/token/${provider}`)
+        .map(({ body }) => Object.fromEntries(body));
+      expect(forms).toHaveLength(4);
+      expect(forms[0]).toMatchObject({ grant_type: "authorization_code", code: "fixture-code" });
+      expect(forms.slice(1)).toEqual(
+        [originalRefresh, replacement, replacement].map((refresh_token) => ({
+          grant_type: "refresh_token",
+          refresh_token,
+          client_id: "preset-client",
+          client_secret: "preset-secret",
+        })),
+      );
+      results.push({ provider, refusal: refused.error?.code, update: ctx.snapshot(retained.data) });
+    }
+    return results;
+  },
+);

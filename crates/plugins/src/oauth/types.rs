@@ -137,7 +137,7 @@ impl From<super::OAuthTokenSet> for AccessTokenResponse {
 pub(super) struct RefreshTokenResponse {
     #[serde(rename = "accessToken")]
     pub access_token: Option<String>,
-    #[serde(rename = "accessTokenExpiresAt")]
+    #[serde(rename = "accessTokenExpiresAt", skip_serializing_if = "Option::is_none")]
     pub access_token_expires_at: Option<String>,
     #[serde(rename = "refreshToken")]
     pub refresh_token: Option<String>,
