@@ -243,7 +243,11 @@ export async function genericDiscoveryFixture(base: BetterAuthOptions) {
   ];
   for (const preset of presets) {
     if (preset.discoveryUrl) preset.discoveryUrl = `${transport.url}metadata/preset`;
-    if (preset.providerId === "line" || preset.providerId === "line-no-pkce") {
+    if (
+      ["gumroad", "hubspot", "line", "line-no-pkce", "patreon", "slack", "yandex"].includes(
+        preset.providerId,
+      )
+    ) {
       preset.tokenUrl = `${transport.url}token/${preset.providerId}`;
     }
   }

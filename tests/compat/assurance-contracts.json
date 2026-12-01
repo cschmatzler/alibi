@@ -16,6 +16,174 @@
   ],
   "contracts": [
     {
+      "id": "generic-oauth-gumroad-userinfo",
+      "claim": "The Gumroad preset reads the bearer-authenticated user endpoint and projects the user ID, name, email, and profile image from the successful response.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/plugins/generic-oauth/providers/gumroad.ts",
+          "kind": "export",
+          "name": "gumroad"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/gumroad.mjs",
+          "kind": "export",
+          "name": "gumroad"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/gumroad.d.mts",
+          "kind": "export",
+          "name": "gumroad"
+        }
+      ],
+      "scenarios": [
+        "generic OAuth presets use the published provider profile endpoints"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/generic-oauth/providers/gumroad.mjs#negate-condition:807:850"
+      ]
+    },
+    {
+      "id": "generic-oauth-hubspot-userinfo",
+      "claim": "The HubSpot preset puts the access token in the profile URL, requests JSON, and falls back to the nested signed user ID while using the supplied user email as the name.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/plugins/generic-oauth/providers/hubspot.ts",
+          "kind": "export",
+          "name": "hubspot"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/hubspot.mjs",
+          "kind": "export",
+          "name": "hubspot"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/hubspot.d.mts",
+          "kind": "export",
+          "name": "hubspot"
+        }
+      ],
+      "scenarios": [
+        "generic OAuth presets use the published provider profile endpoints"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/generic-oauth/providers/hubspot.mjs#negate-condition:669:688",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/hubspot.mjs#negate-condition:919:936",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/hubspot.mjs#negate-condition:1026:1029"
+      ]
+    },
+    {
+      "id": "generic-oauth-line-userinfo",
+      "claim": "The LINE preset reads its bearer-authenticated user endpoint when the grant supplies no ID token, then creates the session from the returned subject, name, email, and picture.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/plugins/generic-oauth/providers/line.ts",
+          "kind": "export",
+          "name": "line"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/line.mjs",
+          "kind": "export",
+          "name": "line"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/line.d.mts",
+          "kind": "export",
+          "name": "line"
+        }
+      ],
+      "scenarios": [
+        "generic OAuth presets use the published provider profile endpoints"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/generic-oauth/providers/line.mjs#negate-condition:1714:1722",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/line.mjs#negate-condition:1856:1870",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/line.mjs#negate-condition:1914:1922"
+      ]
+    },
+    {
+      "id": "generic-oauth-patreon-userinfo",
+      "claim": "The Patreon preset requests the published JSON:API user fields, projects the user profile, and treats malformed or non-JSON profiles as failed callbacks without creating sessions.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/plugins/generic-oauth/providers/patreon.ts",
+          "kind": "export",
+          "name": "patreon"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/patreon.mjs",
+          "kind": "export",
+          "name": "patreon"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/patreon.d.mts",
+          "kind": "export",
+          "name": "patreon"
+        }
+      ],
+      "scenarios": [
+        "generic OAuth presets use the published provider profile endpoints"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/generic-oauth/providers/patreon.mjs#negate-condition:884:901"
+      ]
+    },
+    {
+      "id": "generic-oauth-slack-userinfo",
+      "claim": "The Slack preset uses its published userinfo URL, accepts the fallback image and string email verification flag, and distinguishes missing HTTP profiles from a broken connection.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/plugins/generic-oauth/providers/slack.ts",
+          "kind": "export",
+          "name": "slack"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/slack.mjs",
+          "kind": "export",
+          "name": "slack"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/slack.d.mts",
+          "kind": "export",
+          "name": "slack"
+        }
+      ],
+      "scenarios": [
+        "generic OAuth presets use the published provider profile endpoints"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/generic-oauth/providers/slack.mjs#negate-condition:809:826"
+      ]
+    },
+    {
+      "id": "generic-oauth-yandex-userinfo",
+      "claim": "The Yandex preset requests JSON with the OAuth authorization scheme, falls back to the first email, and derives an avatar URL when the profile supplies an avatar ID.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/plugins/generic-oauth/providers/yandex.ts",
+          "kind": "export",
+          "name": "yandex"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/yandex.mjs",
+          "kind": "export",
+          "name": "yandex"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/yandex.d.mts",
+          "kind": "export",
+          "name": "yandex"
+        }
+      ],
+      "scenarios": [
+        "generic OAuth presets use the published provider profile endpoints"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/generic-oauth/providers/yandex.mjs#negate-condition:848:865",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/yandex.mjs#negate-condition:948:954",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/yandex.mjs#negate-condition:1135:1188"
+      ]
+    },
+    {
       "id": "release-tooling-change-classification",
       "claim": "Release classification applies scope and path precedence, resolves package names, selects version bumps and release-note types, and recognizes versioned maintenance branches.",
       "upstream": [

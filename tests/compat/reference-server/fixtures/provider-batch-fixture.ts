@@ -181,10 +181,11 @@ export async function providerBatchFixture(base: BetterAuthOptions, database: Da
   globalThis.fetch = (async (input, init) => {
     const originalURL = new URL(input instanceof Request ? input.url : String(input));
     if (
-      control.salesforceFamily &&
-      ["login.salesforce.com", "test.salesforce.com", "login.fixture.test"].includes(
-        originalURL.hostname,
-      )
+      salesforce.presets.matches(originalURL) ||
+      (control.salesforceFamily &&
+        ["login.salesforce.com", "test.salesforce.com", "login.fixture.test"].includes(
+          originalURL.hostname,
+        ))
     ) {
       return salesforce.fetch(new Request(input, init));
     }
@@ -367,13 +368,15 @@ export async function providerBatchFixture(base: BetterAuthOptions, database: Da
   return {
     profiles,
     reset() {
+      salesforce.presets.reset();
       control = {};
       receipts.length = 0;
       callbacks.length = 0;
       for (const path of salesforceProfiles.keys()) profiles.delete(path);
     },
     async handle(request: Request) {
-      const transportResponse = await salesforce.handle(request);
+      const transportResponse =
+        (await salesforce.presets.handle(request)) ?? (await salesforce.handle(request));
       if (transportResponse) return transportResponse;
       const path = new URL(request.url).pathname;
       if (path.startsWith("/__test/profiles/provider-batch-salesforce-family-")) {

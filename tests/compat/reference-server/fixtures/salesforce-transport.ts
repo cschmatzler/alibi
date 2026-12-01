@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { createServer as createHTTPServer } from "node:http";
-import { createServer as createTLSServer } from "node:tls";
+import { createSecureContext, createServer as createTLSServer } from "node:tls";
 
 import { fetch as proxyFetch, ProxyAgent } from "undici";
 
+import { genericPresetTransport, presetTransportHosts } from "./generic-preset-transport.ts";
+
 const certificate = readFileSync(
-  new URL("../../fixtures/salesforce-transport/cert.pem", import.meta.url),
+  new URL("../../fixtures/generic-preset-transport/ca-bundle.pem", import.meta.url),
   "utf8",
 );
 const key = readFileSync(
@@ -18,14 +20,20 @@ const hosts = new Set(["login.salesforce.com", "test.salesforce.com", "login.fix
 export function salesforceTransport() {
   let input = { subject: "salesforce-subject", email: "salesforce@example.invalid" };
   const receipts: unknown[] = [];
+  const presets = genericPresetTransport();
   const http = createHTTPServer(async (request, response) => {
+    const destination = `https://${request.headers.host}${request.url}`;
+    const url = new URL(destination);
+    if (presetTransportHosts.has(url.host)) {
+      presets.serve(url, request, response);
+      return;
+    }
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body =
       request.method === "POST"
         ? Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString()))
         : null;
-    const destination = `https://${request.headers.host}${request.url}`;
     receipts.push({
       destination,
       method: request.method,
@@ -33,7 +41,7 @@ export function salesforceTransport() {
       authorization: request.headers.authorization ?? null,
       contentType: request.headers["content-type"] ?? null,
     });
-    const path = new URL(destination).pathname;
+    const path = url.pathname;
     let value: unknown;
     if (path === "/services/oauth2/token") {
       const refresh = body?.grant_type === "refresh_token";
@@ -60,6 +68,12 @@ export function salesforceTransport() {
     response.writeHead(200, { "content-type": "application/json", connection: "close" });
     response.end(JSON.stringify(value));
   });
+  const presetContext = createSecureContext({
+    key: readFileSync(new URL("../../fixtures/generic-preset-transport/key.pem", import.meta.url)),
+    cert: readFileSync(
+      new URL("../../fixtures/generic-preset-transport/leaf.pem", import.meta.url),
+    ),
+  });
   const secure = createTLSServer(
     {
       key,
@@ -68,6 +82,9 @@ export function salesforceTransport() {
         "utf8",
       ),
       ALPNProtocols: ["http/1.1"],
+      SNICallback(hostname, done) {
+        done(null, presetTransportHosts.has(hostname) ? presetContext : undefined);
+      },
     },
     (socket) => {
       http.emit("connection", socket);
@@ -79,7 +96,8 @@ export function salesforceTransport() {
     response.end();
   });
   proxy.on("connect", (request, socket, head) => {
-    if (!hosts.has(request.url!.replace(/:443$/, ""))) {
+    const host = request.url!.replace(/:443$/, "");
+    if (!hosts.has(host) && !presetTransportHosts.has(host)) {
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
       return;
     }
@@ -97,6 +115,7 @@ export function salesforceTransport() {
   }
   let dispatcher: ProxyAgent | undefined;
   return {
+    presets,
     async fetch(request: Request) {
       dispatcher ??= new ProxyAgent({ uri: proxyURL(), requestTls: { ca: certificate } });
       // Use the fetch implementation that owns this ProxyAgent's dispatcher protocol.
@@ -106,7 +125,8 @@ export function salesforceTransport() {
         headers: [...request.headers],
         body: request.body ? await request.arrayBuffer() : undefined,
       });
-      return new Response(await upstream.arrayBuffer(), {
+      const bytes = await upstream.arrayBuffer();
+      return new Response([204, 205, 304].includes(upstream.status) ? null : bytes, {
         status: upstream.status,
         headers: [...upstream.headers],
       });

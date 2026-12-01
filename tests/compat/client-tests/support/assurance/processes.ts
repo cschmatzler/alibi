@@ -133,7 +133,7 @@ export async function startFixture(options: {
           ? {
               HTTPS_PROXY: salesforceProxy,
               https_proxy: salesforceProxy,
-              SSL_CERT_FILE: join(COMPAT_ROOT, "fixtures/salesforce-transport/cert.pem"),
+              SSL_CERT_FILE: join(COMPAT_ROOT, "fixtures/generic-preset-transport/ca-bundle.pem"),
             }
           : {}),
         COMPAT_ASSURANCE_RUN_ID: options.runId,

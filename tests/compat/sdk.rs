@@ -214,7 +214,7 @@ fn start_rust_compat_server(
         .envs(salesforce_proxy.into_iter().flat_map(|proxy| [
             ("HTTPS_PROXY", proxy.to_owned()),
             ("https_proxy", proxy.to_owned()),
-            ("SSL_CERT_FILE", project_root().join("tests/compat/fixtures/salesforce-transport/cert.pem").display().to_string()),
+            ("SSL_CERT_FILE", project_root().join("tests/compat/fixtures/generic-preset-transport/ca-bundle.pem").display().to_string()),
         ]))
         .env("PORT", port.to_string())
         .env("NODE_ENV", node_env)

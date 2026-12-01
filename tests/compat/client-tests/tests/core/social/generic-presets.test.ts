@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { SignJWT } from "jose";
 import { expect } from "vitest";
 
+import { TS_BASE_URL } from "../../../support/config";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
@@ -98,5 +99,209 @@ compatScenario(
       results.push({ provider, endpoint, pkce: method });
     }
     return results;
+  },
+);
+
+const transportPath = "/__test/generic-preset-transport";
+const profileImage = "https://images.example.test/preset.png";
+
+compatScenario(
+  "generic OAuth presets use the published provider profile endpoints",
+  async (ctx) => {
+    const profile = "generic-oauth-presets";
+    const configured = await fetch(`${ctx.baseURL}${transportPath}/config`);
+    expect([200, 404]).toContain(configured.status);
+    await configured.arrayBuffer();
+    const transportBase = configured.ok ? ctx.baseURL : TS_BASE_URL;
+    const transport = async (path: "control" | "receipts", input?: unknown) => {
+      const response = await fetch(
+        `${transportBase}${transportPath}/${path}`,
+        input === undefined
+          ? undefined
+          : {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(input),
+            },
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(
+      (
+        await ctx.rawRequest({
+          path: "/__test/generic-discovery/control",
+          method: "POST",
+          json: { tokenResponse: { access_token: "fixture-access", token_type: "Bearer" } },
+        })
+      ).status,
+    ).toBe(200);
+
+    const grant = async (provider: string, label = provider) => {
+      const actor = ctx.actor(`profile-${label}`, profile);
+      const start = await actor.client.$fetch<{ url: string }>("/sign-in/social", {
+        method: "POST",
+        body: {
+          provider,
+          callbackURL: "/preset-success",
+          errorCallbackURL: "/preset-error",
+          disableRedirect: true,
+        },
+      });
+      expect(start.error).toBeNull();
+      const authorization = new URL(start.data!.url);
+      const query = new URLSearchParams({
+        code: "fixture-code",
+        state: authorization.searchParams.get("state")!,
+      });
+      const response = await actor.fetch(
+        `${ctx.baseURL}${authProfilePath(profile)}/callback/${provider}?${query}`,
+        { redirect: "manual" },
+      );
+      return { actor, response };
+    };
+    const results = [];
+    for (const provider of ["gumroad", "hubspot", "line", "patreon", "slack", "yandex"] as const) {
+      const email = ctx.uniqueEmail(provider);
+      const subject = ctx.uniqueToken(provider);
+      const profiles = {
+        gumroad: {
+          value: {
+            success: true,
+            user: { user_id: subject, name: "Gumroad User", email, profile_url: profileImage },
+          },
+          name: "Gumroad User",
+          image: profileImage,
+          verified: false,
+          host: "api.gumroad.com",
+          path: "/v2/user",
+          query: {},
+          authorization: "Bearer fixture-access",
+          contentType: null,
+        },
+        hubspot: {
+          value: { user_id: null, signed_access_token: { userId: subject }, user: email },
+          name: email,
+          image: null,
+          verified: false,
+          host: "api.hubapi.com",
+          path: "/oauth/v1/access-tokens/fixture-access",
+          query: {},
+          authorization: null,
+          contentType: "application/json",
+        },
+        line: {
+          value: { sub: subject, name: "LINE User", email, picture: profileImage },
+          name: "LINE User",
+          image: profileImage,
+          verified: false,
+          host: "api.line.me",
+          path: "/oauth2/v2.1/userinfo",
+          query: {},
+          authorization: "Bearer fixture-access",
+          contentType: null,
+        },
+        patreon: {
+          value: {
+            data: {
+              id: subject,
+              attributes: {
+                full_name: "Patreon User",
+                email,
+                image_url: profileImage,
+                is_email_verified: true,
+              },
+            },
+          },
+          name: "Patreon User",
+          image: profileImage,
+          verified: true,
+          host: "www.patreon.com",
+          path: "/api/oauth2/v2/identity",
+          query: { "fields[user]": "email,full_name,image_url,is_email_verified" },
+          authorization: "Bearer fixture-access",
+          contentType: null,
+        },
+        slack: {
+          value: {
+            sub: subject,
+            name: "Slack User",
+            email,
+            picture: null,
+            "https://slack.com/user_image_512": profileImage,
+            email_verified: "true",
+          },
+          name: "Slack User",
+          image: profileImage,
+          verified: true,
+          host: "slack.com",
+          path: "/api/openid.connect.userInfo",
+          query: {},
+          authorization: "Bearer fixture-access",
+          contentType: null,
+        },
+        yandex: {
+          value: {
+            id: subject,
+            real_name: "Yandex User",
+            emails: [email],
+            default_avatar_id: "preset-avatar",
+          },
+          name: "Yandex User",
+          image: "https://avatars.yandex.net/get-yapic/preset-avatar/islands-200",
+          verified: false,
+          host: "login.yandex.ru",
+          path: "/info",
+          query: { format: "json" },
+          authorization: "OAuth fixture-access",
+          contentType: null,
+        },
+      };
+      const { value, name, image, verified, ...receipt } = profiles[provider];
+      await transport("control", { provider, value });
+      const { actor, response } = await grant(provider);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("/preset-success");
+      const session = await actor.client.getSession();
+      expect(session.error).toBeNull();
+      expect(session.data?.user).toMatchObject({ email, name, emailVerified: verified });
+      expect(session.data?.user.image ?? null).toBe(image);
+      const observed = await transport("receipts");
+      expect(observed).toEqual([{ method: "GET", ...receipt }]);
+      results.push({ provider, name, image, verified, observed });
+    }
+
+    const rejected = [];
+    for (const [label, profileResponse, status] of [
+      ["status-error", { provider: "slack", status: 503, value: { message: "unavailable" } }, 302],
+      ["empty-profile", { provider: "slack", status: 204 }, 302],
+      ["connection-error", { provider: "slack", connectionFailure: true }, 500],
+      ["missing-data", { provider: "patreon", value: { data: null } }, 500],
+      ["invalid-json", { provider: "patreon", text: "not json", contentType: "text/plain" }, 500],
+      [
+        "binary-profile",
+        { provider: "patreon", text: "{}", contentType: "application/octet-stream" },
+        500,
+      ],
+    ] as const) {
+      await transport("control", profileResponse);
+      const { actor, response } = await grant(profileResponse.provider, label);
+      expect(response.status).toBe(status);
+      const location = response.headers.get("location");
+      if (status === 302) {
+        const target = new URL(location!, ctx.baseURL);
+        expect(target.pathname).toBe("/preset-error");
+        expect(target.searchParams.get("error")).toBe("unable_to_get_user_info");
+      } else {
+        expect(location).toBeNull();
+        await expect(response.text()).resolves.toBe("");
+      }
+      expect((await actor.client.getSession()).data).toBeNull();
+      const receipt = await transport("receipts");
+      expect(receipt).toHaveLength(1);
+      expect(receipt[0]).toMatchObject({ method: "GET", authorization: "Bearer fixture-access" });
+      rejected.push({ label, status });
+    }
+    return { results, rejected };
   },
 );
