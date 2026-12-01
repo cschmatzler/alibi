@@ -25,19 +25,19 @@ async fn instance(config:&AuthConfig,database:&DatabaseConnection,mode:&str,dns:
 pub(crate) async fn router(config:&AuthConfig,database:DatabaseConnection)->AuthResult<Router> {
  let idp=oidc_peer::start().await;let config=config.clone().trusted_origin(&idp.base);let dns=super::sso_dns_fixture::start().await;
  let policy=validation_policy::Policy::default();let keys=key_resolver::Policy::default();let provisioning=provisioning_policy::Policy::default();let mutation=mutation_policy::Policy::default();let resolution=resolution_policy::Policy::default();let limits=limit_policy::Policy::default();
- let storage_database=alibi::seaorm::sea_orm::Database::connect("sqlite::memory:").await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
+ let storage_database=alibi::seaorm::sea_orm::Database::connect(crate::sqlite_fixture::options()).await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
  let mut storage_config=config.clone();storage_schema::configure(&mut storage_config);
  let storage_store=crate::backend::store::<TestSchema>(storage_config,storage_database.clone());alibi::store::SchemaMigrator::migrate(&storage_store).await?;
- let additional_database=alibi::seaorm::sea_orm::Database::connect("sqlite::memory:").await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
+ let additional_database=alibi::seaorm::sea_orm::Database::connect(crate::sqlite_fixture::options()).await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
  let mut additional_config=config.clone();additional_fields::configure(&mut additional_config);
  let additional_store=crate::backend::store::<TestSchema>(additional_config,additional_database.clone());alibi::store::SchemaMigrator::migrate(&additional_store).await?;
- let callback_database=alibi::seaorm::sea_orm::Database::connect("sqlite::memory:").await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
+ let callback_database=alibi::seaorm::sea_orm::Database::connect(crate::sqlite_fixture::options()).await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
  let mut callback_config=config.clone();additional_fields::configure_callbacks(&mut callback_config);
  let callback_store=crate::backend::store::<TestSchema>(callback_config,callback_database.clone());alibi::store::SchemaMigrator::migrate(&callback_store).await?;
- let swapped_database=alibi::seaorm::sea_orm::Database::connect("sqlite::memory:").await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
+ let swapped_database=alibi::seaorm::sea_orm::Database::connect(crate::sqlite_fixture::options()).await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
  let mut swapped_config=config.clone();storage_schema::configure_swapped(&mut swapped_config);
  let swapped_store=crate::backend::store::<TestSchema>(swapped_config,swapped_database.clone());alibi::store::SchemaMigrator::migrate(&swapped_store).await?;
- let domain_swapped_database=alibi::seaorm::sea_orm::Database::connect("sqlite::memory:").await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
+ let domain_swapped_database=alibi::seaorm::sea_orm::Database::connect(crate::sqlite_fixture::options()).await.map_err(|error|alibi::AuthError::internal(error.to_string()))?;
  let mut domain_swapped_config=config.clone();storage_schema::configure_domain_swapped(&mut domain_swapped_config);
  let domain_swapped_store=crate::backend::store::<TestSchema>(domain_swapped_config,domain_swapped_database.clone());alibi::store::SchemaMigrator::migrate(&domain_swapped_store).await?;
  let mut auths=std::collections::HashMap::from([

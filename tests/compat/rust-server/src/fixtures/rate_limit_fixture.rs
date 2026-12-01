@@ -194,7 +194,7 @@ pub(crate) async fn router(
     base: &AuthConfig,
     database: DatabaseConnection,
     outbox: otp_profiles::Outbox,
-) -> AuthResult<Router<Arc<Alibi<TestSchema>>>> {
+) -> AuthResult<(Router<Arc<Alibi<TestSchema>>>, impl Fn() + Clone + Send + Sync + 'static)> {
     #[cfg(feature = "seaorm")]
     let storage = Arc::new(alibi::seaorm::SeaOrmRateLimitStorage::new(database.clone()));
     #[cfg(not(feature = "seaorm"))]
@@ -407,5 +407,9 @@ pub(crate) async fn router(
         use alibi::CacheAdapter;
         axum::Json(serde_json::json!({"value": cache.get(query.get("key").expect("requested key")).await.unwrap()}))
     }}));
-    Ok(router)
+    let reset = move || {
+        custom.rows.lock().unwrap().clear();
+        custom.failure.store(false, std::sync::atomic::Ordering::SeqCst);
+    };
+    Ok((router, reset))
 }

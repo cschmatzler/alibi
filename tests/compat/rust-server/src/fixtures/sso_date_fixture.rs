@@ -24,7 +24,7 @@ async fn instance(
         .await
 }
 pub(crate) async fn router(base: &AuthConfig) -> AuthResult<Router> {
-    let database = alibi::seaorm::sea_orm::Database::connect("sqlite::memory:")
+    let database = alibi::seaorm::sea_orm::Database::connect(crate::sqlite_fixture::options())
         .await
         .map_err(|error| alibi::AuthError::internal(error.to_string()))?;
     let mut configured = base.clone();

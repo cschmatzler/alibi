@@ -163,6 +163,8 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
   await (await getMigrations(context.options)).runMigrations();
   return {
     async reset() {
+      customRows.clear();
+      customFailure = false;
       await context.adapter.deleteMany({ model: "rateLimit", where: [] });
     },
     async handle(request: Request) {

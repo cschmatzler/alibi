@@ -1229,7 +1229,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let jwt_keyring_router = jwt_keyring_fixture::router(&config, reset_database.clone()).await?;
     let jwt_remote_router = jwt_remote_fixture::router(&config, reset_database.clone()).await?;
     let device_profiles = device_fixture::profiles(&config, reset_database.clone()).await?;
-    let rate_limit_router =
+    let (rate_limit_router, rate_limit_reset) =
         rate_limit_fixture::router(&config, reset_database.clone(), otp_outbox.clone()).await?;
     let client_ip_router = client_ip_fixture::router(
         &config,
@@ -2028,6 +2028,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(move || {
                 let ott_reset = ott_reset.clone();
                 let scim_reset = scim_reset.clone();
+                let rate_limit_reset = rate_limit_reset.clone();
                 let stripe_reset = stripe_reset.clone();
                 let api_key_storage_reset = api_key_storage_reset.clone();
                 let verification_storage_reset = verification_storage_reset.clone();
@@ -2087,6 +2088,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 async move {
                     ott_reset.reset();
                     scim_reset().await;
+                    rate_limit_reset();
                     if let Err(error) = stripe_reset.reset().await {
                         return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"message":error.to_string()})));
                     }

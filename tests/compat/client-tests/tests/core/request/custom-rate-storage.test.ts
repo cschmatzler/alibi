@@ -37,7 +37,10 @@ compatScenario(
           ...(failure === undefined ? {} : { method: "POST", json: { failure } }),
         })
       ).body as any;
-    expect((await control(false)).rows).toEqual([]);
+    expect((await request()).status).toBe(200);
+    expect((await control(true)).rows).toHaveLength(1);
+    await ctx.resetServerState();
+    expect(await control()).toEqual({ failure: false, rows: [] });
     const first = await request();
     expect(first.status).toBe(200);
     const saved = await control();
