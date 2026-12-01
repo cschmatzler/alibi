@@ -18,6 +18,17 @@ pub const BEARER_AUTHORIZATION_SCHEME: &str = "Bearer";
 pub const DPOP_PROOF_TYPE: &str = "dpop+jwt";
 pub const DPOP_SIGNING_ALGORITHMS: [&str; 5] = ["EdDSA", "ES256", "ES512", "PS256", "RS256"];
 
+pub(crate) const WEBCRYPTO_KEY_USAGES: &[&str] = &[
+    "encrypt",
+    "decrypt",
+    "sign",
+    "verify",
+    "deriveKey",
+    "deriveBits",
+    "wrapKey",
+    "unwrapKey",
+];
+
 /// A JWKS key with explicit operations is eligible only when it lists verify
 /// and every operation is a unique string.
 pub(crate) fn jwk_allows_verification(key: &Value) -> bool {
@@ -389,19 +400,7 @@ fn prepare_dpop_public_key(algorithm: &str, jwk: &Value) -> Result<(Value, bool)
         ));
     }
     if let Some(values) = operations
-        && values.iter().any(|v| {
-            ![
-                "encrypt",
-                "decrypt",
-                "sign",
-                "verify",
-                "deriveKey",
-                "deriveBits",
-                "wrapKey",
-                "unwrapKey",
-            ]
-            .contains(&v.as_str().unwrap_or_default())
-        })
+        && values.iter().any(|v| !WEBCRYPTO_KEY_USAGES.contains(&v.as_str().unwrap_or_default()))
     {
         return Err(DpopError::proof("value must be enumeration (string)"));
     }

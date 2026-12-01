@@ -94,11 +94,17 @@ pub(crate) fn router(auth: Arc<Alibi<TestSchema>>, jwt: JwtPlugin) -> AuthResult
     let local_origin = origin.clone();
     let selection_auth = auth.clone();
     let selection_jwt = jwt.clone();
+    let presented_origin = origin.clone();
     Ok(
         Router::new()
-            .route("/api/auth/__test/mcp-key-selection", get(move || async move {
-                render(key_selection(&selection_auth, &selection_jwt).await)
-            }))
+            .route(
+                "/api/auth/__test/mcp-key-selection",
+                get(move || async move {
+                    render(key_selection(&selection_auth, &selection_jwt).await)
+                }).post(move |Json(cases): Json<Vec<PresentedKeyCase>>| async move {
+                    render(presented_key_ids(&presented_origin, cases).await)
+                }),
+            )
             .route(
                 "/__test/mcp/prepare",
                 post(move || async move {
@@ -259,6 +265,21 @@ impl McpJwksFetch for FixtureKeys {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct PresentedKeyCase {
+    mode: String,
+    token: String,
+    key: Value,
+}
+
+async fn presented_key_ids(origin: &str, cases: Vec<PresentedKeyCase>) -> AuthResult<AuthResponse> {
+    let mut results = Vec::with_capacity(cases.len());
+    for case in cases {
+        results.push(observe_key_selection(origin, &case.mode, &case.token, vec![case.key]).await?);
+    }
+    AuthResponse::json(200, &results).map_err(AuthError::from)
+}
+
 async fn key_selection(auth: &Alibi<TestSchema>, jwt: &JwtPlugin) -> AuthResult<AuthResponse> {
     let claims = Map::from_iter([
         ("iss".into(), json!(ISSUER)),
@@ -298,39 +319,63 @@ async fn key_selection(auth: &Alibi<TestSchema>, jwt: &JwtPlugin) -> AuthResult<
         ),
         ("missingVerify", vec![with_ops(json!(["sign"]))]),
     ];
-    let url = url::Url::parse(&format!(
-        "{}/api/auth/__test/mcp-key-selection",
-        auth.context().config.base_url
-    ))
-    .map_err(|error| AuthError::internal(error.to_string()))?;
+    let mut results = Vec::new();
+    for (mode, keys) in cases {
+        results.push(
+            observe_key_selection(&auth.context().config.base_url, mode, &token, keys).await?,
+        );
+    }
+    AuthResponse::json(200, &results).map_err(AuthError::from)
+}
+
+async fn observe_key_selection(
+    origin: &str,
+    mode: &str,
+    token: &str,
+    keys: Vec<Value>,
+) -> AuthResult<Value> {
+    let url = url::Url::parse(&format!("{origin}/api/auth/__test/mcp-key-selection"))
+        .map_err(|error| AuthError::internal(error.to_string()))?;
     let mut request = AuthRequest::new(HttpMethod::Get, url.path()).with_url(url.clone());
     _ = request
         .headers
         .insert("authorization".into(), format!("Bearer {token}"));
-    let mut results = Vec::new();
-    for (mode, keys) in cases {
-        let mut verification = McpVerificationOptions::new(ISSUER, AUDIENCE);
-        verification.jwks_fetch = Some(Arc::new(FixtureKeys(keys)));
-        let handler = McpRequestHandler::new(verification, McpAuthOptions::default())?;
-        let response = handler
-            .handle(&request, |_, _| async { Ok(AuthResponse::new(204)) })
-            .await;
-        let (status, invalid) = match response {
-            Ok(response) => (
+    let mut verification = McpVerificationOptions::new(ISSUER, AUDIENCE);
+    verification.jwks_fetch = Some(Arc::new(FixtureKeys(keys)));
+    let handler = McpRequestHandler::new(verification, McpAuthOptions::default())?;
+    let response = handler
+        .handle(&request, |_, _| async { Ok(AuthResponse::new(204)) })
+        .await;
+    let (status, invalid, message) = match response {
+        Ok(response) => {
+            let message = if response.status == 401 {
+                let body: Value = serde_json::from_slice(&response.body)?;
+                body.pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            } else {
+                None
+            };
+            (
                 response.status,
                 response
                     .headers
                     .get("www-authenticate")
                     .is_some_and(|challenge| challenge.contains("error=\"invalid_token\"")),
-            ),
-            Err(AuthError::Internal(message)) if message == "multiple matching JWKS keys" => {
-                (500, false)
-            }
-            Err(error) => return Err(error),
-        };
-        results.push(json!({"mode": mode, "status": status, "invalid": invalid}));
-    }
-    AuthResponse::json(200, &results).map_err(AuthError::from)
+                message,
+            )
+        }
+        Err(AuthError::Internal(message))
+            if matches!(
+                message.as_str(),
+                "multiple matching JWKS keys" | "unsupported JWKS key operations"
+            ) =>
+        {
+            (500, false, None)
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(json!({"mode": mode, "status": status, "invalid": invalid, "message": message}))
 }
 
 fn request(origin: &str, uri: OriginalUri, headers: HeaderMap) -> AuthResult<AuthRequest> {

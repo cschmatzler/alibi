@@ -52,6 +52,16 @@ export function mcpAdmissionFixture(createAuth: () => McpAuth, baseURL: string) 
   return async (request: Request): Promise<Response | undefined> => {
     switch (new URL(request.url).pathname) {
       case "/api/auth/__test/mcp-key-selection":
+        if (request.method === "POST") {
+          const cases = (await request.json()) as { mode: string; token: string; key: object }[];
+          return Response.json(
+            await Promise.all(
+              cases.map(({ mode, token, key }) =>
+                observeKeySelection(request.url, mode, token, [key]),
+              ),
+            ),
+          );
+        }
         return keySelection(
           await auth.api.signJWT({
             body: { payload: { iss: issuer, aud: audience, azp: "fixture-client", sub: "member" } },
@@ -158,23 +168,35 @@ async function keySelection(signed: { token: string }, jwks: { keys: object[] },
   };
   const result = [];
   for (const [mode, keys] of Object.entries(cases)) {
-    const handler = createMcpProtectedRequestHandler(
-      { issuer, audience, jwksFetch: async () => ({ keys }) },
-      () => new Response(null, { status: 204 }),
-    );
-    try {
-      const request = new Request(url, { headers: { authorization: `Bearer ${signed.token}` } });
-      const response = await handler(request);
-      result.push({
-        mode,
-        status: response.status,
-        invalid:
-          response.headers.get("www-authenticate")?.includes('error="invalid_token"') ?? false,
-      });
-    } catch (error) {
-      if (!(error instanceof errors.JWKSMultipleMatchingKeys)) throw error;
-      result.push({ mode, status: 500, invalid: false });
-    }
+    result.push(await observeKeySelection(url, mode, signed.token, keys));
   }
   return Response.json(result);
+}
+
+async function observeKeySelection(url: string, mode: string, token: string, keys: object[]) {
+  const handler = createMcpProtectedRequestHandler(
+    { issuer, audience, jwksFetch: async () => ({ keys }) },
+    () => new Response(null, { status: 204 }),
+  );
+  try {
+    const request = new Request(url, { headers: { authorization: `Bearer ${token}` } });
+    const response = await handler(request);
+    const body =
+      response.status === 401
+        ? ((await response.json()) as { error?: { message?: string } })
+        : null;
+    return {
+      mode,
+      status: response.status,
+      invalid: response.headers.get("www-authenticate")?.includes('error="invalid_token"') ?? false,
+      message: body?.error?.message ?? null,
+    };
+  } catch (error) {
+    const unsupportedUsage =
+      error instanceof DOMException &&
+      error.name === "SyntaxError" &&
+      error.message.startsWith("Unsupported key usage for");
+    if (!(error instanceof errors.JWKSMultipleMatchingKeys) && !unsupportedUsage) throw error;
+    return { mode, status: 500, invalid: false, message: null };
+  }
 }

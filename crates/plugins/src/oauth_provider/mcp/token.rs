@@ -153,6 +153,8 @@ enum Signature {
     NoMatchingKey,
     Invalid,
     Ambiguous,
+    UnsupportedKeyOperations,
+    IgnoredKeyImportError,
 }
 
 impl TokenVerifier {
@@ -253,10 +255,7 @@ impl TokenVerifier {
         {
             return Err(invalid());
         }
-        let kid = header
-            .get("kid")
-            .and_then(Value::as_str)
-            .filter(|kid| !kid.is_empty());
+        let kid = header.get("kid");
         let result = self
             .verify_signature(local, kid, algorithm, signed, signature)
             .await?;
@@ -265,6 +264,10 @@ impl TokenVerifier {
             Signature::Ambiguous => {
                 return Err(AuthError::internal("multiple matching JWKS keys").into());
             }
+            Signature::UnsupportedKeyOperations => {
+                return Err(AuthError::internal("unsupported JWKS key operations").into());
+            }
+            Signature::IgnoredKeyImportError => return Ok(None),
             Signature::NoMatchingKey | Signature::Invalid => return Err(invalid()),
         }
         if self.options.jwt.typ.as_ref().is_some_and(|typ| {
@@ -364,7 +367,7 @@ impl TokenVerifier {
     async fn verify_signature(
         &self,
         local: Option<&LocalJwks<'_>>,
-        kid: Option<&str>,
+        kid: Option<&Value>,
         algorithm: &str,
         signed: &str,
         signature: &str,
@@ -391,12 +394,15 @@ impl TokenVerifier {
             })
             .cloned();
         let mut fresh = false;
+        // The resolver uses JavaScript truthiness to decide whether to fetch
+        // a key eagerly. The verifier still checks every presented kid.
+        let lookup = kid.filter(|value| alibi_core::utils::json::JsValue::from(*value).is_truthy());
         if let Some((when, keys)) = state.current.as_ref()
             && when.elapsed() < FRESH
         {
             fresh = true;
             let result = check_signature(keys, kid, algorithm, signed, signature);
-            let must_refresh = match kid {
+            let must_refresh = match lookup {
                 Some(kid) => !contains_kid(keys, kid),
                 None => matches!(result, Signature::NoMatchingKey | Signature::Invalid),
             };
@@ -410,7 +416,7 @@ impl TokenVerifier {
             && when.elapsed() < MAX_STALE
             && state.in_cooldown()
         {
-            if kid.is_none_or(|kid| contains_kid(keys, kid)) {
+            if lookup.is_none_or(|kid| contains_kid(keys, kid)) {
                 return Ok(check_signature(keys, kid, algorithm, signed, signature));
             }
             if pending.is_none() {
@@ -455,7 +461,7 @@ impl TokenVerifier {
                     let cache = cache.lock().await;
                     if let Some((when, keys)) = cache.current.as_ref()
                         && when.elapsed() < MAX_STALE
-                        && kid.is_none_or(|kid| contains_kid(keys, kid))
+                        && lookup.is_none_or(|kid| contains_kid(keys, kid))
                     {
                         return Ok(check_signature(keys, kid, algorithm, signed, signature));
                     }
@@ -584,18 +590,24 @@ fn normalized_type(value: &str) -> &str {
     }
 }
 
-fn contains_kid(jwks: &Value, kid: &str) -> bool {
+fn contains_kid(jwks: &Value, kid: &Value) -> bool {
     jwks.get("keys")
         .and_then(Value::as_array)
         .is_some_and(|keys| {
-            keys.iter()
-                .any(|key| key.get("kid").and_then(Value::as_str) == Some(kid))
+            keys.iter().any(|key| match (key.get("kid"), kid) {
+                (Some(Value::String(found)), Value::String(wanted)) => found == wanted,
+                (Some(Value::Bool(found)), Value::Bool(wanted)) => found == wanted,
+                (Some(Value::Number(found)), Value::Number(wanted)) => {
+                    found.as_f64() == wanted.as_f64()
+                }
+                _ => false,
+            })
         })
 }
 
 fn check_signature(
     jwks: &Value,
-    kid: Option<&str>,
+    kid: Option<&Value>,
     algorithm: &str,
     signed: &str,
     signature: &str,
@@ -610,6 +622,20 @@ fn check_signature(
     if candidates.next().is_some() {
         return Signature::Ambiguous;
     }
+    if let Some(operations) = key
+        .get("key_ops")
+        .and_then(Value::as_array)
+        .filter(|ops| ops.len() > 1)
+    {
+        // JOSE asks WebCrypto to import every advertised operation after a
+        // candidate is selected. Unknown operations raise an ignored TypeError.
+        if operations.iter().any(|operation| {
+            !crate::oauth2::WEBCRYPTO_KEY_USAGES.contains(&operation.as_str().unwrap_or_default())
+        }) {
+            return Signature::IgnoredKeyImportError;
+        }
+        return Signature::UnsupportedKeyOperations;
+    }
     if verify_key(key, algorithm, signed, signature) {
         Signature::Valid
     } else {
@@ -617,7 +643,7 @@ fn check_signature(
     }
 }
 
-fn key_matches(key: &Value, kid: Option<&str>, algorithm: &str) -> bool {
+fn key_matches(key: &Value, kid: Option<&Value>, algorithm: &str) -> bool {
     let (kty, curve) = match algorithm {
         "EdDSA" | "Ed25519" => ("OKP", Some("Ed25519")),
         "ES256" => ("EC", Some("P-256")),
@@ -629,7 +655,10 @@ fn key_matches(key: &Value, kid: Option<&str>, algorithm: &str) -> bool {
     };
     key.get("kty").and_then(Value::as_str) == Some(kty)
         && curve.is_none_or(|curve| key.get("crv").and_then(Value::as_str) == Some(curve))
-        && kid.is_none_or(|kid| key.get("kid").and_then(Value::as_str) == Some(kid))
+        && kid.is_none_or(|kid| {
+            kid.as_str()
+                .is_some_and(|id| key.get("kid").and_then(Value::as_str) == Some(id))
+        })
         && key
             .get("alg")
             .map_or(kty != "AKP", |value| value.as_str() == Some(algorithm))

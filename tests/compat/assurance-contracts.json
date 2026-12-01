@@ -2302,7 +2302,7 @@
     },
     {
       "id": "mcp-jwks-key-selection",
-      "claim": "MCP verification requires a single eligible signing key. Duplicate matching keys fail verification, while malformed key operation arrays do not compete with an eligible key.",
+      "claim": "MCP verification requires one eligible signing key, compares every presented key ID, and skips keys with malformed operation arrays. Unsupported public-key usage fails verification, while an import type error leaves local token claims absent.",
       "upstream": [
         {
           "id": "git:packages/core/src/oauth2/verify.ts#export:11878:12895:verifyJwsToken"
@@ -2312,11 +2312,15 @@
         }
       ],
       "scenarios": [
-        "MCP requires one eligible JWKS key and ignores malformed key operation arrays"
+        "MCP requires one eligible JWKS key and ignores malformed key operation arrays",
+        "MCP distinguishes absent, empty, and nonstring protected key identifiers",
+        "MCP distinguishes unsupported key usage from key import type errors"
       ],
       "mutations": [
         "wire:0b44b58989e5430125d8edcf",
-        "wire:fa45fb81853781638ecb5c04"
+        "wire:fa45fb81853781638ecb5c04",
+        "wire:b7c9cd95d2ea32bf24e98a1c",
+        "wire:0bf4737b9f1eee2fff81dcb5"
       ]
     },
     {
