@@ -359,7 +359,10 @@ async fn preset_plugin(origin: &str) -> AuthResult<OAuthPlugin> {
         if preset.discovery_url.is_some() {
             preset.discovery_url = Some(format!("{origin}/metadata/preset"));
         }
-        if matches!(name, "gumroad" | "hubspot" | "line" | "line-no-pkce" | "patreon" | "slack" | "yandex") {
+        if matches!(
+            name,
+            "gumroad" | "hubspot" | "line" | "line-no-pkce" | "microsoft-entra-id" | "patreon" | "slack" | "yandex"
+        ) {
             preset.token_url = Some(format!("{origin}/token/{name}"));
         }
         plugin = plugin

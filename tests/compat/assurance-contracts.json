@@ -16,6 +16,42 @@
   ],
   "contracts": [
     {
+      "id": "generic-oauth-entra-userinfo",
+      "claim": "The Microsoft Entra ID preset keeps the verified token object ID as account identity, accepts UserInfo only for its matching subject, retains the token profile without an access token or usable UserInfo, and rejects invalid object IDs before looking up UserInfo.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/plugins/generic-oauth/providers/microsoft-entra-id.ts",
+          "kind": "export",
+          "name": "microsoftEntraId"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs",
+          "kind": "export",
+          "name": "microsoftEntraId"
+        },
+        {
+          "source": "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.d.mts",
+          "kind": "export",
+          "name": "microsoftEntraId"
+        }
+      ],
+      "scenarios": [
+        "generic Entra uses a verified object ID and matches the UserInfo subject"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#boundary:1958:1992",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:1769:1784",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:1918:1992",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:2028:2032",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:2345:2355",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:2414:2433",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:2594:2611",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:2641:2713",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:3107:3125",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:3289:3320"
+      ]
+    },
+    {
       "id": "cimd-metadata-fetch-governor",
       "claim": "The CIMD resolver enforces the latest failed fetch interval per client and the global and per-origin concurrency and rate thresholds. Refused clients do not fetch or persist metadata, and completed requests release concurrency permits.",
       "upstream": [

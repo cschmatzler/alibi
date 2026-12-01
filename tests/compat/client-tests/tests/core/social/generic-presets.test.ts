@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
-import { SignJWT } from "jose";
+import { importPKCS8, SignJWT } from "jose";
 import { expect } from "vitest";
 
 import { TS_BASE_URL } from "../../../support/config";
 import { authProfilePath } from "../../../support/profiles";
-import { compatScenario } from "../../../support/scenario";
+import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 
 compatScenario(
   "generic OAuth presets use PKCE by default and honor an explicit opt-out",
@@ -105,28 +106,32 @@ compatScenario(
 const transportPath = "/__test/generic-preset-transport";
 const profileImage = "https://images.example.test/preset.png";
 
+async function presetTransport(ctx: ScenarioContext) {
+  const configured = await fetch(`${ctx.baseURL}${transportPath}/config`);
+  expect([200, 404]).toContain(configured.status);
+  await configured.arrayBuffer();
+  const transportBase = configured.ok ? ctx.baseURL : TS_BASE_URL;
+  return async (path: "control" | "receipts", input?: unknown) => {
+    const response = await fetch(
+      `${transportBase}${transportPath}/${path}`,
+      input === undefined
+        ? undefined
+        : {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(input),
+          },
+    );
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+}
+
 compatScenario(
   "generic OAuth presets use the published provider profile endpoints",
   async (ctx) => {
     const profile = "generic-oauth-presets";
-    const configured = await fetch(`${ctx.baseURL}${transportPath}/config`);
-    expect([200, 404]).toContain(configured.status);
-    await configured.arrayBuffer();
-    const transportBase = configured.ok ? ctx.baseURL : TS_BASE_URL;
-    const transport = async (path: "control" | "receipts", input?: unknown) => {
-      const response = await fetch(
-        `${transportBase}${transportPath}/${path}`,
-        input === undefined
-          ? undefined
-          : {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(input),
-            },
-      );
-      expect(response.status).toBe(200);
-      return response.json();
-    };
+    const transport = await presetTransport(ctx);
     expect(
       (
         await ctx.rawRequest({
@@ -303,5 +308,153 @@ compatScenario(
       rejected.push({ label, status });
     }
     return { results, rejected };
+  },
+);
+
+compatScenario(
+  "generic Entra uses a verified object ID and matches the UserInfo subject",
+  async (ctx) => {
+    const profile = "generic-oauth-presets";
+    const provider = "microsoft-entra-id";
+    const transport = await presetTransport(ctx);
+    const privateKey = await importPKCS8(
+      readFileSync("../../../tests/fixtures/one-tap/private-key.pem", "utf8"),
+      "RS256",
+    );
+    const results = [];
+    for (const mode of [
+      "matched",
+      "foreign",
+      "profile-unavailable",
+      "token-only",
+      "invalid-object-id",
+      "invalid-placeholder",
+    ] as const) {
+      const actor = ctx.actor(`entra-${mode}`, profile);
+      const start = await actor.client.$fetch<{ url: string }>("/sign-in/social", {
+        method: "POST",
+        body: {
+          provider,
+          callbackURL: "/preset-success",
+          errorCallbackURL: "/preset-error",
+          disableRedirect: true,
+        },
+      });
+      expect(start.error).toBeNull();
+      const startURL = new URL(start.data!.url);
+      const nonce = startURL.searchParams.get("nonce");
+      expect(nonce).toBeTypeOf("string");
+      const oid = ctx.uniqueToken(`object-${mode}`);
+      const subject = ctx.uniqueToken(`subject-${mode}`);
+      const remoteEmail = ctx.uniqueEmail(`entra-${mode}`);
+      const tokenEmail = ctx.uniqueEmail(`entra-token-${mode}`);
+      const idToken = await new SignJWT({
+        oid: mode === "invalid-object-id" ? "   " : mode === "invalid-placeholder" ? "bad id" : oid,
+        ...(mode === "token-only" ? { email: tokenEmail, email_verified: true } : {}),
+        nonce,
+        givenname: "Signed",
+        family_name: "Name",
+        picture: null,
+      })
+        .setProtectedHeader({ alg: "RS256", kid: "one-tap-local-rs256" })
+        .setIssuer("https://issuer.example.invalid")
+        .setAudience("preset-client")
+        .setSubject(subject)
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(privateKey);
+      expect(
+        (
+          await ctx.rawRequest({
+            path: "/__test/generic-discovery/control",
+            method: "POST",
+            json: {
+              tokenResponse: {
+                ...(mode === "token-only" ? {} : { access_token: "fixture-access" }),
+                token_type: "Bearer",
+                id_token: idToken,
+              },
+            },
+          })
+        ).status,
+      ).toBe(200);
+      await transport("control", {
+        provider,
+        status: mode === "profile-unavailable" ? 503 : 200,
+        value: {
+          sub: mode === "foreign" ? "foreign-subject" : subject,
+          oid: "remote-object-id",
+          email: remoteEmail,
+          email_verified: true,
+          picture: profileImage,
+          name: "Remote Name",
+        },
+      });
+      const query = new URLSearchParams({
+        code: "fixture-code",
+        state: startURL.searchParams.get("state")!,
+      });
+      const callback = await actor.fetch(
+        `${ctx.baseURL}${authProfilePath(profile)}/callback/${provider}?${query}`,
+        { redirect: "manual" },
+      );
+      const location = callback.headers.get("location");
+      const user = (await actor.client.getSession()).data?.user;
+      if (mode === "invalid-object-id" || mode === "invalid-placeholder") {
+        expect(user).toBeUndefined();
+        if (mode === "invalid-object-id") {
+          expect(callback.status).toBe(302);
+          expect(new URL(location!, ctx.baseURL).searchParams.get("error")).toBe(
+            "unable_to_get_user_info",
+          );
+        } else {
+          expect(callback.status).toBe(500);
+          await expect(callback.text()).resolves.toBe("");
+        }
+        expect(await transport("receipts")).toEqual([]);
+        results.push({ mode, status: callback.status, location });
+        continue;
+      }
+      expect(callback.status).toBe(302);
+      expect(location).toBe("/preset-success");
+      const email =
+        mode === "matched"
+          ? remoteEmail
+          : mode === "token-only"
+            ? tokenEmail
+            : `${oid}@microsoft-entra-id.placeholder.invalid`;
+      expect(user).toMatchObject({
+        email,
+        name: "Signed Name",
+        emailVerified: mode === "matched" || mode === "token-only",
+      });
+      expect(user?.image ?? null).toBe(mode === "matched" ? profileImage : null);
+      const state = await ctx.rawRequest({ path: "/__test/social-provider/state" });
+      expect(state.status).toBe(200);
+      const accounts = (
+        state.body as { accounts: { userId: string; accountId: string; providerId: string }[] }
+      ).accounts;
+      expect(accounts.find((account) => account.userId === user?.id)).toMatchObject({
+        providerId: provider,
+        accountId: oid,
+      });
+      const observed = await transport("receipts");
+      expect(observed).toEqual(
+        mode === "token-only"
+          ? []
+          : [
+              {
+                method: "GET",
+                host: "graph.microsoft.com",
+                path: "/oidc/userinfo",
+                query: {},
+                authorization: "Bearer fixture-access",
+                contentType: null,
+              },
+            ],
+      );
+      results.push({ mode, email, observed, name: user?.name, image: user?.image ?? null });
+    }
+    return results;
   },
 );

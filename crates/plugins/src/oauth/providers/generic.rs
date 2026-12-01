@@ -5,6 +5,7 @@ use super::OAuthTokenEndpointAuth::{
     ClientSecretBasic, ClientSecretPost, None as Public, PrivateKeyJwt,
 };
 use super::{
+    OAuthAccountKey, OAuthAccountKeyContext, OAuthAccountKeyResolver, OAuthAccountSubject,
     OAuthAuthorizationPolicy, OAuthIdTokenVerifier, OAuthProfileMapper, OAuthProvider,
     OAuthScopeOrder, OAuthUserInfoHandler, OAuthUserInfoRequest, OAuthUserInfoResponse,
 };
@@ -268,6 +269,13 @@ impl GenericOAuthConfig {
         self.provider.auth_url = self.authorization_url.unwrap_or_default();
         self.provider.token_url = self.token_url.unwrap_or_default();
         self.provider.user_info_url.clone_from(&self.user_info_url);
+        if policy.discovery_openid_scope
+            && policy.verify_grant_id_token
+            && policy.account_key.is_none()
+            && let Some(subject) = self.provider.account_subject
+        {
+            policy.account_key = Some(OAuthAccountKey(Arc::new(ProfileAccountKey(subject))));
+        }
         if self.provider.account_subject.is_none() {
             self.provider.account_subject = Some(if policy.discovery_openid_scope {
                 oidc_subject
@@ -414,6 +422,15 @@ async fn fetch_discovery_on_origin(
     }
     None
 }
+struct ProfileAccountKey(OAuthAccountSubject);
+
+#[async_trait]
+impl OAuthAccountKeyResolver for ProfileAccountKey {
+    async fn resolve(&self, context: OAuthAccountKeyContext) -> Result<Value, String> {
+        (self.0)(&context.profile).map(Value::String)
+    }
+}
+
 fn oauth_subject(profile: &Value) -> Result<JsString, String> {
     super::remaining_profile::raw_subject(profile.get("id"))
 }
