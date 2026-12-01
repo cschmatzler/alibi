@@ -2600,6 +2600,30 @@
       ]
     },
     {
+      "id": "release-tooling-collection",
+      "claim": "Release collection reads consumed changesets, groups entries across packages, resolves beta history, deduplicates cherry-picked PRs, and validates the manifest before writing artifacts.",
+      "upstream": [
+        {
+          "id": "git:packages/release-tooling/src/release-notes/collect.ts#export:1312:2774:findPreviousTag"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/collect.ts#export:12292:12869:buildPackageMetadata"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/collect.ts#export:13809:20933:collectEntries"
+        }
+      ],
+      "scenarios": [
+        "release collection reconstructs consumed changesets and handles beta and cherry-picked history"
+      ],
+      "mutations": [
+        "wire:fbc453c62d03ecbe94d6ed20",
+        "wire:52955b8b7dea47e45db5a584",
+        "wire:befbd839f793d18e99f82a7f",
+        "wire:2c0905174f08ca01b08f310b"
+      ]
+    },
+    {
       "id": "release-tooling-comment",
       "claim": "Release review comments preserve approved Markdown and Unicode text, carry draft or merged instructions, and report invalid workflow markers and fallback fields.",
       "upstream": [

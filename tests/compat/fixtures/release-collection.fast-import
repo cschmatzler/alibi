@@ -1,0 +1,186 @@
+commit refs/heads/main
+mark :1
+committer Release Fixture <release@example.test> 1700000000 +0000
+data <<MESSAGE
+Start from a stable release
+MESSAGE
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.7.27"}
+MANIFEST
+M 100644 inline packages/better-auth/CHANGELOG.md
+data <<CHANGELOG
+# Changelog
+CHANGELOG
+M 100644 inline packages/cli/package.json
+data <<MANIFEST
+{"version":"1.7.27"}
+MANIFEST
+
+reset refs/tags/v1.7.27
+from :1
+
+commit refs/heads/main
+mark :2
+committer Release Fixture <release@example.test> 1700000060 +0000
+data <<MESSAGE
+fix(core): Already released (#2)
+MESSAGE
+from :1
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.7.28"}
+MANIFEST
+
+reset refs/tags/v1.7.28
+from :2
+
+commit refs/heads/preparation
+mark :3
+committer Release Fixture <release@example.test> 1700000120 +0000
+data <<MESSAGE
+feat(org): Signed organization settings (#21)
+MESSAGE
+from :2
+M 100644 inline .changeset/pr-21.md
+data <<CHANGESET
+---
+"better-auth": major
+"@better-auth/new": patch
+---
+Review the new settings.
+
+- Regenerate `Config` after upgrading.
+CHANGESET
+M 100644 inline .changeset/multi-fix.md
+data <<CHANGESET
+---
+"auth": patch
+---
+Keep the CLI behavior consistent.
+CHANGESET
+M 100644 inline packages/new/package.json
+data <<MANIFEST
+{"version":"1.7.29"}
+MANIFEST
+
+commit refs/heads/preparation
+mark :4
+committer Release Fixture <release@example.test> 1700000180 +0000
+data <<MESSAGE
+Add release documentation and an orphan changeset
+MESSAGE
+from :3
+M 100644 inline .changeset/orphan.md
+data <<CHANGESET
+---
+"@better-auth/new": patch
+---
+Name the new package in the help text.
+CHANGESET
+M 100644 inline .changeset/commit-dead.md
+data <<CHANGESET
+This orphan belongs to a different history.
+CHANGESET
+
+commit refs/heads/stable
+mark :5
+committer Release Fixture <release@example.test> 1700000240 +0000
+data <<MESSAGE
+Publish the stable release
+MESSAGE
+from :4
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.7.29"}
+MANIFEST
+D .changeset/multi-fix.md
+D .changeset/pr-21.md
+D .changeset/orphan.md
+D .changeset/commit-dead.md
+
+commit refs/heads/beta
+mark :6
+committer Release Fixture <release@example.test> 1700000300 +0000
+data <<MESSAGE
+Publish the first beta
+MESSAGE
+from :4
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.8.0-beta.1"}
+MANIFEST
+M 100644 inline .changeset/pre.json
+data <<STATE
+{"changesets":["orphan","pr-21"]}
+STATE
+
+reset refs/tags/v1.8.0-beta.1
+from :6
+
+commit refs/heads/beta
+mark :7
+committer Release Fixture <release@example.test> 1700000360 +0000
+data <<MESSAGE
+Publish the second beta
+MESSAGE
+from :6
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.8.0-beta.2"}
+MANIFEST
+M 100644 inline .changeset/pre.json
+data <<STATE
+{"changesets":["orphan","beta-only","pr-21","ignored.extension"]}
+STATE
+M 100644 inline .changeset/beta-only.md
+data <<CHANGESET
+---
+"auth": patch
+---
+Describe the new beta flags.
+CHANGESET
+
+commit refs/heads/cherry
+mark :8
+committer Release Fixture <release@example.test> 1700000420 +0000
+data <<MESSAGE
+fix(core): Already released (#2)
+MESSAGE
+from :1
+M 100644 inline .changeset/pr-2.md
+data <<CHANGESET
+---
+"better-auth": patch
+---
+Deduplicated from the previous release.
+CHANGESET
+
+commit refs/heads/cherry
+mark :9
+committer Release Fixture <release@example.test> 1700000480 +0000
+data <<MESSAGE
+fix(cli): Repair alternate history (#45)
+MESSAGE
+from :8
+M 100644 inline .changeset/pr-45.md
+data <<CHANGESET
+---
+"auth": patch
+---
+Recover CLI output after a cherry-pick.
+CHANGESET
+
+commit refs/heads/empty
+mark :10
+committer Release Fixture <release@example.test> 1700000540 +0000
+data <<MESSAGE
+Advance with no changesets
+MESSAGE
+from :5
+M 100644 inline .changeset/pre.json
+data <<STATE
+{"changesets":[]}
+STATE
+
+done

@@ -47,6 +47,7 @@ import { cimdDiscoveryFixture } from "./fixtures/cimd-discovery-fixture";
 import { cimdValidation } from "./fixtures/cimd-validation-fixture";
 import { cliCheckFixture } from "./fixtures/cli-check-fixture";
 import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
+import { releaseCollectionFixture } from "./fixtures/release-collection-fixture";
 import {
   releaseClassificationFixture,
   releaseConventionalHeaderFixture,
@@ -3311,6 +3312,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/release-conventional-header" && request.method === "POST") {
         return releaseConventionalHeaderFixture(request);
+      }
+      if (url.pathname === "/api/auth/__test/release-collection" && request.method === "GET") {
+        return releaseCollectionFixture();
       }
       if (url.pathname === "/api/auth/__test/release-render" && request.method === "POST") {
         return releaseRenderFixture(request);

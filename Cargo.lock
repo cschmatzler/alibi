@@ -159,6 +159,7 @@ dependencies = [
  "quote",
  "rand 0.10.3",
  "regex",
+ "reqwest",
  "semver",
  "serde",
  "serde_json",

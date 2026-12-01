@@ -1,3 +1,4 @@
+mod collect;
 mod header;
 mod history;
 mod notes;
@@ -51,6 +52,8 @@ pub(crate) enum Command {
         #[arg(long)]
         branch: String,
     },
+    /// Collect raw release notes, a manifest and a rewrite context from Git history.
+    Collect(collect::Args),
     /// Render release notes from a manifest and an optional set of reviewed rewrites.
     Render {
         #[arg(long)]
@@ -84,12 +87,15 @@ pub(crate) struct ClassifyArgs {
 pub(crate) fn run(command: Command) -> Result<(), String> {
     let output = match command {
         Command::Classify(args) => classify(args),
-        Command::ParseHeader { message } => header::parse(&message)?,
+        Command::ParseHeader { message } => {
+            serde_json::to_value(header::parse(&message)?).map_err(|error| error.to_string())?
+        }
         Command::Validate { version } => return release_version(&version).map(|_| ()),
         Command::CheckChangesets { branch } => return history::check_changesets(&branch),
         Command::Candidate { version, branch } => {
             return history::candidate(&release_version(&version)?, &branch);
         }
+        Command::Collect(args) => return collect::run(args),
         Command::Render {
             manifest,
             rewrites,

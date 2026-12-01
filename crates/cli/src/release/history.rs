@@ -1,21 +1,21 @@
 use super::{parse_semver, schema_error};
 use alibi_core::utils::javascript::trim;
+use indexmap::IndexSet;
 use semver::Version;
 use serde_json::Value;
-use std::collections::HashSet;
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const PRE_RELEASE_STATE: &str = ".changeset/pre.json";
-const PACKAGE_MANIFEST: &str = "packages/better-auth/package.json";
+pub(super) const PRE_RELEASE_STATE: &str = ".changeset/pre.json";
+pub(super) const PACKAGE_MANIFEST: &str = "packages/better-auth/package.json";
 
-struct Git {
-    directory: PathBuf,
+pub(super) struct Git {
+    pub(super) directory: PathBuf,
 }
 
 impl Git {
-    fn new(reference: &str) -> Result<Self, String> {
+    pub(super) fn new(reference: &str) -> Result<Self, String> {
         if reference.is_empty() || reference.starts_with('-') {
             return Err("A Git branch or commit is required".into());
         }
@@ -31,7 +31,7 @@ impl Git {
         command
     }
 
-    fn run(&self, arguments: &[&str]) -> Result<String, String> {
+    pub(super) fn run(&self, arguments: &[&str]) -> Result<String, String> {
         let output = self
             .command(arguments)
             .stdin(Stdio::null())
@@ -47,7 +47,7 @@ impl Git {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
-    fn succeeds(&self, arguments: &[&str]) -> Result<bool, String> {
+    pub(super) fn succeeds(&self, arguments: &[&str]) -> Result<bool, String> {
         self.command(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -57,7 +57,7 @@ impl Git {
             .map_err(|error| error.to_string())
     }
 
-    fn read_file(&self, reference: &str, path: &str) -> Result<Option<String>, String> {
+    pub(super) fn read_file(&self, reference: &str, path: &str) -> Result<Option<String>, String> {
         let location = format!("{reference}:{path}");
         if self.succeeds(&["cat-file", "-e", &location])? {
             self.run(&["show", &location]).map(Some)
@@ -67,7 +67,10 @@ impl Git {
     }
 }
 
-fn prerelease_changesets(content: &str, reference: &str) -> Result<HashSet<String>, String> {
+pub(super) fn prerelease_changesets(
+    content: &str,
+    reference: &str,
+) -> Result<IndexSet<String>, String> {
     let invalid =
         |message: String| format!("Invalid changeset pre-release state at {reference}\n{message}");
     let state: Value = serde_json::from_str(content).map_err(|error| invalid(error.to_string()))?;
@@ -86,7 +89,7 @@ fn prerelease_changesets(content: &str, reference: &str) -> Result<HashSet<Strin
     let rows = changesets
         .and_then(Value::as_array)
         .ok_or_else(|| invalid(diagnostic("array", changesets, "changesets")))?;
-    let mut consumed = HashSet::new();
+    let mut consumed = IndexSet::new();
     let mut issues = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         if let Some(id) = row.as_str() {
@@ -106,6 +109,22 @@ fn prerelease_changesets(content: &str, reference: &str) -> Result<HashSet<Strin
     }
 }
 
+pub(super) fn valid_changeset_id(id: &str) -> bool {
+    !id.is_empty()
+        && !matches!(id, "README" | "config")
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'_' | b'-') || byte.is_ascii_alphanumeric())
+}
+
+pub(super) fn changeset_ids(paths: &str) -> impl Iterator<Item = &str> {
+    paths.lines().map(trim).filter_map(|path| {
+        let id = path.strip_prefix(".changeset/").unwrap_or(path);
+        let id = id.strip_suffix(".md").unwrap_or(id);
+        valid_changeset_id(id).then_some(id)
+    })
+}
+
 pub(super) fn check_changesets(reference: &str) -> Result<(), String> {
     let git = Git::new(reference)?;
     let files = git.run(&["ls-tree", "-r", "--name-only", reference, ".changeset/"])?;
@@ -115,19 +134,10 @@ pub(super) fn check_changesets(reference: &str) -> Result<(), String> {
         .as_deref()
         .map(|content| prerelease_changesets(content, reference))
         .transpose()?;
-    for path in files.lines().map(trim) {
-        let id = path.strip_prefix(".changeset/").unwrap_or(path);
-        let id = id.strip_suffix(".md").unwrap_or(id);
-        if id.is_empty()
-            || matches!(id, "README" | "config")
-            || !id
-                .bytes()
-                .all(|byte| matches!(byte, b'_' | b'-') || byte.is_ascii_alphanumeric())
-            || consumed.as_ref().is_some_and(|state| state.contains(id))
-        {
-            continue;
+    for id in changeset_ids(&files) {
+        if !consumed.as_ref().is_some_and(|state| state.contains(id)) {
+            pending.push(id);
         }
-        pending.push(id);
     }
     if pending.is_empty() {
         return Ok(());
@@ -147,15 +157,23 @@ pub(super) fn candidate(version: &Version, reference: &str) -> Result<(), String
         let previous = previous_tag(&git, version, reference)?;
         version_commit(&git, &previous, version, reference)?
     };
-    set_output("release", if commit.is_some() { "true" } else { "false" })?;
-    set_output("version", &version.to_string())?;
+    set_output(
+        &git.directory,
+        "release",
+        if commit.is_some() { "true" } else { "false" },
+    )?;
+    set_output(&git.directory, "version", &version.to_string())?;
     if let Some(commit) = commit {
-        set_output("version_commit", &commit)?;
+        set_output(&git.directory, "version_commit", &commit)?;
     }
     Ok(())
 }
 
-fn previous_tag(git: &Git, current: &Version, reference: &str) -> Result<String, String> {
+pub(super) fn previous_tag(
+    git: &Git,
+    current: &Version,
+    reference: &str,
+) -> Result<String, String> {
     let raw = git.run(&["tag", "--sort=-version:refname", "--list", "v*"])?;
     let tags: Vec<_> = raw
         .lines()
@@ -195,7 +213,7 @@ fn previous_tag(git: &Git, current: &Version, reference: &str) -> Result<String,
         .ok_or_else(|| "No previous stable tag found".into())
 }
 
-fn version_commit(
+pub(super) fn version_commit(
     git: &Git,
     previous: &str,
     version: &Version,
@@ -233,15 +251,16 @@ fn package_version(git: &Git, reference: &str) -> Result<Option<String>, String>
         .map(str::to_owned))
 }
 
-fn set_output(name: &str, value: &str) -> Result<(), String> {
+pub(super) fn set_output(workspace: &Path, name: &str, value: &str) -> Result<(), String> {
     if let Some(path) = std::env::var_os("GITHUB_OUTPUT").filter(|path| !path.is_empty()) {
+        let path = workspace.join(path);
         let mut file = std::fs::OpenOptions::new()
             .append(true)
             .open(&path)
             .map_err(|error| {
                 format!(
                     "Could not open GitHub Actions output file {}: {error}",
-                    PathBuf::from(path).display()
+                    path.display()
                 )
             })?;
         let delimiter = format!("ghadelimiter_{}", uuid::Uuid::new_v4());

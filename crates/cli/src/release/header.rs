@@ -1,8 +1,9 @@
 use alibi_core::utils::javascript::{is_whitespace, trim};
 use regex::Regex;
-use serde_json::{Value, json};
+use serde::Serialize;
 use std::sync::LazyLock;
 
+#[expect(clippy::expect_used, reason = "constant commit header pattern")]
 static HEADER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^([A-Za-z0-9_]*)(?:\(([^\r\n\u{2028}\u{2029}]*)\))?(!)?: ([^\r\n\u{2028}\u{2029}]*)$",
@@ -10,7 +11,16 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid commit header pattern")
 });
 
-pub(super) fn parse(message: &str) -> Result<Value, String> {
+#[derive(Serialize)]
+pub(super) struct ConventionalHeader {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub scope: String,
+    pub subject: String,
+    pub breaking: bool,
+}
+
+pub(super) fn parse(message: &str) -> Result<ConventionalHeader, String> {
     let fallback = trim(message);
     if fallback.is_empty() {
         return Err("Expected a raw commit".to_owned());
@@ -53,12 +63,16 @@ pub(super) fn parse(message: &str) -> Result<Value, String> {
         || HEADER
             .captures(&header)
             .is_some_and(|captures| captures.get(3).is_some());
-    Ok(json!({
-        "type": kind,
-        "scope": scope,
-        "subject": if subject.is_empty() { fallback } else { &subject },
-        "breaking": breaking,
-    }))
+    Ok(ConventionalHeader {
+        kind,
+        scope,
+        subject: if subject.is_empty() {
+            fallback.to_owned()
+        } else {
+            subject
+        },
+        breaking,
+    })
 }
 
 fn append_line(value: &mut String, line: &str) {

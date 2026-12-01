@@ -22,6 +22,13 @@ pub(super) fn run(manifest: &Path, rewrites: &Path, output: &Path) -> Result<(),
     Ok(())
 }
 
+pub(super) fn render_collected(manifest: serde_json::Value) -> Result<String, String> {
+    let manifest = input::parse_manifest(manifest).map_err(|error| {
+        format!("Release manifest must contain at least one valid entry\n{error}")
+    })?;
+    render(&manifest, &HashMap::new())
+}
+
 struct ApprovedRewrite {
     title: String,
     migration: Option<String>,

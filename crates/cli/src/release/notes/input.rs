@@ -118,22 +118,25 @@ fn read_json(path: &Path) -> Result<Value, String> {
 }
 
 pub(super) fn read_manifest(path: &Path) -> Result<Manifest, String> {
-    let manifest = read_json(path).and_then(|mut input| {
-        validate_manifest(&input)?;
-        if let Some(metadata) = input
-            .get_mut("packageMetadata")
-            .and_then(Value::as_object_mut)
-        {
-            _ = metadata.remove("__proto__");
-        }
-        let mut manifest: Manifest =
-            serde_json::from_value(input).map_err(|error| error.to_string())?;
-        for metadata in manifest.package_metadata.values_mut() {
-            metadata.reference_url = trim(&metadata.reference_url).replace(['\t', '\n', '\r'], "");
-        }
-        Ok(manifest)
-    });
-    manifest.map_err(|error| format!("Invalid release manifest {}\n{error}", path.display()))
+    read_json(path)
+        .and_then(parse_manifest)
+        .map_err(|error| format!("Invalid release manifest {}\n{error}", path.display()))
+}
+
+pub(super) fn parse_manifest(mut input: Value) -> Result<Manifest, String> {
+    validate_manifest(&input)?;
+    if let Some(metadata) = input
+        .get_mut("packageMetadata")
+        .and_then(Value::as_object_mut)
+    {
+        _ = metadata.remove("__proto__");
+    }
+    let mut manifest: Manifest =
+        serde_json::from_value(input).map_err(|error| error.to_string())?;
+    for metadata in manifest.package_metadata.values_mut() {
+        metadata.reference_url = trim(&metadata.reference_url).replace(['\t', '\n', '\r'], "");
+    }
+    Ok(manifest)
 }
 
 fn validate_manifest(input: &Value) -> Result<(), String> {
@@ -315,6 +318,7 @@ fn validate_reference_url(issues: &mut Issues, path: &IssuePath, text: &str) {
 }
 
 pub(super) fn validate_pr_number(issues: &mut Issues, path: &IssuePath, value: Option<&Value>) {
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
     if matches!(value, Some(Value::Null)) {
         return;
     }
@@ -326,7 +330,6 @@ pub(super) fn validate_pr_number(issues: &mut Issues, path: &IssuePath, value: O
         issues.push(path, invalid_type("int", value));
         return;
     }
-    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
     if number > MAX_SAFE_INTEGER {
         issues.push(path, "Too big: expected int to be <=9007199254740991");
     }

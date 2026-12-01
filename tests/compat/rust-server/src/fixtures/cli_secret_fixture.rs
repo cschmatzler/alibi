@@ -29,6 +29,7 @@ pub(crate) fn router() -> Router<Arc<Alibi<TestSchema>>> {
         )
         .route("/api/auth/__test/release-render", post(release_render))
         .route("/api/auth/__test/release-history", get(release_history))
+        .route("/api/auth/__test/release-collection", get(release_collection))
         .route("/api/auth/__test/release-comment", post(release_comment))
 }
 
@@ -397,7 +398,7 @@ async fn release_history() -> AuthResult<Json<Value>> {
 }
 
 async fn observe_release_history(executable: &str, workspace: &Path) -> AuthResult<Value> {
-    import_release_history(workspace).await?;
+    import_git_fixture(workspace, include_bytes!("../../../fixtures/release-history.fast-import")).await?;
     let cases: [(&str, &[&str]); 13] = [
         ("validVersion", &["validate", "--version", "1.8.0-beta.3"]),
         ("invalidVersion", &["validate", "--version", "1.8.0+build"]),
@@ -455,7 +456,7 @@ async fn observe_release_history(executable: &str, workspace: &Path) -> AuthResu
     Ok(Value::Object(results))
 }
 
-async fn import_release_history(workspace: &Path) -> AuthResult<()> {
+async fn import_git_fixture(workspace: &Path, history: &[u8]) -> AuthResult<()> {
     let init = Command::new("git")
         .args([
             "init",
@@ -523,4 +524,62 @@ fn normalize_actions(actions: &str) -> String {
         }
     }
     normalized
+}
+
+async fn release_collection() -> AuthResult<Json<Value>> {
+    let executable = CLI.get_or_try_init(build_cli).await?;
+    let workspace = std::env::temp_dir().join(format!("alibi-release-collection-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir(&workspace).await.map_err(io_error)?;
+    let result = observe_release_collection(executable, &workspace).await;
+    _ = tokio::fs::remove_dir_all(&workspace).await;
+    result.map(Json)
+}
+
+async fn observe_release_collection(executable: &str, workspace: &Path) -> AuthResult<Value> {
+    import_git_fixture(workspace, include_bytes!("../../../fixtures/release-collection.fast-import")).await?;
+    let mut results = Vec::new();
+    for (name, version, args, sha) in [
+        ("stable", "1.7.29", ["--branch", "main", "--commit-ref", "stable"].as_slice(), Some("beta")),
+        ("beta", "1.8.0-beta.2", ["--commit-ref", "beta", "--dry-run"].as_slice(), None),
+        ("cherry", "1.7.30", [].as_slice(), Some("cherry")),
+        ("empty", "1.7.31", ["--commit-ref", "empty"].as_slice(), None),
+    ] {
+        let actions = workspace.join(format!("actions-{name}"));
+        tokio::fs::write(&actions, "").await.map_err(io_error)?;
+        let mut command = Command::new(executable);
+        command.args(["release", "collect", "--version", version]).args(args)
+            .env("GITHUB_REPOSITORY", "better-auth/better-auth")
+            .env("GITHUB_WORKSPACE", workspace)
+            .env("GITHUB_OUTPUT", &actions)
+            .env_remove("GH_TOKEN")
+            .env_remove("GITHUB_TOKEN")
+            .env_remove("GITHUB_SHA");
+        if let Some(sha) = sha {
+            command.env("GITHUB_SHA", sha);
+        }
+        let result = command.kill_on_drop(true).output().await.map_err(io_error)?;
+        let actions = normalize_actions(&tokio::fs::read_to_string(actions).await.map_err(io_error)?);
+        let raw = workspace.join(format!(".release-notes-raw-{version}.md"));
+        let manifest = workspace.join(format!(".release-notes-manifest-{version}.json"));
+        let context = workspace.join(format!(".release-notes-context-{version}.json"));
+        results.push(json!({
+            "name": name,
+            "code": result.status.code(),
+            "stdout": String::from_utf8_lossy(&result.stdout),
+            "diagnostic": String::from_utf8_lossy(&result.stderr).trim_end(),
+            "markdown": read_collection_artifact(&raw).await?,
+            "manifest": read_collection_artifact(&manifest).await?,
+            "context": read_collection_artifact(&context).await?,
+            "actions": actions,
+        }));
+    }
+    Ok(Value::Array(results))
+}
+
+async fn read_collection_artifact(path: &Path) -> AuthResult<Option<String>> {
+    match tokio::fs::read_to_string(path).await {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io_error(error)),
+    }
 }
