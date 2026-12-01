@@ -2737,6 +2737,23 @@
       ]
     },
     {
+      "id": "release-tooling-rewrite-workflow",
+      "claim": "The release rewrite command batches context, reviews generated copy, repairs rejected or invalid entries, and publishes accepted copy and ordered deterministic fallbacks. Reserved context keys fail before the Gateway is called.",
+      "upstream": [
+        { "id": "git:packages/release-tooling/src/release-notes/rewrite.ts#export:5079:9795:rewriteReleaseNotes" }
+      ],
+      "scenarios": [
+        "release rewrite reviews and repairs copy before publishing ordered rewrites and fallbacks"
+      ],
+      "mutations": [
+        "wire:dc9f77d834b47d49ae7db276",
+        "wire:3921b0721755f7d79b6a2487",
+        "wire:64ac500167ca3fdaf3a9b297",
+        "wire:2925495f3cbb062149da1489",
+        "wire:af30eda44995f9520a629081"
+      ]
+    },
+    {
       "id": "release-tooling-json-syntax",
       "claim": "Malformed release manifests, rewrites, comment fallbacks, and changeset state produce the Node JSON syntax message with exit code one and leave output artifacts absent.",
       "upstream": [

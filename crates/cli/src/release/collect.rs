@@ -5,8 +5,8 @@ use super::history::{
     valid_changeset_id, version_commit,
 };
 use super::{
-    DOMAIN_ORDER, classify_change_type, header, notes, release_version, resolve_domain,
-    resolve_package,
+    DOMAIN_ORDER, classify_change_type, environment, header, notes, release_version,
+    resolve_domain, resolve_package,
 };
 use alibi_core::utils::javascript::trim;
 use github::Reader;
@@ -99,10 +99,6 @@ pub(super) fn run(args: Args) -> Result<(), String> {
             &commit,
             args.dry_run,
         ))
-}
-
-fn environment(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 async fn collect_release(

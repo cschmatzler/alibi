@@ -54,6 +54,13 @@ pub(crate) enum Command {
     },
     /// Collect raw release notes, a manifest and a rewrite context from Git history.
     Collect(collect::Args),
+    /// Generate and review release-note rewrites with AI Gateway.
+    Rewrite {
+        #[arg(long)]
+        context: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Render release notes from a manifest and an optional set of reviewed rewrites.
     Render {
         #[arg(long)]
@@ -96,6 +103,7 @@ pub(crate) fn run(command: Command) -> Result<(), String> {
             return history::candidate(&release_version(&version)?, &branch);
         }
         Command::Collect(args) => return collect::run(args),
+        Command::Rewrite { context, output } => return notes::rewrite::run(&context, &output),
         Command::Render {
             manifest,
             rewrites,
@@ -106,6 +114,10 @@ pub(crate) fn run(command: Command) -> Result<(), String> {
     let mut stdout = io::stdout().lock();
     serde_json::to_writer(&mut stdout, &output).map_err(|error| error.to_string())?;
     writeln!(stdout).map_err(|error| error.to_string())
+}
+
+fn environment(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 fn parse_json(content: &str) -> Result<serde_json::Value, String> {

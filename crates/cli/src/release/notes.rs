@@ -1,6 +1,7 @@
 pub(super) mod comment;
 mod input;
 mod markdown;
+pub(super) mod rewrite;
 
 use super::FILTERED_DOMAINS;
 use icu_collator::{Collator, CollatorPreferences, options::CollatorOptions};
@@ -67,7 +68,11 @@ fn approved_rewrites(
         let Some(entry) = entries.get(rewrite.id.as_str()) else {
             continue;
         };
-        match approve_rewrite(&rewrite, entry) {
+        match approve_rewrite(
+            &rewrite,
+            entry.change_type,
+            entry.changeset_description.as_deref(),
+        ) {
             Ok(copy) => {
                 _ = approved.insert(rewrite.id, copy);
             }
@@ -77,7 +82,11 @@ fn approved_rewrites(
     Ok(approved)
 }
 
-fn approve_rewrite(rewrite: &Rewrite, entry: &Entry) -> Result<ApprovedRewrite, String> {
+fn approve_rewrite(
+    rewrite: &Rewrite,
+    change_type: ChangeType,
+    changeset_description: Option<&str>,
+) -> Result<ApprovedRewrite, String> {
     let title = validated_copy(&rewrite.title, "title", &rewrite.id, TITLE_LIMIT)?;
     let migration = rewrite
         .migration
@@ -86,7 +95,7 @@ fn approve_rewrite(rewrite: &Rewrite, entry: &Entry) -> Result<ApprovedRewrite, 
         .filter(|text| !text.is_empty())
         .map(|text| validated_copy(text, "migration", &rewrite.id, MIGRATION_LIMIT))
         .transpose()?;
-    if entry.change_type == ChangeType::Breaking && migration.is_none() {
+    if change_type == ChangeType::Breaking && migration.is_none() {
         return Err(format!(
             "Breaking AI rewrite {} must have a single-line migration",
             rewrite.id
@@ -94,10 +103,7 @@ fn approve_rewrite(rewrite: &Rewrite, entry: &Entry) -> Result<ApprovedRewrite, 
     }
     if let Some(text) = &migration
         && markdown::inline_code(text).iter().any(|code| {
-            !entry
-                .changeset_description
-                .as_ref()
-                .is_some_and(|description| description.contains(code))
+            !changeset_description.is_some_and(|description| description.contains(code))
         })
     {
         return Err(format!(

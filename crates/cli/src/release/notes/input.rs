@@ -1,7 +1,7 @@
 use super::super::schema_error::{Issues, Path as IssuePath, invalid_type, object_keys};
 use super::markdown::trim;
 use semver::Version;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,7 +39,7 @@ pub(super) struct Entry {
     _breaking: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum ChangeType {
     Breaking,
@@ -82,13 +82,13 @@ impl ReferenceLabel {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Rewrites {
     pub rewrites: Vec<Rewrite>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Rewrite {
     pub id: String,
@@ -406,7 +406,7 @@ fn validate_rewrites(input: &Value) -> Result<(), String> {
     issues.finish()
 }
 
-fn validate_rewrite_key(issues: &mut Issues, path: &IssuePath, value: Option<&Value>) {
+pub(super) fn validate_rewrite_key(issues: &mut Issues, path: &IssuePath, value: Option<&Value>) {
     if matches!(
         nonempty_text(issues, path, value),
         Some("__proto__" | "constructor" | "prototype")

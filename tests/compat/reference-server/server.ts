@@ -49,6 +49,7 @@ import { adapterGeneratedRowsFixture, adapterSuiteFixture, adapterTransactionsFi
 import { cliCheckFixture } from "./fixtures/cli-check-fixture";
 import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
 import { releaseCollectionFixture } from "./fixtures/release-collection-fixture";
+import { releaseRewriteFixture } from "./fixtures/release-rewrite-fixture";
 import {
   releaseClassificationFixture,
   releaseConventionalHeaderFixture,
@@ -3325,6 +3326,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/adapter-suite" && request.method === "GET") {
         return adapterSuiteFixture();
+      }
+      if (url.pathname === "/api/auth/__test/release-rewrite" && request.method === "POST") {
+        return releaseRewriteFixture(request);
       }
       if (url.pathname === "/api/auth/__test/release-collection" && request.method === "GET") {
         return releaseCollectionFixture();
