@@ -3,13 +3,13 @@
 //! This store has no database connection. The initialized store wrapper keeps
 //! ephemeral session records for cookie bypass and instance-local logout.
 //! User/account/verification provisioning is instance-local, as in the pinned
-//! no-database memory adapter. Native two-factor/passkey/API-key/device-code/JWK/organization records share that
-//! instance-local lifetime; other optional records require an application store.
+//! no-database memory adapter. Two-factor, passkey, API-key, device-code, JWK,
+//! wallet, SSO, OAuth provider, and organization records share that instance-local lifetime.
 //! Applications can also use cookie-only sessions with durable SQL user storage.
 use crate::types::OrganizationRole;
 use crate::{
     ApiKey, AuthError, AuthResult, AuthSchema, DeviceCode, Invitation, Jwk, Member, Organization,
-    Passkey, Team, TeamMember, TwoFactor, WalletAddressStore,
+    Passkey, Team, TeamMember, TwoFactor, WalletAddress,
 };
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -24,11 +24,16 @@ mod device_codes;
 mod invitations;
 mod jwks;
 mod members;
+mod oauth;
 mod optional_records;
 mod organizations;
 mod roles;
+mod scim;
+mod sso;
+mod stripe;
 mod teams;
 mod transaction;
+mod wallets;
 
 use crate::{AccountView, SessionView, UserView, VerificationView};
 
@@ -49,11 +54,13 @@ impl AuthSchema for StatelessSchema {
 pub struct StatelessStore {
     state: Mutex<IdentityState>,
     organizations: Mutex<OrganizationState>,
-    find_many_limit: usize,
+    find_many_limit: crate::config::FindManyLimit,
     retain_sessions: bool,
     instrument_database: bool,
     database_ids: Option<crate::config::AdvancedDatabaseConfig>,
+    sso_fields: Arc<crate::field_policy::SessionFields>,
     serial_ids: Arc<Mutex<HashMap<&'static str, u64>>>,
+    scim_managed: Arc<Mutex<scim::ManagedRecords>>,
 }
 
 #[derive(Default, Clone)]
@@ -68,6 +75,11 @@ struct IdentityState {
     device_codes: IndexMap<String, DeviceCode>,
     device_code_fields: IndexMap<String, serde_json::Map<String, serde_json::Value>>,
     jwks: IndexMap<String, Jwk>,
+    wallets: IndexMap<String, WalletAddress>,
+    sso_providers: IndexMap<String, crate::store::SsoProvider>,
+    oauth: oauth::OAuthState,
+    subscriptions: IndexMap<String, crate::store::StripeSubscription>,
+    scim: scim::ScimData,
 }
 
 #[derive(Default, Clone)]
@@ -93,11 +105,13 @@ impl StatelessStore {
         Self {
             state: Mutex::default(),
             organizations: Mutex::default(),
-            find_many_limit,
+            find_many_limit: crate::config::FindManyLimit::Integer(find_many_limit),
             retain_sessions: false,
             instrument_database: false,
             database_ids: None,
+            sso_fields: Arc::default(),
             serial_ids: Arc::default(),
+            scim_managed: Arc::default(),
         }
     }
 
@@ -106,6 +120,14 @@ impl StatelessStore {
     #[must_use]
     pub const fn with_database_instrumentation(mut self, enabled: bool) -> Self {
         self.instrument_database = enabled;
+        self
+    }
+
+    /// Apply the configured page limit to in-memory records.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_find_many_page_limit(mut self, limit: crate::config::FindManyLimit) -> Self {
+        self.find_many_limit = limit;
         self
     }
 
@@ -126,6 +148,13 @@ impl StatelessStore {
         policy: crate::config::AdvancedDatabaseConfig,
     ) -> Self {
         self.database_ids = Some(policy);
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_sso_provider_fields(mut self, fields: crate::field_policy::SessionFields) -> Self {
+        self.sso_fields = Arc::new(fields);
         self
     }
 
@@ -158,6 +187,16 @@ impl StatelessStore {
                 .keys()
                 .filter_map(|id| id.parse::<u64>().ok())
                 .max(),
+            "jwks" => self
+                .lock()?
+                .jwks
+                .keys()
+                .filter_map(|id| id.parse::<u64>().ok())
+                .max(),
+            "organization" => max_serial(self.organization_state()?.organizations.keys()),
+            "invitation" => max_serial(self.organization_state()?.invitations.keys()),
+            "member" => max_serial(self.organization_state()?.members.keys()),
+            "subscription" => max_serial(self.lock()?.subscriptions.keys()),
             _ => None,
         };
         let mut counters = self
@@ -188,10 +227,19 @@ impl StatelessStore {
     }
 }
 
-impl WalletAddressStore for StatelessStore {}
+fn max_serial<'a>(ids: impl Iterator<Item = &'a String>) -> Option<u64> {
+    ids.filter_map(|id| id.parse::<u64>().ok()).max()
+}
 
-impl crate::store::OAuthClientStore for StatelessStore {}
-
-impl crate::store::SsoProviderStore for StatelessStore {}
-
-impl crate::store::ScimManagedStore for StatelessStore {}
+fn insert_record<T: Clone>(
+    records: &mut IndexMap<String, T>,
+    id: String,
+    record: T,
+    model: &str,
+) -> AuthResult<T> {
+    let indexmap::map::Entry::Vacant(slot) = records.entry(id) else {
+        return Err(crate::DatabaseError::Constraint(format!("duplicate key for {model}")).into());
+    };
+    _ = slot.insert(record.clone());
+    Ok(record)
+}

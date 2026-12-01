@@ -5,22 +5,16 @@ use alibi_core::error::AuthResult;
 use alibi_core::store::JwkStore;
 use alibi_core::types::{CreateJwk, Jwk};
 use async_trait::async_trait;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, QuerySelect, Set};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, Set};
 
 impl<S: AuthSchema> SeaOrmStore<S> {
     pub(super) async fn list_jwks_with_connection<C: ConnectionTrait>(
         &self,
         connection: &C,
     ) -> AuthResult<Vec<Jwk>> {
-        let limit =
-            <u64 as TryFrom<_>>::try_from(self.config().advanced.database.default_find_many_limit)
-                .map_err(|_error| alibi_core::AuthError::config("Invalid keyring result limit"))?;
-        Entity::find()
-            .limit(limit)
-            .all(connection)
+        super::select_limited(Entity::find(), connection, self.find_many_limit())
             .await
             .map(|rows| rows.into_iter().map(Into::into).collect())
-            .map_err(map_db_err)
     }
     pub(super) async fn get_jwk_with_connection<C: ConnectionTrait>(
         &self,

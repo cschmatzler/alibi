@@ -63,6 +63,10 @@ pub(super) async fn router(
         "session-secondary-preserve-only",
         "session-secondary-combined",
         "session-secondary-preserved",
+        "session-secondary-memory-only",
+        "session-secondary-memory-combined",
+        "session-secondary-memory-preserved",
+        "session-secondary-memory-cookie-off",
         "id-strategy-uuid",
         "id-strategy-serial",
         "id-strategy-custom",
@@ -135,11 +139,26 @@ pub(super) async fn router(
         if name.starts_with("session-secondary-") {
             let cache: Arc<dyn CacheAdapter> = Arc::new(MemoryCacheAdapter::new());
             config.session.secondary_storage = Some(cache.clone());
-            config.verification.secondary_storage = Some(cache.clone());
+            if !name.starts_with("session-secondary-memory-") {
+                config.verification.secondary_storage = Some(cache.clone());
+            }
             config.session.store_in_database =
                 name.ends_with("combined") || name.ends_with("preserved");
             config.session.preserve_in_database = name.contains("preserve");
             drop(caches.insert(name.to_owned(), cache));
+        }
+        if name.starts_with("session-secondary-memory-") {
+            let auth = Arc::new(
+                AuthBuilder::without_database(config)
+                    .store_account_cookie(!name.ends_with("cookie-off"))
+                    .rate_limit(RateLimitConfig::new().enabled(false))
+                    .plugin(EmailPasswordPlugin::new().enable_username(false))
+                    .plugin(PasswordManagementPlugin::new().send_reset_password(reset_sender.clone()))
+                    .build()
+                    .await?,
+            );
+            router = router.nest(&path, auth.clone().axum_router().with_state(auth));
+            continue;
         }
         if name.starts_with("stateless-refresh-") {
             config.session = config.session.stateless();

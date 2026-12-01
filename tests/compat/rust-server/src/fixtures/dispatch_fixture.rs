@@ -92,6 +92,7 @@ pub(crate) async fn router(
         "disabled-email",
         "disabled-template",
         "disabled-literal",
+        "disabled-root",
     ] {
         let path = format!("/__test/profiles/dispatch-{mode}/api/auth");
         let mut configured = config.clone().base_path(&path);
@@ -112,6 +113,7 @@ pub(crate) async fn router(
             "disabled-email" => vec!["/sign-in/email".into()],
             "disabled-template" => vec!["/owned/:id".into()],
             "disabled-literal" => vec!["/owned/item".into()],
+            "disabled-root" => vec!["/".into()],
             _ => Vec::new(),
         };
         let auth = Arc::new(

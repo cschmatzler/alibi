@@ -12,10 +12,7 @@ pub(crate) async fn provider_logout_url<S: AuthSchema>(
     let config = ctx.extensions.get::<OAuthConfig>()?;
     let mut accounts = ctx
         .database
-        .list_user_accounts_record(
-            user_id,
-            ctx.config.advanced.database.default_find_many_limit,
-        )
+        .list_user_accounts_record_page(user_id, ctx.config.advanced.database.find_many_limit())
         .await
         .ok()?;
     accounts.sort_by_key(|account| std::cmp::Reverse(account.updated_at()));

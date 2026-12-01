@@ -1,0 +1,12 @@
+{
+  "name": "alibi-compat-d1-host",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@better-auth/core": "1.7.29",
+    "@better-auth/kysely-adapter": "1.7.29",
+    "better-auth": "1.7.29",
+    "kysely": "0.29.5",
+    "miniflare": "4.20260730.0"
+  }
+}

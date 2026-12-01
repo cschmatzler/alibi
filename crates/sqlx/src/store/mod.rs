@@ -1397,9 +1397,8 @@ impl<S: AuthSchema> SqlxStore<S> {
         }
     }
 
-    pub(crate) fn find_many_limit(&self) -> i64 {
-        // Mirrors the unsigned page binding of the reference adapter.
-        i64::try_from(self.config.advanced.database.default_find_many_limit).unwrap_or(i64::MAX)
+    pub(crate) fn find_many_limit(&self) -> alibi_core::config::FindManyLimit {
+        self.config.advanced.database.find_many_limit()
     }
 
     /// Run work on a fresh transaction, committing on success. On failure the
@@ -1413,6 +1412,90 @@ impl<S: AuthSchema> SqlxStore<S> {
         let value = work(&transaction).await?;
         transaction.commit().await?;
         Ok(value)
+    }
+}
+
+impl<S: AuthSchema> SqlxStore<S> {
+    async fn migrate_model_mapping(
+        &self,
+        table: &str,
+        destination: &str,
+        columns: &std::collections::HashMap<String, String>,
+        commands: Vec<String>,
+    ) -> AuthResult<()> {
+        #[cfg(not(feature = "d1"))]
+        let _ = (destination, columns);
+        #[cfg(feature = "d1")]
+        if let SqlxPool::D1(pool) = &self.pool {
+            let exec = self.exec();
+            if migrator::has_table(exec, table).await? {
+                let statements = commands
+                    .iter()
+                    .map(|command| Sql::with(exec.engine(), command))
+                    .collect();
+                if let Err(error) = exec.execute_d1_batch(pool, statements).await {
+                    if !migrator::has_table(exec, destination)
+                        .await
+                        .unwrap_or(false)
+                        || (table != destination
+                            && migrator::has_table(exec, table).await.unwrap_or(true))
+                    {
+                        return Err(error);
+                    }
+                    for column in columns.values() {
+                        if !migrator::has_column(exec, destination, column)
+                            .await
+                            .unwrap_or(false)
+                        {
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+        self.in_transaction(false, async move |tx| {
+            let exec = Exec::tx(tx);
+            if migrator::has_table(exec, table).await? {
+                for command in commands {
+                    _ = exec.execute(Sql::with(exec.engine(), &command)).await?;
+                }
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn migrate_sso_provider_fields(
+        &self,
+        table: &str,
+        fields: &alibi_core::field_policy::SessionFields,
+    ) -> AuthResult<()> {
+        #[cfg(feature = "d1")]
+        if let SqlxPool::D1(pool) = &self.pool {
+            let exec = self.exec();
+            let statements = migrator::sso_field_statements(exec, table, fields).await?;
+            if let Err(error) = exec.execute_d1_batch(pool, statements).await {
+                if !error
+                    .to_string()
+                    .to_ascii_lowercase()
+                    .contains("duplicate column name")
+                {
+                    return Err(error);
+                }
+                let statements = migrator::sso_field_statements(exec, table, fields).await?;
+                _ = exec.execute_d1_batch(pool, statements).await?;
+            }
+            return Ok(());
+        }
+        self.in_transaction(false, async move |tx| {
+            let exec = Exec::tx(tx);
+            for statement in migrator::sso_field_statements(exec, table, fields).await? {
+                _ = exec.execute(statement).await?;
+            }
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -1432,60 +1515,33 @@ impl<S: AuthSchema> SchemaMigrator for SqlxStore<S> {
                 let exec = self.exec();
                 _ = exec.execute(Sql::with(exec.engine(), &ddl)).await?;
             }
-            if let Some(mapping) = &self.config.advanced.database.two_factor {
-                let commands = mapping.migration_statements()?;
-                self.in_transaction(false, async move |tx| {
-                    let exec = Exec::tx(tx);
-                    if migrator::has_table(exec, "twoFactor").await? {
-                        for command in commands {
-                            _ = exec.execute(Sql::with(exec.engine(), &command)).await?;
-                        }
-                    }
-                    Ok(())
-                })
-                .await?;
-            }
-            if let Some(mapping) = &self.config.advanced.database.sso_provider {
-                let commands = mapping.migration_statements()?;
-                self.in_transaction(false, async move |tx| {
-                    let exec = Exec::tx(tx);
-                    if migrator::has_table(exec, "ssoProvider").await? {
-                        for command in commands {
-                            _ = exec.execute(Sql::with(exec.engine(), &command)).await?;
-                        }
-                    }
-                    Ok(())
-                })
-                .await?;
-            }
-
             let storage = &self.config.advanced.database;
+            if let Some(mapping) = &storage.two_factor {
+                self.migrate_model_mapping(
+                    "twoFactor",
+                    &mapping.table_name,
+                    &mapping.columns,
+                    mapping.migration_statements()?,
+                )
+                .await?;
+            }
+            if let Some(mapping) = &storage.sso_provider {
+                self.migrate_model_mapping(
+                    "ssoProvider",
+                    &mapping.table_name,
+                    &mapping.columns,
+                    mapping.migration_statements()?,
+                )
+                .await?;
+            }
             alibi_core::store::validate_sso_fields(storage)?;
             if !storage.sso_provider_fields.0.is_empty() {
                 let table = storage
                     .sso_provider
                     .as_ref()
                     .map_or("ssoProvider", |mapping| mapping.table_name.as_str());
-                self.in_transaction(false, async move |tx| {
-                    let exec = Exec::tx(tx);
-                    for (name, field) in &storage.sso_provider_fields.0 {
-                        let column = alibi_core::store::sso_field_column(name, field);
-                        if !migrator::has_column(exec, table, column).await? {
-                            let definition = alibi_core::store::sso_field_definition(
-                                name,
-                                field,
-                                exec.engine() == crate::pool::Engine::Postgres,
-                            )?;
-                            let mut ddl = Sql::with(exec.engine(), "ALTER TABLE ");
-                            ddl.ident(table);
-                            ddl.push(" ADD COLUMN ");
-                            ddl.push(&definition);
-                            _ = exec.execute(ddl).await?;
-                        }
-                    }
-                    Ok(())
-                })
-                .await?;
+                self.migrate_sso_provider_fields(table, &storage.sso_provider_fields)
+                    .await?;
             }
 
             Ok(())
@@ -1660,20 +1716,17 @@ where
         Ok(())
     }
     async fn get_user_sessions(&self, user_id: &str) -> AuthResult<Vec<S::Session>> {
-        use crate::model::SqlxModel;
-        let exec = Exec::tx(self.tx);
-        let table = <S::Session as SqlxModel>::TABLE;
-        let mut sql = crate::model::select_model::<S::Session>(exec);
-        sql.push(" WHERE ");
-        sql.compare_model::<S::Session>(
-            table,
-            S::Session::user_id_column(),
-            " = ",
-            S::Session::parse_user_id(user_id)?,
-        );
-        sql.push(" LIMIT ");
-        sql.bind(self.store.find_many_limit());
-        exec.fetch_all::<S::Session>(sql).await
+        self.find_user_sessions_page(user_id, None, self.store.find_many_limit())
+            .await
+    }
+    async fn find_user_sessions_page(
+        &self,
+        user_id: &str,
+        expires_after: Option<chrono::DateTime<chrono::Utc>>,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<S::Session>> {
+        SqlxStore::<S>::find_user_sessions_on(Exec::tx(self.tx), user_id, expires_after, limit)
+            .await
     }
     async fn list_oauth_tokens_for_session(
         &self,
@@ -2224,7 +2277,15 @@ where
     S::Verification: SqlxVerificationModel,
 {
     fn schema_adapter_id(&self) -> &'static str {
-        "sqlx"
+        match self.pool() {
+            #[cfg(feature = "d1")]
+            SqlxPool::D1(_) => "kysely",
+            _ => "sqlx",
+        }
+    }
+
+    fn supports_native_transactions(&self) -> bool {
+        self.pool().supports_native_transactions()
     }
 
     fn supports_schema_check(&self) -> bool {
@@ -2272,7 +2333,7 @@ where
         self.run_transaction(
             work,
             alibi_core::store::AfterCommitErrorPolicy::Propagate,
-            true,
+            self.pool().supports_native_transactions(),
         )
         .await
     }
@@ -2312,6 +2373,18 @@ where
             }
             Err(err) => {
                 tx.rollback().await?;
+                if !self.pool().supports_native_transactions() {
+                    if let Err(error) = pending_after
+                        .run_with_policy(
+                            self.hooks(),
+                            &self.hook_context(None),
+                            alibi_core::store::AfterCommitErrorPolicy::Report,
+                        )
+                        .await
+                    {
+                        tracing::error!(%error, "Failed to run a database hook after nontransactional writes");
+                    }
+                }
                 Err(err)
             }
         }
@@ -2346,6 +2419,16 @@ pub(crate) fn bind_page(sql: &mut crate::sql::Sql, limit: Option<f64>, offset: O
                 sql.bind(number);
             }
         }
+    }
+}
+
+fn bind_limit(sql: &mut crate::sql::Sql, limit: alibi_core::config::FindManyLimit) {
+    match limit {
+        alibi_core::config::FindManyLimit::Integer(value) => {
+            sql.push(" LIMIT ");
+            sql.bind(i64::try_from(value).unwrap_or(i64::MAX));
+        }
+        alibi_core::config::FindManyLimit::Number(value) => bind_page(sql, Some(value), None),
     }
 }
 

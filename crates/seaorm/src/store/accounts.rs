@@ -258,6 +258,15 @@ where
     }
 
     async fn find_user_accounts(&self, user_id: &str, limit: usize) -> AuthResult<Vec<S::Account>> {
+        self.find_user_accounts_page(user_id, alibi_core::config::FindManyLimit::Integer(limit))
+            .await
+    }
+
+    async fn find_user_accounts_page(
+        &self,
+        user_id: &str,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<S::Account>> {
         Self::get_user_accounts_on(self.scoped_connection(), user_id, Some(limit)).await
     }
 
@@ -308,15 +317,15 @@ where
     async fn get_user_accounts_on(
         db: &impl ConnectionTrait,
         user_id: &str,
-        limit: Option<usize>,
+        limit: Option<alibi_core::config::FindManyLimit>,
     ) -> AuthResult<Vec<S::Account>> {
         let user_id = <S::Account as SeaOrmAccountModel>::parse_user_id(user_id)?;
-        <S::Account as SeaOrmAccountModel>::Entity::find()
-            .filter(<S::Account as SeaOrmAccountModel>::user_id_column().eq(user_id))
-            .limit(limit.map(|limit| limit as u64))
-            .all(db)
-            .await
-            .map_err(map_db_err)
+        let query = <S::Account as SeaOrmAccountModel>::Entity::find()
+            .filter(<S::Account as SeaOrmAccountModel>::user_id_column().eq(user_id));
+        if let Some(limit) = limit {
+            return super::select_limited(query, db, limit).await;
+        }
+        query.all(db).await.map_err(map_db_err)
     }
 
     pub(super) async fn delete_user_accounts_on(

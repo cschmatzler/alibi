@@ -135,6 +135,9 @@ impl<S: AuthSchema> AuthPlugin<S> for CustomSessionPlugin<S> {
             HttpMethod::Get,
         )]
     }
+    fn endpoint_key(&self, operation: &str) -> Option<&str> {
+        matches!(operation, "getSession" | "get_session").then_some("getSession")
+    }
     fn validate_endpoint(
         &self,
         call: &EndpointCall,
@@ -157,10 +160,7 @@ impl<S: AuthSchema> AuthPlugin<S> for CustomSessionPlugin<S> {
         "custom-session"
     }
     fn routes(&self) -> Vec<AuthRoute> {
-        vec![
-            AuthRoute::get("/get-session", "get_session"),
-            AuthRoute::post("/get-session", "custom_session_post"),
-        ]
+        vec![AuthRoute::get("/get-session", "get_session")]
     }
 
     fn openapi_metadata(
@@ -184,13 +184,7 @@ impl<S: AuthSchema> AuthPlugin<S> for CustomSessionPlugin<S> {
         req: &AuthRequest,
         ctx: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
-        if req.path() != "/get-session" {
-            return Ok(None);
-        }
-        if req.method() == &HttpMethod::Post {
-            return Ok(Some(AuthResponse::new(404)));
-        }
-        if req.method() != &HttpMethod::Get {
+        if req.path() != "/get-session" || req.method() != &HttpMethod::Get {
             return Ok(None);
         }
         Ok(Some(project_http(req, ctx).await?))

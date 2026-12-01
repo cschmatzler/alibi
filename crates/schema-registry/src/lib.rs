@@ -839,6 +839,46 @@ pub static RATE_LIMIT_MIGRATION: BundledMigration = BundledMigration {
 pub const SQLITE_AUTH_SCHEMA: &str = include_str!("../schema/sqlite.sql");
 pub const POSTGRES_AUTH_SCHEMA: &str = include_str!("../schema/postgres.sql");
 pub const MYSQL_AUTH_SCHEMA: &str = include_str!("../schema/mysql.sql");
+pub const MSSQL_CORE_SCHEMA: &str = include_str!("../schema/mssql_core.sql");
+pub const MSSQL_CORE_SERIAL_SCHEMA: &str = include_str!("../schema/mssql_core_serial.sql");
+pub const MSSQL_JWT_SCHEMA: &str = include_str!("../schema/mssql_jwt.sql");
+pub const MSSQL_JWT_SERIAL_SCHEMA: &str = include_str!("../schema/mssql_jwt_serial.sql");
+pub const MSSQL_PASSKEY_SCHEMA: &str = include_str!("../schema/mssql_passkey.sql");
+pub const MSSQL_PASSKEY_SERIAL_SCHEMA: &str = include_str!("../schema/mssql_passkey_serial.sql");
+pub const MSSQL_DEVICE_SCHEMA: &str = include_str!("../schema/mssql_device.sql");
+pub const MSSQL_DEVICE_SERIAL_SCHEMA: &str = include_str!("../schema/mssql_device_serial.sql");
+pub const MSSQL_TWO_FACTOR_SCHEMA: &str = include_str!("../schema/mssql_two_factor.sql");
+pub const MSSQL_TWO_FACTOR_SERIAL_SCHEMA: &str =
+    include_str!("../schema/mssql_two_factor_serial.sql");
+pub const MSSQL_SIWE_SCHEMA: &str = include_str!("../schema/mssql_siwe.sql");
+pub const MSSQL_SIWE_SERIAL_SCHEMA: &str = include_str!("../schema/mssql_siwe_serial.sql");
+pub const MSSQL_STRIPE_SCHEMA: &str = include_str!("../schema/mssql_stripe.sql");
+pub const MSSQL_STRIPE_SERIAL_SCHEMA: &str = include_str!("../schema/mssql_stripe_serial.sql");
+pub const MSSQL_API_KEY_SCHEMA: &str = include_str!("../schema/mssql_api_key.sql");
+pub const MSSQL_API_KEY_SERIAL_SCHEMA: &str = include_str!("../schema/mssql_api_key_serial.sql");
+pub const MSSQL_OAUTH_PROVIDER_SCHEMA: &str = include_str!("../schema/mssql_oauth_provider.sql");
+pub const MSSQL_OAUTH_PROVIDER_SERIAL_SCHEMA: &str =
+    include_str!("../schema/mssql_oauth_provider_serial.sql");
+pub const MSSQL_SCIM_SCHEMA: &str = include_str!("../schema/mssql_scim.sql");
+pub const MSSQL_SCIM_SERIAL_SCHEMA: &str = include_str!("../schema/mssql_scim_serial.sql");
+pub const MSSQL_SCIM_MANAGED_SCHEMA: &str = include_str!("../schema/mssql_scim_managed.sql");
+pub const MSSQL_SCIM_MANAGED_SERIAL_SCHEMA: &str =
+    include_str!("../schema/mssql_scim_managed_serial.sql");
+pub const MSSQL_SSO_SCHEMA: &str = include_str!("../schema/mssql_sso.sql");
+pub const MSSQL_SSO_SERIAL_SCHEMA: &str = include_str!("../schema/mssql_sso_serial.sql");
+pub const MSSQL_SSO_DOMAIN_VERIFICATION_SCHEMA: &str =
+    include_str!("../schema/mssql_sso_domain_verification.sql");
+pub const MSSQL_ORGANIZATION_SCHEMA: &str = include_str!("../schema/mssql_organization.sql");
+pub const MSSQL_ORGANIZATION_SERIAL_SCHEMA: &str =
+    include_str!("../schema/mssql_organization_serial.sql");
+pub const MSSQL_ORGANIZATION_TEAMS_SCHEMA: &str =
+    include_str!("../schema/mssql_organization_teams.sql");
+pub const MSSQL_ORGANIZATION_TEAMS_SERIAL_SCHEMA: &str =
+    include_str!("../schema/mssql_organization_teams_serial.sql");
+pub const MSSQL_ORGANIZATION_ROLES_SCHEMA: &str =
+    include_str!("../schema/mssql_organization_roles.sql");
+pub const MSSQL_ORGANIZATION_ROLES_SERIAL_SCHEMA: &str =
+    include_str!("../schema/mssql_organization_roles_serial.sql");
 pub const SQLITE_OAUTH_SCHEMA: &str = include_str!("../schema/sqlite_oauth_clients.sql");
 pub const POSTGRES_OAUTH_SCHEMA: &str = include_str!("../schema/postgres_oauth_clients.sql");
 pub const MYSQL_OAUTH_SCHEMA: &str = include_str!("../schema/mysql_oauth_clients.sql");

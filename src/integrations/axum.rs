@@ -68,9 +68,15 @@ impl<T: AuthSchema> AxumIntegration for Arc<Alibi<T>> {
             core_paths::ERROR.to_owned(),
             core_paths::UPDATE_USER.to_owned(),
         ]);
-        for plugin in self.plugins() {
-            paths.extend(plugin.routes().into_iter().map(|route| route.path));
-        }
+        paths.extend(
+            self.routes()
+                .into_iter()
+                .map(|(path, _)| path)
+                .filter(|path| {
+                    // The auth router also handles patterns through this router's fallback.
+                    path.starts_with('/') && !path.contains([':', '*', '(', '{', '\\'])
+                }),
+        );
         let mut router = Router::new();
         for path in paths {
             router = router.route(&path, any(handler::<T>(supervisor.clone())));
@@ -361,14 +367,14 @@ async fn convert_request<T: AuthSchema>(
         .extensions
         .get::<OriginalUri>()
         .map_or(&parts.uri, |original| &original.0);
-    auth_request(
+    Ok(auth_request(
         &parts.method,
         &parts.uri,
         original_uri,
         &parts.headers,
         body.to_vec(),
         &auth.config().base_url,
-    )
+    ))
 }
 
 /// Distinguish the read limit from transport failures such as malformed

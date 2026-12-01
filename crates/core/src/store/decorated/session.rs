@@ -191,17 +191,31 @@ impl<S: AuthSchema> SessionStore<S> for PluginStore<S> {
         only_active: bool,
         limit: usize,
     ) -> AuthResult<Vec<AdapterRecord<S::Session>>> {
+        self.list_user_sessions_record_page(
+            user_id,
+            only_active,
+            crate::config::FindManyLimit::Integer(limit),
+        )
+        .await
+    }
+
+    async fn list_user_sessions_record_page(
+        &self,
+        user_id: &str,
+        only_active: bool,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<AdapterRecord<S::Session>>> {
         let fallback = self.database_session_fallback();
         if !self.config.session.stateless && self.secondary().is_some() && !fallback {
             return self.cached_user_session_records(user_id).await;
         }
         let expires_after = (only_active || fallback).then(chrono::Utc::now);
         let sessions = if self.config.session.stateless {
-            self.find_user_sessions(user_id, expires_after, limit)
+            self.find_user_sessions_page(user_id, expires_after, limit)
                 .await?
         } else {
             self.inner
-                .find_user_sessions(user_id, expires_after, limit)
+                .find_user_sessions_page(user_id, expires_after, limit)
                 .await?
         };
         self.session_records(sessions).await
@@ -453,10 +467,10 @@ impl<S: AuthSchema> SessionStore<S> for PluginStore<S> {
             let live_only = self.preserves_session_rows().then(chrono::Utc::now);
             let snapshot = self
                 .inner
-                .find_user_sessions(
+                .find_user_sessions_page(
                     user_id,
                     live_only,
-                    self.config.advanced.database.default_find_many_limit,
+                    self.config.advanced.database.find_many_limit(),
                 )
                 .await?;
             _ = self.session_records(snapshot).await?;

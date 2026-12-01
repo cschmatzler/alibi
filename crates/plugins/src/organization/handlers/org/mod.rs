@@ -487,7 +487,7 @@ pub(crate) async fn get_full_organization_core(
     let members_limit = query
         .members_limit
         .filter(|limit| truthy_number(*limit))
-        .unwrap_or(ctx.config.advanced.database.default_find_many_limit as f64);
+        .unwrap_or(ctx.config.advanced.database.find_many_limit().as_number());
     let member_params = MemberPageQuery {
         organization_id: org_id.clone(),
         limit: Some(members_limit),
@@ -680,11 +680,14 @@ pub(crate) async fn leave_organization_core(
         .ok_or_else(|| AuthError::bad_request("Member not found"))?;
 
     if has_role(&member, config.effective_creator_role()) {
-        let all_members = ctx
+        let members = ctx
             .database
-            .list_organization_members(&body.organization_id)
+            .find_organization_members(
+                &body.organization_id,
+                ctx.config.advanced.database.find_many_limit(),
+            )
             .await?;
-        let owner_count = all_members
+        let owner_count = members
             .iter()
             .filter(|candidate| has_role(*candidate, config.effective_creator_role()))
             .count();

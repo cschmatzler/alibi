@@ -6,7 +6,8 @@ use alibi::plugins::{
 };
 use alibi::seaorm::Database;
 use alibi::{
-    Alibi, AuthBuilder, AuthConfig, AuthError, AuthRequest, AuthResponse, AuthResult, HttpMethod,
+    Alibi, AuthBuilder, AuthConfig, AuthError, AuthRequest, AuthResponse, AuthResult, AuthSchema,
+    HttpMethod,
 };
 use axum::Json;
 use serde_json::{Map, Value, json};
@@ -101,7 +102,10 @@ impl StripeApi for OrganizationStripe {
     }
 }
 
-pub(super) async fn probe(config: AuthConfig) -> AuthResult<Json<Value>> {
+pub(super) async fn probe(config: AuthConfig, memory: bool) -> AuthResult<Json<Value>> {
+    if memory {
+        return Box::pin(probe_store(AuthBuilder::in_memory(config))).await;
+    }
     let database = Database::connect(crate::sqlite_fixture::options())
         .await
         .map_err(|error| AuthError::internal(error.to_string()))?;
@@ -110,13 +114,18 @@ pub(super) async fn probe(config: AuthConfig) -> AuthResult<Json<Value>> {
         .map_err(|error| AuthError::internal(error.to_string()))?;
     let store = crate::backend::store::<TestSchema>(config.clone(), database);
     store.migrate_stripe(true).await?;
+    Box::pin(probe_store(
+        AuthBuilder::<TestSchema>::new(config).store(store),
+    ))
+    .await
+}
 
+async fn probe_store<S: AuthSchema>(builder: AuthBuilder<S>) -> AuthResult<Json<Value>> {
     let remote = OrganizationStripe(Arc::new(Mutex::new(RemoteState {
         quantity: 1,
         calls: Vec::new(),
     })));
-    let auth = AuthBuilder::<TestSchema>::new(config)
-        .store(store)
+    let auth = builder
         .rate_limit(RateLimitConfig::new().enabled(false))
         .plugin(EmailPasswordPlugin::new().enable_username(false))
         .plugin(OrganizationPlugin::new())
@@ -238,8 +247,8 @@ pub(super) async fn probe(config: AuthConfig) -> AuthResult<Json<Value>> {
     })))
 }
 
-async fn signup(
-    auth: &Alibi<TestSchema>,
+async fn signup<S: AuthSchema>(
+    auth: &Alibi<S>,
     name: &str,
     email: &str,
 ) -> AuthResult<(AuthResponse, Value)> {
@@ -253,8 +262,8 @@ async fn signup(
     .await
 }
 
-async fn post(
-    auth: &Alibi<TestSchema>,
+async fn post<S: AuthSchema>(
+    auth: &Alibi<S>,
     path: &str,
     body: Value,
     cookie: &str,

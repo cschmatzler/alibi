@@ -39,11 +39,16 @@ extern crate self as alibi;
 mod runtime;
 
 pub mod config;
+pub mod d1;
 pub mod email;
 pub mod error;
 pub mod hooks;
 pub mod integrations;
 pub mod middleware;
+#[cfg(feature = "mongodb")]
+pub mod mongodb;
+#[cfg(feature = "mssql")]
+pub mod mssql;
 pub mod plugin;
 pub mod plugins;
 pub mod prelude;

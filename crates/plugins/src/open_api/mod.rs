@@ -2,8 +2,8 @@
 use alibi_core::endpoint::{EndpointCall, EndpointDefinition, EndpointResponse, ServerEndpoint};
 use alibi_core::{
     AuthContext, AuthError, AuthInitContext, AuthPlugin, AuthRequest, AuthResponse, AuthResult,
-    AuthRoute, AuthSchema, HttpMethod, OpenApiBuilder, OpenApiEndpoint, OpenApiRegistry,
-    PluginOpenApiMetadata, core_paths,
+    AuthRoute, AuthSchema, HttpEndpointResponse, HttpMethod, OpenApiBuilder, OpenApiEndpoint,
+    OpenApiRegistry, PluginOpenApiMetadata, core_paths,
 };
 use async_trait::async_trait;
 
@@ -96,6 +96,40 @@ impl OpenApiPlugin {
     fn path(&self) -> &str {
         self.config.path.as_deref().unwrap_or("/reference")
     }
+
+    fn handle_http<S: AuthSchema>(
+        &self,
+        req: &AuthRequest,
+        ctx: &AuthContext<S>,
+    ) -> AuthResult<Option<HttpEndpointResponse>> {
+        use HttpEndpointResponse::{Response, Value};
+        if req.method() != &HttpMethod::Get {
+            return Ok(None);
+        }
+        let call = alibi_core::endpoint::current_endpoint_call_context();
+        let operation = match call.as_ref().map(EndpointCall::operation_id) {
+            Some(id @ ("openapi_spec" | "generate_open_api_schema" | "open_api_reference")) => id,
+            _ => match req.path() {
+                core_paths::OPENAPI_SPEC => "openapi_spec",
+                "/open-api/generate-schema" => "generate_open_api_schema",
+                path if path == self.path() => "open_api_reference",
+                _ => return Ok(None),
+            },
+        };
+        if operation == "open_api_reference" {
+            if self.config.disable_default_reference {
+                return Ok(Some(Value(
+                    AuthResponse::new(404).with_header("content-type", "application/json"),
+                )));
+            }
+            return Ok(Some(Response(self.reference(ctx)?)));
+        }
+        let spec = Self::generate_schema(
+            ctx,
+            operation != "openapi_spec" && self.config.include_native_extensions,
+        )?;
+        Ok(Some(Value(AuthResponse::json(200, &spec)?)))
+    }
 }
 #[async_trait]
 impl<S: AuthSchema> AuthPlugin<S> for OpenApiPlugin {
@@ -171,24 +205,19 @@ impl<S: AuthSchema> AuthPlugin<S> for OpenApiPlugin {
         req: &AuthRequest,
         ctx: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
-        let path = req.path();
-        let is_schema = path == "/open-api/generate-schema" || path == core_paths::OPENAPI_SPEC;
-        if req.method() != &HttpMethod::Get || !(is_schema || path == self.path()) {
-            return Ok(None);
-        }
-        if !is_schema && self.config.disable_default_reference {
-            return Ok(Some(
-                AuthResponse::new(404).with_header("content-type", "application/json"),
-            ));
-        }
-        if is_schema {
-            let spec = Self::generate_schema(
-                ctx,
-                path != core_paths::OPENAPI_SPEC && self.config.include_native_extensions,
-            )?;
-            return Ok(Some(AuthResponse::json(200, &spec)?));
-        }
-        Ok(Some(self.reference(ctx)?))
+        Ok(self.handle_http(req, ctx)?.map(|response| match response {
+            HttpEndpointResponse::Value(response)
+            | HttpEndpointResponse::Response(response)
+            | HttpEndpointResponse::Raw(response) => response,
+        }))
+    }
+
+    async fn on_http_endpoint(
+        &self,
+        req: &AuthRequest,
+        ctx: &AuthContext<S>,
+    ) -> AuthResult<Option<HttpEndpointResponse>> {
+        self.handle_http(req, ctx)
     }
 }
 fn reference_html(schema: &str, config: &OpenApiConfig) -> String {

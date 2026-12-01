@@ -304,10 +304,8 @@ fn entra_token_profile(token: &JsValue) -> Result<JsObject, String> {
         let oid = oid
             .as_str()
             .ok_or_else(|| profile_exception("Invalid placeholder email"))?;
-        let generated = format!("{oid}@microsoft-entra-id.placeholder.invalid");
-        if !crate::authentication_helpers::is_valid_email(&generated) {
-            return Err(profile_exception("Invalid placeholder email"));
-        }
+        let generated = alibi_core::utils::email::create_placeholder_email(oid, "microsoft-entra-id")
+            .map_err(profile_exception)?;
         JsValue::String(generated.into())
     };
     let verified = if email_claim.is_some_and(truthy) {

@@ -5,11 +5,19 @@ use sqlparser::{
         AssignmentTarget, ColumnOption, Expr, Ident, ObjectName, ObjectNamePart, Query, Statement,
         TableConstraint, VisitMut, VisitorMut, visit_relations,
     },
-    dialect::{GenericDialect, PostgreSqlDialect},
+    dialect::{GenericDialect, PostgreSqlDialect, SQLiteDialect},
     parser::Parser,
     tokenizer::{Token, Tokenizer},
 };
 use std::ops::ControlFlow;
+
+/// Split a bundled SQLite migration into prepared statements for D1 batching.
+#[doc(hidden)]
+pub fn sqlite_migration_statements(script: &str) -> AuthResult<Vec<String>> {
+    let statements = Parser::parse_sql(&SQLiteDialect {}, script)
+        .map_err(|error| AuthError::internal(format!("Cannot parse bundled SQLite migration: {error}")))?;
+    Ok(statements.into_iter().map(|statement| statement.to_string()).collect())
+}
 
 /// Qualify physical relations without touching values, columns or bind positions.
 pub fn qualify_schema(sql: &str, schema: &str) -> AuthResult<String> {

@@ -381,6 +381,7 @@ export function assuranceReportForRuns(
   const exactJsonMutationIds = new Set<string>();
   const registered = new Set<string>();
   const passed = new Set<string>();
+  const pinnedTests = new Map<string, Set<string>>();
   const runIds = new Set<string>();
   let hasValidCampaign = false;
 
@@ -413,7 +414,33 @@ export function assuranceReportForRuns(
     for (const id of validated.exactJsonMutationIds) exactJsonMutationIds.add(id);
     for (const id of validated.hits) hits.add(id);
     for (const outcome of validated.suite.outcomes) {
-      if (outcome.status === "passed") passed.add(outcome.name);
+      if (outcome.status !== "passed") continue;
+      passed.add(outcome.name);
+      const proofs = outcome.pinnedTests;
+      if (!proofs || run.mode === "reference-only" || !run.candidateBuiltByRun) continue;
+      const unique = new Set(proofs.map(({ id }) => id));
+      const valid =
+        unique.size === proofs.length &&
+        proofs.every((proof) => {
+          const surface = surfaces.get(proof.id);
+          const source = surface && sources.get(surface.source);
+          return (
+            surface?.kind === "upstream-test" &&
+            !surface.dynamic &&
+            source?.origin === "repository" &&
+            source.sha256 === proof.sourceSha256 &&
+            surface.snippetHash === proof.snippetSha256
+          );
+        });
+      if (!valid) {
+        record(`${outcome.name}: invalid pinned upstream test identity`);
+        continue;
+      }
+      for (const { id } of proofs) {
+        const scenarios = pinnedTests.get(id) ?? new Set<string>();
+        scenarios.add(outcome.name);
+        pinnedTests.set(id, scenarios);
+      }
     }
     for (const [id, names] of validated.detections) {
       const owners = detections.get(id) ?? new Set();
@@ -528,6 +555,13 @@ export function assuranceReportForRuns(
     derivedOptionMappings.push({ id, from });
   }
   derivedOptionMappings.sort((left, right) => left.id.localeCompare(right.id));
+  const pinnedTestMappings = [...pinnedTests]
+    .filter(([id]) => !excludedIds.has(id))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([id, scenarios]) => {
+      mapped.add(id);
+      return { id, scenarios: [...scenarios].sort() };
+    });
   const testsBySource = Map.groupBy(
     inventory.surfaces.filter((surface) => surface.kind === "upstream-test"),
     (surface) => surface.source,
@@ -633,6 +667,7 @@ export function assuranceReportForRuns(
     contracts,
     derivedExportMappings,
     derivedOptionMappings,
+    pinnedTestMappings,
     derivedTestFileMappings,
     measuredControlFlow,
     packages,

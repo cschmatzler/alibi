@@ -26,7 +26,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, Notify, RwLock};
+use tower::ServiceExt;
 
 const CONTRACT: &str = "0x1111111111111111111111111111111111111111";
 const CONTRACT_OWNER: &str = "0x6813Eb9362372EEF6200f3b1dbC3f819671cBA69";
@@ -397,6 +398,7 @@ pub(crate) async fn router(
     }
     let auth = primary
         .ok_or_else(|| alibi::AuthError::internal("SIWE fixture missing primary profile"))?;
+    router = router.merge(memory_fixture(base, state.clone()).await?);
     Ok(router.merge(
         Router::new()
             .route(
@@ -467,4 +469,45 @@ pub(crate) async fn router(
                 auth,
             }),
     ))
+}
+
+async fn memory_fixture(config: &AuthConfig, state: SharedState) -> AuthResult<Router> {
+    const PATH: &str = "/__test/profiles/siwe-memory/api/auth";
+    let config = config.clone().base_path(PATH);
+    let memory = Arc::new(RwLock::new(memory_auth(config.clone(), state.clone()).await?));
+    let current = memory.clone();
+    Ok(Router::new()
+        .nest(
+            PATH,
+            Router::new().fallback(move |request: axum::extract::Request| async move {
+                let router = current.read().await.clone();
+                router.oneshot(request).await.unwrap()
+            }),
+        )
+        .route(
+            "/__test/siwe-memory/reset",
+            post(move || async move {
+                let router = memory_auth(config, state).await?;
+                *memory.write().await = router;
+                Ok::<_, alibi::AuthError>(StatusCode::NO_CONTENT)
+            }),
+        ))
+}
+
+async fn memory_auth(config: AuthConfig, state: SharedState) -> AuthResult<Router> {
+    let wallet = SiweConfig::new(
+        "HTTPS://Fixture.Example/ignored",
+        Arc::new(Nonce(state.clone())),
+        Arc::new(SignatureProvider { state, rpc_url: None }),
+    );
+    let auth = Arc::new(
+        AuthBuilder::in_memory(config)
+            .rate_limit(RateLimitConfig::new().enabled(false))
+            .plugin(AdminPlugin::new())
+            .plugin(TwoFactorPlugin::new())
+            .plugin(SiwePlugin::new(wallet))
+            .build()
+            .await?,
+    );
+    Ok(auth.clone().axum_router().with_state(auth))
 }

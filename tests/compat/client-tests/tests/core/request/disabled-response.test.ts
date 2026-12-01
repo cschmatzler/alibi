@@ -10,6 +10,7 @@ compatScenario(
     for (const [profile, path, method] of [
       ["dispatch-disabled-email", "/sign-in/email/", "POST"],
       ["dispatch-disabled-literal", "/owned/item", "GET"],
+      ["dispatch-disabled-root", "/", "GET"],
     ] as const) {
       // Drain events left by other scenarios before recording this request.
       const reset = await fetch(`${ctx.baseURL}/__test/dispatch-events`);

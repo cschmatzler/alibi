@@ -344,16 +344,7 @@ impl OAuthUserInfoHandler for WeChatProfile {
         {
             value.clone()
         } else {
-            let email = id.concat(&"@wechat.placeholder.invalid".into());
-            if !email
-                .as_str()
-                .is_some_and(crate::authentication_helpers::is_valid_email)
-            {
-                return Err(super::remaining_profile::profile_exception(
-                    "Invalid WeChat placeholder email",
-                ));
-            }
-            Value::String(email.into())
+            super::remaining_profile::placeholder_from_identifier(&id, "wechat")?
         };
         let mut output = Map::new();
         _ = output.insert(

@@ -107,6 +107,7 @@ The default ID strategy uses each application model's generator. Explicit strate
 | Method | Purpose | Guide |
 | --- | --- | --- |
 | `.store(store)` / `.store_arc(arc)` | The auth store (required, except with `without_database`) | [Databases](/databases/sqlx/) |
+| `.store_account_cookie(enabled)` | Enable or disable the OAuth account cookie after the builder selects its defaults | [No database](/databases/no-database/) |
 | `.plugin(plugin)` | Register a plugin | [Plugins](/concepts/plugins/) |
 | `.endpoint_hook(hook)` | Logical-call hook | [Hooks](/concepts/hooks/) |
 | `.rate_limit(RateLimitConfig)` | Rate-limit policy | [Rate limiting](/concepts/rate-limit/) |
@@ -116,7 +117,7 @@ The default ID strategy uses each application model's generator. Explicit strate
 | `.email_provider(provider)` | Default mail transport | [Email](/concepts/notifications/) |
 | `.middleware(mw)` | Custom `Middleware` (before/after request) | — |
 | `.telemetry(TelemetryConfig)` | Opt-in telemetry | [Telemetry](/reference/telemetry/) |
-| `AuthBuilder::without_database(config)` | In-memory store and stateless sessions | [No database](/databases/no-database/) |
+| `AuthBuilder::without_database(config)` | In-memory users and accounts with cookie or secondary-storage sessions | [No database](/databases/no-database/) |
 | `.build().await` | Validate, initialize plugins, return `Alibi` | — |
 
 ## Plugin options

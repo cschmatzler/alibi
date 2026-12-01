@@ -5,6 +5,12 @@ import { createAuthEndpoint, createAuthMiddleware } from "better-auth/api";
 export function createDispatchFixture(base: BetterAuthOptions) {
   const events: { path: string; method: string }[] = [];
   const profiles = new Map<string, ReturnType<typeof betterAuth>>();
+  const disabledPaths: Record<string, string[]> = {
+    "disabled-email": ["/sign-in/email"],
+    "disabled-template": ["/owned/:id"],
+    "disabled-literal": ["/owned/item"],
+    "disabled-root": ["/"],
+  };
 
   for (const mode of [
     "default",
@@ -16,6 +22,7 @@ export function createDispatchFixture(base: BetterAuthOptions) {
     "disabled-email",
     "disabled-template",
     "disabled-literal",
+    "disabled-root",
   ] as const) {
     const name = `dispatch-${mode}`;
     profiles.set(
@@ -32,14 +39,7 @@ export function createDispatchFixture(base: BetterAuthOptions) {
           ...(mode === "origin-path" ? { disableOriginCheck: ["/sign-in/"] } : {}),
           skipTrailingSlashes: mode === "trailing",
         },
-        disabledPaths:
-          mode === "disabled-email"
-            ? ["/sign-in/email"]
-            : mode === "disabled-template"
-              ? ["/owned/:id"]
-              : mode === "disabled-literal"
-                ? ["/owned/item"]
-                : [],
+        disabledPaths: disabledPaths[mode] ?? [],
         plugins: [
           {
             id: "dispatch-application",

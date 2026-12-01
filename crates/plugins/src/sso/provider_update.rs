@@ -63,6 +63,7 @@ impl SsoPlugin {
             .map(super::SsoMutationGuard::resolve::<S>)
             .transpose()?;
         let updated = if let Some(guard) = guard {
+            super::mutation_guard::require_native_transactions(ctx)?;
             let id = authorized.id.clone();
             let provider_id = provider_id.to_owned();
             let verified = self.config.domain_verification;

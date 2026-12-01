@@ -45,7 +45,7 @@ where
         if !data.chain_id.is_finite() {
             return Err(AuthError::bad_request("Wallet chain ID must be finite"));
         }
-        self.in_transaction(true, async move |tx| {
+        self.in_transaction(self.pool().supports_native_transactions(), async move |tx| {
             self.insert_wallet_address(Exec::tx(tx), self.exec(), data)
                 .await
         })

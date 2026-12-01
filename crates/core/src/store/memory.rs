@@ -177,6 +177,7 @@ pub enum MemoryJoinRelation {
 pub struct MemoryAdapter {
     database: MemoryDatabase,
     serial_ids: bool,
+    native_joins: bool,
     default_find_many_limit: f64,
     debug: Option<Arc<debug::DebugState>>,
 }
@@ -193,6 +194,7 @@ impl MemoryAdapter {
         Self {
             database,
             serial_ids: false,
+            native_joins: true,
             default_find_many_limit: 100.0,
             debug: None,
         }
@@ -202,6 +204,13 @@ impl MemoryAdapter {
     #[must_use]
     pub const fn with_default_find_many_limit(mut self, limit: f64) -> Self {
         self.default_find_many_limit = limit;
+        self
+    }
+
+    /// Resolve relations with separate adapter reads after paging the base rows.
+    #[must_use]
+    pub const fn with_fallback_joins(mut self) -> Self {
+        self.native_joins = false;
         self
     }
 
@@ -279,7 +288,7 @@ impl MemoryAdapter {
             .into_iter()
             .map(|index| select_fields(&rows[index], select, joins))
             .collect();
-        if joins.is_empty() || rows.is_empty() {
+        if !self.native_joins || joins.is_empty() || rows.is_empty() {
             return Ok(rows);
         }
         join_records(rows, &database, joins, self.default_find_many_limit)
@@ -309,8 +318,11 @@ impl MemoryAdapter {
                 ("join", debug::joins(joins, self.default_find_many_limit)),
             ]
         });
-        let result = self.read(model, filter, select, joins)?.into_iter().next();
+        let mut result = self.read(model, filter, select, joins)?.into_iter().next();
         debug.data(2, "DB Result", || debug::row(result.as_ref()));
+        if let Some(row) = &mut result {
+            self.complete_fallback_joins(std::slice::from_mut(row), joins)?;
+        }
         debug.data(3, "Parsed Result", || debug::row(result.as_ref()));
         Ok(result)
     }
@@ -382,8 +394,57 @@ impl MemoryAdapter {
         rows.truncate(slice_index(limit, rows.len()));
         let logged_rows = || JsValue::Array(rows.iter().cloned().map(JsValue::Object).collect());
         debug.data(2, "DB Result", logged_rows);
-        debug.data(3, "Parsed Result", logged_rows);
+        self.complete_fallback_joins(&mut rows, query.joins)?;
+        debug.data(3, "Parsed Result", || {
+            JsValue::Array(rows.iter().cloned().map(JsValue::Object).collect())
+        });
         Ok(rows)
+    }
+
+    fn complete_fallback_joins(
+        &self,
+        rows: &mut [JsObject],
+        joins: &[MemoryJoin<'_>],
+    ) -> AuthResult<()> {
+        if self.native_joins || rows.is_empty() || joins.is_empty() {
+            return Ok(());
+        }
+        let database = self.database.lock()?;
+        for row in rows {
+            // Each join uses the original base fields, even if a relation name
+            // matches one of those fields.
+            let mut relations = Vec::with_capacity(joins.len());
+            for join in joins {
+                let mut matching = match row.get(join.from) {
+                    Some(key) if !key.is_null() && !key.is_undefined() => database
+                        .get(join.model)
+                        .ok_or_else(|| unknown_model(join.model))?
+                        .iter()
+                        .filter(|related| {
+                            related
+                                .get(join.to)
+                                .is_some_and(|value| key.strictly_equal(value))
+                        })
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                };
+                let value = match join.relation {
+                    MemoryJoinRelation::One => matching
+                        .first()
+                        .map_or(JsValue::Null, |&row| JsValue::Object(row.clone())),
+                    MemoryJoinRelation::Many { limit } => {
+                        matching.truncate(slice_index(
+                            limit.unwrap_or(self.default_find_many_limit),
+                            matching.len(),
+                        ));
+                        JsValue::Array(matching.into_iter().cloned().map(JsValue::Object).collect())
+                    }
+                };
+                relations.push((join.output.into(), value));
+            }
+            row.extend(relations);
+        }
+        Ok(())
     }
 
     /// Update the matching records and return the first updated record.
@@ -578,6 +639,7 @@ impl MemoryAdapter {
                 serial_ids: Arc::clone(&self.database.serial_ids),
             },
             serial_ids: self.serial_ids,
+            native_joins: self.native_joins,
             default_find_many_limit: self.default_find_many_limit,
             debug: self.debug.as_deref().and_then(debug::DebugState::fork),
         };

@@ -735,6 +735,10 @@ impl<S: AuthSchema> SeaOrmStore<S> {
         &self.config
     }
 
+    fn find_many_limit(&self) -> alibi_core::config::FindManyLimit {
+        self.config.advanced.database.find_many_limit()
+    }
+
     pub(crate) fn hooks(&self) -> &[Arc<dyn DatabaseHooks<S, SeaOrmBackend>>] {
         &self.hooks
     }
@@ -1034,22 +1038,16 @@ where
         Ok(())
     }
     async fn get_user_sessions(&self, user_id: &str) -> AuthResult<Vec<S::Session>> {
-        use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
-        <S::Session as SeaOrmSessionModel>::Entity::find()
-            .filter(S::Session::user_id_column().eq(S::Session::parse_user_id(user_id)?))
-            .limit(
-                u64::try_from(
-                    self.store
-                        .config()
-                        .advanced
-                        .database
-                        .default_find_many_limit,
-                )
-                .unwrap_or(u64::MAX),
-            )
-            .all(self.tx)
+        self.find_user_sessions_page(user_id, None, self.store.find_many_limit())
             .await
-            .map_err(map_db_err)
+    }
+    async fn find_user_sessions_page(
+        &self,
+        user_id: &str,
+        expires_after: Option<chrono::DateTime<chrono::Utc>>,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<S::Session>> {
+        SeaOrmStore::<S>::find_user_sessions_on(self.tx, user_id, expires_after, limit).await
     }
     async fn list_oauth_tokens_for_session(
         &self,
@@ -1742,6 +1740,52 @@ pub(crate) fn bind_page(
                 values.0.push(Value::Double(Some(number)));
             }
         }
+    }
+    Ok(statement)
+}
+
+async fn select_limited<E: EntityTrait>(
+    query: sea_orm::Select<E>,
+    db: &impl sea_orm::ConnectionTrait,
+    limit: alibi_core::config::FindManyLimit,
+) -> AuthResult<Vec<E::Model>> {
+    select_models_limited(query, db, limit).await
+}
+
+async fn select_models_limited<E: EntityTrait, M: sea_orm::FromQueryResult + Send>(
+    query: sea_orm::Select<E>,
+    db: &impl sea_orm::ConnectionTrait,
+    limit: alibi_core::config::FindManyLimit,
+) -> AuthResult<Vec<M>> {
+    use alibi_core::config::FindManyLimit;
+    use sea_orm::{QuerySelect, QueryTrait};
+    match limit {
+        FindManyLimit::Integer(value) => query
+            .limit(u64::try_from(value).unwrap_or(u64::MAX))
+            .into_model::<M>()
+            .all(db)
+            .await
+            .map_err(map_db_err),
+        FindManyLimit::Number(value) => {
+            let statement = bind_limit(query.build(db.get_database_backend()), value)?;
+            M::find_by_statement(statement)
+                .all(db)
+                .await
+                .map_err(map_db_err)
+        }
+    }
+}
+
+fn bind_limit(mut statement: sea_orm::Statement, limit: f64) -> AuthResult<sea_orm::Statement> {
+    // SeaQuery renders locking after paging. Keep the lock at the end when binding a raw limit.
+    let lock = statement
+        .sql
+        .rfind(" FOR UPDATE")
+        .or_else(|| statement.sql.rfind(" FOR SHARE"));
+    let suffix = lock.map(|at| statement.sql.split_off(at));
+    let mut statement = bind_page(statement, Some(limit), None)?;
+    if let Some(suffix) = suffix {
+        statement.sql.push_str(&suffix);
     }
     Ok(statement)
 }

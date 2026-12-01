@@ -1,4 +1,5 @@
 use crate::HttpMethod;
+use crate::utils::json::{JsObject, JsValue};
 use std::collections::HashMap;
 /// Generates the [`AuthPlugin`](crate::AuthPlugin) impl for a plugin with static route dispatch.
 ///
@@ -20,6 +21,7 @@ macro_rules! impl_auth_plugin {
     (@pat delete) => { $crate::HttpMethod::Delete };
     (@pat patch) => { $crate::HttpMethod::Patch };
     (@pat head) => { $crate::HttpMethod::Head };
+    (@pat wildcard) => { $crate::HttpMethod::Wildcard };
 
     (@route get) => { $crate::AuthRoute::get };
     (@route post) => { $crate::AuthRoute::post };
@@ -69,6 +71,39 @@ macro_rules! impl_auth_plugin {
 pub struct ResolvedEndpoint {
     pub path: String,
     pub params: HashMap<String, String>,
+}
+
+/// Route captures in JavaScript property order, including unmatched groups.
+#[derive(Clone, Debug, Default)]
+pub struct RouteParams(pub JsObject);
+
+impl RouteParams {
+    /// Project captures into the native string map used by existing plugins.
+    #[must_use]
+    pub fn strings(&self) -> HashMap<String, String> {
+        self.0
+            .iter()
+            .filter_map(|(name, value)| {
+                let JsValue::String(value) = value else {
+                    return None;
+                };
+                Some((
+                    name.as_str()?.to_owned(),
+                    String::from_utf16_lossy(value.code_units()),
+                ))
+            })
+            .collect()
+    }
+}
+
+/// Syntax for endpoint and router middleware patterns declared by a plugin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RouteSyntax {
+    /// Accept Axum-style whole-segment parameters such as `{id}`.
+    #[default]
+    Native,
+    /// Interpret braces as groups, as in Better Call and rou3.
+    BetterCall,
 }
 
 /// Route definition for plugins.

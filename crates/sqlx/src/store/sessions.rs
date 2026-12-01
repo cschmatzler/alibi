@@ -262,11 +262,11 @@ where
         Self::find_user_sessions_on(exec, user_id, Some(now), self.find_many_limit()).await
     }
 
-    async fn find_user_sessions_on(
+    pub(super) async fn find_user_sessions_on(
         exec: Exec<'_>,
         user_id: &str,
         expires_after: Option<DateTime<Utc>>,
-        limit: i64,
+        limit: alibi_core::config::FindManyLimit,
     ) -> AuthResult<Vec<S::Session>> {
         let user_id = S::Session::parse_user_id(user_id)?;
         let table = <S::Session as SqlxModel>::TABLE;
@@ -282,8 +282,7 @@ where
                 S::Session::timestamp_value(S::Session::expires_at_column(), at),
             );
         }
-        sql.push(" LIMIT ");
-        sql.bind(limit);
+        super::bind_limit(&mut sql, limit);
         exec.fetch_all(sql).await
     }
 
@@ -616,13 +615,21 @@ where
         expires_after: Option<DateTime<Utc>>,
         limit: usize,
     ) -> AuthResult<Vec<S::Session>> {
-        Self::find_user_sessions_on(
-            self.exec(),
+        self.find_user_sessions_page(
             user_id,
             expires_after,
-            i64::try_from(limit).unwrap_or(i64::MAX),
+            alibi_core::config::FindManyLimit::Integer(limit),
         )
         .await
+    }
+
+    async fn find_user_sessions_page(
+        &self,
+        user_id: &str,
+        expires_after: Option<DateTime<Utc>>,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<S::Session>> {
+        Self::find_user_sessions_on(self.exec(), user_id, expires_after, limit).await
     }
 
     async fn update_session_fields(

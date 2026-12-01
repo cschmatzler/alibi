@@ -1,0 +1,361 @@
+import { posix } from "node:path";
+
+import { parse } from "@babel/parser";
+import type { createAuthClient } from "better-auth/client";
+import { transform } from "esbuild";
+import type { expect } from "vitest";
+
+import { digest } from "./common";
+import { recordPinnedTest } from "./evidence";
+import { readPinnedSourceFile } from "./source";
+
+type TestBindings = {
+  client: ReturnType<typeof createAuthClient>;
+  expect: typeof expect;
+};
+
+function proofFor(
+  path: string,
+  sourceSha256: string,
+  text: string,
+  name: string,
+  entry: { start?: number | null; end?: number | null },
+) {
+  const { start, end } = entry;
+  if (start == null || end == null) throw new Error(`Missing pinned test offsets: ${name}`);
+  return {
+    id: `git:${path}#upstream-test:${start}:${end}:${name}`,
+    sourceSha256,
+    snippetSha256: digest(text.slice(start, end)),
+  };
+}
+
+/** This bridge accepts a literal suite with only the default client's setup.
+ * The body of each upstream test executes unchanged against the supplied client.
+ */
+export async function pinnedClientTests(path: string, sha256: string) {
+  const text = await readPinnedSourceFile(path, sha256);
+  const statements = parse(text, { sourceType: "module", plugins: ["typescript"] }).program.body;
+  const testInstance = "packages/better-auth/src/test-utils/test-instance";
+  const unsupported = (part: string): never => {
+    throw new Error(`Unsupported upstream client test ${part} in ${path}`);
+  };
+  const imports = new Set<string>();
+  const executable = statements.filter((statement) => {
+    if (statement.type !== "ImportDeclaration") return true;
+    for (const specifier of statement.specifiers) {
+      if (
+        specifier.type !== "ImportSpecifier" ||
+        specifier.imported.type !== "Identifier" ||
+        specifier.imported.name !== specifier.local.name
+      ) {
+        return unsupported("import");
+      }
+      const { name } = specifier.local;
+      if (
+        (statement.source.value === "vitest" && ["describe", "expect", "it"].includes(name)) ||
+        (statement.source.value.startsWith(".") &&
+          posix.normalize(posix.join(posix.dirname(path), statement.source.value)) ===
+            testInstance &&
+          name === "getTestInstance")
+      ) {
+        imports.add(name);
+      } else {
+        return unsupported("import");
+      }
+    }
+    return false;
+  });
+  if (imports.size !== 4 || executable.length !== 1) return unsupported("module");
+  const [entry] = executable;
+  if (entry?.type !== "ExpressionStatement" || entry.expression.type !== "CallExpression") {
+    return unsupported("suite declaration");
+  }
+  const { callee, arguments: args } = entry.expression;
+  const [suiteName, suite] = args;
+  if (
+    callee.type !== "Identifier" ||
+    callee.name !== "describe" ||
+    args.length !== 2 ||
+    suiteName?.type !== "StringLiteral" ||
+    suite?.type !== "ArrowFunctionExpression" ||
+    suite.body.type !== "BlockStatement" ||
+    suite.params.length ||
+    !suite.async
+  ) {
+    return unsupported("suite arguments");
+  }
+  const [setup, ...cases] = suite.body.body;
+  if (
+    setup?.type !== "VariableDeclaration" ||
+    setup.kind !== "const" ||
+    setup.declarations.length !== 1
+  ) {
+    return unsupported("client setup");
+  }
+  const [declaration] = setup.declarations;
+  if (
+    declaration?.id.type !== "ObjectPattern" ||
+    declaration.id.properties.length !== 1 ||
+    declaration.init?.type !== "AwaitExpression" ||
+    declaration.init.argument.type !== "CallExpression" ||
+    declaration.init.argument.callee.type !== "Identifier" ||
+    declaration.init.argument.callee.name !== "getTestInstance" ||
+    declaration.init.argument.arguments.length !== 0
+  ) {
+    return unsupported("client setup arguments");
+  }
+  const [binding] = declaration.id.properties;
+  if (
+    binding?.type !== "ObjectProperty" ||
+    !binding.shorthand ||
+    binding.value.type !== "Identifier" ||
+    binding.value.name !== "client"
+  ) {
+    return unsupported("client binding");
+  }
+  const titles = new Set<string>();
+  return cases.map((statement) => {
+    if (
+      statement.type !== "ExpressionStatement" ||
+      statement.expression.type !== "CallExpression"
+    ) {
+      return unsupported("case declaration");
+    }
+    const { callee, arguments: args } = statement.expression;
+    const [title, body] = args;
+    if (
+      callee.type !== "Identifier" ||
+      callee.name !== "it" ||
+      args.length !== 2 ||
+      title?.type !== "StringLiteral" ||
+      body?.type !== "ArrowFunctionExpression" ||
+      !body.async ||
+      body.params.length ||
+      body.start == null ||
+      body.end == null ||
+      titles.has(title.value)
+    ) {
+      return unsupported("case arguments");
+    }
+    titles.add(title.value);
+    // The pinned source archive was authenticated before this code was read.
+    const invoke = new Function(
+      "client",
+      "expect",
+      `"use strict"; return (${text.slice(body.start, body.end)})();`,
+    ) as (client: TestBindings["client"], assertions: TestBindings["expect"]) => Promise<void>;
+    const name = `${suiteName.value} > ${title.value}`;
+    const proof = proofFor(path, sha256, text, name, statement.expression);
+    return {
+      name,
+      async run({ client, expect }: TestBindings) {
+        await invoke(client, expect);
+        recordPinnedTest(proof);
+      },
+    };
+  });
+}
+
+/** Reuse named case bodies from suites whose setup is supplied by a paired fixture.
+ * The case callback stays byte-for-byte identical apart from TypeScript erasure.
+ * The caller supplies the same fixture inputs and bindings the original case uses.
+ */
+export async function selectedPinnedTests<Bindings extends Record<string, unknown>>(
+  path: string,
+  sha256: string,
+  suiteName: string,
+  titles: readonly string[],
+) {
+  const text = await readPinnedSourceFile(path, sha256);
+  const statements = parse(text, { sourceType: "module", plugins: ["typescript"] }).program.body;
+  const suites = statements.flatMap((statement) => {
+    if (
+      statement.type !== "ExpressionStatement" ||
+      statement.expression.type !== "CallExpression"
+    ) {
+      return [];
+    }
+    const { callee, arguments: args } = statement.expression;
+    const [title, body] = args;
+    return callee.type === "Identifier" &&
+      callee.name === "describe" &&
+      args.length === 2 &&
+      title?.type === "StringLiteral" &&
+      title.value === suiteName &&
+      body?.type === "ArrowFunctionExpression" &&
+      body.body.type === "BlockStatement"
+      ? [body.body.body]
+      : [];
+  });
+  const [suite] = suites;
+  if (!suite || suites.length !== 1) {
+    throw new Error(`Expected one pinned suite: ${path} > ${suiteName}`);
+  }
+  const byTitle = Map.groupBy(
+    suite.flatMap((statement) => {
+      if (
+        statement.type !== "ExpressionStatement" ||
+        statement.expression.type !== "CallExpression"
+      ) {
+        return [];
+      }
+      const { callee, arguments: args } = statement.expression;
+      const [title, body] = args;
+      return callee.type === "Identifier" &&
+        callee.name === "it" &&
+        args.length === 2 &&
+        title?.type === "StringLiteral" &&
+        body?.type === "ArrowFunctionExpression" &&
+        body.params.length === 0 &&
+        body.start != null &&
+        body.end != null
+        ? [
+            {
+              title: title.value,
+              caseNode: statement.expression,
+              callback: text.slice(body.start, body.end),
+            },
+          ]
+        : [];
+    }),
+    ({ title }) => title,
+  );
+  return Promise.all(
+    titles.map(async (title) => {
+      const name = `${suiteName} > ${title}`;
+      const matches = byTitle.get(title);
+      const match = matches?.[0];
+      if (!match || matches?.length !== 1) {
+        throw new Error(`Expected one pinned test: ${path} > ${name}`);
+      }
+      const { caseNode, callback } = match;
+      const { code } = await transform(`const runPinned = (${callback});`, {
+        loader: "ts",
+        sourcefile: path,
+      });
+      const proof = proofFor(path, sha256, text, name, caseNode);
+      return {
+        name,
+        async run(bindings: Bindings) {
+          const values = Object.entries(bindings);
+          const invoke = new Function(
+            ...values.map(([key]) => key),
+            `"use strict"; ${code}\nreturn runPinned();`,
+          );
+          await invoke(...values.map(([, value]) => value));
+          recordPinnedTest(proof);
+        },
+      };
+    }),
+  );
+}
+
+function literalStrings(node: unknown, values: Set<string>) {
+  if (typeof node !== "object" || node === null) return;
+  if ("type" in node && node.type === "StringLiteral" && "value" in node && typeof node.value === "string") {
+    values.add(node.value);
+    return;
+  }
+  for (const child of Object.values(node)) literalStrings(child, values);
+}
+
+/** Reuse a nested suite whose only setup is imported, synchronous functions. */
+export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
+  path: string,
+  sha256: string,
+  allowedImports: Readonly<Record<string, readonly string[]>>,
+) {
+  const text = await readPinnedSourceFile(path, sha256);
+  const parsed = parse(text, { sourceType: "module", plugins: ["typescript"] });
+  type Statement = (typeof parsed.program.body)[number];
+  const inputs = new Set<string>();
+  const names = new Set<string>();
+  const cases: { callback: string; rows: string[][]; proof: ReturnType<typeof proofFor> }[] = [];
+
+  function collect(statements: readonly Statement[], suites: readonly string[]) {
+    for (const statement of statements) {
+      if (suites.length === 0 && statement.type === "ImportDeclaration") {
+        const allowed = statement.source.value === "vitest"
+          ? ["describe", "expect", "it"] : allowedImports[statement.source.value];
+        if (allowed && statement.specifiers.length && statement.specifiers.every((specifier) =>
+          specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier" &&
+          specifier.imported.name === specifier.local.name && allowed.includes(specifier.local.name)
+        )) continue;
+        throw new Error(`Unsupported pure-suite import in ${path}`);
+      }
+      if (statement.type !== "ExpressionStatement" || statement.expression.type !== "CallExpression") {
+        throw new Error(`Unsupported pure-suite statement in ${path}`);
+      }
+      const { callee, arguments: args } = statement.expression;
+      const [title, body] = args;
+      if (args.length !== 2 || title?.type !== "StringLiteral" ||
+        body?.type !== "ArrowFunctionExpression" || body.async ||
+        body.body.type !== "BlockStatement" || body.start == null || body.end == null) {
+        throw new Error(`Unsupported pure-suite callback in ${path}`);
+      }
+      if (callee.type === "Identifier" && callee.name === "describe" && !body.params.length) {
+        collect(body.body.body, [...suites, title.value]);
+        continue;
+      }
+      const name = [...suites, title.value].join(" > ");
+      if (suites.length === 0 || names.has(name)) {
+        throw new Error(`Unsupported pure-suite case ${name} in ${path}`);
+      }
+      let rows: string[][];
+      if (callee.type === "Identifier" && callee.name === "it" && !body.params.length) {
+        rows = [[]];
+      } else if (
+        callee.type === "CallExpression" && callee.arguments.length === 1 &&
+        callee.callee.type === "MemberExpression" && !callee.callee.computed &&
+        callee.callee.object.type === "Identifier" && callee.callee.object.name === "it" &&
+        callee.callee.property.type === "Identifier" && callee.callee.property.name === "each" &&
+        callee.arguments[0]?.type === "ArrayExpression" && callee.arguments[0].elements.length > 0
+      ) {
+        rows = callee.arguments[0].elements.map((row) => {
+          if (row?.type !== "ArrayExpression" || row.elements.length !== body.params.length) {
+            throw new Error(`Unsupported pure-suite row for ${name} in ${path}`);
+          }
+          return row.elements.map((value) => {
+            if (value?.type !== "StringLiteral") {
+              throw new Error(`Unsupported pure-suite argument for ${name} in ${path}`);
+            }
+            inputs.add(value.value);
+            return value.value;
+          });
+        });
+      } else {
+        throw new Error(`Unsupported pure-suite case ${name} in ${path}`);
+      }
+      names.add(name);
+      literalStrings(body.body, inputs);
+      cases.push({
+        callback: text.slice(body.start, body.end),
+        rows,
+        proof: proofFor(path, sha256, text, name, statement.expression),
+      });
+    }
+  }
+
+  collect(parsed.program.body, []);
+  if (!cases.length) throw new Error(`Empty pure suite in ${path}`);
+  const { code } = await transform(
+    `const pinnedCases = [${cases.map(({ callback }) => `(${callback})`).join(",\n")}];`,
+    { loader: "ts", sourcefile: path },
+  );
+  return {
+    inputs: [...inputs],
+    run(bindings: Bindings, options: { record?: boolean } = {}) {
+      const values = Object.entries(bindings);
+      const bind = new Function(
+        ...values.map(([key]) => key),
+        `"use strict"; ${code}\nreturn pinnedCases;`,
+      ) as (...input: unknown[]) => ((...args: string[]) => void)[];
+      const callbacks = bind(...values.map(([, value]) => value));
+      cases.forEach(({ proof, rows }, index) => {
+        for (const row of rows) callbacks[index]!(...row);
+        if (options.record !== false) recordPinnedTest(proof);
+      });
+    },
+  };
+}

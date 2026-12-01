@@ -169,7 +169,7 @@ impl SchemaValidation {
     /// and supply a reference whose address is stable across pool clones.
     #[doc(hidden)]
     #[must_use]
-    pub fn with_database_identity<T>(identity: &T) -> Self {
+    pub fn with_database_identity<T: ?Sized>(identity: &T) -> Self {
         let id = std::ptr::from_ref(identity).addr();
         let mut revisions = DATABASE_REVISIONS
             .lock()

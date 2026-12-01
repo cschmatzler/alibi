@@ -104,10 +104,7 @@ async function memoryRelationsProbe() {
 
 async function memoryDebugProbe() {
   const model = "widget";
-  const adapter = memoryAdapter(
-    { widget: [] },
-    { debugLogs: { isRunningAdapterTests: true } },
-  )({
+  const options = {
     plugins: [
       {
         id: "debug-widget",
@@ -121,18 +118,24 @@ async function memoryDebugProbe() {
         },
       },
     ],
-  });
+  } satisfies BetterAuthOptions;
+  const adapter = memoryAdapter(
+    { widget: [] },
+    { debugLogs: { isRunningAdapterTests: true } },
+  )(options);
   const { adapterTestDebugLogs: log } = adapter as typeof adapter & {
     adapterTestDebugLogs: { printDebugLogs(): void; resetDebugLogs(): void };
   };
   const where = [{ field: "id", value: "fixed" }];
   const entries: {
     operation: string;
+    sequence: number;
     step: number;
     steps: number;
     action: string;
     fields: unknown;
   }[] = [];
+  let firstSequence: number | undefined;
   const operation = async (execute: () => Promise<unknown>) => {
     await execute();
     const printed: unknown[] = [];
@@ -159,8 +162,10 @@ async function memoryDebugProbe() {
       const message = printed[index + 1];
       const title = typeof message === "string" && /^(\w+)(?: \(([^)]+)\))?:$/.exec(clean(message));
       if (!title) throw new Error("Invalid memory adapter log message");
+      firstSequence ??= Number(stamp[1]);
       entries.push({
         operation: title[1]!,
+        sequence: Number(stamp[1]) - firstSequence,
         step: Number(stamp[2]),
         steps: Number(stamp[3]),
         action: title[2] ?? "",
@@ -182,6 +187,7 @@ async function memoryDebugProbe() {
       sortBy: { field: "count", direction: "desc" },
     }),
   );
+  await memoryAdapter({ widget: [] })(options).count({ model });
   await operation(() => adapter.count({ model, where }));
   await operation(() => adapter.update({ model, where, update: { name: "Updated" } }));
   await operation(() => adapter.updateMany({ model, where, update: { count: 3 } }));
@@ -697,7 +703,7 @@ export async function customJoinsProbe() {
     { id: "grace", email: "grace@example.test" },
     { id: "empty", email: "empty@example.test" },
   ];
-  const adapter = memoryAdapter({
+  const database = {
     account: users,
     identity: [],
     session: [
@@ -708,7 +714,13 @@ export async function customJoinsProbe() {
       { id: "04", userId: "grace", token: "other" },
       { id: "05", userId: "absent", token: "orphan" },
     ],
-  })(options);
+  };
+  const adapter = memoryAdapter(database)(options);
+  const fallbackOptions = {
+    ...options,
+    advanced: { database: { ...options.advanced.database, joins: false } },
+  };
+  const fallback = memoryAdapter(database)(fallbackOptions);
   const owner = (token: string) =>
     adapter.findOne<{ token: string; userId: string; user: { email: string } | null }>({
       model: "session",
@@ -718,8 +730,8 @@ export async function customJoinsProbe() {
     });
   const first = await owner("first");
   const orphan = await owner("orphan");
-  const many = async (limit?: number) => {
-    const rows = await adapter.findMany<{ id: string; session: { token: string }[] }>({
+  const many = async (store: typeof adapter, limit?: number) => {
+    const rows = await store.findMany<{ id: string; session: { token: string }[] }>({
       model: "user",
       select: ["id"],
       sortBy: { field: "id", direction: "asc" },
@@ -730,15 +742,17 @@ export async function customJoinsProbe() {
   };
 
   const missingTable = memoryAdapter({ account: users })(options);
-  const missing = (id: string) =>
-    missingTable.findMany({
+  const fallbackMissing = memoryAdapter({ account: users })(fallbackOptions);
+  const missing = (store: typeof adapter, id: string, limit?: number) =>
+    store.findMany({
       model: "user",
       where: [{ field: "id", value: id }],
       join: { session: true },
+      limit,
     });
   let missingJoinError: string | null = null;
   try {
-    await missing("ada");
+    await missing(missingTable, "ada");
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     missingJoinError = error.message;
@@ -747,11 +761,19 @@ export async function customJoinsProbe() {
     owner: first && { email: first.user?.email, projection: Object.keys(first).sort() },
     orphan: orphan?.user,
     absentSession: await owner("absent"),
-    defaultLimit: await many(),
-    single: await many(1),
-    fractional: await many(1.2),
-    zero: await many(0),
+    defaultLimit: await many(adapter),
+    single: await many(adapter, 1),
+    fractional: await many(adapter, 1.2),
+    zero: await many(adapter, 0),
+    fallback: {
+      defaultLimit: await many(fallback),
+      fractional: await many(fallback, 1.2),
+      negative: await many(fallback, -1.2),
+      nan: await many(fallback, NaN),
+      infinite: await many(fallback, Infinity),
+      skippedJoin: await missing(fallbackMissing, "ada", 0),
+    },
     missingJoinError,
-    emptyJoin: await missing("absent"),
+    emptyJoin: await missing(missingTable, "absent"),
   });
 }

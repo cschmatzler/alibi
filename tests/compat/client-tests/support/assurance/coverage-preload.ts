@@ -22,7 +22,7 @@ import {
 import { instrumentControlFlow } from "./control-flow.ts";
 import { CoverageScope } from "./coverage-scope.ts";
 import { coverageSchema, type ScenarioCoverage } from "./evidence.ts";
-import type { RuntimeInventory, RuntimeMutations } from "./inventory";
+import type { RuntimeInventory, RuntimeMutation } from "./inventory";
 
 const runId = process.env.COMPAT_ASSURANCE_RUN_ID;
 const readyPath = process.env.COMPAT_ASSURANCE_BRIDGE_FILE;
@@ -73,17 +73,15 @@ const roots = clientWorker
 const expected = new Map(inventory.sources.map((source) => [source.id, source]));
 const controlProbes = Map.groupBy(inventory.controlProbes, ({ source }) => source);
 const loaded = new Set<string>();
-const mutationId = process.env.COMPAT_ASSURANCE_SOURCE_MUTATION;
+const mutationPath = process.env.COMPAT_ASSURANCE_SOURCE_MUTATION_PATH;
+const mutation = mutationPath ? await loadMutation(mutationPath) : undefined;
 
-const mutation = mutationId ? await loadMutation(mutationId) : undefined;
-
-async function loadMutation(id: string) {
-  const registry = (await readJSON(inventoryPath + ".mutations")) as RuntimeMutations;
-  if (registry.inventoryDigest !== inventory.digest)
-    throw new Error("Stale source mutation registry");
-  const mutation = registry.mutations.find((candidate) => candidate.id === id);
-  if (!mutation) throw new Error("Unknown source mutation; regenerate the independent inventory");
-  return mutation;
+async function loadMutation(path: string) {
+  const variant = (await readJSON(path)) as RuntimeMutation;
+  if (variant.inventoryDigest !== inventory.digest || !variant.mutation?.id) {
+    throw new Error("Missing or stale source mutation manifest");
+  }
+  return variant.mutation;
 }
 
 const runtime = globalThis as typeof globalThis & {
@@ -343,7 +341,7 @@ async function startBridge(path: string) {
           ...options.env,
           COMPAT_ASSURANCE_RUN_ID: runId,
           COMPAT_ASSURANCE_INVENTORY: inventoryPath,
-          COMPAT_ASSURANCE_SOURCE_MUTATION: mutation?.id,
+          COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: mutationPath,
           COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
           COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
           COMPAT_ASSURANCE_VITEST_WORKER: probe ? "1" : undefined,

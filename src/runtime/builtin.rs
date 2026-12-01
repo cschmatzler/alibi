@@ -1,15 +1,16 @@
 use super::{
-    Alibi, AuthContext, AuthRequest, AuthResponse, AuthResult, AuthSchema, HttpMethod, OkResponse,
-    core_paths,
+    Alibi, AuthContext, AuthRequest, AuthResponse, AuthResult, AuthRoute, AuthSchema, HttpMethod,
+    OkResponse, core_paths,
 };
 impl<S: AuthSchema> Alibi<S> {
     /// Handle core authentication requests.
     pub(in crate::runtime) async fn handle_core_request(
         &self,
+        route: &AuthRoute,
         req: &AuthRequest,
         context: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
-        match (req.method(), req.path()) {
+        match (&route.method, route.path.as_str()) {
             (HttpMethod::Get, core_paths::OK) => {
                 Ok(Some(AuthResponse::json(200, &OkResponse { ok: true })?))
             }

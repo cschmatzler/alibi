@@ -1363,14 +1363,8 @@ fn registered_redirect(metadata: &Value, requested: &str) -> bool {
 /// Native HTTP callbacks may change their port, not any other raw URI byte.
 fn loopback_without_port(uri: &str) -> Option<String> {
     let parsed = url::Url::parse(uri).ok()?;
-    let host = parsed.host_str()?.trim_matches(['[', ']']);
-    let loopback = host == "localhost"
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
-            std::net::IpAddr::V4(ip) => ip.is_loopback(),
-            std::net::IpAddr::V6(ip) => {
-                ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
-            }
-        });
+    let host = parsed.host_str()?;
+    let loopback = host == "localhost" || alibi_core::utils::host::is_loopback_ip(host);
     if parsed.scheme() != "http" || !loopback {
         return None;
     }
@@ -1455,11 +1449,9 @@ fn browser_redirect(req: &impl SessionRequest, target: &str) -> AuthResult<Endpo
     let json = req.session_headers().iter().any(|(name, value)| {
         name.eq_ignore_ascii_case("accept") && value.contains("application/json")
     });
-    let fetch = req.physical_request().is_some_and(|request| {
-        request
-            .header("sec-fetch-mode")
-            .is_some_and(|value| value == "cors")
-    });
+    let fetch = alibi_core::utils::fetch_metadata::is_browser_fetch_request(
+        req.physical_request().into_iter().flat_map(|request| &request.headers),
+    );
     if json || fetch {
         EndpointResponse::json(&json!({"redirect":true,"url":target}))
     } else {

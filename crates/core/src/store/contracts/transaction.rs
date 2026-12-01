@@ -268,6 +268,19 @@ pub trait AuthTransaction<S: AuthSchema>: Send + Sync {
             .filter(|session| session.expires_at() > at)
             .collect())
     }
+
+    async fn find_user_sessions_page(
+        &self,
+        user_id: &str,
+        expires_after: Option<chrono::DateTime<chrono::Utc>>,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<S::Session>> {
+        let rows = match expires_after {
+            Some(at) => self.get_live_user_sessions(user_id, at).await?,
+            None => self.get_user_sessions(user_id).await?,
+        };
+        Ok(limit.collect(rows.into_iter()))
+    }
     async fn list_oauth_tokens_for_session(
         &self,
         _kind: crate::store::OAuthTokenKind,
@@ -771,6 +784,12 @@ pub enum AfterCommitErrorPolicy {
 }
 #[async_trait]
 pub trait TransactionStore<S: AuthSchema>: Send + Sync {
+    /// Whether callbacks use a transaction with commit and rollback semantics.
+    /// Adapters with an explicit nontransactional fallback report it here.
+    fn supports_native_transactions(&self) -> bool {
+        true
+    }
+
     /// Identify the adapter in schema validation diagnostics.
     fn schema_adapter_id(&self) -> &'static str {
         "custom"

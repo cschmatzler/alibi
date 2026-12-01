@@ -49,41 +49,7 @@ pub(crate) fn parse_email(email: &str) -> AuthResult<String> {
     Ok(normalized)
 }
 
-// This is the exact practical-email grammar used by the pinned Zod runtime.
-// The HTML5/validator grammar accepts addresses such as `x@y.c` and local
-// punctuation which Better Auth rejects, so those validators are unsuitable.
-pub(crate) fn is_valid_email(email: &str) -> bool {
-    let Some((local, domain)) = email.split_once('@') else {
-        return false;
-    };
-    if local.is_empty() || local.split('.').any(str::is_empty) {
-        return false;
-    }
-    if !local
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"_'+-.".contains(&b))
-        || !local
-            .as_bytes()
-            .last()
-            .is_some_and(|b| b.is_ascii_alphanumeric() || b"_+-".contains(b))
-    {
-        return false;
-    }
-    let labels: Vec<&str> = domain.split('.').collect();
-    labels.len() > 1
-        && labels
-            .last()
-            .is_some_and(|last| last.len() >= 2 && last.bytes().all(|b| b.is_ascii_alphabetic()))
-        && labels.iter().all(|label| {
-            label
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphanumeric)
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
-}
+pub(crate) use alibi_core::utils::email::is_valid_email;
 
 /// Parse the upstream schema at the HTTP boundary. The error includes all
 /// failed fields in declaration order, including explicitly null optionals.

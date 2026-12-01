@@ -17,17 +17,5 @@ pub fn syntax_issue(uri: &str) -> Option<&'static str> {
 }
 
 pub fn loopback_host(url: &url::Url) -> bool {
-    let host = url
-        .host_str()
-        .unwrap_or_default()
-        .trim_matches(['[', ']'])
-        .trim_end_matches('.');
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
-            std::net::IpAddr::V4(ip) => ip.is_loopback(),
-            std::net::IpAddr::V6(ip) => {
-                ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
-            }
-        })
+    url.host_str().is_some_and(super::host::is_loopback_host)
 }

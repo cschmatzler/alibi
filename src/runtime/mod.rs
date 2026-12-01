@@ -4,8 +4,11 @@ mod builder;
 mod builtin;
 mod endpoint;
 mod endpoint_hooks;
+mod endpoint_registry;
 mod http;
 mod http_hooks;
+mod published_endpoint_keys;
+mod route_pattern;
 use alibi_core::{
     AuthConfig, AuthContext, AuthError, AuthInitContext, AuthPlugin, AuthRequest, AuthResponse,
     AuthResult, AuthRoute, AuthSchema, AuthStore, BeforeRequestAction, EmailProvider,
@@ -32,6 +35,8 @@ pub struct Alibi<S: AuthSchema> {
     session_manager: SessionManager<S>,
     pub(super) context: AuthContext<S>,
     openapi: Arc<OpenApiRegistry>,
+    endpoints: endpoint_registry::EndpointRegistry,
+    route_patterns: route_pattern::RoutePatterns,
     schema_tables: Vec<alibi_core::store::schema_validation::ExpectedTable>,
     pub(super) endpoint_hooks: Vec<Arc<dyn alibi_core::endpoint::EndpointHook<S>>>,
 }
@@ -143,19 +148,17 @@ impl<S: AuthSchema> Alibi<S> {
         &self.session_manager
     }
 
-    /// Get all routes from plugins.
+    /// Get effective HTTP routes contributed by plugins.
     #[must_use]
     pub fn routes(&self) -> Vec<(String, &dyn AuthPlugin<S>)> {
-        let mut routes = Vec::new();
-        for plugin in &self.plugins {
-            for route in plugin.routes() {
-                routes.push((route.path, plugin.as_ref()));
-            }
-        }
-        routes
+        self.endpoints
+            .http_routes(&self.plugins)
+            .iter()
+            .filter_map(|(owner, route)| Some((route.path.clone(), owner.plugin(&self.plugins)?)))
+            .collect()
     }
 
-    /// Snapshot of actual registered routes, independent of documentation filters.
+    /// Snapshot of declared routes, independent of dispatch and documentation filters.
     /// The native embedding endpoint `/__test/openapi.json` is owned by `OpenApiPlugin`.
     #[must_use]
     pub fn registered_routes(&self) -> Vec<AuthRoute> {

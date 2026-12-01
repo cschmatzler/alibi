@@ -57,12 +57,14 @@ pub enum HttpRequestAction {
     ReplaceRequest(Box<AuthRequest>),
 }
 
-/// Endpoint output distinguishing a logical value from a native raw response.
-/// Raw responses bypass completed endpoint hooks, while HTTP response hooks
-/// still observe them, matching a Source endpoint returning a `Response`.
+/// Endpoint output and its handling by completed endpoint hooks.
+/// Raw responses bypass completed endpoint hooks. HTTP response hooks
+/// still observe them.
 #[derive(Debug)]
 pub enum HttpEndpointResponse {
     Value(AuthResponse),
+    /// An HTTP response returned as the logical value of a completed endpoint.
+    Response(AuthResponse),
     Raw(AuthResponse),
 }
 
@@ -74,6 +76,11 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
 
     /// Routes that this plugin handles
     fn routes(&self) -> Vec<AuthRoute>;
+
+    /// Select how endpoint and router middleware paths interpret brace groups.
+    fn route_syntax(&self) -> super::RouteSyntax {
+        super::RouteSyntax::Native
+    }
 
     /// Physical tables and columns required by this installed plugin.
     fn schema_tables(&self) -> Vec<crate::store::schema_validation::ExpectedTable> {
@@ -93,6 +100,16 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
     /// Trusted operations available through host dispatch, independently of HTTP visibility.
     fn server_endpoints(&self) -> Vec<crate::endpoint::EndpointDefinition> {
         Vec::new()
+    }
+
+    /// The shared Better Auth endpoint key for a route or logical definition.
+    ///
+    /// Dispatch supplies the HTTP route's operation ID or the logical
+    /// definition's name. Map both to the same key when they are two entry
+    /// points for one operation. Later plugins replace earlier declarations of
+    /// that key, including every registered HTTP method.
+    fn endpoint_key(&self, _operation: &str) -> Option<&str> {
+        None
     }
 
     /// Installed logical-call hooks, in this plugin's registration order.
@@ -220,7 +237,7 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
 
     /// Path patterns for middleware that runs on a matched HTTP endpoint,
     /// after body and origin checks and before logical endpoint hooks. Patterns
-    /// accept literal segments, `:name` parameters, `*` and a trailing `**`.
+    /// accept literals, parameters, groups, regular expression captures, and wildcards.
     fn http_middleware_paths(&self) -> Vec<&str> {
         Vec::new()
     }
@@ -235,6 +252,18 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
         _ctx: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
         Ok(None)
+    }
+
+    /// Run router middleware with ordered captures and undefined group values.
+    async fn on_http_middleware_params(
+        &self,
+        pattern: &str,
+        request: &AuthRequest,
+        params: &super::RouteParams,
+        ctx: &AuthContext<S>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        self.on_http_middleware(pattern, request, &params.strings(), ctx)
+            .await
     }
 
     /// Observe the routed HTTP response before transport middleware (including CORS).

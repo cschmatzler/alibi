@@ -16,7 +16,7 @@ impl DeviceCodeStore for StatelessStore {
         fields: serde_json::Map<String, serde_json::Value>,
     ) -> AuthResult<DeviceCode> {
         let device_code = DeviceCode {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: self.generate_model_id("deviceCode")?,
             device_code: input.device_code,
             user_code: input.user_code,
             user_id: input.user_id,
@@ -28,12 +28,14 @@ impl DeviceCodeStore for StatelessStore {
             scope: input.scope,
         };
         let mut state = self.lock()?;
-        _ = state
-            .device_code_fields
-            .insert(device_code.id.clone(), fields);
-        _ = state
-            .device_codes
-            .insert(device_code.id.clone(), device_code.clone());
+        let id = device_code.id.clone();
+        let device_code = super::insert_record(
+            &mut state.device_codes,
+            id.clone(),
+            device_code,
+            "deviceCode",
+        )?;
+        _ = state.device_code_fields.insert(id, fields);
         Ok(device_code)
     }
     async fn device_code_fields(

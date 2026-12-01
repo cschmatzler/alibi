@@ -192,11 +192,7 @@ impl OAuthProviderPlugin {
                 "redirect URI localhost must not include trailing dots: {uri}"
             ));
         }
-        let loopback = host == "localhost"
-            || host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-            || host == "[::1]";
+        let loopback = host == "localhost" || alibi_core::utils::host::is_loopback_ip(host);
         if application == "web" {
             if url.scheme() == "http" && self.insecure_redirect_uri_allowed(&url) {
                 return None;

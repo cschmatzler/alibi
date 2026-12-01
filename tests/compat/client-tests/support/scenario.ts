@@ -37,9 +37,11 @@ function configuredClient(
 
 import {
   assuranceEvent,
+  collectPinnedTests,
   mergeScenarioCoverage,
   type ScenarioCoverage,
   type ScenarioOutcome,
+  type PinnedTestEvidence,
   scenarioCoverage,
   setAssurancePhase,
   withClientCoverage,
@@ -157,6 +159,7 @@ type ScenarioRun = {
   observation: unknown;
   traces: TraceEntry[];
   physicalObservations: PhysicalObservation[];
+  pinnedTests?: PinnedTestEvidence[];
 };
 
 async function runScenario(
@@ -330,10 +333,10 @@ async function runScenario(
 
   let clientCoverage: ScenarioCoverage | undefined;
   try {
-    const observation = await withClientCoverage(
+    const execution = await withClientCoverage(
       label,
       scenarioName,
-      () => scenario(context),
+      () => collectPinnedTests(() => scenario(context)),
       (coverage) => {
         clientCoverage = coverage;
       },
@@ -341,10 +344,11 @@ async function runScenario(
     return {
       oauthURL: health.oauthBaseURL ?? baseURL.replace("localhost", "127.0.0.1"),
       startedAt,
-      observation: normalizeClientValue(observation),
+      observation: normalizeClientValue(execution.result),
       finishedAt: Date.now(),
       traces,
       physicalObservations,
+      pinnedTests: execution.proofs,
     };
   } finally {
     const coverage = await scenarioCoverage("end", label, scenarioName);
@@ -441,6 +445,10 @@ export function compatScenario(
             outcome.coverage.Rust = coverage;
           },
         );
+        if (JSON.stringify(ts.pinnedTests) !== JSON.stringify(rust.pinnedTests)) {
+          throw new Error("Paired sides ran different pinned upstream tests");
+        }
+        outcome.pinnedTests = ts.pinnedTests;
         const observationsDirectory = process.env.COMPAT_OBSERVATIONS_DIR;
         if (observationsDirectory) {
           await mkdir(observationsDirectory, { recursive: true });

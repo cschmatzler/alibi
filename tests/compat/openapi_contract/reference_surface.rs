@@ -202,6 +202,7 @@ fn collect_implemented_routes(auth: &Alibi<TestSchema>) -> BTreeMap<String, Hash
                 HttpMethod::Patch => "patch",
                 HttpMethod::Options => "options",
                 HttpMethod::Head => "head",
+                HttpMethod::Wildcard | HttpMethod::Other(_) => continue,
             };
             let _ignored_to_owned_2 = routes
                 .entry(route.path.clone())

@@ -156,10 +156,7 @@ pub(crate) async fn list_accounts_core(
 ) -> AuthResult<Vec<alibi_core::utils::json::JsObject>> {
     let accounts = ctx
         .database
-        .list_user_accounts_record(
-            &user.id(),
-            ctx.config.advanced.database.default_find_many_limit,
-        )
+        .list_user_accounts_record_page(&user.id(), ctx.config.advanced.database.find_many_limit())
         .await?;
     accounts
         .iter()
@@ -227,10 +224,7 @@ pub(crate) async fn unlink_account_core(
 ) -> AuthResult<UnlinkAccountOutput> {
     let accounts = ctx
         .database
-        .list_user_accounts_record(
-            &user.id(),
-            ctx.config.advanced.database.default_find_many_limit,
-        )
+        .list_user_accounts_record_page(&user.id(), ctx.config.advanced.database.find_many_limit())
         .await?;
     if accounts.len() == 1 && !ctx.config.account.account_linking.allow_unlinking_all {
         return Err(AuthError::bad_request("You can't unlink your last account"));

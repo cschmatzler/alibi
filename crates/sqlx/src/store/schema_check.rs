@@ -18,6 +18,8 @@ pub(super) fn validation(pool: &SqlxPool) -> SchemaValidation {
         SqlxPool::Sqlite(pool) => SchemaValidation::with_database_identity(pool.options()),
         #[cfg(feature = "postgres")]
         SqlxPool::Postgres(pool) => SchemaValidation::with_database_identity(pool.options()),
+        #[cfg(feature = "d1")]
+        SqlxPool::D1(pool) => SchemaValidation::with_database_identity(pool.binding()),
     }
 }
 
@@ -101,6 +103,16 @@ async fn inspect_table(
             .bind(namespace)
             .fetch_all(pool)
             .await
+        }
+        #[cfg(feature = "d1")]
+        SqlxPool::D1(pool) => {
+            let rows = pool.all::<(String, bool, bool)>(
+                alibi_core::store::schema_validation::SQLITE_SCHEMA_COLUMNS.to_owned(),
+                vec![table.into()],
+            ).await?;
+            return Ok(rows.into_iter().map(|(name, nullable, has_default)| SchemaColumn {
+                name, nullable, has_default,
+            }).collect());
         }
     }
     .map_err(crate::error::map_sqlx_err)?;

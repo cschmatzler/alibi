@@ -153,6 +153,8 @@ pub struct AdvancedDatabaseConfig {
     pub validate_schema: Option<bool>,
     /// Default `LIMIT` for "find many" queries.
     pub default_find_many_limit: usize,
+    /// Optional JavaScript-number limit. The adapter applies its native paging semantics.
+    pub source_default_find_many_limit: Option<f64>,
 
     /// PostgreSQL namespace for every auth relation; does not change ``search_path``.
     pub schema_name: Option<String>,
@@ -174,17 +176,62 @@ pub struct AdvancedDatabaseConfig {
     pub generate_id: Option<DatabaseIdStrategy>,
 }
 
+/// A row limit from a Rust setting or a JavaScript configuration.
+#[derive(Clone, Copy, Debug)]
+pub enum FindManyLimit {
+    Integer(usize),
+    Number(f64),
+}
+
+impl FindManyLimit {
+    #[must_use]
+    pub const fn as_number(self) -> f64 {
+        match self {
+            Self::Integer(value) => crate::utils::javascript::number_from_usize(value),
+            Self::Number(value) => value,
+        }
+    }
+
+    /// Apply the in-memory adapter's `slice(0, limit)` semantics.
+    #[must_use]
+    pub fn slice_end(self, length: usize) -> usize {
+        match self {
+            Self::Integer(value) => value.min(length),
+            Self::Number(value) => crate::utils::javascript::slice_index(value, length),
+        }
+    }
+
+    pub(crate) fn collect<T>(self, rows: impl Iterator<Item = T>) -> Vec<T> {
+        match self {
+            Self::Integer(limit) => rows.take(limit).collect(),
+            Self::Number(_) => {
+                let mut rows: Vec<_> = rows.collect();
+                rows.truncate(self.slice_end(rows.len()));
+                rows
+            }
+        }
+    }
+}
+
+impl AdvancedDatabaseConfig {
+    #[must_use]
+    pub const fn find_many_limit(&self) -> FindManyLimit {
+        match self.source_default_find_many_limit {
+            Some(value) => FindManyLimit::Number(value),
+            None => FindManyLimit::Integer(self.default_find_many_limit),
+        }
+    }
+}
+
 impl Default for IpAddressConfig {
     fn default() -> Self {
+        let node_environment = std::env::var("NODE_ENV").ok();
         Self {
             headers: vec!["x-forwarded-for".to_owned()],
             trusted_proxies: Vec::new(),
             ipv6_subnet: 64.0,
-            localhost_fallback: matches!(
-                std::env::var("NODE_ENV").as_deref(),
-                Ok("dev" | "development" | "test")
-            ) || std::env::var("TEST")
-                .is_ok_and(|value| !matches!(value.as_str(), "" | "false")),
+            localhost_fallback: matches!(node_environment.as_deref(), Some("dev" | "development"))
+                || super::node_environment_is_test(node_environment.as_deref()),
             disable_ip_tracking: false,
         }
     }
@@ -195,6 +242,7 @@ impl Default for AdvancedDatabaseConfig {
         Self {
             validate_schema: None,
             default_find_many_limit: 100,
+            source_default_find_many_limit: None,
             schema_name: None,
             two_factor: None,
             sso_provider: None,

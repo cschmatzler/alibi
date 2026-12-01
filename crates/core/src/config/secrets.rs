@@ -69,10 +69,16 @@ impl ManagedSecrets {
                 "Secret versions must be safe nonnegative integers with nonempty keys",
             ));
         }
-        if self.current_secret().encode_utf16().count() < 32 {
+        let (length, entropy) = super::secret_strength(self.current_secret());
+        if length < 32 {
             tracing::warn!(
-                version = self.current_version,
-                "The current secret should be at least 32 characters long for adequate security"
+                "[better-auth] Warning: the current secret (version {}) should be at least 32 characters long for adequate security.",
+                self.current_version
+            );
+        }
+        if entropy < 120.0 {
+            tracing::warn!(
+                "[better-auth] Warning: the current secret appears low-entropy. Use a randomly generated secret for production."
             );
         }
         Ok(())

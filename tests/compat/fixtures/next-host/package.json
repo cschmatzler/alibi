@@ -1,0 +1,15 @@
+{
+  "name": "alibi-compat-next-host",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test probe.mjs"
+  },
+  "dependencies": {
+    "better-auth": "1.7.29",
+    "better-call": "1.4.6",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

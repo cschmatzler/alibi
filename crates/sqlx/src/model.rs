@@ -208,7 +208,13 @@ fn projection<M: SqlxModel>(sql: &mut Sql, qualified: bool) {
                 sql.ident(column);
             }
         };
-        if raw_verification {
+        if sql.engine() == Engine::Sqlite && M::TABLE == "apikey" && *column == "start" {
+            // Return the original bytes even across SQLite transports that decode TEXT as UTF-8.
+            sql.push("CAST(");
+            emit_column(sql);
+            sql.push(" AS BLOB) AS ");
+            sql.ident(column);
+        } else if raw_verification {
             // Match the published SQLite adapter's numeric boolean conversion:
             // only 1 is true. Strings remain raw in adapter output; the typed
             // Rust accessor uses their truthiness without changing the column.
@@ -273,7 +279,10 @@ fn projection<M: SqlxModel>(sql: &mut Sql, qualified: bool) {
 }
 
 pub(crate) fn select_model<M: SqlxModel>(exec: Exec<'_>) -> Sql {
-    if exec.engine() == Engine::Sqlite && M::PROVIDER_VERIFICATION_COLUMN.is_none() {
+    if exec.engine() == Engine::Sqlite
+        && M::PROVIDER_VERIFICATION_COLUMN.is_none()
+        && M::TABLE != "apikey"
+    {
         return select(exec.engine(), M::TABLE, M::COLUMN_NAMES);
     }
     let mut sql = Sql::new(exec.engine());
@@ -404,6 +413,14 @@ pub(crate) async fn update_by_column<M: SqlxModel>(
     locator: &str,
     key: SqlValue,
 ) -> AuthResult<Option<M>> {
+    let mut sql = update_statement::<M>(exec, active);
+    sql.push(" WHERE ");
+    sql.compare_model::<M>(M::TABLE, locator, " = ", key);
+    returning::<M>(&mut sql);
+    exec.fetch_optional::<M>(sql).await
+}
+
+pub(crate) fn update_statement<M: SqlxModel>(exec: Exec<'_>, active: &ActiveRow) -> Sql {
     let mut sql = Sql::new(exec.engine());
     sql.push("UPDATE ");
     sql.ident(M::TABLE);
@@ -416,10 +433,7 @@ pub(crate) async fn update_by_column<M: SqlxModel>(
         sql.push(" = ");
         bind_model_value::<M>(&mut sql, column, value.clone());
     }
-    sql.push(" WHERE ");
-    sql.compare_model::<M>(M::TABLE, locator, " = ", key);
-    returning::<M>(&mut sql);
-    exec.fetch_optional::<M>(sql).await
+    sql
 }
 
 /// `SELECT ... WHERE "t"."pk" = ?`.

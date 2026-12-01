@@ -228,13 +228,17 @@ where
     S::User: SqlxUserModel,
 {
     fn user_json_column(&self, column: &str) -> bool {
-        self.config().user.additional_fields.iter().any(|(name, field)| {
-            field.schema.get("type").and_then(serde_json::Value::as_str) == Some("json")
-                && field.field_name.as_deref().map_or_else(
-                    || S::User::list_users_column(name) == Some(column),
-                    |name| name == column,
-                )
-        })
+        self.config()
+            .user
+            .additional_fields
+            .iter()
+            .any(|(name, field)| {
+                field.schema.get("type").and_then(serde_json::Value::as_str) == Some("json")
+                    && field.field_name.as_deref().map_or_else(
+                        || S::User::list_users_column(name) == Some(column),
+                        |name| name == column,
+                    )
+            })
     }
 
     async fn create_user_with_connection(
@@ -337,14 +341,13 @@ where
         .await?;
         let backend = exec.engine();
         for (column, value) in S::User::additional_field_bindings(&fields, backend)? {
-            let value =
-                prepare_user_value(
-                    exec,
-                    <S::User as SqlxModel>::column_kind(column),
-                    value,
-                    backend == Engine::Postgres && self.user_json_column(column),
-                )
-                .await?;
+            let value = prepare_user_value(
+                exec,
+                <S::User as SqlxModel>::column_kind(column),
+                value,
+                backend == Engine::Postgres && self.user_json_column(column),
+            )
+            .await?;
             S::User::set_additional_field(&mut active, column, value, backend)?;
         }
         for (field, raw) in native_fields {
@@ -448,11 +451,17 @@ where
         let field = user_filter::field(filter_field);
         let column = S::User::list_users_column(field)
             .ok_or_else(|| AuthError::bad_request("User filter field has no configured column"))?;
-        if matches!(value, UserFilterValue::Native(alibi_core::utils::json::JsValue::Null))
-            && matches!(operator, "eq" | "ne")
+        if matches!(
+            value,
+            UserFilterValue::Native(alibi_core::utils::json::JsValue::Null)
+        ) && matches!(operator, "eq" | "ne")
         {
             sql.ident(column);
-            sql.push(if operator == "eq" { " IS NULL" } else { " IS NOT NULL" });
+            sql.push(if operator == "eq" {
+                " IS NULL"
+            } else {
+                " IS NOT NULL"
+            });
             return Ok(());
         }
         let kind = match <S::User as SqlxModel>::column_kind(column) {
@@ -694,7 +703,7 @@ where
     }
 
     fn supports_transactional_user_deletion(&self) -> bool {
-        true
+        self.pool().supports_native_transactions()
     }
 
     async fn prepare_user_deletion(&self, id: &str) -> AuthResult<bool> {
@@ -706,7 +715,7 @@ where
 
     async fn delete_prepared_user(&self, id: &str) -> AuthResult<()> {
         let user = self
-            .in_transaction(true, async |tx| {
+            .in_transaction(self.pool().supports_native_transactions(), async |tx| {
                 let user = find_user_by_id::<S::User>(Exec::tx(tx), id, Lock::Exclusive)
                     .await?
                     .ok_or(AuthError::UserNotFound)?;
@@ -738,7 +747,14 @@ where
         let limit = params
             .source_limit
             .or_else(|| params.limit.and_then(number))
-            .or_else(|| self.find_many_limit().to_string().parse().ok());
+            .or_else(|| match self.find_many_limit() {
+                alibi_core::config::FindManyLimit::Integer(value) => i64::try_from(value)
+                    .unwrap_or(i64::MAX)
+                    .to_string()
+                    .parse()
+                    .ok(),
+                alibi_core::config::FindManyLimit::Number(value) => Some(value),
+            });
         let offset = params
             .source_offset
             .or_else(|| params.offset.and_then(number));

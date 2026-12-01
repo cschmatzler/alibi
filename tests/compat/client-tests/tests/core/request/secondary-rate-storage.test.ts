@@ -5,7 +5,7 @@ import { expect } from "vitest";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 compatScenario(
-  "secondary rate storage shares exact client path quotas across runtimes and expires independently of disabled rules",
+  "implicit and explicit secondary rate storage share client path quotas and expire independently of disabled rules",
   async (ctx) => {
     const request = async (
       profile: "rate-limit-secondary-a" | "rate-limit-secondary-b",

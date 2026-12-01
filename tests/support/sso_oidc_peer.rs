@@ -20,6 +20,7 @@ pub(super) struct Peer {
     pub discovery_case: Arc<Mutex<String>>,
     pub id_token_case: Arc<Mutex<String>>,
     pub exchanges: Arc<Mutex<Vec<serde_json::Value>>>,
+    pub token_pause: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
 }
 pub(super) async fn start() -> Peer {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -39,6 +40,8 @@ pub(super) async fn start() -> Peer {
     >::new()));
     let tokens = Arc::new(Mutex::new(HashMap::<String, serde_json::Value>::new()));
     let exchanges = Arc::new(Mutex::new(Vec::new()));
+    let token_pause = Arc::new(Mutex::new(None::<Arc<tokio::sync::Notify>>));
+    let token_gate = token_pause.clone();
     let authorize_codes = codes.clone();
     let authorize_email = email.clone();
     let token_codes = codes;
@@ -52,6 +55,7 @@ pub(super) async fn start() -> Peer {
             let tokens = token_tokens.clone();
             let exchanges = log.clone();
             let issuer = token_issuer.clone();
+            let token_gate = token_gate.clone();
             async move {
                 exchanges.lock().unwrap().push(serde_json::json!({"authorization":headers.get("authorization").and_then(|header|header.to_str().ok()),"form":form}));
                 let authorization = headers
@@ -92,6 +96,10 @@ pub(super) async fn start() -> Peer {
                     != challenge
                 {
                     return failure();
+                }
+                let pause = token_gate.lock().unwrap().clone();
+                if let Some(pause) = pause {
+                    pause.notified().await;
                 }
                 let profile=profile.unwrap_or_else(||serde_json::json!({"sub":"employee-subject","email":email,"email_verified":true,"name":"SSO employee"}));
                 let token = uuid::Uuid::new_v4().to_string();
@@ -200,6 +208,7 @@ pub(super) async fn start() -> Peer {
         id_token_case,
         discovery_case,
         exchanges,
+        token_pause,
     }
 }
 fn failure() -> Response {

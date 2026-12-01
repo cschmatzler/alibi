@@ -120,10 +120,23 @@ impl PreparedUserUpdate {
 
     /// Runs once, after both application and physical before hooks.
     pub async fn apply_adapter_transforms(&mut self) -> AuthResult<()> {
+        self.apply_adapter_transforms_with_storage(false).await
+    }
+
+    /// Bind object-valued JSON as text after the configured input transforms.
+    pub async fn apply_adapter_transforms_with_json_text(&mut self) -> AuthResult<()> {
+        self.apply_adapter_transforms_with_storage(true).await
+    }
+
+    async fn apply_adapter_transforms_with_storage(&mut self, json_text: bool) -> AuthResult<()> {
         let mut data = std::mem::take(&mut self.data);
         data.retain(|key, _| key.as_str().is_some_and(|key| self.declares(key)));
         let mut fields = FieldValues::from_user_update(data, self.metadata.clone())?;
-        fields.apply_adapter_transforms_async().await?;
+        if json_text {
+            fields.apply_adapter_transforms_with_json_text().await?;
+        } else {
+            fields.apply_adapter_transforms_async().await?;
+        }
         self.data = fields.update_own_properties();
         // The source ID input transform omits falsy values, including null/NaN.
         self.data

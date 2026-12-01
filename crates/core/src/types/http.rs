@@ -16,6 +16,42 @@ pub enum HttpMethod {
     Patch,
     Options,
     Head,
+    /// The literal `*` method key used by Better Call endpoint declarations.
+    Wildcard,
+    /// An extension method as supplied by the transport.
+    Other(String),
+}
+
+impl HttpMethod {
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "GET" => Self::Get,
+            "POST" => Self::Post,
+            "PUT" => Self::Put,
+            "DELETE" => Self::Delete,
+            "PATCH" => Self::Patch,
+            "OPTIONS" => Self::Options,
+            "HEAD" => Self::Head,
+            "*" => Self::Wildcard,
+            name => Self::Other(name.to_owned()),
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Delete => "DELETE",
+            Self::Patch => "PATCH",
+            Self::Options => "OPTIONS",
+            Self::Head => "HEAD",
+            Self::Wildcard => "*",
+            Self::Other(name) => name,
+        }
+    }
 }
 
 /// Authentication request wrapper
@@ -207,9 +243,7 @@ impl Headers {
                 .collect();
             for header in value.split(',').map(str::trim) {
                 if !header.is_empty()
-                    && !exposed
-                        .iter()
-                        .any(|item| item.eq_ignore_ascii_case(header))
+                    && !exposed.iter().any(|item| item.eq_ignore_ascii_case(header))
                 {
                     exposed.push(header.to_owned());
                 }
@@ -635,9 +669,7 @@ mod tests {
             Some("X-Request-Id, X-Cache, WWW-Authenticate")
         );
         assert_eq!(
-            accumulated
-                .get_all("access-control-expose-headers")
-                .count(),
+            accumulated.get_all("access-control-expose-headers").count(),
             1
         );
         assert_eq!(

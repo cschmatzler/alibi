@@ -1087,6 +1087,10 @@ export async function ssoFixture(base: BetterAuthOptions) {
         },
       );
     }
+    if (input.action === "idp-pause-token") {
+      idp.pauseToken(input.paused === true);
+      return Response.json({ paused: input.paused === true });
+    }
     if (input.action === "social-start") {
       return auth.api.signInSocial({ body: input.body, asResponse: true });
     }

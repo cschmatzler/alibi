@@ -1,0 +1,16 @@
+{
+  "name": "alibi-compat-mssql-host",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@better-auth/api-key": "1.7.29",
+    "@better-auth/core": "1.7.29",
+    "@better-auth/kysely-adapter": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.29",
+    "@better-auth/scim": "1.7.29",
+    "better-auth": "1.7.29",
+    "kysely": "0.29.8",
+    "tarn": "3.1.2",
+    "tedious": "20.4.3"
+  }
+}

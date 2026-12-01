@@ -20,8 +20,8 @@ import {
   spawnOwned,
   writeJSON,
 } from "./common";
-import { coverageSchema, type ScenarioOutcome } from "./evidence";
-import type { Inventory } from "./inventory";
+import { coverageSchema, pinnedTestSchema, type ScenarioOutcome } from "./evidence";
+import type { Inventory, RuntimeMutation } from "./inventory";
 
 export const fixtureEnvironmentSchema = z.enum(["dev", "development", "test", "test-flag"]);
 export type FixtureEnvironment = z.infer<typeof fixtureEnvironmentSchema> | "oauth-proxy";
@@ -30,7 +30,7 @@ export type ManagedFixture = {
   url: string;
   bridge?: string;
   inventoryPath: string;
-  mutation?: string;
+  sourceMutationPath?: string;
   stop(): Promise<void>;
 };
 
@@ -77,13 +77,17 @@ export async function startFixture(options: {
   role: string;
   inventoryPath: string;
   instrument?: boolean;
-  mutation?: string;
+  sourceMutation?: RuntimeMutation;
   rustExecutable?: string;
   rustBackend?: "sqlx" | "seaorm";
   salesforceControl?: string;
   fixtureEnvironment?: FixtureEnvironment;
 }): Promise<ManagedFixture> {
   await mkdir(options.directory, { recursive: true });
+  const sourceMutationPath = options.sourceMutation
+    ? join(options.directory, `${options.role}-source-mutation.json`)
+    : undefined;
+  if (sourceMutationPath) await writeJSON(sourceMutationPath, options.sourceMutation);
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const proxyEnvironment = options.fixtureEnvironment === "oauth-proxy";
@@ -137,7 +141,7 @@ export async function startFixture(options: {
         COMPAT_ASSURANCE_RUN_ID: options.runId,
         COMPAT_ASSURANCE_INVENTORY: options.inventoryPath,
         COMPAT_ASSURANCE_BRIDGE_FILE: bridge,
-        COMPAT_ASSURANCE_SOURCE_MUTATION: options.mutation,
+        COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: sourceMutationPath,
       },
       stdout: log.fd,
       stderr: log.fd,
@@ -203,7 +207,7 @@ export async function startFixture(options: {
         "coverage bridge",
       );
     }
-    return { url, bridge, inventoryPath: options.inventoryPath, mutation: options.mutation, stop };
+    return { url, bridge, inventoryPath: options.inventoryPath, sourceMutationPath, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -313,6 +317,7 @@ export const suiteSchema = z
           paths: z.array(z.string()).optional(),
           phase: z.enum(["TS", "Rust"]).optional(),
           reproduction: z.unknown().optional(),
+          pinnedTests: z.array(pinnedTestSchema).min(1).optional(),
           coverage: z
             .object({
               TS: coverageSchema.optional(),
@@ -382,7 +387,9 @@ export async function runSuite(options: {
         COMPAT_ASSURANCE_RIGHT_BRIDGE: options.right.bridge,
         COMPAT_ASSURANCE_CLIENT_WORKER: instrumentedClient ? "1" : undefined,
         COMPAT_ASSURANCE_INVENTORY: instrumentedClient ? options.left.inventoryPath : undefined,
-        COMPAT_ASSURANCE_SOURCE_MUTATION: instrumentedClient ? options.right.mutation : undefined,
+        COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: instrumentedClient
+          ? options.right.sourceMutationPath
+          : undefined,
       },
     },
   );

@@ -203,10 +203,10 @@ impl ElectronPlugin {
         }
         let sessions = ctx
             .database
-            .list_user_sessions_record(
+            .list_user_sessions_record_page(
                 &record.user_id,
                 false,
-                ctx.config.advanced.database.default_find_many_limit,
+                ctx.config.advanced.database.find_many_limit(),
             )
             .await?;
         let now = Utc::now();

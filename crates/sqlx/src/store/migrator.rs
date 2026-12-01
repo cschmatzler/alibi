@@ -85,14 +85,6 @@ async fn apply_scoped(
         .iter()
         .filter(|migration| !applied.iter().any(|version| version == migration.name))
     {
-        let mut transaction = pool.begin(false).await?;
-        transaction.config = config.cloned();
-        let exec = Exec::tx(&transaction);
-        exec.execute_script(match backend {
-            Engine::Sqlite => migration.sqlite,
-            Engine::Postgres => migration.postgres,
-        })
-        .await?;
         let applied_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_error| AuthError::internal("System time is before the Unix epoch"))?
@@ -104,6 +96,38 @@ async fn apply_scoped(
         record.push(", ");
         record.bind(i64::try_from(applied_at).unwrap_or(i64::MAX));
         record.push(")");
+        #[cfg(feature = "d1")]
+        if let SqlxPool::D1(d1) = pool {
+            use alibi_core::store::d1::D1Statement;
+            let script = exec.qualify(migration.sqlite.to_owned())?;
+            let mut statements = alibi_core::database_sql::sqlite_migration_statements(&script)?
+                .into_iter()
+                .map(D1Statement::new)
+                .collect::<Vec<_>>();
+            let (statement, args) = record.into_parts();
+            statements.push(crate::d1::statement(exec.qualify(statement)?, args)?);
+            if let Err(error) = d1.batch(statements).await {
+                let mut recorded = Sql::with(backend, "SELECT COUNT(*) FROM ");
+                recorded.ident(ledger);
+                recorded.push(" WHERE ");
+                recorded.ident("version");
+                recorded.push(" = ");
+                recorded.bind(migration.name);
+                // A competing installer can finish after the initial ledger read.
+                if exec.fetch_scalar::<i64>(recorded).await.ok().flatten() != Some(1) {
+                    return Err(error);
+                }
+            }
+            continue;
+        }
+        let mut transaction = pool.begin(false).await?;
+        transaction.config = config.cloned();
+        let exec = Exec::tx(&transaction);
+        exec.execute_script(match backend {
+            Engine::Sqlite => migration.sqlite,
+            Engine::Postgres => migration.postgres,
+        })
+        .await?;
         _ = exec.execute(record).await?;
         transaction.commit().await?;
     }
@@ -153,4 +177,28 @@ pub(crate) async fn has_column(exec: Exec<'_>, table: &str, column: &str) -> Aut
     }
     sql.bind(column);
     Ok(exec.fetch_scalar::<i64>(sql).await?.unwrap_or_default() > 0)
+}
+
+pub(super) async fn sso_field_statements(
+    exec: Exec<'_>,
+    table: &str,
+    fields: &alibi_core::field_policy::SessionFields,
+) -> AuthResult<Vec<Sql>> {
+    let mut statements = Vec::new();
+    for (name, field) in &fields.0 {
+        let column = alibi_core::store::sso_field_column(name, field);
+        if !has_column(exec, table, column).await? {
+            let definition = alibi_core::store::sso_field_definition(
+                name,
+                field,
+                exec.engine() == Engine::Postgres,
+            )?;
+            let mut ddl = Sql::with(exec.engine(), "ALTER TABLE ");
+            ddl.ident(table);
+            ddl.push(" ADD COLUMN ");
+            ddl.push(&definition);
+            statements.push(ddl);
+        }
+    }
+    Ok(statements)
 }

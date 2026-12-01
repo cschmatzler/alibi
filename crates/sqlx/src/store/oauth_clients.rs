@@ -20,8 +20,7 @@ impl<S: AuthSchema> SqlxStore<S> {
                 let mut sql = model::select_model::<$model>(exec);
                 sql.push(" WHERE ");
                 sql.compare(<$model>::TABLE, "sessionId", " = ", session_id);
-                sql.push(" LIMIT ");
-                sql.bind(self.find_many_limit());
+                super::bind_limit(&mut sql, self.find_many_limit());
                 exec.fetch_all::<$model>(sql)
                     .await?
                     .into_iter()
@@ -78,7 +77,8 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
     > {
         use super::entities::oauth_client_resource::Model as Link;
         use alibi_core::store::oauth_clients::OAuthClientRegistrationWriteError as WriteError;
-        let tx = self.begin(true).await?;
+        // The pinned D1 adapter runs this callback as a sequence of writes.
+        let tx = self.begin(self.pool().supports_native_transactions()).await?;
         let exec = crate::pool::Exec::tx(&tx);
         let mut active = ActiveRow::new();
         let metadata = data.client.metadata;
@@ -655,8 +655,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
     }
     async fn list_oauth_resources(&self) -> AuthResult<Vec<alibi_core::store::OAuthResource>> {
         let mut sql = model::select_model::<super::entities::oauth_resource::Model>(self.exec());
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         self.exec()
             .fetch_all::<super::entities::oauth_resource::Model>(sql)
             .await?
@@ -677,8 +676,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
             " = ",
             client_id,
         );
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         self.exec()
             .fetch_all::<super::entities::oauth_client_resource::Model>(sql)
             .await?
@@ -774,8 +772,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
             " = ",
             user_id,
         );
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         self.exec()
             .fetch_all::<super::entities::oauth_consent::Model>(sql)
             .await?
@@ -866,8 +863,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
         let mut sql = model::select_model::<Model>(self.exec());
         sql.push(" WHERE ");
         sql.compare(Model::TABLE, "userId", " = ", user_id);
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         self.exec()
             .fetch_all::<Model>(sql)
             .await?

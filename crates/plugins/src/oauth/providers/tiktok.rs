@@ -117,16 +117,7 @@ impl OAuthUserInfoHandler for TikTokProfile {
         {
             email.clone()
         } else {
-            let email = raw_id.concat(&"@tiktok.placeholder.invalid".into());
-            if !email
-                .as_str()
-                .is_some_and(crate::authentication_helpers::is_valid_email)
-            {
-                return Err(super::remaining_profile::profile_exception(
-                    "Invalid TikTok placeholder email",
-                ));
-            }
-            Value::String(email.into())
+            super::remaining_profile::placeholder_from_identifier(&raw_id, "tiktok")?
         };
         let name = data
             .get("display_name")

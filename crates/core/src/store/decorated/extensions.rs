@@ -126,6 +126,15 @@ impl<S: AuthSchema> MemberStore for PluginStore<S> {
     async fn list_organization_members(&self, org_id: &str) -> AuthResult<Vec<Member>> {
         self.inner.list_organization_members(org_id).await
     }
+    async fn find_organization_members(
+        &self,
+        organization_id: &str,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<Member>> {
+        self.inner
+            .find_organization_members(organization_id, limit)
+            .await
+    }
     async fn query_organization_members(
         &self,
         params: &ListOrganizationMembersParams,
@@ -323,6 +332,17 @@ impl<S: AuthSchema> ApiKeyStore for PluginStore<S> {
     }
     async fn list_api_keys_by_reference(&self, reference_id: &str) -> AuthResult<Vec<ApiKey>> {
         self.inner.list_api_keys_by_reference(reference_id).await
+    }
+    async fn list_api_keys_page(
+        &self,
+        reference_id: &str,
+        sort_by: Option<&str>,
+        descending: bool,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Option<Vec<ApiKey>>> {
+        self.inner
+            .list_api_keys_page(reference_id, sort_by, descending, limit)
+            .await
     }
     async fn update_api_key(&self, id: &str, update: UpdateApiKey) -> AuthResult<ApiKey> {
         self.inner.update_api_key(id, update).await

@@ -49,6 +49,10 @@ impl SqlxHookContextExt for SqlxHookContext<'_> {
                 SqlxPool::Postgres(pool) => {
                     HookConnection::Postgres(pool.acquire().await.map_err(map_sqlx_err)?)
                 }
+                #[cfg(feature = "d1")]
+                SqlxPool::D1(_) => return Err(alibi_core::AuthError::not_implemented(
+                    "D1 hooks access the database through the D1 binding",
+                )),
             }
         };
         Ok(SqlxHookConnection { inner })

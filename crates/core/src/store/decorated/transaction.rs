@@ -222,6 +222,17 @@ impl<S: AuthSchema> AuthTransaction<S> for PluginTransaction<'_, S> {
     async fn get_user_sessions(&self, user_id: &str) -> AuthResult<Vec<S::Session>> {
         self.inner.get_user_sessions(user_id).await
     }
+
+    async fn find_user_sessions_page(
+        &self,
+        user_id: &str,
+        expires_after: Option<chrono::DateTime<chrono::Utc>>,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<S::Session>> {
+        self.inner
+            .find_user_sessions_page(user_id, expires_after, limit)
+            .await
+    }
     async fn consume_verification_snapshot(
         &self,
         identifier: &str,
@@ -901,6 +912,10 @@ impl<S: AuthSchema> PluginTransaction<'_, S> {
 
 #[async_trait]
 impl<S: AuthSchema> TransactionStore<S> for PluginStore<S> {
+    fn supports_native_transactions(&self) -> bool {
+        self.inner.supports_native_transactions()
+    }
+
     fn schema_adapter_id(&self) -> &'static str {
         self.inner.schema_adapter_id()
     }
@@ -971,10 +986,17 @@ impl<S: AuthSchema> PluginStore<S> {
                 None => tx.get_user_sessions(user_id).await?,
             };
             // The adapter projects the deletion snapshot before any rows are changed.
-            let limit = self.config.advanced.database.default_find_many_limit;
-            _ = self
-                .session_records(sessions.iter().take(limit).cloned().collect())
-                .await?;
+            let limit = self.config.advanced.database.find_many_limit();
+            let snapshot = match limit {
+                crate::config::FindManyLimit::Integer(value) => {
+                    sessions.iter().take(value).cloned().collect()
+                }
+                crate::config::FindManyLimit::Number(_) => {
+                    tx.find_user_sessions_page(user_id, preserve_at, limit)
+                        .await?
+                }
+            };
+            _ = self.session_records(snapshot).await?;
             session_ids = sessions
                 .iter()
                 .map(|session| session.id().into_owned())
@@ -1073,63 +1095,82 @@ impl<S: AuthSchema> PluginStore<S> {
                 work(&transaction).await
             })
         });
-        let value = if write {
-            self.inner.write_transaction_boxed(work).await?
+        let outcome = if write {
+            self.inner.write_transaction_boxed(work).await
         } else {
-            self.inner
-                .transaction_boxed_with_policy(work, policy)
-                .await?
+            self.inner.transaction_boxed_with_policy(work, policy).await
         };
-        // Publish scope updates only after adapter success. Concurrent logout wins.
-        {
-            let scopes = std::mem::take(
-                &mut *pending_scopes
-                    .lock()
-                    .map_err(|_| AuthError::internal("Ephemeral scope queue poisoned"))?,
-            );
-            let mut sessions = self.ephemeral()?;
-            for (token, session) in scopes {
-                if let Some(destination) = sessions.get_mut(&token) {
-                    *destination = session;
+        if outcome.is_err() && self.inner.supports_native_transactions() {
+            return outcome;
+        }
+        // Transaction-disabled adapters retain successful writes even when a
+        // later operation fails. Their completed writes still publish hooks.
+        let policy = if outcome.is_err() {
+            crate::store::AfterCommitErrorPolicy::Report
+        } else {
+            policy
+        };
+        let publication = async {
+            // Publish scope updates only after adapter success. Concurrent logout wins.
+            {
+                let scopes = std::mem::take(
+                    &mut *pending_scopes
+                        .lock()
+                        .map_err(|_| AuthError::internal("Ephemeral scope queue poisoned"))?,
+                );
+                let mut sessions = self.ephemeral()?;
+                for (token, session) in scopes {
+                    if let Some(destination) = sessions.get_mut(&token) {
+                        *destination = session;
+                    }
                 }
             }
-        }
-        // The adapter owns commit/rollback. Callbacks observe only committed
-        // sessions and run against the ordinary store, never a closed transaction.
-        let sessions = std::mem::take(
-            &mut *pending_sessions
-                .lock()
-                .map_err(|_| AuthError::internal("Session callback queue poisoned"))?,
-        );
-        for session in sessions {
-            self.remember_ephemeral_session(&session)?;
-            for callback in &self.session_callbacks.callbacks {
-                if let Err(error) = callback.after_create(&session, self).await {
+            // The adapter owns commit/rollback. Callbacks observe only committed
+            // sessions and run against the ordinary store, never a closed transaction.
+            let sessions = std::mem::take(
+                &mut *pending_sessions
+                    .lock()
+                    .map_err(|_| AuthError::internal("Session callback queue poisoned"))?,
+            );
+            for session in sessions {
+                self.remember_ephemeral_session(&session)?;
+                for callback in &self.session_callbacks.callbacks {
+                    if let Err(error) = callback.after_create(&session, self).await {
+                        if policy == crate::store::AfterCommitErrorPolicy::Propagate {
+                            return Err(error);
+                        }
+                        tracing::error!("Committed session after-hook failed");
+                    }
+                }
+            }
+            let records = std::mem::take(
+                &mut *pending_records
+                    .lock()
+                    .map_err(|_| AuthError::internal("Adapter callback queue poisoned"))?,
+            );
+            for record in records {
+                if let AdapterEvent::UserUpdated(user) = &record
+                    && self.refresh_cached_user(user.stored()).await.is_err()
+                {
+                    tracing::error!("Failed to refresh committed user sessions in secondary storage");
+                }
+                if let Err(error) = self.observe(record).await {
                     if policy == crate::store::AfterCommitErrorPolicy::Propagate {
                         return Err(error);
                     }
-                    tracing::error!("Committed session after-hook failed");
+                    tracing::error!("Committed adapter after-hook failed");
                 }
             }
-        }
-        let records = std::mem::take(
-            &mut *pending_records
-                .lock()
-                .map_err(|_| AuthError::internal("Adapter callback queue poisoned"))?,
-        );
-        for record in records {
-            if let AdapterEvent::UserUpdated(user) = &record
-                && self.refresh_cached_user(user.stored()).await.is_err()
-            {
-                tracing::error!("Failed to refresh committed user sessions in secondary storage");
-            }
-            if let Err(error) = self.observe(record).await {
-                if policy == crate::store::AfterCommitErrorPolicy::Propagate {
-                    return Err(error);
+            Ok::<_, AuthError>(())
+        }.await;
+        match outcome {
+            Ok(value) => publication.map(|()| value),
+            Err(error) => {
+                if let Err(failure) = publication {
+                    tracing::error!(%failure, "Failed to publish completed nontransactional writes");
                 }
-                tracing::error!("Committed adapter after-hook failed");
+                Err(error)
             }
         }
-        Ok(value)
     }
 }

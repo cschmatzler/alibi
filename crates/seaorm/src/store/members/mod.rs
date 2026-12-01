@@ -163,18 +163,14 @@ where
             .map_err(map_db_err)?;
         if remove_team_members {
             use super::entities::team;
-            let rooms = team::Entity::find()
-                .filter(team::Column::OrganizationId.eq(organization_id))
-                .limit(
-                    u64::try_from(self.config().advanced.database.default_find_many_limit)
-                        .map_err(|_error| {
-                            AuthError::internal("Member page parameter exceeds u64")
-                        })?,
-                )
-                .lock_exclusive()
-                .all(&transaction)
-                .await
-                .map_err(map_db_err)?;
+            let rooms = super::select_limited(
+                team::Entity::find()
+                    .filter(team::Column::OrganizationId.eq(organization_id))
+                    .lock_exclusive(),
+                &transaction,
+                self.find_many_limit(),
+            )
+            .await?;
             super::teams::release_owned_team_members(&transaction, user_id, rooms).await?;
         }
         transaction.commit().await.map_err(map_db_err)
@@ -185,16 +181,27 @@ where
         organization_id: &str,
         limit: usize,
     ) -> AuthResult<Vec<Member>> {
-        Entity::find()
-            .filter(Column::OrganizationId.eq(organization_id))
-            .limit(
-                u64::try_from(limit)
-                    .map_err(|_error| AuthError::internal("Member page parameter exceeds u64"))?,
-            )
-            .all(self.scoped_connection())
-            .await
-            .map(|models| models.iter().map(Member::from).collect())
-            .map_err(map_db_err)
+        _ = u64::try_from(limit)
+            .map_err(|_error| AuthError::internal("Member page parameter exceeds u64"))?;
+        self.find_organization_members(
+            organization_id,
+            alibi_core::config::FindManyLimit::Integer(limit),
+        )
+        .await
+    }
+
+    async fn find_organization_members(
+        &self,
+        organization_id: &str,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<Member>> {
+        super::select_limited(
+            Entity::find().filter(Column::OrganizationId.eq(organization_id)),
+            self.scoped_connection(),
+            limit,
+        )
+        .await
+        .map(|models| models.iter().map(Member::from).collect())
     }
 
     async fn query_organization_members(

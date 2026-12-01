@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync, writeSync } from "node:fs";
-import { createRequire, registerHooks } from "node:module";
+import Module, { createRequire } from "node:module";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
@@ -69,14 +69,92 @@ function findSource(path) {
   return undefined;
 }
 
+function envReference(input, start) {
+  const braced = input[start + 1] === "{";
+  const nameStart = start + (braced ? 2 : 1);
+  const name = (braced ? /^[\w:]+/ : /^\w+/).exec(input.slice(nameStart))?.[0];
+  if (!name) return undefined;
+  const end = nameStart + name.length;
+  if (!braced || input[end] !== "-") {
+    return { key: name, end: end + Number(braced && input[end] === "}") };
+  }
+  const useDefaultForEmpty = name.endsWith(":");
+  const key = useDefaultForEmpty ? name.slice(0, -1) : name;
+  if (!key) return undefined;
+  let depth = 1;
+  let fallback = "";
+  for (let cursor = end + 1; cursor < input.length; cursor++) {
+    const char = input[cursor];
+    const next = input[cursor + 1];
+    if (char === "\\" && next !== undefined) {
+      fallback += next === "{" || next === "}" ? next : char + next;
+      cursor++;
+      continue;
+    }
+    if (char === "{") depth++;
+    if (char === "}" && --depth === 0)
+      return { key, fallback, useDefaultForEmpty, end: cursor + 1 };
+    fallback += char;
+  }
+}
+
+function expandEnv(environment) {
+  const resolved = new Map();
+  function expand(input, lineage = []) {
+    if (input === undefined) return undefined;
+    let output = "";
+    for (let cursor = 0; cursor < input.length;) {
+      if (input[cursor] === "\\" && input[cursor + 1] === "$") {
+        output += "$";
+        cursor += 2;
+        continue;
+      }
+      const ref = input[cursor] === "$" ? envReference(input, cursor) : undefined;
+      if (!ref) {
+        output += input[cursor++];
+        continue;
+      }
+      let value;
+      if (lineage.includes(ref.key)) {
+        if (ref.fallback === undefined) {
+          console.warn(
+            `Please avoid recursive environment variables ( loop: ${[...lineage, ref.key].join(" > ")} )`,
+          );
+          return "";
+        }
+        value = expand(ref.fallback, lineage);
+      } else {
+        value = resolved.has(ref.key)
+          ? resolved.get(ref.key)
+          : expand(environment[ref.key], [...lineage, ref.key]);
+        if (
+          ref.fallback !== undefined &&
+          (value === undefined || (value === "" && ref.useDefaultForEmpty))
+        ) {
+          value = expand(ref.fallback, lineage);
+        }
+      }
+      output += value ?? input.slice(cursor, ref.end);
+      cursor = ref.end;
+    }
+    return output;
+  }
+  for (const [key, input] of Object.entries(environment)) resolved.set(key, expand(input));
+  return resolved;
+}
+
 function readDotenv() {
   const inherited = new Set(Object.keys(process.env));
+  const environment = Object.assign(Object.create(null), process.env);
   for (const file of [".env", ".env.local"]) {
     const path = resolve(cwd, file);
     if (!statSync(path, { throwIfNoEntry: false })?.isFile()) continue;
     for (const [key, value] of Object.entries(parseEnv(readFileSync(path, "utf8")))) {
-      if (!inherited.has(key)) process.env[key] = value;
+      if (!inherited.has(key)) environment[key] = value;
     }
+  }
+  for (const [key, value] of expandEnv(environment)) {
+    if (!inherited.has(key) && !key.startsWith("_")) process.env[key] = value;
   }
 }
 
@@ -195,14 +273,15 @@ async function loadAuth() {
   } else {
     readDotenv();
     const aliases = configurationAliases();
-    registerHooks({
+    Module.registerHooks?.({
       resolve(specifier, context, next) {
         const url = Object.hasOwn(aliases, specifier) ? aliases[specifier] : assetModule(specifier);
         return url ? { url, shortCircuit: true } : next(specifier, context);
       },
     });
     load = async (configFile) => {
-      const path = findSource(resolve(cwd, configFile));
+      const path =
+        findSource(resolve(cwd, configFile)) ?? findSource(resolve(cwd, ".config", configFile));
       if (!path) return undefined;
       const module = authExport(await import(pathToFileURL(path).href));
       return typeof module === "function" ? await module(undefined) : module;

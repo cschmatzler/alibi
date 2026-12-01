@@ -134,6 +134,7 @@ impl<S: AuthSchema + Send + Sync> PasskeyStore for SqlxStore<S> {
         let mut sql = model::select_model::<Model>(self.exec());
         sql.push(" WHERE ");
         sql.compare(Model::TABLE, "userId", " = ", user_id);
+        super::bind_limit(&mut sql, self.find_many_limit());
         Ok(self
             .exec()
             .fetch_all::<Model>(sql)

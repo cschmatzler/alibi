@@ -26,27 +26,38 @@ impl<S: AuthSchema> Alibi<S> {
     ) -> Result<EndpointOutput<T>, EndpointError> {
         self.check_runtime_schema().await?;
         let builtin = alibi_plugins::user_management::BuiltinUserEndpoints;
-        let plugin = self
-            .get_plugin(endpoint.plugin())
-            .or_else(|| {
-                (endpoint.plugin() == "core").then_some(&builtin as &dyn alibi_core::AuthPlugin<S>)
-            })
-            .ok_or_else(|| {
-                AuthError::not_found(format!("Plugin {} is not installed", endpoint.plugin()))
-            })?;
-        let definition = plugin
-            .server_endpoints()
-            .into_iter()
-            .find(|definition| definition.name == endpoint.name())
-            .ok_or_else(|| {
-                AuthError::not_found(format!(
-                    "Trusted endpoint {} is not registered",
-                    endpoint.name()
-                ))
-            })?;
+        let builtin = &builtin as &dyn alibi_core::AuthPlugin<S>;
+        let endpoint_missing = || {
+            AuthError::not_found(format!(
+                "Trusted endpoint {} is not registered",
+                endpoint.key().unwrap_or(endpoint.name())
+            ))
+        };
+        let (plugin, definition) = if let Some(key) = endpoint.key() {
+            let (owner, definition) = self.endpoints.direct(key).ok_or_else(endpoint_missing)?;
+            (owner.plugin(&self.plugins).unwrap_or(builtin), definition)
+        } else {
+            let plugin = self
+                .get_plugin(endpoint.plugin())
+                .or_else(|| (endpoint.plugin() == "core").then_some(builtin))
+                .ok_or_else(|| {
+                    AuthError::not_found(format!("Plugin {} is not installed", endpoint.plugin()))
+                })?;
+            let definition = plugin
+                .server_endpoints()
+                .into_iter()
+                .find(|definition| definition.name == endpoint.name())
+                .ok_or_else(endpoint_missing)?;
+            (plugin, definition)
+        };
         let params = endpoint.params().cloned();
+        let suppress_session_refresh = endpoint.session_refresh_suppressed();
         let (body, query) = endpoint.input();
         let mut call = EndpointCall::new(&definition, body, query, options);
+        if suppress_session_refresh {
+            call.extensions()
+                .insert(alibi_core::session::SessionRefreshSuppressed);
+        }
         if let Some(params) = params {
             call = call.with_params_value(params);
         }

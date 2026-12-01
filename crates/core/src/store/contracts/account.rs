@@ -200,6 +200,21 @@ pub trait AccountStore<S: AuthSchema>: Send + Sync {
             .collect()
     }
 
+    async fn list_user_accounts_record_page(
+        &self,
+        user_id: &str,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<AdapterRecord<S::Account>>> {
+        if let crate::config::FindManyLimit::Integer(limit) = limit {
+            return self.list_user_accounts_record(user_id, limit).await;
+        }
+        self.find_user_accounts_page(user_id, limit)
+            .await?
+            .into_iter()
+            .map(AdapterRecord::physical)
+            .collect()
+    }
+
     /// Return a retained adapter record. The default is the physical model's
     /// serialized snapshot; initialized stores apply their declared output policy.
     async fn update_account_record(
@@ -226,6 +241,18 @@ pub trait AccountStore<S: AuthSchema>: Send + Sync {
     async fn find_user_accounts(&self, user_id: &str, limit: usize) -> AuthResult<Vec<S::Account>> {
         let mut accounts = self.get_user_accounts(user_id).await?;
         accounts.truncate(limit);
+        Ok(accounts)
+    }
+    async fn find_user_accounts_page(
+        &self,
+        user_id: &str,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<S::Account>> {
+        if let crate::config::FindManyLimit::Integer(limit) = limit {
+            return self.find_user_accounts(user_id, limit).await;
+        }
+        let mut accounts = self.get_user_accounts(user_id).await?;
+        accounts.truncate(limit.slice_end(accounts.len()));
         Ok(accounts)
     }
     async fn update_account(&self, id: &str, update: UpdateAccount) -> AuthResult<S::Account>;

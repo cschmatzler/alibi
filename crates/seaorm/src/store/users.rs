@@ -1000,7 +1000,7 @@ where
         let limit = params
             .source_limit
             .or_else(|| params.limit.and_then(number))
-            .or_else(|| number(self.config().advanced.database.default_find_many_limit));
+            .or(Some(self.find_many_limit().as_number()));
         let offset = params
             .source_offset
             .or_else(|| params.offset.and_then(number));

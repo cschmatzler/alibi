@@ -45,6 +45,13 @@ impl<S: AuthSchema> AuthBuilder<S> {
         self
     }
 
+    /// Override account-cookie storage after the builder selects its defaults.
+    #[must_use]
+    pub const fn store_account_cookie(mut self, enabled: bool) -> Self {
+        self.config.account.store_account_cookie = enabled;
+        self
+    }
+
     /// Add a plugin to the authentication system.
     #[must_use]
     pub fn plugin<P: AuthPlugin<S> + 'static>(mut self, plugin: P) -> Self {
@@ -96,10 +103,35 @@ impl<S: AuthSchema> AuthBuilder<S> {
     ///
     /// Returns an error if configuration validation or plugin initialization fails.
     pub async fn build(mut self) -> AuthResult<Alibi<S>> {
+        resolve_static_mount(&mut self.config);
         self.resolve_oauth_state_strategy();
         self.config.validate()?;
         self.resolve_trusted_providers().await?;
         normalize_session_cookie_name(&mut self.config);
+        log_endpoint_conflicts(&self.plugins);
+        let invalid_proxies: Vec<_> = self
+            .config
+            .advanced
+            .ip_address
+            .invalid_trusted_proxies()
+            .collect();
+        if !invalid_proxies.is_empty() {
+            tracing::warn!(
+                "Ignoring invalid `advanced.ipAddress.trustedProxies` entries: {}. Each entry must be an IP address or CIDR range.",
+                invalid_proxies.join(", ")
+            );
+        }
+        if (self.has_external_store || self.config.session.secondary_storage.is_some())
+            && !matches!(
+                self.config.session.cookie_refresh_cache,
+                alibi_core::CookieRefreshCache::Disabled
+            )
+        {
+            tracing::warn!(
+                "[better-auth] `session.cookieCache.refreshCache` is enabled while `database` or `secondaryStorage` is configured. `refreshCache` is meant for stateless (DB-less) setups. Disabling `refreshCache` — remove it from your config to silence this warning."
+            );
+            self.config.session.cookie_refresh_cache = alibi_core::CookieRefreshCache::Disabled;
+        }
         self.install_core_plugins();
         for plugin in &self.plugins {
             self.config
@@ -148,6 +180,9 @@ impl<S: AuthSchema> AuthBuilder<S> {
             .extensions
             .get::<OpenApiRegistry>()
             .ok_or_else(|| AuthError::internal("OpenAPI registry initialization failed"))?;
+        let endpoints = super::endpoint_registry::EndpointRegistry::compile(&self.plugins);
+        let route_patterns =
+            super::route_pattern::RoutePatterns::compile(&self.plugins, &openapi, &endpoints);
 
         let store = init_context.database_with_registered_transforms();
         if !store.supports_schema_check() {
@@ -176,11 +211,19 @@ impl<S: AuthSchema> AuthBuilder<S> {
         let body_limit = self.body_limit_config.unwrap_or_default();
         let request_protection =
             CsrfMiddleware::new(self.csrf_config.unwrap_or_default(), Arc::clone(&config));
+        let mut rate_limit = self.rate_limit_config.unwrap_or_default();
+        if rate_limit.storage.is_none()
+            && let Some(cache) = &config.session.secondary_storage
+        {
+            rate_limit.storage = Some(Arc::new(alibi_core::CacheRateLimitStorage::new(
+                cache.clone(),
+            )));
+        }
         // Transport and application request middleware precede router resolution.
         let transport_middlewares: Vec<Box<dyn Middleware>> = vec![
             Box::new(BodyLimitMiddleware::new(body_limit.clone())),
             Box::new(
-                RateLimitMiddleware::new(self.rate_limit_config.unwrap_or_default())
+                RateLimitMiddleware::new(rate_limit)
                     .with_base_path(config.base_path.clone())
                     .with_plugin_rules(
                         self.plugins
@@ -225,6 +268,8 @@ impl<S: AuthSchema> AuthBuilder<S> {
             session_manager,
             context,
             openapi,
+            endpoints,
+            route_patterns,
             endpoint_hooks: self.endpoint_hooks,
         })
     }
@@ -281,6 +326,97 @@ impl<S: AuthSchema> AuthBuilder<S> {
                 self.plugins.push(plugin);
             }
         }
+    }
+}
+
+fn resolve_static_mount(config: &mut AuthConfig) {
+    if config.dynamic_base_url.is_some() {
+        return;
+    }
+    let Ok(url) = url::Url::parse(&config.base_url) else {
+        return;
+    };
+    let mount = url.path().trim_end_matches('/');
+    if matches!(url.scheme(), "http" | "https") && !mount.is_empty() {
+        mount.clone_into(&mut config.base_path);
+        config.base_url = url.origin().ascii_serialization();
+    }
+}
+
+fn log_endpoint_conflicts<S: AuthSchema>(plugins: &[Box<dyn AuthPlugin<S>>]) {
+    use alibi_core::HttpMethod;
+
+    #[derive(Default)]
+    struct Registrations {
+        plugins: Vec<&'static str>,
+        methods: Vec<(HttpMethod, usize)>,
+        entries: usize,
+    }
+
+    let mut paths: Vec<(String, Registrations)> = Vec::new();
+    for plugin in plugins {
+        let mut routes: Vec<(String, HttpMethod)> = plugin
+            .routes()
+            .into_iter()
+            .map(|route| (route.context_path.unwrap_or(route.path), route.method))
+            .collect();
+        let logical_routes: Vec<_> = plugin
+            .server_endpoints()
+            .into_iter()
+            .filter_map(|endpoint| Some((endpoint.path?, endpoint.method)))
+            .filter(|route| !routes.contains(route))
+            .collect();
+        routes.extend(logical_routes);
+        for (path, method) in routes {
+            let index = paths.iter().position(|(existing, _)| existing == &path);
+            let registrations = if let Some(index) = index {
+                &mut paths[index].1
+            } else {
+                paths.push((path, Registrations::default()));
+                &mut paths.last_mut().expect("path was just added").1
+            };
+            registrations.entries += 1;
+            if let Some((_, count)) = registrations
+                .methods
+                .iter_mut()
+                .find(|(name, _)| *name == method)
+            {
+                *count += 1;
+            } else {
+                registrations.methods.push((method, 1));
+            }
+            if !registrations.plugins.contains(&plugin.name()) {
+                registrations.plugins.push(plugin.name());
+            }
+        }
+    }
+    let conflicts: Vec<_> = paths
+        .into_iter()
+        .filter_map(|(path, registrations)| {
+            let wildcard = registrations.entries > 1
+                && registrations
+                    .methods
+                    .iter()
+                    .any(|(method, _)| *method == HttpMethod::Wildcard);
+            let conflicts: Vec<_> = registrations
+                .methods
+                .iter()
+                .filter_map(|(method, count)| (wildcard || *count > 1).then_some(method.as_str()))
+                .collect();
+            (!conflicts.is_empty()).then(|| {
+                format!(
+                    "  - \"{path}\" [{}] used by plugins: {}",
+                    conflicts.join(", "),
+                    registrations.plugins.join(", ")
+                )
+            })
+        })
+        .collect();
+    if !conflicts.is_empty() {
+        tracing::error!(
+            "Endpoint path conflicts detected! Multiple plugins are trying to use the same endpoint paths with conflicting HTTP methods:\n{}\n\nTo resolve this, you can:\n\t1. Use only one of the conflicting plugins\n\t2. Configure the plugins to use different paths (if supported)\n\t3. Ensure plugins use different HTTP methods for the same path\n",
+            conflicts.join("\n")
+        );
     }
 }
 
@@ -377,11 +513,35 @@ fn register_openapi<S: AuthSchema>(
     let core_metadata = alibi_plugins::metadata::plugin_metadata("core", &core_routes);
     openapi.register("core", core_routes, core_metadata);
     for plugin in plugins {
-        openapi.register(
-            plugin.name(),
-            plugin.routes(),
-            plugin.openapi_metadata(init_context),
-        );
+        let routes = plugin.routes();
+        let mut metadata = plugin.openapi_metadata(init_context);
+        for route in &routes {
+            let Some(key) = plugin.endpoint_key(&route.operation_id) else {
+                continue;
+            };
+            if !super::endpoint_registry::is_builtin_key(key) && key != "__proto__" {
+                continue;
+            }
+            // The upstream document collects each plugin against the base API.
+            // A base-key replacement still supplies runtime metadata.
+            if let Some((_, _, endpoint)) = metadata
+                .endpoints
+                .iter_mut()
+                .find(|(method, path, _)| *method == route.method && *path == route.path)
+            {
+                endpoint.hidden |= !endpoint.native_extension;
+            } else {
+                metadata.endpoints.push((
+                    route.method.clone(),
+                    route.path.clone(),
+                    alibi_core::openapi::OpenApiEndpoint {
+                        hidden: true,
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+        openapi.register(plugin.name(), routes, metadata);
         openapi.register_fields("User", &plugin.user_fields());
         openapi.register_fields("Session", &plugin.session_fields());
         openapi.register_fields("Account", &plugin.account_fields());
@@ -414,21 +574,37 @@ impl AuthBuilder<crate::store::StatelessSchema> {
         let store = crate::store::StatelessStore::with_in_memory_sessions(
             config.advanced.database.default_find_many_limit,
         )
+        .with_find_many_page_limit(config.advanced.database.find_many_limit())
         .with_database_id_policy(config.advanced.database.clone())
+        .with_sso_provider_fields(config.advanced.database.sso_provider_fields.clone())
         .with_database_instrumentation(config.experimental.instrumentation.enabled);
         Self::new(config).store(store)
     }
 
-    /// Build with ephemeral user/account provisioning and cookie-only sessions.
-    /// User credentials are local to this instance and lost on restart. Session
-    /// cookies remain independently valid until expiry/version/key invalidation.
+    /// Build with in-memory user and account records. When secondary storage is
+    /// configured, it serves sessions and verification. Otherwise sessions use
+    /// the authenticated cookie cache.
     #[must_use]
     pub fn without_database(mut config: AuthConfig) -> Self {
-        config.session = config.session.stateless();
+        if let Some(cache) = &config.session.secondary_storage {
+            if config.verification.secondary_storage.is_none() {
+                config.verification.secondary_storage = Some(cache.clone());
+            }
+        } else {
+            config.session = config.session.stateless();
+        }
         config.account.store_account_cookie = true;
-        let store = crate::store::StatelessStore::with_find_many_limit(
-            config.advanced.database.default_find_many_limit,
-        );
+        let limit = config.advanced.database.default_find_many_limit;
+        let store =
+            if config.session.secondary_storage.is_some() && config.session.store_in_database {
+                crate::store::StatelessStore::with_in_memory_sessions(limit)
+            } else {
+                crate::store::StatelessStore::with_find_many_limit(limit)
+            }
+            .with_find_many_page_limit(config.advanced.database.find_many_limit())
+            .with_database_id_policy(config.advanced.database.clone())
+            .with_sso_provider_fields(config.advanced.database.sso_provider_fields.clone())
+            .with_database_instrumentation(config.experimental.instrumentation.enabled);
         let mut builder = Self::new(config).store(store);
         builder.has_external_store = false;
         builder

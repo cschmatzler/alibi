@@ -644,21 +644,24 @@ fn nullish_empty<'a>(values: impl IntoIterator<Item = Option<&'a Value>>) -> Val
         .cloned()
         .unwrap_or_else(|| Value::String(String::new().into()))
 }
-fn placeholder(identifier: Option<&Value>, namespace: &str) -> Result<Value, String> {
+pub(super) fn placeholder(identifier: Option<&Value>, namespace: &str) -> Result<Value, String> {
     let identifier = identifier
         .map(js_string)
         .transpose()
         .map_err(profile_exception)?
         .unwrap_or_else(|| "undefined".into());
-    let email = identifier.concat(&format!("@{namespace}.placeholder.invalid").into());
-    // The published helper validates the generated address rather than accepting
-    // routing characters supplied by a malformed profile identifier.
-    if !email
+    placeholder_from_identifier(&identifier, namespace)
+}
+
+pub(super) fn placeholder_from_identifier(
+    identifier: &JsString,
+    namespace: &str,
+) -> Result<Value, String> {
+    use alibi_core::utils::email::{InvalidPlaceholderEmail, create_placeholder_email};
+    let identifier = identifier
         .as_str()
-        .is_some_and(crate::authentication_helpers::is_valid_email)
-    {
-        return Err(profile_exception("Invalid placeholder email"));
-    }
+        .ok_or_else(|| profile_exception(InvalidPlaceholderEmail))?;
+    let email = create_placeholder_email(identifier, namespace).map_err(profile_exception)?;
     Ok(Value::String(email.into()))
 }
 

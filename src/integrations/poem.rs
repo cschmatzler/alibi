@@ -97,14 +97,14 @@ async fn convert_request<S: AuthSchema>(
             poem::error::ReadBodyError::PayloadTooLarge => payload_too_large(max_bytes),
             _ => AuthError::bad_request("Failed to read request body"),
         })?;
-    auth_request(
+    Ok(auth_request(
         request.method(),
         request.uri(),
         request.original_uri(),
         request.headers(),
         body.to_vec(),
         &auth.config().base_url,
-    )
+    ))
 }
 
 fn render(result: Result<AuthResponse, AuthError>) -> Response {

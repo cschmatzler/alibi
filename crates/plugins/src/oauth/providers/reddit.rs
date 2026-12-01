@@ -166,22 +166,7 @@ impl OAuthUserInfoHandler for RedditUserInfo {
         {
             value.clone()
         } else {
-            let identifier = profile
-                .get("id")
-                .map(super::remaining_profile::js_string)
-                .transpose()
-                .map_err(super::remaining_profile::profile_exception)?
-                .unwrap_or_else(|| "undefined".into());
-            let email = identifier.concat(&"@reddit.placeholder.invalid".into());
-            if !email
-                .as_str()
-                .is_some_and(crate::authentication_helpers::is_valid_email)
-            {
-                return Err(super::remaining_profile::profile_exception(
-                    "Invalid placeholder email",
-                ));
-            }
-            Value::String(email.into())
+            super::remaining_profile::placeholder(profile.get("id"), "reddit")?
         };
         let image = match profile.get("icon_img") {
             None | Some(Value::Null) => None,

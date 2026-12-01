@@ -574,7 +574,16 @@ pub(crate) async fn router(
     let organization_config = config.clone();
     let mut router = Router::new().route(
         "/api/auth/__test/stripe-organization",
-        axum::routing::get(move || organization::probe(organization_config.clone())),
+        axum::routing::get(
+            move |axum::extract::Query(query): axum::extract::Query<
+                std::collections::BTreeMap<String, String>,
+            >| {
+                let memory = query
+                    .get("storage")
+                    .is_some_and(|storage| storage == "memory");
+                organization::probe(organization_config.clone(), memory)
+            },
+        ),
     );
     for (name, secret) in [("stripe", "whsec_compat_fixture"), ("stripe-no-secret", "")] {
         let path = format!("/__test/profiles/{name}/api/auth");

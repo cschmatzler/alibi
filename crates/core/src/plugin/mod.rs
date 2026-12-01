@@ -11,7 +11,7 @@ pub use contracts::{
 };
 pub use extensions::ContextExtensions;
 pub use initialization::{AuthInitContext, AuthInitParts};
-pub use routes::{AuthRoute, ResolvedEndpoint};
+pub use routes::{AuthRoute, ResolvedEndpoint, RouteParams, RouteSyntax};
 use std::collections::HashMap;
 
 type MetadataMap = HashMap<String, serde_json::Value>;

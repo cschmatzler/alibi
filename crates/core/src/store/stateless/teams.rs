@@ -24,18 +24,19 @@ impl OrganizationState {
 impl TeamStore for StatelessStore {
     async fn create_team(&self, data: CreateTeam) -> AuthResult<Team> {
         let row = Team {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: self.generate_model_id("team")?,
             name: data.name,
             organization_id: data.organization_id,
             created_at: data.updated_at.unwrap_or_else(Utc::now),
             updated_at: data.updated_at,
             member_count: 0,
         };
-        _ = self
-            .organization_state()?
-            .teams
-            .insert(row.id.clone(), row.clone());
-        Ok(row)
+        super::insert_record(
+            &mut self.organization_state()?.teams,
+            row.id.clone(),
+            row,
+            "team",
+        )
     }
     async fn get_team(&self, organization_id: Option<&str>, id: &str) -> AuthResult<Option<Team>> {
         Ok(self
@@ -46,14 +47,13 @@ impl TeamStore for StatelessStore {
             .cloned())
     }
     async fn list_teams(&self, organization_id: &str) -> AuthResult<Vec<Team>> {
-        Ok(self
-            .organization_state()?
-            .teams
-            .values()
-            .filter(|row| row.organization_id == organization_id)
-            .take(self.find_many_limit)
-            .cloned()
-            .collect())
+        Ok(self.find_many_limit.collect(
+            self.organization_state()?
+                .teams
+                .values()
+                .filter(|row| row.organization_id == organization_id)
+                .cloned(),
+        ))
     }
     async fn update_team(
         &self,
@@ -84,13 +84,11 @@ impl TeamStore for StatelessStore {
         }
         _ = state.teams.shift_remove(id);
         state.team_members.retain(|_, row| row.team_id != id);
-        for invite in state
-            .invitations
-            .values_mut()
-            .filter(|row| {
+        for invite in self
+            .find_many_limit
+            .collect(state.invitations.values_mut().filter(|row| {
                 row.organization_id == organization_id && row.status == InvitationStatus::Pending
-            })
-            .take(self.find_many_limit)
+            }))
         {
             if invite.expires_at <= Utc::now() {
                 continue;
@@ -129,70 +127,89 @@ impl TeamStore for StatelessStore {
         maximum: Option<f64>,
     ) -> AuthResult<AddTeamMemberResult> {
         let key = team_membership_key(team_id, user_id)?;
-        let mut state = self.organization_state()?;
-        if let Some(row) = state
-            .team_members
-            .values()
-            .find(|row| row.team_id == team_id && row.user_id == user_id)
-        {
-            return Ok(AddTeamMemberResult::Existing(row.clone()));
-        }
-        let count = i64::try_from(
-            state
-                .team_members
+        let mut reserved_id = None;
+        loop {
+            let mut state = self.organization_state()?;
+            let OrganizationState {
+                teams,
+                team_members,
+                ..
+            } = &mut *state;
+            if let Some(row) = team_members
                 .values()
-                .filter(|row| row.team_id == team_id)
-                .count(),
-        )
-        .map_err(|_| AuthError::internal("Team membership count overflow"))?;
-        let team = state
-            .teams
-            .get_mut(team_id)
-            .ok_or_else(|| AuthError::bad_request("Team not found"))?;
-        team.member_count = team.member_count.max(count);
-        // Keep the raw Number predicate, including fractions, NaN and infinities.
-        if maximum.is_some_and(|maximum| {
-            number_from_i64(team.member_count).partial_cmp(&maximum)
-                != Some(std::cmp::Ordering::Less)
-        }) {
-            return Ok(AddTeamMemberResult::LimitReached);
+                .find(|row| row.team_id == team_id && row.user_id == user_id)
+            {
+                return Ok(AddTeamMemberResult::Existing(row.clone()));
+            }
+            let count = i64::try_from(
+                team_members
+                    .values()
+                    .filter(|row| row.team_id == team_id)
+                    .count(),
+            )
+            .map_err(|_| AuthError::internal("Team membership count overflow"))?;
+            let team = teams
+                .get_mut(team_id)
+                .ok_or_else(|| AuthError::bad_request("Team not found"))?;
+            let count = team.member_count.max(count);
+            // Keep the raw Number predicate, including fractions, NaN and infinities.
+            if maximum.is_some_and(|maximum| {
+                number_from_i64(count).partial_cmp(&maximum) != Some(std::cmp::Ordering::Less)
+            }) {
+                team.member_count = count;
+                return Ok(AddTeamMemberResult::LimitReached);
+            }
+            let next = count
+                .checked_add(1)
+                .ok_or_else(|| AuthError::internal("Team membership count overflow"))?;
+            let Some(id) = reserved_id else {
+                // App-supplied ID generation runs outside the organization lock.
+                drop(state);
+                reserved_id = Some(self.generate_model_id("teamMember")?);
+                continue;
+            };
+            let row = super::insert_record(
+                team_members,
+                id.clone(),
+                TeamMember {
+                    id,
+                    team_id: team_id.into(),
+                    user_id: user_id.into(),
+                    created_at: Some(Utc::now()),
+                    membership_key: Some(key),
+                },
+                "teamMember",
+            )?;
+            team.member_count = next;
+            return Ok(AddTeamMemberResult::Added(row));
         }
-        team.member_count = team
-            .member_count
-            .checked_add(1)
-            .ok_or_else(|| AuthError::internal("Team membership count overflow"))?;
-        let row = TeamMember {
-            id: uuid::Uuid::new_v4().to_string(),
-            team_id: team_id.into(),
-            user_id: user_id.into(),
-            created_at: Some(Utc::now()),
-            membership_key: Some(key),
-        };
-        _ = state.team_members.insert(row.id.clone(), row.clone());
-        Ok(AddTeamMemberResult::Added(row))
     }
+
     async fn remove_team_member(&self, team_id: &str, user_id: &str) -> AuthResult<usize> {
         Ok(self
             .organization_state()?
             .remove_team_members(team_id, user_id))
     }
     async fn list_team_members(&self, team_id: &str) -> AuthResult<Vec<TeamMember>> {
-        Ok(self
-            .organization_state()?
-            .team_members
-            .values()
-            .filter(|row| row.team_id == team_id)
-            .take(self.find_many_limit)
-            .cloned()
-            .collect())
+        Ok(self.find_many_limit.collect(
+            self.organization_state()?
+                .team_members
+                .values()
+                .filter(|row| row.team_id == team_id)
+                .cloned(),
+        ))
     }
     async fn list_user_teams(&self, user_id: &str) -> AuthResult<Vec<Team>> {
         let state = self.organization_state()?;
-        Ok(state
-            .team_members
-            .values()
-            .filter(|row| row.user_id == user_id)
-            .take(self.find_many_limit)
+        Ok(self
+            .find_many_limit
+            .collect(
+                state
+                    .team_members
+                    .values()
+                    .filter(|row| row.user_id == user_id),
+            )
+            .into_iter()
             .filter_map(|row| state.teams.get(&row.team_id).cloned())
             .collect())
     }

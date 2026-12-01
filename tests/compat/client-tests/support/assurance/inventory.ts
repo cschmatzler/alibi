@@ -77,9 +77,9 @@ export type RuntimeInventory = Pick<Inventory, "version" | "commit" | "digest"> 
   controlProbes: { id: string; source: string; probe: ControlProbe }[];
 };
 
-export type RuntimeMutations = {
+export type RuntimeMutation = {
   inventoryDigest: string;
-  mutations: SourceMutation[];
+  mutation: SourceMutation;
 };
 
 const declarationMetadata = new Set([
@@ -93,11 +93,7 @@ const declarationMetadata = new Set([
 ]);
 
 /** A fixture worker needs load anchors and probe coordinates. The full inventory stays with the report. */
-export async function writeRuntimeInventory(
-  path: string,
-  inventory: Inventory,
-  withMutations: boolean,
-) {
+export async function writeRuntimeInventory(path: string, inventory: Inventory) {
   const { version, commit, digest } = inventory;
   const runtime: RuntimeInventory = {
     version,
@@ -111,10 +107,6 @@ export async function writeRuntimeInventory(
     ),
   };
   await writeJSON(path, runtime);
-  if (withMutations) {
-    const registry: RuntimeMutations = { inventoryDigest: digest, mutations: inventory.mutations };
-    await writeJSON(path + ".mutations", registry);
-  }
 }
 
 function node(value: unknown): value is Node {

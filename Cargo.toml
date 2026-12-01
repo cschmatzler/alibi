@@ -121,19 +121,31 @@ seaorm = ["dep:alibi-seaorm"]
 seaorm-mysql = ["seaorm", "alibi-seaorm/mysql"]
 sqlx = ["sqlx-sqlite", "sqlx-postgres"]
 sqlx-sqlite = ["dep:alibi-sqlx", "alibi-sqlx/sqlite"]
+sqlx-d1 = ["sqlx-sqlite", "alibi-sqlx/d1"]
 sqlx-postgres = ["dep:alibi-sqlx", "alibi-sqlx/postgres"]
 redis-cache = ["alibi-core/redis-cache"]
 passkey = ["alibi-plugins/passkey"]
+mongodb = ["dep:mongodb", "dep:futures-util", "dep:thiserror", "dep:chrono"]
+mssql = ["dep:alibi-schema-registry", "dep:chrono", "dep:tiberius", "dep:tokio-util"]
 [dependencies]
 alibi-core = { workspace = true }
 alibi-plugins = { workspace = true }
 alibi-seaorm = { workspace = true, optional = true }
 alibi-sqlx = { workspace = true, optional = true, default-features = false }
+alibi-schema-registry = { workspace = true, optional = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 multer = { version = "3.1", features = ["tokio-io"] }
+regex = { workspace = true }
+regress = { version = "0.12.0", features = ["utf16"] }
+mongodb = { version = "=3.10.2", default-features = false, features = ["compat-3-3-0", "bson-3", "dns-resolver", "rustls-tls"], optional = true }
+tiberius = { version = "0.13", default-features = false, features = ["chrono", "rustls", "sql-browser-tokio", "tds80"], optional = true }
+tokio-util = { version = "0.7", features = ["compat"], optional = true }
+futures-util = { version = "0.3", optional = true }
+thiserror = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 poem = { workspace = true, optional = true }
 http-body-util = { version = "0.1", optional = true }

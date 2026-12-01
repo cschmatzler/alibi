@@ -6,6 +6,8 @@
 
 extern crate self as alibi_sqlx;
 
+#[cfg(feature = "d1")]
+pub mod d1;
 mod error;
 mod integer;
 pub use integer::Integer;

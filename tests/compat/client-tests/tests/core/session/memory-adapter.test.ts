@@ -58,14 +58,19 @@ compatScenario("memory adapter diagnostics preserve operation steps and payloads
   const updated = { ...created, name: "Updated" };
   const incremented = { ...created, name: "Counted", count: 5 };
   type Json = Parameters<typeof assertExactJsonModel>[0];
-  const steps = (operation: string, records: [string, Record<string, Json>][]) =>
-    records.map(([action, fields], index) => ({
+  let nextSequence = 0;
+  const steps = (operation: string, records: [string, Record<string, Json>][]) => {
+    if (operation === "count") nextSequence++;
+    const sequence = nextSequence++;
+    return records.map(([action, fields], index) => ({
       operation,
+      sequence,
       action,
       step: index + 1,
       steps: records.length,
       fields: { model, ...fields },
     }));
+  };
   const expected = [
     ...steps("create", [
       ["Unsafe Input", { data: created }],
@@ -477,6 +482,14 @@ compatScenario(
       single: members(["first"], ["other"]),
       fractional: members(["first", "second"], ["other"]),
       zero: members([], []),
+      fallback: {
+        defaultLimit: members(["first", "duplicate"], ["other"]),
+        fractional: members(["first"], ["other"]),
+        negative: members(["first", "duplicate", "second"], []),
+        nan: members([], []),
+        infinite: members(["first", "duplicate", "second", "third"], ["other"]),
+        skippedJoin: [],
+      },
       missingJoinError: "JoinOption model session not found",
       emptyJoin: [],
     };

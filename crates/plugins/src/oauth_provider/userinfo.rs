@@ -105,7 +105,10 @@ impl OAuthProviderPlugin {
         let uses_dpop_scheme = authorization.scheme == "DPoP";
         let validation = match self
             .require_active_access_token_with_claims(
-                ctx, &authorization.token, None, req.physical_request(),
+                ctx,
+                &authorization.token,
+                None,
+                req.physical_request(),
             )
             .await
         {
@@ -157,15 +160,9 @@ impl OAuthProviderPlugin {
                 "DPoP-bound access token requires an HTTP request context",
             );
         }
-        let method = match req.physical_request().map(alibi_core::AuthRequest::method) {
-            Some(HttpMethod::Post) => "POST",
-            Some(HttpMethod::Put) => "PUT",
-            Some(HttpMethod::Patch) => "PATCH",
-            Some(HttpMethod::Delete) => "DELETE",
-            Some(HttpMethod::Options) => "OPTIONS",
-            Some(HttpMethod::Head) => "HEAD",
-            Some(HttpMethod::Get) | None => "GET",
-        };
+        let method = req
+            .physical_request()
+            .map_or("GET", |request| request.method().as_str());
         let url = super::dpop::endpoint_url(ctx, req, "/oauth2/userinfo");
         let replay = crate::oauth2::create_dpop_replay_store(ctx);
         let mut binding =
@@ -298,7 +295,11 @@ impl OAuthProviderPlugin {
         self.config
             .dpop_signing_algorithms
             .clone()
-            .unwrap_or_else(|| crate::oauth2::DPOP_SIGNING_ALGORITHMS.map(str::to_owned).into())
+            .unwrap_or_else(|| {
+                crate::oauth2::DPOP_SIGNING_ALGORITHMS
+                    .map(str::to_owned)
+                    .into()
+            })
     }
     /// A 401 with an RFC 9449 §7.1 `DPoP` challenge listing the accepted algorithms.
     fn dpop_unauthorized(&self, code: &str, description: &str) -> AuthResult<EndpointResponse> {
@@ -335,7 +336,10 @@ fn dpop_challenge(code: &str, description: &str, algorithms: &[String]) -> Strin
     if let Some(description) = challenge_description(description) {
         params.push(format!("error_description=\"{description}\""));
     }
-    params.push(format!("algs=\"{}\"", quote_auth_param(&algorithms.join(" "))));
+    params.push(format!(
+        "algs=\"{}\"",
+        quote_auth_param(&algorithms.join(" "))
+    ));
     params.join(", ")
 }
 fn no_store(response: EndpointResponse) -> EndpointResponse {

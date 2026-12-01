@@ -176,7 +176,9 @@ where
         // cannot all hold read locks and fail when upgrading to a write.
         // PostgreSQL locks the selected row; the affected-row gate still
         // protects against another consumer using a separate store/process.
-        let transaction = self.begin(true).await?;
+        let transaction = self
+            .begin(self.pool().supports_native_transactions())
+            .await?;
         let outcome = self
             .consume_generation_in(&transaction, identifier, expected_value)
             .await;
@@ -257,20 +259,17 @@ where
             id.clone(),
         );
         siblings.push(" AND ");
-        siblings.compare_model::<S::Verification>(
-            table,
-            S::Verification::created_at_column(),
-            " <= ",
-            S::Verification::timestamp_value(
-                S::Verification::created_at_column(),
-                model.created_at(),
-            ),
-        );
-        _ = exec.execute(siblings).await?;
+        siblings.column(table, S::Verification::created_at_column());
+        siblings.push(" <= ");
         let mut delete = Sql::with(exec.engine(), "DELETE FROM ");
         delete.ident(table);
         delete.push(" WHERE ");
-        delete.compare_model::<S::Verification>(table, S::Verification::id_column(), " = ", id);
+        delete.compare_model::<S::Verification>(
+            table,
+            S::Verification::id_column(),
+            " = ",
+            id.clone(),
+        );
         delete.push(" AND ");
         delete.compare_model::<S::Verification>(
             table,
@@ -278,6 +277,42 @@ where
             " = ",
             model.value(),
         );
+        #[cfg(feature = "d1")]
+        if let crate::pool::SqlxPool::D1(pool) = self.pool() {
+            // Read the cutoff from the stored generation. If the hook removed
+            // or replaced its value, the missing cutoff suppresses cleanup.
+            siblings.push("(SELECT ");
+            siblings.column(table, S::Verification::created_at_column());
+            siblings.push(" FROM ");
+            siblings.ident(table);
+            siblings.push(" WHERE ");
+            siblings.compare_model::<S::Verification>(
+                table,
+                S::Verification::id_column(),
+                " = ",
+                id,
+            );
+            siblings.push(" AND ");
+            siblings.compare_model::<S::Verification>(
+                table,
+                S::Verification::value_column(),
+                " = ",
+                model.value(),
+            );
+            siblings.push(")");
+            let mut outcomes = exec.execute_d1_batch(pool, vec![siblings, delete]).await?;
+            let changed = outcomes
+                .pop()
+                .and_then(|result| result.meta.changes)
+                .unwrap_or(0);
+            return Ok((changed == 1).then_some(model));
+        }
+        let column = S::Verification::created_at_column();
+        siblings.bind(S::Verification::column_value(
+            column,
+            S::Verification::timestamp_value(column, model.created_at()),
+        ));
+        _ = exec.execute(siblings).await?;
         if exec.execute(delete).await? != 1 {
             return Ok(None);
         }
@@ -350,8 +385,7 @@ where
                 identifier,
             );
         }
-        select.push(" LIMIT ");
-        select.bind(self.find_many_limit());
+        super::bind_limit(&mut select, self.find_many_limit());
         let snapshots: Vec<S::Verification> = self.exec().fetch_all(select).await?;
         let hook_context = self.hook_context(None);
         // deleteManyWithHooks snapshots a findMany page before mutation.

@@ -13,6 +13,8 @@ export async function ssoOidcFixture() {
   >();
   const tokens = new Map<string, Record<string, unknown>>();
   const exchanges: any[] = [];
+  let tokenPause: Promise<void> | null = null;
+  let releaseToken: (() => void) | null = null;
   const server = await serveFixture({
     port: 0,
     hostname: "127.0.0.1",
@@ -79,6 +81,7 @@ export async function ssoOidcFixture() {
         ) {
           return Response.json({ error: "invalid_grant" }, { status: 400 });
         }
+        if (tokenPause) await tokenPause;
         const token = randomUUID();
         const grantedProfile = stored.profile ?? {
           sub: "employee-subject",
@@ -139,6 +142,11 @@ export async function ssoOidcFixture() {
     },
     exchanges() {
       return [...exchanges];
+    },
+    pauseToken(paused: boolean) {
+      releaseToken?.();
+      releaseToken = null;
+      tokenPause = paused ? new Promise<void>((resolve) => (releaseToken = resolve)) : null;
     },
   };
 }

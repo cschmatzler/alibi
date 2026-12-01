@@ -87,18 +87,13 @@ where
         }
     }
     async fn list_sso_providers(&self) -> AuthResult<Vec<SsoProvider>> {
-        let rows = provider_select(
+        let query = provider_select(
             &self.config.advanced.database.sso_provider_fields,
             self.scoped_connection().get_database_backend(),
-        )
-        .limit(
-            u64::try_from(self.config().advanced.database.default_find_many_limit)
-                .unwrap_or(u64::MAX),
-        )
-        .into_model::<ProviderRow>()
-        .all(self.scoped_connection())
-        .await
-        .map_err(map_db_err)?;
+        );
+        let rows =
+            super::select_models_limited(query, self.scoped_connection(), self.find_many_limit())
+                .await?;
         project_rows(rows, &self.config.advanced.database.sso_provider_fields).await
     }
     async fn create_sso_provider(&self, row: SsoProvider) -> AuthResult<SsoProvider> {
@@ -164,19 +159,14 @@ where
         project_row(row, &self.config.advanced.database.sso_provider_fields).await
     }
     async fn list_sso_providers_by_user(&self, user_id: &str) -> AuthResult<Vec<SsoProvider>> {
-        let rows = provider_select(
+        let query = provider_select(
             &self.config.advanced.database.sso_provider_fields,
             self.scoped_connection().get_database_backend(),
         )
-        .filter(Column::UserId.eq(user_id))
-        .limit(
-            u64::try_from(self.config().advanced.database.default_find_many_limit)
-                .unwrap_or(u64::MAX),
-        )
-        .into_model::<ProviderRow>()
-        .all(self.scoped_connection())
-        .await
-        .map_err(map_db_err)?;
+        .filter(Column::UserId.eq(user_id));
+        let rows =
+            super::select_models_limited(query, self.scoped_connection(), self.find_many_limit())
+                .await?;
         project_rows(rows, &self.config.advanced.database.sso_provider_fields).await
     }
 

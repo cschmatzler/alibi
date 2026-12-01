@@ -6,7 +6,7 @@ use super::{
 use crate::helpers::get_cookie;
 use crate::oauth::{
     OAuthTokenSet, OAuthUserInfo,
-    handlers::{OAuthIdentity, OAuthProcessPolicy, process_oauth_sign_in},
+    handlers::OAuthProcessPolicy,
     state::{OAuthStatePayload, state_verification_identifier},
 };
 use alibi_core::{OAuthStateStrategy, RequestMeta, session::SessionRequest};
@@ -319,17 +319,18 @@ impl SsoPlugin {
                 }
             }
         } else {
-            process_oauth_sign_in(
-                OAuthIdentity {
-                    provider_name: provider_id,
+            self.default_authentication(
+                crate::oauth::handlers::transactional_identity::Identity {
+                    provider: provider_id,
                     user: &user,
                     profile: &identity.attributes.clone().into(),
+                    policy: &policy,
+                    tokens: &tokens,
+                    disable_signup: self.config.disable_implicit_sign_up,
+                    meta,
+                    ctx: &scoped,
                 },
-                &policy,
-                &tokens,
-                self.config.disable_implicit_sign_up,
-                meta,
-                &scoped,
+                &provider,
             )
             .await
         };

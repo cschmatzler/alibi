@@ -759,7 +759,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--telemetry-project-probe") {
         let mode = args.next().ok_or("Missing telemetry project probe mode")?;
-        println!("{}", fixtures::telemetry_fixture::project_process(&mode).await?);
+        println!(
+            "{}",
+            fixtures::telemetry_fixture::project_process(&mode).await?
+        );
         return Ok(());
     }
     backend::init_tracing();
@@ -901,6 +904,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             outbox: verification_outbox.clone(),
         });
     let server_error_router = fixtures::server_error_fixture::router(&config).await?;
+    let framework_router = fixtures::framework_fixture::router(&config).await?;
     let server_endpoint_router = server_endpoint_fixture::router(
         &config,
         database.clone(),
@@ -1322,6 +1326,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (scim_router, scim_reset) =
         fixtures::scim_fixture::router(&config, reset_database.clone()).await?;
     let sso_router = fixtures::sso_fixture::router(&config, reset_database.clone()).await?;
+    let sso_memory_router = fixtures::sso_memory_fixture::router(&config).await?;
+    let scim_memory_router = fixtures::scim_memory_fixture::router(&config).await?;
+    let oauth_memory_router = fixtures::oauth_memory_fixture::router(&config).await?;
     let oauth_provider_router =
         fixtures::oauth_provider_fixture::router(&config, reset_database.clone()).await?;
     let expo_router = fixtures::expo_fixture::router(&config, reset_database.clone()).await?;
@@ -2811,6 +2818,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(physical_cookie_router)
         .merge(server_error_router)
         .merge(server_endpoint_router)
+        .merge(framework_router)
+        .merge(fixtures::utility_fixture::router())
+        .merge(fixtures::startup_diagnostics_fixture::router(config.clone()))
         .merge(server_endpoint_cache_router)
         .merge(server_endpoint_version_router)
         .merge(server_endpoint_dynamic_router)
@@ -2835,6 +2845,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(electron_router)
         .merge(stripe_router)
         .merge(memory_adapter_router)
+        .merge(fixtures::database_limits_fixture::router(&config))
         .merge(cimd_router)
         .merge(fixtures::cimd_validation_fixture::router())
         .merge(mcp_admission_router)
@@ -2863,7 +2874,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             mcp_router.into_service(),
         )
         .merge(sso_router)
+        .merge(sso_memory_router)
+        .merge(oauth_memory_router)
         .merge(scim_router)
+        .merge(scim_memory_router)
         .merge(sso_date_router)
         .merge(passkey_auth_router)
         .merge(passkey_router)

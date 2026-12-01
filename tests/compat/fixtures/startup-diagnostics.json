@@ -1,0 +1,394 @@
+[
+  {
+    "label": "distinct-methods",
+    "plugins": [[["/diagnostic/shared", "GET"]], [["/diagnostic/shared", "POST"]]],
+    "trustedProxies": ["192.0.2.0/24", "2001:db8::1", "::ffff:192.0.2.1/32"]
+  },
+  {
+    "label": "ordered-conflicts",
+    "plugins": [
+      [["/diagnostic/z", "POST"], ["/diagnostic/z", "GET"], ["/diagnostic/a", "DELETE"]],
+      [["/diagnostic/z", "GET"], ["/diagnostic/z", "POST"], ["/diagnostic/a", "DELETE"]],
+      [["/diagnostic/z", "PATCH"]]
+    ],
+    "trustedProxies": ["invalid", "192.0.2.0/24", "192.0.2.0/33", "2001:db8::/129", "192.0.2.0/+1", "invalid"]
+  },
+  {
+    "label": "same-plugin-and-pathless",
+    "plugins": [[["/diagnostic/same", "GET"], [null, "GET"], ["/diagnostic/same", "GET"], [null, "GET"]]],
+    "trustedProxies": []
+  },
+  {
+    "label": "route-precedence",
+    "plugins": [
+      [["/diagnostic/ranked/:left/end", "GET"], ["/diagnostic/exact/:choice", "GET"], ["/diagnostic/tie", "GET"]],
+      [["/diagnostic/ranked/value/:last", "GET"], ["/diagnostic/exact/winner", "GET"], ["/diagnostic/tie", "GET"]]
+    ],
+    "trustedProxies": [],
+    "requests": [
+      "/diagnostic/ranked/value/end",
+      "/diagnostic/ranked/other/end",
+      "/diagnostic/exact/winner",
+      "/diagnostic/exact/other",
+      "/diagnostic/tie"
+    ]
+  },
+  {
+    "label": "catch-all-routes",
+    "plugins": [
+      [["/diagnostic/files/**", "GET"]],
+      [["/diagnostic/files/**:file", "GET"]],
+      [["/diagnostic/files/exact/:directory", "GET"]]
+    ],
+    "trustedProxies": [],
+    "requests": [
+      "/diagnostic/files",
+      "/diagnostic/files/a/b/c%20d",
+      "/diagnostic/files/exact/folder",
+      "/diagnostic/files/exact/folder/readme"
+    ]
+  },
+  { "label": "cache-refresh-stateless", "plugins": [], "trustedProxies": [], "refreshStore": "none" },
+  { "label": "cache-refresh-database", "plugins": [], "trustedProxies": [], "refreshStore": "database" },
+  { "label": "cache-refresh-secondary", "plugins": [], "trustedProxies": [], "refreshStore": "secondary" },
+  {
+    "label": "single-segment-wildcards",
+    "plugins": [
+      [["/diagnostic/star/*", "GET"], ["/diagnostic/interior/*/file/*", "GET"], ["/diagnostic/star-weight/*", "GET"]],
+      [["/diagnostic/star-weight/:name", "GET"]]
+    ],
+    "trustedProxies": [],
+    "requests": [
+      "/diagnostic/star",
+      "/diagnostic/star/one",
+      "/diagnostic/star/one/two",
+      "/diagnostic/interior/one/file/two",
+      "/diagnostic/interior/one/file",
+      "/diagnostic/interior/file",
+      "/diagnostic/star-weight/one"
+    ]
+  },
+  {
+    "label": "method-wildcards",
+    "plugins": [
+      [["/diagnostic/method", "*"], ["/diagnostic/extension", "PROPFIND"]],
+      [["/diagnostic/method", "GET"]]
+    ],
+    "trustedProxies": [],
+    "methodRequests": [
+      ["GET", "/diagnostic/method"],
+      ["POST", "/diagnostic/method"],
+      ["*", "/diagnostic/method"],
+      ["PROPFIND", "/diagnostic/method"],
+      ["PROPFIND", "/diagnostic/extension"],
+      ["propfind", "/diagnostic/extension"],
+      ["PROPFIND", "/diagnostic/extension?callbackURL=https://foreign.fixture.test"]
+    ]
+  },
+  {
+    "label": "trailing-slash-selection",
+    "plugins": [
+      [["/diagnostic/slash/", "GET"]],
+      [["/diagnostic/slash", "GET"], ["/diagnostic/slash-param/:name/", "GET"]]
+    ],
+    "trustedProxies": [],
+    "requests": ["/diagnostic/slash/", "/diagnostic/slash", "/diagnostic/slash-param/name/"]
+  },
+  {
+    "label": "parameter-modifiers",
+    "plugins": [
+      [
+        ["/diagnostic/optional/:segment?/tail", "GET"],
+        ["/diagnostic/repeated/:item+/tail", "GET"],
+        ["/diagnostic/optional-repeat/:item*", "GET"],
+        ["/diagnostic/overlap/:prefix?/fixed/:suffix?", "GET"]
+      ]
+    ],
+    "trustedProxies": [],
+    "requests": [
+      "/diagnostic/optional/tail",
+      "/diagnostic/optional/part/tail",
+      "/diagnostic/optional/part/other/tail",
+      "/diagnostic/repeated",
+      "/diagnostic/repeated/one/two",
+      "/diagnostic/optional-repeat",
+      "/diagnostic/optional-repeat/one/two",
+      "/diagnostic/overlap/fixed/fixed"
+    ]
+  },
+  {
+    "label": "relative-and-required-catch-all",
+    "plugins": [
+      [["diagnostic/relative/:part", "GET"], ["/diagnostic/required/**suffix", "GET"]]
+    ],
+    "trustedProxies": [],
+    "requests": [
+      "/diagnostic/relative/value",
+      "/diagnostic/required",
+      "/diagnostic/required/value/tail"
+    ]
+  },
+  {
+    "label": "base-url-selects-mount",
+    "baseURLPath": "/__test/explicit-auth-mount",
+    "plugins": [[["/mounted/:part", "GET"]]],
+    "trustedProxies": [],
+    "requests": ["/mounted/value"]
+  },
+  {
+    "label": "short-secret-diagnostics",
+    "secretOverride": "short-fixture",
+    "plugins": [],
+    "trustedProxies": []
+  },
+  {
+    "label": "low-entropy-secret-diagnostics",
+    "secretOverride": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "plugins": [],
+    "trustedProxies": []
+  },
+  {
+    "label": "managed-secret-diagnostics",
+    "secretOverride": "managed-fixture",
+    "managedVersion": 27,
+    "plugins": [],
+    "trustedProxies": []
+  },
+  {
+    "label": "regex-route-grammar",
+    "plugins": [
+      [
+        ["/diagnostic/record/:value", "GET"],
+        ["/diagnostic/assets/:file.:ext", "GET"],
+        ["/diagnostic/clips/clip-*.webm", "GET"],
+        ["/diagnostic/parens/([a-z]+)-([0-9]+)", "GET"]
+      ],
+      [
+        ["/diagnostic/record/:code(\\d+)", "GET"],
+        ["/diagnostic/group{/:locale}?/status", "GET"],
+        ["/diagnostic/record/100", "GET"],
+        ["/diagnostic/raw/\\:name", "GET"]
+      ],
+      [
+        ["/diagnostic/repeat/item{\\.on}+", "GET"],
+        ["/diagnostic/modifier/:code(\\d+)?/end", "GET"],
+        ["/diagnostic/advanced/:word((?=cat)[a-z]+)", "GET"],
+        ["/diagnostic/star-repeat/item{[x]}*", "GET"]
+      ]
+    ],
+    "trustedProxies": [],
+    "requests": [
+      "/diagnostic/record/42",
+      "/diagnostic/record/hello",
+      "/diagnostic/record/100",
+      "/diagnostic/assets/main.bundle.js",
+      "/diagnostic/assets/main",
+      "/diagnostic/clips/clip-first.webm",
+      "/diagnostic/clips/clip-.webm",
+      "/diagnostic/parens/part-412",
+      "/diagnostic/group/status",
+      "/diagnostic/group/en-US/status",
+      "/diagnostic/raw/:name",
+      "/diagnostic/raw/bob",
+      "/diagnostic/repeat/item.on.on",
+      "/diagnostic/repeat/item",
+      "/diagnostic/modifier/end",
+      "/diagnostic/modifier/42/end",
+      "/diagnostic/modifier/nope/end",
+      "/diagnostic/advanced/catalog",
+      "/diagnostic/advanced/dog",
+      "/diagnostic/star-repeat/item",
+      "/diagnostic/star-repeat/itemxxx"
+    ]
+  },
+  {
+    "label": "middleware-route-grammar",
+    "plugins": [[["/diagnostic/middleware/:value", "GET"]]],
+    "middlewares": [[
+      "/diagnostic/middleware/42",
+      "/diagnostic/middleware/:digits(\\d+)",
+      "/diagnostic/middleware/:word",
+      "/diagnostic/middleware/**",
+      "/diagnostic/middleware/{:other}?"
+    ]],
+    "trustedProxies": [],
+    "requests": ["/diagnostic/middleware/42", "/diagnostic/middleware/orange"]
+  },
+  {
+    "label": "core-endpoint-priority",
+    "plugins": [[["/**/", "GET"]]],
+    "trustedProxies": [],
+    "requests": ["/diagnostic/unmatched/"]
+  },
+  {
+    "label": "endpoint-key-replacement",
+    "plugins": [
+      [
+        ["/diagnostic/deprecated", "GET"],
+        ["/diagnostic/compete", "GET"],
+        ["/diagnostic/retired", "GET"]
+      ],
+      [
+        ["/diagnostic/compete", "GET"],
+        [null, "GET"],
+        ["/diagnostic/shadow-ok", "GET"]
+      ],
+      [
+        ["/diagnostic/replacement-session", "GET"],
+        ["/ok", "GET"]
+      ]
+    ],
+    "keys": [
+      ["moved", "competitor", "private"],
+      ["moved", "private", "ok"],
+      ["getSession", "alternateOk"]
+    ],
+    "directKeys": ["moved", "competitor", "private", "getSession", "ok", "alternateOk"],
+    "documentPaths": [
+      "/get-session",
+      "/diagnostic/replacement-session",
+      "/diagnostic/deprecated",
+      "/diagnostic/retired",
+      "/diagnostic/compete",
+      "/diagnostic/shadow-ok"
+    ],
+    "trustedProxies": [],
+    "requests": [
+      "/diagnostic/deprecated",
+      "/diagnostic/compete",
+      "/diagnostic/retired",
+      "/diagnostic/replacement-session",
+      "/diagnostic/shadow-ok",
+      "/ok",
+      "/get-session"
+    ],
+    "methodRequests": [["POST", "/get-session"]]
+  },
+  {
+    "label": "numeric-endpoint-key-order",
+    "plugins": [
+      [["/diagnostic/numeric", "GET"]],
+      [["/diagnostic/numeric", "GET"]],
+      [["/diagnostic/numeric", "GET"]]
+    ],
+    "keys": [["ordinary"], ["10"], ["2"]],
+    "trustedProxies": [],
+    "requests": ["/diagnostic/numeric"]
+  },
+  {
+    "label": "published-keys-without-overrides",
+    "plugins": [],
+    "publishedPluginsOrder": "before",
+    "directKeys": ["listPasskeys", "expoAuthorizationProxy", "verifyApiKey", "getToken"],
+    "trustedProxies": [],
+    "requests": ["/passkey/list-user-passkeys", "/expo-authorization-proxy", "/token"]
+  },
+  {
+    "label": "custom-endpoints-replace-published-keys",
+    "publishedPluginsOrder": "before",
+    "plugins": [
+      [["/diagnostic/passkeys", "GET"], ["/diagnostic/expo", "GET"], [null, "POST"], ["/diagnostic/jwt", "GET"]]
+    ],
+    "keys": [["listPasskeys", "expoAuthorizationProxy", "verifyApiKey", "getToken"]],
+    "directKeys": ["listPasskeys", "expoAuthorizationProxy", "verifyApiKey", "getToken"],
+    "trustedProxies": [],
+    "requests": [
+      "/passkey/list-user-passkeys", "/expo-authorization-proxy", "/token",
+      "/diagnostic/passkeys", "/diagnostic/expo", "/diagnostic/jwt"
+    ]
+  },
+  {
+    "label": "published-keys-replace-custom-endpoints",
+    "publishedPluginsOrder": "after",
+    "plugins": [
+      [["/diagnostic/passkeys", "GET"], ["/diagnostic/expo", "GET"], [null, "POST"], ["/diagnostic/jwt", "GET"]]
+    ],
+    "keys": [["listPasskeys", "expoAuthorizationProxy", "verifyApiKey", "getToken"]],
+    "directKeys": ["listPasskeys", "expoAuthorizationProxy", "verifyApiKey", "getToken"],
+    "trustedProxies": [],
+    "requests": [
+      "/passkey/list-user-passkeys", "/expo-authorization-proxy", "/token",
+      "/diagnostic/passkeys", "/diagnostic/expo", "/diagnostic/jwt"
+    ]
+  },
+  {
+    "label": "replace-jwks-at-shared-path",
+    "publishedPluginsOrder": "before",
+    "jwtJwksPath": "/token",
+    "plugins": [[["/diagnostic/jwks", "GET"]]],
+    "keys": [["getJwks"]],
+    "directKeys": ["getJwks", "getToken"],
+    "trustedProxies": [],
+    "requests": ["/token", "/diagnostic/jwks"]
+  },
+  {
+    "label": "replace-schema-at-shared-reference-path",
+    "openApiPath": "/open-api/generate-schema",
+    "plugins": [[["/diagnostic/schema", "GET"]]],
+    "keys": [["generateOpenAPISchema"]],
+    "directKeys": ["generateOpenAPISchema", "openAPIReference"],
+    "trustedProxies": [],
+    "requests": ["/diagnostic/schema", "/open-api/generate-schema"]
+  },
+  {
+    "label": "invalid-endpoint-pattern-at-http-dispatch",
+    "plugins": [[["/diagnostic{/:part}+", "GET"], [null, "GET"]]],
+    "keys": [["bad", "valid"]],
+    "directKeys": ["bad", "valid"],
+    "trustedProxies": []
+  },
+  {
+    "label": "invalid-middleware-pattern-at-http-dispatch",
+    "plugins": [[[null, "GET"]]],
+    "keys": [["valid"]],
+    "middlewares": [["/diagnostic{/:part}+"]],
+    "directKeys": ["valid"],
+    "trustedProxies": []
+  },
+  {
+    "label": "replaced-invalid-endpoint-pattern",
+    "plugins": [[["/diagnostic{/:part}+", "GET"]], [["/diagnostic/valid", "GET"]]],
+    "keys": [["bad"], ["bad"]],
+    "directKeys": ["bad"],
+    "trustedProxies": [],
+    "requests": ["/diagnostic/valid"]
+  },
+  {
+    "label": "ordered-and-undefined-route-params",
+    "inspectParamKeys": true,
+    "plugins": [[
+      ["/diagnostic/keys/:z/([0-9]+)-:a/:tail/*", "GET"],
+      ["/diagnostic/keys/optional/([a-z]+)?([0-9]+)", "GET"]
+    ]],
+    "middlewares": [[
+      "/diagnostic/keys/:z/([0-9]+)-:a/:tail/*",
+      "/diagnostic/keys/optional/([a-z]+)?([0-9]+)"
+    ]],
+    "trustedProxies": [],
+    "requests": [
+      "/diagnostic/keys/first/9-alpha/last",
+      "/diagnostic/keys/first/9-alpha/last/present",
+      "/diagnostic/keys/optional/7",
+      "/diagnostic/keys/optional/letters7"
+    ]
+  },
+  {
+    "label": "better-call-brace-groups",
+    "plugins": [[
+      ["/diagnostic/braces/{literal}", "GET"],
+      ["/diagnostic/braces/value/{:name}", "GET"],
+      ["/diagnostic/braces/nested/{a}-{:name}", "GET"]
+    ]],
+    "middlewares": [[
+      "/diagnostic/braces/{literal}",
+      "/diagnostic/braces/value/{:name}"
+    ]],
+    "trustedProxies": [],
+    "requests": [
+      "/diagnostic/braces/literal",
+      "/diagnostic/braces/different",
+      "/diagnostic/braces/value/present",
+      "/diagnostic/braces/nested/a-present"
+    ]
+  }
+]

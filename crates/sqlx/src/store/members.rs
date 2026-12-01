@@ -264,7 +264,7 @@ where
 
     async fn delete_member(&self, member_id: &str) -> AuthResult<()> {
         let member_id = member_id.to_owned();
-        self.in_transaction(true, async move |tx| {
+        self.in_transaction(self.pool().supports_native_transactions(), async move |tx| {
             let exec = Exec::tx(tx);
             let mut select = self
                 .organization_models
@@ -322,14 +322,17 @@ where
         user_id: &str,
         remove_team_members: bool,
     ) -> AuthResult<()> {
-        let limit = i64::try_from(self.config().advanced.database.default_find_many_limit)
-            .map_err(|_error| AuthError::internal("Member page parameter exceeds u64"))?;
+        let limit = self.find_many_limit();
+        if let alibi_core::config::FindManyLimit::Integer(value) = limit {
+            _ = i64::try_from(value)
+                .map_err(|_error| AuthError::internal("Member page parameter exceeds u64"))?;
+        }
         let (member_id, organization_id, user_id) = (
             member_id.to_owned(),
             organization_id.to_owned(),
             user_id.to_owned(),
         );
-        self.in_transaction(true, async move |tx| {
+        self.in_transaction(self.pool().supports_native_transactions(), async move |tx| {
             let exec = Exec::tx(tx);
             _ = exec
                 .execute(
@@ -342,8 +345,7 @@ where
                 let mut rooms = model::select_model::<team::Model>(exec);
                 rooms.push(" WHERE ");
                 rooms.compare(team::Model::TABLE, "organizationId", " = ", organization_id);
-                rooms.push(" LIMIT ");
-                rooms.bind(limit);
+                super::bind_limit(&mut rooms, limit);
                 lock_exclusive(&mut rooms);
                 let rooms = exec.fetch_all::<team::Model>(rooms).await?;
                 super::teams::release_owned_team_members(tx, &user_id, rooms).await?;
@@ -358,8 +360,20 @@ where
         organization_id: &str,
         limit: usize,
     ) -> AuthResult<Vec<Member>> {
-        let limit = i64::try_from(limit)
+        _ = i64::try_from(limit)
             .map_err(|_error| AuthError::internal("Member page parameter exceeds u64"))?;
+        self.find_organization_members(
+            organization_id,
+            alibi_core::config::FindManyLimit::Integer(limit),
+        )
+        .await
+    }
+
+    async fn find_organization_members(
+        &self,
+        organization_id: &str,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<Member>> {
         let mut sql = self.organization_models.member.select(self.exec());
         member_where(
             &self.organization_models.member,
@@ -367,8 +381,7 @@ where
             organization_id,
             None,
         )?;
-        sql.push(" LIMIT ");
-        sql.bind(limit);
+        super::bind_limit(&mut sql, limit);
         Ok(self
             .organization_models
             .member

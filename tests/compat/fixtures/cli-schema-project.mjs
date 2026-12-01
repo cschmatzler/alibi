@@ -186,6 +186,29 @@ if (logo !== '' || styles.item !== 'item' || raw !== '' || workerUrl !== '' || t
     { dependencies: true },
   );
 
+  await create("hidden-config", { ".config/auth.ts": sqlite(sqliteFile) });
+  await create("dotenv-expansion", {
+    "auth.ts": sqlite(
+      "process.env.COMPAT_SCHEMA_SQLITE",
+      `
+if (process.env.COMPAT_SCHEMA_COLON !== "fallback" || process.env.COMPAT_SCHEMA_NO_COLON !== "" ||
+    process.env.COMPAT_SCHEMA_LITERAL !== "$COMPAT_SCHEMA_ROOT" || process.env._COMPAT_SCHEMA_HIDDEN !== undefined) {
+  throw new Error("Invalid environment interpolation");
+}
+export default create();`,
+    ),
+    ".env": [
+      'COMPAT_SCHEMA_ROOT="invalid-directory"',
+      "COMPAT_SCHEMA_SQLITE=${COMPAT_MISSING:-${COMPAT_SCHEMA_ROOT}/schema.sqlite}",
+      "COMPAT_SCHEMA_EMPTY=",
+      "COMPAT_SCHEMA_COLON=${COMPAT_SCHEMA_EMPTY:-fallback}",
+      "COMPAT_SCHEMA_NO_COLON=${COMPAT_SCHEMA_EMPTY-fallback}",
+      "COMPAT_SCHEMA_LITERAL=\\$COMPAT_SCHEMA_ROOT",
+      "_COMPAT_SCHEMA_HIDDEN=yes",
+    ].join("\n"),
+    ".env.local": `COMPAT_SCHEMA_ROOT=${JSON.stringify(root)}\n`,
+  });
+
   const brokenTables = { ...tables, user: tables.user.filter((column) => column !== "image") };
   const adapters = {
     drizzle: (schema) => `

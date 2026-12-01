@@ -2,6 +2,7 @@ import { copyFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { CLIENT_ROOT, writeJSON } from "./common";
+import { exactJsonDetections, exactJsonPairSchema } from "./exact-json";
 import type { Inventory, SourceMutation } from "./inventory";
 import {
   type FixtureEnvironment,
@@ -59,15 +60,19 @@ export function validSuite(suite: SuiteResult): boolean {
 }
 
 export function matchingSuites(left: SuiteResult, right: SuiteResult): boolean {
-  const leftFiles = new Map(left.outcomes.map(({ name, file }) => [name, file]));
+  const leftOutcomes = new Map(left.outcomes.map((outcome) => [outcome.name, outcome]));
   return (
     left.runId === right.runId &&
     left.inventoryDigest === right.inventoryDigest &&
     left.harnessDigest === right.harnessDigest &&
     JSON.stringify([...left.registered].sort()) === JSON.stringify([...right.registered].sort()) &&
-    right.outcomes.every(({ name, file }) => {
-      const expected = leftFiles.get(name);
-      return expected === undefined || file === expected;
+    right.outcomes.every(({ name, file, pinnedTests, status }) => {
+      const expected = leftOutcomes.get(name);
+      return (
+        (expected?.file === undefined || file === expected.file) &&
+        (status === "failed" ||
+          JSON.stringify(pinnedTests) === JSON.stringify(expected?.pinnedTests))
+      );
     })
   );
 }
@@ -254,12 +259,11 @@ export async function mutationCampaign(options: {
   env?: Record<string, string | undefined>;
 }): Promise<Campaign> {
   const owned: ManagedFixture[] = [];
-  const start = async (role: string, mutation?: string) => {
+  const start = async (role: string) => {
     const fixture = await startFixture({
       ...options,
       role,
       instrument: true,
-      mutation,
     });
     owned.push(fixture);
     return fixture;
@@ -282,6 +286,17 @@ export async function mutationCampaign(options: {
       ...baseline.wireCandidates.map((value) => wireMutationSchema.parse(value)),
     ];
     const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+    // Reserve process replays for mutations without a complete baseline assertion.
+    // The report still requires independent confirmation before crediting these.
+    const assertedWire =
+      !options.only && cleanSuite(baseline) && baseline.exactJsonPairs?.length
+        ? exactJsonDetections(
+            candidates.filter((candidate) => candidate.kind === "wire"),
+            baseline.exactJsonPairs.map((pair) => exactJsonPairSchema.parse(pair)),
+            baseline.runId,
+            new Set(baseline.registered),
+          )
+        : new Map();
     const wanted = options.only ?? [
       ...options.priority.filter((id) => byId.has(id)),
       ...candidates
@@ -297,7 +312,9 @@ export async function mutationCampaign(options: {
       throw new Error(`Mutation identifiers do not exist in this inventory: ${unknown.join(", ")}`);
     }
 
-    const selected = [...new Set(wanted)].slice(0, options.budget);
+    const selected = [...new Set(wanted)]
+      .filter((id) => !assertedWire.has(id))
+      .slice(0, options.budget);
     const selectedIds = new Set(selected);
     const registered = new Set(baseline.registered);
     const scenarioOwners = new Map(
@@ -355,7 +372,10 @@ export async function mutationCampaign(options: {
               startFixture({
                 ...fixtureOptions,
                 role: mutation.kind === "source" ? "mutant" : "baseline",
-                mutation: mutation.kind === "source" ? id : undefined,
+                sourceMutation:
+                  mutation.kind === "source"
+                    ? { inventoryDigest: options.inventory.digest, mutation }
+                    : undefined,
               }),
             ]);
             try {

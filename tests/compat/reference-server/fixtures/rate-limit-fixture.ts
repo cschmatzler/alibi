@@ -108,16 +108,24 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
             : {}),
           rateLimit: {
             enabled: true,
-            storage: name.startsWith("database-")
-              ? "database"
-              : name.includes("secondary") || name === "custom"
-                ? "secondary-storage"
-                : "memory",
+            storage:
+              name === "secondary-a"
+                ? undefined
+                : name.startsWith("database-")
+                  ? "database"
+                  : name.includes("secondary") || name === "custom"
+                    ? "secondary-storage"
+                    : "memory",
             ...(name === "custom" ? { customStorage } : {}),
             window: 60,
             max: name === "ordered" ? 1 : 10000,
             ...(name.startsWith("database-")
-              ? { customRules: { "/get-session": { window: 1, max: 2 } } }
+              ? {
+                  customRules: {
+                    "/get-session": { window: 1, max: 2 },
+                    "/ok": { window: 150, max: 2 },
+                  },
+                }
               : {}),
             ...(name.includes("secondary") || name.startsWith("custom")
               ? { customRules: { "/get-session": { window: 1, max: 2 }, "/list-sessions": false } }
@@ -190,9 +198,19 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
         });
       }
       if (url.pathname === "/__test/rate-database-control" && request.method === "POST") {
-        const { action } = await request.json();
+        const { action, rows } = await request.json();
         if (!(base.database instanceof Database)) {
           throw new Error("Fixture requires SQLite database");
+        }
+        if (action === "seed") {
+          const now = Date.now();
+          const insert = base.database.prepare(
+            'INSERT INTO "rateLimit" ("id", "key", "count", "lastRequest") VALUES (?, ?, ?, ?)',
+          );
+          for (const { key, count, ageMs } of rows) {
+            insert.run(`fixture-${key}`, key, count, now - ageMs);
+          }
+          return Response.json({ status: true });
         }
         base.database.exec(
           action === "disable"

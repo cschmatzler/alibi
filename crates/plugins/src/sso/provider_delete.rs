@@ -22,6 +22,7 @@ impl SsoPlugin {
             .map(super::SsoMutationGuard::resolve::<S>)
             .transpose()?;
         let deleted = if let Some(guard) = guard {
+            super::mutation_guard::require_native_transactions(ctx)?;
             let verified = self.config.domain_verification;
             alibi_core::store::transaction(ctx.database.as_ref(), move |database| {
                 Box::pin(async move {

@@ -40,6 +40,7 @@ pub struct ScimManagedCredential {
     pub revoked_by: Option<String>,
     pub decommissioned_at: Option<DateTime<Utc>>,
 }
+#[derive(Clone)]
 pub struct CreateScimManagedConnection {
     pub creation_request_id: String,
     pub connection_id: String,
@@ -92,7 +93,7 @@ pub struct ScimManagedConnectionEventPage {
     pub events: Vec<ScimManagedConnectionEvent>,
     pub total: i64,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScimConnectionBinding {
     pub id: String,
@@ -125,7 +126,8 @@ pub struct ScimManagedCreation {
     pub credential: ScimManagedCredential,
 }
 /// Canonical connection-owned User fields required for protocol serialization.
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScimUserRecord {
     pub id: String,
     pub connection_id: String,
@@ -144,7 +146,7 @@ pub struct ScimUserRecord {
     pub updated_at: DateTime<Utc>,
 }
 /// Normalized canonical User creation, committed with its identity subject.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ScimUserAttributes {
     pub user_name: String,
     pub user_name_key: String,
@@ -183,7 +185,8 @@ pub struct CreateScimUser {
     pub manage_profile: bool,
     pub tombstone_id: Option<String>,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScimIdentityTombstone {
     pub id: String,
     pub provisioning_domain_id: String,
@@ -228,6 +231,8 @@ impl From<&ReplaceScimGroup> for ScimGroupKeyClaims {
     }
 }
 /// Canonical connection-owned group metadata.
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScimGroupRecord {
     pub id: String,
     pub connection_id: String,
@@ -577,7 +582,7 @@ pub struct ScimRoleExistenceInput {
     pub role: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct CreateScimProjectionGrant {
     pub connection_id: String,
     pub provisioning_domain_id: String,

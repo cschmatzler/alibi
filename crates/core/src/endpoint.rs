@@ -26,9 +26,11 @@ pub struct EndpointDefinition {
 pub struct ServerEndpoint<T> {
     plugin: &'static str,
     name: &'static str,
+    key: Option<String>,
     body: Option<JsValue>,
     query: Option<JsValue>,
     params: Option<JsValue>,
+    suppress_session_refresh: bool,
     output: PhantomData<fn() -> T>,
 }
 
@@ -38,11 +40,21 @@ impl<T> ServerEndpoint<T> {
         Self {
             plugin,
             name,
+            key: None,
             body: None,
             query: None,
             params: None,
+            suppress_session_refresh: false,
             output: PhantomData,
         }
+    }
+
+    /// Resolve the effective operation by its shared Better Auth endpoint key.
+    #[must_use]
+    pub fn by_key(key: impl Into<String>) -> Self {
+        let mut endpoint = Self::new("", "");
+        endpoint.key = Some(key.into());
+        endpoint
     }
 
     /// # Errors
@@ -92,16 +104,39 @@ impl<T> ServerEndpoint<T> {
         self
     }
 
+    /// Ask the session reader to skip renewal for this trusted call.
+    ///
+    /// Framework renders without writable cookies can still read sessions and
+    /// receive the normal deferred-refresh output for the endpoint.
+    #[must_use]
+    pub const fn without_session_refresh(mut self) -> Self {
+        self.suppress_session_refresh = true;
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn session_refresh_suppressed(&self) -> bool {
+        self.suppress_session_refresh
+    }
+
     #[must_use]
     pub const fn params(&self) -> Option<&JsValue> {
         self.params.as_ref()
     }
 
     #[must_use]
+    /// The explicit plugin name, or an empty string for a key-based call.
     pub const fn plugin(&self) -> &'static str {
         self.plugin
     }
 
+    #[must_use]
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
+    /// The explicit operation name, or an empty string for a key-based call.
     #[must_use]
     pub const fn name(&self) -> &'static str {
         self.name
@@ -186,7 +221,10 @@ impl EndpointCall {
                     .collect()
             }),
             request: options.request.map(AuthRequest::into_dispatch_input),
-            default_method: definition.method.clone(),
+            default_method: match &definition.method {
+                HttpMethod::Wildcard => HttpMethod::Get,
+                method => method.clone(),
+            },
             phase: EndpointPhase::Raw,
             extensions: RequestExtensions::default(),
             state: Arc::new(Mutex::new(EndpointState::default())),
@@ -225,6 +263,26 @@ impl EndpointCall {
             },
         );
         call.operation_id.clone_from(&route.operation_id);
+        call.params = request
+            .extensions()
+            .get::<crate::plugin::RouteParams>()
+            .map(|params| JsValue::Object(params.0.clone()))
+            .or_else(|| {
+                request
+                    .extensions()
+                    .get::<crate::plugin::ResolvedEndpoint>()
+                    .map(|matched| {
+                        JsValue::Object(
+                            matched
+                                .params
+                                .iter()
+                                .map(|(name, value)| {
+                                    (name.as_str().into(), JsValue::String(value.as_str().into()))
+                                })
+                                .collect(),
+                        )
+                    })
+            });
         call
     }
 

@@ -193,7 +193,12 @@ impl OpenApiBuilder {
             HttpMethod::Put => "put",
             HttpMethod::Delete => "delete",
             HttpMethod::Patch => "patch",
-            HttpMethod::Options | HttpMethod::Head => return self,
+            HttpMethod::Options
+            | HttpMethod::Head
+            | HttpMethod::Wildcard
+            | HttpMethod::Other(_) => {
+                return self;
+            }
         };
         if metadata.server_only || metadata.hidden {
             return self;

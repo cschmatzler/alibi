@@ -379,8 +379,7 @@ where
                 email.to_lowercase(),
             )?;
         }
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         Ok(self
             .organization_models
             .invitation
@@ -470,8 +469,7 @@ where
         self.organization_models
             .invitation
             .compare(&mut sql, "organization_id", " = ", org_id)?;
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         Ok(self
             .organization_models
             .invitation
@@ -512,8 +510,7 @@ where
             " = ",
             email.to_lowercase(),
         )?;
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         Ok(self
             .organization_models
             .invitation

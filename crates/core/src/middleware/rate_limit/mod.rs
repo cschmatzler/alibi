@@ -6,6 +6,7 @@ use crate::types::{AuthRequest, AuthResponse};
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -59,6 +60,15 @@ pub struct MemoryRateLimitStorage {
 }
 
 impl MemoryRateLimitStorage {
+    /// Use the same process-wide counters as the default in-memory middleware.
+    #[must_use]
+    pub fn process_wide(max_buckets: usize) -> Self {
+        Self {
+            state: Arc::clone(&MEMORY_RATE_LIMIT_STATE),
+            max_buckets,
+        }
+    }
+
     #[must_use]
     pub fn new(max_buckets: usize) -> Self {
         Self {
@@ -214,7 +224,8 @@ pub struct RateLimitConfig {
     /// Ordered path overrides. The first matching rule wins.
     pub per_endpoint: IndexMap<String, RateLimitRule>,
 
-    /// Shared atomic storage; absent selects bounded, process-wide memory.
+    /// Explicit storage. The auth builder defaults to secondary storage when
+    /// configured and to bounded, process-wide memory otherwise.
     pub storage: Option<Arc<dyn RateLimitStorage>>,
 
     /// Retained client/path buckets after pruning, in insertion order.
@@ -324,6 +335,7 @@ pub struct RateLimitMiddleware {
 
 static MEMORY_RATE_LIMIT_STATE: LazyLock<Arc<Mutex<RateLimitState>>> =
     LazyLock::new(|| Arc::new(Mutex::new(RateLimitState::default())));
+static IP_WARNING_LOGGED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Default)]
 struct RateLimitState {
@@ -379,10 +391,7 @@ impl RateLimitMiddleware {
         if config.default.max_requests == 0.0 || config.default.max_requests.is_nan() {
             config.default.max_requests = 100.0;
         }
-        let memory = MemoryRateLimitStorage {
-            state: Arc::clone(&MEMORY_RATE_LIMIT_STATE),
-            max_buckets: config.max_buckets,
-        };
+        let memory = MemoryRateLimitStorage::process_wide(config.max_buckets);
         if let Some(storage) = &config.storage {
             storage.observe_window(config.default.window_seconds);
             storage.observe_window(AUTH_LIMIT.window_seconds);
@@ -426,7 +435,14 @@ impl RateLimitMiddleware {
                 || crate::config::IpAddressConfig::default().resolve_ip(&req.headers),
                 |policy| policy.resolve_ip(&req.headers),
             )
-            .unwrap_or_else(|| "no-trusted-ip".to_owned())
+            .unwrap_or_else(|| {
+                if !IP_WARNING_LOGGED.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(
+                        "Rate limiting could not determine a client IP and is falling back to a single shared per-path bucket. Ensure your runtime forwards a trusted client IP header, then set `advanced.ipAddress.ipAddressHeaders` or `advanced.ipAddress.trustedProxies` so the address can be resolved."
+                    );
+                }
+                "no-trusted-ip".to_owned()
+            })
     }
 
     #[must_use]
@@ -516,23 +532,16 @@ impl Middleware for RateLimitMiddleware {
             return Ok(None);
         }
 
-        let requested = req.path.trim_end_matches('/');
-        let path = if requested == self.base_path || requested.is_empty() {
-            "/"
-        } else {
-            requested
-                .strip_prefix(&self.base_path)
-                .filter(|suffix| suffix.starts_with('/'))
-                .unwrap_or(requested)
-        };
+        let path = crate::utils::normalize_auth_path(req.path(), &self.base_path);
+        let ip = Self::client_key(req);
         let Some(limit) = self.limit_for_request(req, path).await? else {
             return Ok(None);
         };
-        let ip = Self::client_key(req);
+        let key = crate::utils::ip::create_rate_limit_key(&ip, path);
         let decision = if let Some(storage) = &self.config.storage {
-            storage.consume(&format!("{ip}|{path}"), &limit).await?
+            storage.consume(&key, &limit).await?
         } else {
-            self.memory.consume(&format!("{ip}|{path}"), &limit).await?
+            self.memory.consume(&key, &limit).await?
         };
         Ok(match decision {
             RateLimitDecision::Allowed => None,

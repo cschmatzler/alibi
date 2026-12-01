@@ -11,7 +11,7 @@ mod session;
 pub use account::{AccountConfig, AccountLinkingConfig, OAuthStateStrategy};
 pub use advanced::{
     AdvancedConfig, AdvancedDatabaseConfig, CookieAttributes, CookieOverride, CrossSubDomainConfig,
-    IpAddressConfig, SameSite, SsoProviderDatabaseConfig, TwoFactorDatabaseConfig,
+    FindManyLimit, IpAddressConfig, SameSite, SsoProviderDatabaseConfig, TwoFactorDatabaseConfig,
 };
 #[doc(hidden)]
 pub use id::serial_id_statements;
@@ -44,8 +44,21 @@ pub mod core_paths {
 use crate::email::EmailProvider;
 use crate::error::AuthError;
 use chrono::Duration;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+fn node_environment_is_test(node_environment: Option<&str>) -> bool {
+    node_environment == Some("test")
+        || std::env::var("TEST").is_ok_and(|value| !matches!(value.as_str(), "" | "false"))
+}
+
+fn secret_strength(secret: &str) -> (usize, f64) {
+    let length = secret.encode_utf16().count();
+    let distinct = secret.chars().collect::<HashSet<_>>().len().max(1);
+    let entropy = crate::utils::javascript::number_from_usize(length)
+        * crate::utils::javascript::number_from_usize(distinct).log2();
+    (length, entropy)
+}
 
 /// Response policy for awaited lifecycle notifications. Explicit verification
 /// delivery retains its direct error contract; deferred work logs its errors.
@@ -238,6 +251,8 @@ impl AuthConfig {
     }
 
     /// Set the base URL (e.g. `"https://myapp.com"`).
+    ///
+    /// An HTTP(S) URL with a path selects that path as the auth mount.
     ///
     /// Also updates `session.cookie_secure` to match the URL scheme:
     /// HTTPS URLs set `Secure=true`, HTTP URLs set `Secure=false`.
@@ -513,9 +528,26 @@ impl AuthConfig {
             return Err(AuthError::config("Secret key cannot be empty"));
         }
 
-        if self.secret.encode_utf16().count() < 32 {
+        let node_environment = std::env::var("NODE_ENV").ok();
+        if node_environment_is_test(node_environment.as_deref()) {
+            return Ok(());
+        }
+        if node_environment.as_deref() == Some("production")
+            && self.secret == "better-auth-secret-12345678901234567890"
+        {
+            return Err(AuthError::config(
+                "You are using the default secret. Please set `BETTER_AUTH_SECRET` in your environment variables or pass `secret` in your auth config.",
+            ));
+        }
+        let (length, entropy) = secret_strength(&self.secret);
+        if length < 32 {
             tracing::warn!(
-                "Your BETTER_AUTH_SECRET should be at least 32 characters long for adequate security"
+                "[better-auth] Warning: your BETTER_AUTH_SECRET should be at least 32 characters long for adequate security. Generate one with `npx auth secret` or `openssl rand -base64 32`."
+            );
+        }
+        if entropy < 120.0 {
+            tracing::warn!(
+                "[better-auth] Warning: your BETTER_AUTH_SECRET appears low-entropy. Use a randomly generated secret for production."
             );
         }
 

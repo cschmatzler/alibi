@@ -4,9 +4,7 @@ use crate::oauth2::{
     DPOP_SIGNING_ALGORITHMS, DpopReplayStore, EnforceDpopBindingParams, create_dpop_replay_store,
     enforce_dpop_binding, is_dpop_binding_error, parse_access_token_authorization,
 };
-use alibi_core::{
-    AuthContext, AuthError, AuthRequest, AuthResponse, AuthResult, AuthSchema, HttpMethod,
-};
+use alibi_core::{AuthContext, AuthError, AuthRequest, AuthResponse, AuthResult, AuthSchema};
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, future::Future, sync::Arc};
 
@@ -177,15 +175,7 @@ impl McpRequestHandler {
             self.require_scopes(&payload)?;
             let payload = Value::Object(payload);
             let url = request.url().map_or("", url::Url::as_str);
-            let method = match request.method() {
-                HttpMethod::Get => "GET",
-                HttpMethod::Post => "POST",
-                HttpMethod::Put => "PUT",
-                HttpMethod::Delete => "DELETE",
-                HttpMethod::Patch => "PATCH",
-                HttpMethod::Options => "OPTIONS",
-                HttpMethod::Head => "HEAD",
-            };
+            let method = request.method().as_str();
             let mut binding = EnforceDpopBindingParams::new(&payload, authorization, method, url);
             binding.proof_jwt = request.header("dpop").map(String::as_str);
             static REPLAY: std::sync::LazyLock<crate::oauth2::InMemoryDpopReplayStore> =

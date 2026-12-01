@@ -240,6 +240,20 @@ pub async fn prepare_sso_fields(
     input: &serde_json::Map<String, serde_json::Value>,
     create: bool,
 ) -> AuthResult<serde_json::Map<String, serde_json::Value>> {
+    prepare_sso_field_bindings(fields, input, create, false)
+        .await?
+        .into_iter()
+        .map(|(key, value)| Ok((key, value.to_json_value()?)))
+        .collect()
+}
+
+/// Apply provider field policies while keeping native dates and numeric values.
+pub async fn prepare_sso_field_bindings(
+    fields: &crate::field_policy::SessionFields,
+    input: &serde_json::Map<String, serde_json::Value>,
+    create: bool,
+    json_text: bool,
+) -> AuthResult<crate::field_policy::FieldValues> {
     let policy = crate::field_policy::SessionAdapterFields(std::sync::Arc::new(fields.0.clone()));
     let mut values: crate::field_policy::FieldValues = input
         .iter()
@@ -251,25 +265,35 @@ pub async fn prepare_sso_fields(
         })
         .collect();
     policy.attach(&mut values, create);
-    values.apply_adapter_transforms_async().await?;
-    values
-        .into_iter()
-        .map(|(key, value)| Ok((key, value.to_json_value()?)))
-        .collect()
+    if json_text {
+        values.apply_adapter_transforms_with_json_text().await?;
+    } else {
+        values.apply_adapter_transforms_async().await?;
+    }
+    Ok(values)
 }
 /// Resolve application output callbacks on the actual stored provider projection.
 pub async fn project_sso_provider(
     fields: &crate::field_policy::SessionFields,
     mut provider: SsoProvider,
 ) -> AuthResult<SsoProvider> {
+    let values = std::mem::take(&mut provider.additional_fields)
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect();
+    project_sso_native_provider(fields, provider, values, true).await
+}
+
+/// Project the fields supplied by the adapter before application callbacks run.
+pub async fn project_sso_native_provider(
+    fields: &crate::field_policy::SessionFields,
+    mut provider: SsoProvider,
+    values: crate::utils::json::JsObject,
+    supports_json: bool,
+) -> AuthResult<SsoProvider> {
     let policy = crate::field_policy::SessionAdapterFields(std::sync::Arc::new(fields.0.clone()));
     let output = policy
-        .output(
-            std::mem::take(&mut provider.additional_fields)
-                .into_iter()
-                .map(|(name, value)| (name.into(), value.into()))
-                .collect(),
-        )
+        .output_with_json_support(values, supports_json)
         .await?;
     provider.additional_fields = output.to_field_output()?;
     // The reference normalizes database date strings after output transforms.

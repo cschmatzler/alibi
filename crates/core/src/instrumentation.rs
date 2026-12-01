@@ -229,14 +229,6 @@ impl Drop for AuthSpan {
 }
 
 #[must_use]
-pub const fn http_method_name(method: &HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Delete => "DELETE",
-        HttpMethod::Patch => "PATCH",
-        HttpMethod::Options => "OPTIONS",
-        HttpMethod::Head => "HEAD",
-    }
+pub fn http_method_name(method: &HttpMethod) -> &str {
+    method.as_str()
 }

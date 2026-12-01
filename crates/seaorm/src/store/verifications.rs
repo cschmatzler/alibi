@@ -241,12 +241,12 @@ where
             }
             condition
         };
-        let snapshots = <S::Verification as SeaOrmVerificationModel>::Entity::find()
-            .filter(expired())
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?;
+        let snapshots = super::select_limited(
+            <S::Verification as SeaOrmVerificationModel>::Entity::find().filter(expired()),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await?;
         let hook_context = self.hook_context(None);
         // deleteManyWithHooks snapshots a findMany page before mutation.
         // Any before-hook veto cancels the entire batch, including rows whose

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 
 impl StatelessStore {
-    fn user_key(&self, id: &str) -> MemoryUserId {
+    pub(super) fn user_key(&self, id: &str) -> MemoryUserId {
         if self.uses_serial_ids() {
             MemoryUserId::serial(id)
         } else {
@@ -454,9 +454,16 @@ impl UserStore<StatelessSchema> for StatelessStore {
     }
 
     async fn delete_user(&self, id: &str) -> AuthResult<()> {
-        self.lock()?
-            .users
-            .retain(|(key, _)| *key != self.user_key(id));
+        let key = self.user_key(id);
+        let mut state = self.lock()?;
+        if let Some((_, user)) = state.users.iter().find(|(candidate, _)| *candidate == key) {
+            let user_id = user.id.clone();
+            state.oauth.remove_user(&user_id);
+        }
+        state
+            .wallets
+            .retain(|_, wallet| self.user_key(&wallet.user_id) != key);
+        state.users.retain(|(candidate, _)| *candidate != key);
         Ok(())
     }
 

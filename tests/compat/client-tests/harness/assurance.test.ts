@@ -618,6 +618,40 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   expect(complete.summary.mutationDetections).toBe(1);
   expect(complete.branches).toEqual({ total: 1, reached: 1, missing: [] });
 
+  const testText =
+    'import { it } from "vitest"; it("upstream", () => {}); it("another", () => {});';
+  const pinnedSource = {
+    id: "git:packages/example/src/pinned.test.ts",
+    package: "example",
+    path: "packages/example/src/pinned.test.ts",
+    sha256: digest(testText),
+    origin: "repository" as const,
+  };
+  const pinnedSurfaces = sourceSurfaces(pinnedSource, testText);
+  const nativeSuite = suite();
+  nativeSuite.outcomes[0]!.pinnedTests = pinnedSurfaces.map((surface) => ({
+    id: surface.id,
+    sourceSha256: pinnedSource.sha256,
+    snippetSha256: surface.snippetHash!,
+  }));
+  const pinnedInventory = {
+    ...inventory,
+    sources: [...inventory.sources, pinnedSource],
+    surfaces: [...inventory.surfaces, ...pinnedSurfaces],
+  };
+  const pinnedReport = () =>
+    assuranceReport(pinnedInventory, policy, nativeSuite, undefined, "parity", {
+      controls,
+      candidateBuiltByRun: true,
+    });
+  expect(pinnedReport().pinnedTestMappings).toEqual([
+    ...pinnedSurfaces.map(({ id }) => ({ id, scenarios: ["owner"] })),
+  ]);
+  nativeSuite.outcomes[0]!.pinnedTests[1]!.snippetSha256 = "0".repeat(64);
+  const mismatched = pinnedReport();
+  expect(mismatched.pinnedTestMappings).toEqual([]);
+  expect(mismatched.errors).toContain("owner: invalid pinned upstream test identity");
+
   const secondId = "second-run";
   const secondMutation = { ...sourceMutation, id: "loaded#omit-effect:3:4", start: 3, end: 4 };
   const sharedInventory = { ...inventory, mutations: [...inventory.mutations, secondMutation] };

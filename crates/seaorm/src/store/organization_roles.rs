@@ -11,8 +11,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter, Set,
 };
 use uuid::Uuid;
 
@@ -29,7 +28,7 @@ impl<S: AuthSchema> OrganizationRoleStore for SeaOrmStore<S> {
                 .unwrap_or_else(|| Uuid::new_v4().to_string())),
             organization_id: Set(data.organization_id),
             role: Set(data.role),
-            permission: Set(serde_json::to_string(&data.permission)?),
+            permission: Set(alibi_core::utils::json::to_string(&data.permission)?),
             created_at: Set(Utc::now()),
             updated_at: Set(None),
         }
@@ -54,15 +53,15 @@ impl<S: AuthSchema> OrganizationRoleStore for SeaOrmStore<S> {
         &self,
         organization_id: &str,
     ) -> AuthResult<Vec<OrganizationRole>> {
-        Entity::find()
-            .filter(Column::OrganizationId.eq(organization_id))
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?
-            .into_iter()
-            .map(TryInto::try_into)
-            .collect()
+        super::select_limited(
+            Entity::find().filter(Column::OrganizationId.eq(organization_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await?
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect()
     }
     async fn count_organization_roles(&self, organization_id: &str) -> AuthResult<usize> {
         let count = Entity::find()
@@ -78,13 +77,14 @@ impl<S: AuthSchema> OrganizationRoleStore for SeaOrmStore<S> {
         organization_id: &str,
         role: &str,
     ) -> AuthResult<bool> {
-        let members = member::Entity::find()
-            .filter(member::Column::OrganizationId.eq(organization_id))
-            .filter(member::Column::Role.contains(role))
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?;
+        let members = super::select_limited(
+            member::Entity::find()
+                .filter(member::Column::OrganizationId.eq(organization_id))
+                .filter(member::Column::Role.contains(role)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await?;
         Ok(members.iter().any(|member| {
             member
                 .role
@@ -113,7 +113,7 @@ impl<S: AuthSchema> OrganizationRoleStore for SeaOrmStore<S> {
             row.role = role;
         }
         if let Some(permission) = update.permission {
-            let permission = serde_json::to_string(&permission)?;
+            let permission = alibi_core::utils::json::to_string(&permission)?;
             query = query.col_expr(Column::Permission, Expr::value(permission.clone()));
             row.permission = permission;
         }

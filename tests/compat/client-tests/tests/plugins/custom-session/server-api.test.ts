@@ -74,6 +74,12 @@ compatScenario(
       hasRequest: true,
       marker: "http",
     });
+    const unavailable = await actor.fetch(
+      `${ctx.baseURL}/__test/profiles/custom-session-server/api/auth/get-session`,
+      { method: "POST", headers: { cookie, "content-type": "application/json" }, body: "{" },
+    );
+    expect(unavailable.status).toBe(404);
+    expect(await unavailable.text()).toBe("");
     return { overridden: true, context: true, filtered: true };
   },
 );

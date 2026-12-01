@@ -1,6 +1,6 @@
 //! Atomic rolling rate limits persisted independently of an application's auth schema.
 
-use alibi_core::middleware::rate_limit::bucket::{self, Step};
+use alibi_core::middleware::rate_limit::bucket::{self, PruningWindow, Step};
 use alibi_core::store::SchemaMigrator;
 use alibi_core::{AuthResult, EndpointRateLimit, RateLimitDecision, RateLimitStorage};
 use alibi_schema_registry::{RATE_LIMIT_MIGRATION, RATE_LIMIT_MIGRATION_LEDGER};
@@ -39,12 +39,27 @@ pub mod entity {
 #[derive(Clone, Debug)]
 pub struct SeaOrmRateLimitStorage {
     database: DatabaseConnection,
+    pruning: PruningWindow,
 }
 
 impl SeaOrmRateLimitStorage {
     #[must_use]
     pub fn new(database: DatabaseConnection) -> Self {
-        Self { database }
+        Self {
+            database,
+            pruning: PruningWindow::default(),
+        }
+    }
+
+    async fn prune(&self, now: i64, window: f64) {
+        if let Some(cutoff) = self.pruning.cutoff(now, window)
+            && let Err(error) = entity::Entity::delete_many()
+                .filter(entity::Column::LastRequest.lt(cutoff))
+                .exec(&self.database)
+                .await
+        {
+            tracing::error!(%error, "Error pruning rate limit rows");
+        }
     }
 }
 
@@ -61,6 +76,10 @@ impl SchemaMigrator for SeaOrmRateLimitStorage {
 
 #[async_trait]
 impl RateLimitStorage for SeaOrmRateLimitStorage {
+    fn observe_window(&self, window_seconds: f64) {
+        self.pruning.observe(window_seconds);
+    }
+
     async fn consume(&self, key: &str, rule: &EndpointRateLimit) -> AuthResult<RateLimitDecision> {
         loop {
             let observed = entity::Entity::find()
@@ -90,13 +109,13 @@ impl RateLimitStorage for SeaOrmRateLimitStorage {
                 }
                 continue;
             };
-            let next_count = match bucket::step(observed.count.0, observed.last_request, now, rule)
-            {
-                Step::Blocked { retry_after } => {
-                    return Ok(RateLimitDecision::Blocked { retry_after });
-                }
-                Step::Allowed { count, .. } => count,
-            };
+            let (next_count, reset) =
+                match bucket::step(observed.count.0, observed.last_request, now, rule) {
+                    Step::Blocked { retry_after } => {
+                        return Ok(RateLimitDecision::Blocked { retry_after });
+                    }
+                    Step::Allowed { count, reset } => (count, reset),
+                };
             let next_count = crate::Number(next_count);
             let updated = entity::Entity::update_many()
                 .col_expr(entity::Column::Count, Expr::value(next_count))
@@ -108,6 +127,9 @@ impl RateLimitStorage for SeaOrmRateLimitStorage {
                 .await
                 .map_err(crate::store::map_db_err)?;
             if updated.rows_affected == 1 {
+                if reset {
+                    self.prune(now, rule.window_seconds).await;
+                }
                 return Ok(RateLimitDecision::Allowed);
             }
         }

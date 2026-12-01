@@ -194,7 +194,10 @@ pub(crate) async fn router(
     base: &AuthConfig,
     database: DatabaseConnection,
     outbox: otp_profiles::Outbox,
-) -> AuthResult<(Router<Arc<Alibi<TestSchema>>>, impl Fn() + Clone + Send + Sync + 'static)> {
+) -> AuthResult<(
+    Router<Arc<Alibi<TestSchema>>>,
+    impl Fn() + Clone + Send + Sync + 'static,
+)> {
     #[cfg(feature = "seaorm")]
     let storage = Arc::new(alibi::seaorm::SeaOrmRateLimitStorage::new(database.clone()));
     #[cfg(not(feature = "seaorm"))]
@@ -216,6 +219,23 @@ pub(crate) async fn router(
         post(move |Json(body): Json<Value>| {
             let database = control_database.clone();
             async move {
+                if body["action"] == "seed" {
+                    let now = chrono::Utc::now().timestamp_millis();
+                    for row in body["rows"].as_array().unwrap() {
+                        let key = row["key"].as_str().unwrap();
+                        let count = row["count"].as_i64().unwrap();
+                        let last_request = now - row["ageMs"].as_i64().unwrap();
+                        database
+                            .execute_raw(Statement::from_sql_and_values(
+                                DbBackend::Sqlite,
+                                "INSERT INTO \"rateLimit\" (\"id\", \"key\", \"count\", \"lastRequest\") VALUES (?, ?, ?, ?)",
+                                [format!("fixture-{key}").into(), key.into(), count.into(), last_request.into()],
+                            ))
+                            .await
+                            .unwrap();
+                    }
+                    return Json(json!({"status": true}));
+                }
                 let sql = if body["action"] == "disable" {
                     "ALTER TABLE \"rateLimit\" RENAME TO fixtureRateLimitHeld"
                 } else {
@@ -258,13 +278,17 @@ pub(crate) async fn router(
             if name == "ordered" { 1 } else { 10000 },
         );
         if name.starts_with("database-") {
-            limits =
-                limits
-                    .storage(storage.clone())
-                    .endpoint("/get-session", Duration::from_secs(1), 2);
+            limits = limits
+                .storage(storage.clone())
+                .endpoint("/get-session", Duration::from_secs(1), 2)
+                .endpoint("/ok", Duration::from_secs(150), 2);
         }
         if name.contains("secondary") {
-            limits = limits.storage(Arc::new(alibi::CacheRateLimitStorage::new(cache.clone())));
+            if name == "secondary-a" {
+                config.session.secondary_storage = Some(cache.clone());
+            } else {
+                limits = limits.storage(Arc::new(alibi::CacheRateLimitStorage::new(cache.clone())));
+            }
             if !name.starts_with("concurrent-") {
                 limits = limits
                     .endpoint("/get-session", Duration::from_secs(1), 2)
@@ -409,7 +433,9 @@ pub(crate) async fn router(
     }}));
     let reset = move || {
         custom.rows.lock().unwrap().clear();
-        custom.failure.store(false, std::sync::atomic::Ordering::SeqCst);
+        custom
+            .failure
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     };
     Ok((router, reset))
 }

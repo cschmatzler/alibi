@@ -123,6 +123,25 @@ where
             .map_err(map_db_err)
     }
 
+    async fn list_api_keys_page(
+        &self,
+        reference_id: &str,
+        sort_by: Option<&str>,
+        descending: bool,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Option<Vec<ApiKey>>> {
+        use sea_orm::sea_query::{Alias, Expr, Order};
+        let mut query = Entity::find().filter(Column::ReferenceId.eq(reference_id));
+        if let Some(column) = sort_by {
+            query = query.order_by(
+                Expr::col(Alias::new(column)),
+                if descending { Order::Desc } else { Order::Asc },
+            );
+        }
+        let rows = super::select_limited(query, self.scoped_connection(), limit).await?;
+        Ok(Some(rows.iter().map(ApiKey::from).collect()))
+    }
+
     async fn update_api_key(&self, id: &str, update: UpdateApiKey) -> AuthResult<ApiKey> {
         let Some(model) = Entity::find_by_id(id.to_owned())
             .one(self.scoped_connection())

@@ -108,7 +108,7 @@ impl StripeSubscriptions {
             local: None,
         };
         let handler = self.subscription_events.as_deref();
-        let limit = ctx.config.advanced.database.default_find_many_limit;
+        let limit = ctx.config.advanced.database.find_many_limit();
         match kind {
             "checkout.session.completed" => {
                 if object["mode"] != "subscription" {
@@ -305,14 +305,14 @@ async fn existing_subscription(
     store: &dyn StripeSubscriptionStore,
     lookup: StripeSubscriptionLookup<'_>,
     customer: Option<&str>,
-    limit: usize,
+    limit: alibi_core::config::FindManyLimit,
 ) -> AuthResult<Option<StripeSubscription>> {
     let exact = store.find_subscription(lookup).await?;
     let Some(customer) = customer.filter(|_| exact.is_none()) else {
         return Ok(exact);
     };
     let mut local = store
-        .list_stripe_customer_subscriptions(customer, limit)
+        .list_stripe_customer_subscriptions_page(customer, limit)
         .await?;
     Ok(if local.len() == 1 {
         local.pop()

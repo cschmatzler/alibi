@@ -25,18 +25,19 @@ impl OrganizationRoleStore for StatelessStore {
         data: CreateOrganizationRole,
     ) -> AuthResult<OrganizationRole> {
         let row = OrganizationRole {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: self.generate_model_id("organizationRole")?,
             organization_id: data.organization_id,
             role: data.role,
-            permission: serde_json::to_string(&data.permission)?.into(),
+            permission: crate::utils::json::to_string(&data.permission)?.into(),
             created_at: Utc::now(),
             updated_at: None,
         };
-        _ = self
-            .organization_state()?
-            .roles
-            .insert(row.id.clone(), row.clone());
-        Ok(row)
+        super::insert_record(
+            &mut self.organization_state()?.roles,
+            row.id.clone(),
+            row,
+            "organizationRole",
+        )
     }
     async fn get_organization_role(
         &self,
@@ -51,14 +52,13 @@ impl OrganizationRoleStore for StatelessStore {
             .cloned())
     }
     async fn list_organization_roles(&self, org: &str) -> AuthResult<Vec<OrganizationRole>> {
-        Ok(self
-            .organization_state()?
-            .roles
-            .values()
-            .filter(|row| row.organization_id == org)
-            .take(self.find_many_limit)
-            .cloned()
-            .collect())
+        Ok(self.find_many_limit.collect(
+            self.organization_state()?
+                .roles
+                .values()
+                .filter(|row| row.organization_id == org)
+                .cloned(),
+        ))
     }
     async fn count_organization_roles(&self, org: &str) -> AuthResult<usize> {
         Ok(self
@@ -70,11 +70,14 @@ impl OrganizationRoleStore for StatelessStore {
     }
     async fn has_organization_role_members(&self, org: &str, role: &str) -> AuthResult<bool> {
         Ok(self
-            .organization_state()?
-            .members
-            .values()
-            .filter(|row| row.organization_id == org && row.role.contains(role))
-            .take(self.find_many_limit)
+            .find_many_limit
+            .collect(
+                self.organization_state()?
+                    .members
+                    .values()
+                    .filter(|row| row.organization_id == org && row.role.contains(role)),
+            )
+            .into_iter()
             .any(|row| row.role.split(',').map(str::trim).any(|part| part == role)))
     }
     async fn update_organization_role(
@@ -85,7 +88,7 @@ impl OrganizationRoleStore for StatelessStore {
     ) -> AuthResult<OrganizationRole> {
         let permission = update
             .permission
-            .map(|p| serde_json::to_string(&p))
+            .map(|p| crate::utils::json::to_string(&p))
             .transpose()?;
         let mut state = self.organization_state()?;
         let mut first = None;

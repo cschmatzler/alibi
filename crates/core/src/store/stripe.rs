@@ -106,6 +106,22 @@ pub trait StripeSubscriptionStore: Send + Sync {
         Ok(Vec::new())
     }
 
+    async fn list_stripe_customer_subscriptions_page(
+        &self,
+        customer_id: &str,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<StripeSubscription>> {
+        if let crate::config::FindManyLimit::Integer(limit) = limit {
+            return self
+                .list_stripe_customer_subscriptions(customer_id, limit)
+                .await;
+        }
+        let rows = self
+            .list_stripe_customer_subscriptions(customer_id, usize::MAX)
+            .await?;
+        Ok(limit.collect(rows.into_iter()))
+    }
+
     /// Find up to `limit` subscriptions whose reference matches and whose status
     /// is either active or trialing, in the store's normal query order.
     async fn list_active_subscriptions(
@@ -113,6 +129,20 @@ pub trait StripeSubscriptionStore: Send + Sync {
         reference_id: &str,
         limit: usize,
     ) -> AuthResult<Vec<StripeSubscription>>;
+
+    async fn list_active_subscriptions_page(
+        &self,
+        reference_id: &str,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<StripeSubscription>> {
+        if let crate::config::FindManyLimit::Integer(limit) = limit {
+            return self.list_active_subscriptions(reference_id, limit).await;
+        }
+        let rows = self
+            .list_active_subscriptions(reference_id, usize::MAX)
+            .await?;
+        Ok(limit.collect(rows.into_iter()))
+    }
 
     async fn find_subscription(
         &self,

@@ -140,8 +140,7 @@ export async function verifiedPublishedRoots() {
   return roots;
 }
 
-/** The verified archive, not an editable checkout, defines the upstream denominator. */
-export async function upstreamSource(): Promise<string> {
+async function verifiedUpstreamArchive(): Promise<string> {
   const archive = join(CACHE_ROOT, `${upstreamPin.commit}.tar.gz`);
   await mkdir(CACHE_ROOT, { recursive: true });
   let bytes: Uint8Array;
@@ -174,8 +173,33 @@ export async function upstreamSource(): Promise<string> {
   if (digest(bytes) !== upstreamPin.archiveSha256) {
     throw new Error("Cached upstream archive checksum mismatch");
   }
+  return archive;
+}
 
-  // Always extract verified bytes anew. A previously edited cache must not become the oracle.
+/** Read a regular source file from the pinned archive without unpacking the full tree. */
+export async function readPinnedSourceFile(path: string, expectedDigest: string): Promise<string> {
+  if (!/^packages\/[a-zA-Z0-9._/-]+$/.test(path) || path.split("/").includes("..")) {
+    throw new Error(`Invalid upstream source path: ${path}`);
+  }
+  const archive = await verifiedUpstreamArchive();
+  const result = await command([
+    "tar",
+    "-xzOf",
+    archive,
+    `better-auth-${upstreamPin.commit}/${path}`,
+  ]);
+  if (result.code !== 0 || result.timedOut) {
+    throw new Error(`Could not read pinned upstream source ${path}: ${result.stderr}`);
+  }
+  if (digest(result.stdout) !== expectedDigest) {
+    throw new Error(`Pinned upstream source checksum mismatch: ${path}`);
+  }
+  return result.stdout;
+}
+
+/** The verified archive, not an editable checkout, defines the upstream denominator. */
+export async function upstreamSource(): Promise<string> {
+  const archive = await verifiedUpstreamArchive();
   const directory = await mkdtemp(join(CACHE_ROOT, "upstream-"));
 
   try {

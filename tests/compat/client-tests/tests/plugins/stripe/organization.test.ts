@@ -3,9 +3,14 @@ import { expect } from "vitest";
 import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { compatScenario } from "../../../support/scenario";
 
-compatScenario(
-  "Stripe syncs organization names and seats and blocks deletion with an active subscription",
-  async (ctx) => {
+for (const [title, query] of [
+  ["Stripe syncs organization names and seats and blocks deletion with an active subscription", ""],
+  [
+    "Stripe memory storage syncs organization names and seats and retains active organizations",
+    "?storage=memory",
+  ],
+] as const) {
+  compatScenario(title, async (ctx) => {
     return assertExactJsonModel(
       {
         name: "Renamed",
@@ -30,10 +35,10 @@ compatScenario(
       async () => {
         const response = await ctx
           .actor()
-          .fetch(`${ctx.baseURL}/api/auth/__test/stripe-organization`);
+          .fetch(`${ctx.baseURL}/api/auth/__test/stripe-organization${query}`);
         expect(response.status).toBe(200);
         return response;
       },
     );
-  },
-);
+  });
+}

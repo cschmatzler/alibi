@@ -1,16 +1,16 @@
 ---
 title: "No database"
-description: "Run without a database using instance-local storage and cookie-only sessions, or keep SQL users with stateless sessions."
+description: "Keep user records in memory and use cookies or secondary storage for sessions."
 ---
 
-Two related modes avoid storing sessions on the server:
+Alibi can keep users and accounts in memory or keep them in SQL while moving sessions out of the database.
 
 | Mode | Users, accounts | Sessions | Use it for |
 | --- | --- | --- | --- |
-| **No database** — `AuthBuilder::without_database` | In memory, lost on restart | The cookie only | Prototypes, tests, demos, edge workers fronting an external identity provider |
-| **Stateless sessions** — `config.session.stateless()` | Your SQL store | The cookie only | Scaling reads without a session table, when delayed revocation is acceptable |
+| `AuthBuilder::without_database` | In memory, lost on restart | Cookie by default, or configured secondary storage | Prototypes, tests, demos, edge workers fronting an external identity provider |
+| `config.session.stateless()` | Your SQL store | The cookie only | Scaling reads without a session table, when delayed revocation is acceptable |
 
-In both modes the session lives in an encrypted cookie, so neither can revoke a session immediately. If you need immediate sign-out, read [Revocation and replay](#revocation-and-replay) before choosing either.
+With cookie-only sessions, a captured cookie can remain valid until expiry. See [Revocation and replay](#revocation-and-replay).
 
 ## Start without a database
 
@@ -29,7 +29,9 @@ async fn build_auth() -> AuthResult<Alibi<StatelessSchema>> {
 }
 ```
 
-`without_database` constructs the built-in in-memory store and sets `session.stateless()` and `account.store_account_cookie` for you. The schema type is `StatelessSchema`, whose user, session and account models are the public wire views (`UserView`, `SessionView`, `AccountView`), so extractors work without any generated code:
+`without_database` constructs the in-memory store and enables account cookies. Use `.store_account_cookie(false)` on the builder to disable them. Set `config.session.secondary_storage` before building to store sessions and verification records there. When you enable `store_in_database` alongside secondary storage, the extra session rows live in the instance's memory.
+
+The schema type is `StatelessSchema`. Extractors use `UserView`, `SessionView`, and `AccountView` directly.
 
 ```rust
 use axum::Json;

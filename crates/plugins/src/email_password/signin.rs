@@ -49,10 +49,7 @@ pub(crate) async fn sign_in_core(
     };
     let credential = ctx
         .database
-        .list_user_accounts_record(
-            &user.id(),
-            ctx.config.advanced.database.default_find_many_limit,
-        )
+        .list_user_accounts_record_page(&user.id(), ctx.config.advanced.database.find_many_limit())
         .await?
         .into_iter()
         .find(|account| {

@@ -19,30 +19,55 @@ impl<S: AuthSchema> SqlxStore<S> {
     /// # Errors
     /// Returns database errors and leaves the transaction unapplied.
     pub async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
+        #[cfg(feature = "d1")]
+        if let crate::SqlxPool::D1(pool) = self.pool() {
+            let exec = self.exec();
+            let statements = stripe_migration_statements(exec, organizations).await?;
+            if let Err(error) = exec.execute_d1_batch(pool, statements).await {
+                if !error
+                    .to_string()
+                    .to_ascii_lowercase()
+                    .contains("duplicate column name")
+                {
+                    return Err(error);
+                }
+                // Another installer may have added a column between introspection and the batch.
+                let statements = stripe_migration_statements(exec, organizations).await?;
+                _ = exec.execute_d1_batch(pool, statements).await?;
+            }
+            return Ok(());
+        }
         self.in_transaction(true, async move |tx| {
             let exec = Exec::tx(tx);
-            let schema = match exec.engine() {
-                Engine::Sqlite => alibi_schema_registry::SQLITE_STRIPE_SCHEMA,
-                Engine::Postgres => alibi_schema_registry::POSTGRES_STRIPE_SCHEMA,
-            };
-            for table in
-                ["user", "organization"]
-                    .into_iter()
-                    .take(if organizations { 2 } else { 1 })
-            {
-                if !super::migrator::has_column(exec, table, "stripeCustomerId").await? {
-                    let mut sql = Sql::with(exec.engine(), "ALTER TABLE ");
-                    sql.ident(table);
-                    sql.push(r#" ADD COLUMN "stripeCustomerId" text"#);
-                    let _ = exec.execute(sql).await?;
-                }
+            for statement in stripe_migration_statements(exec, organizations).await? {
+                _ = exec.execute(statement).await?;
             }
-            let schema = schema.replacen("create table ", "create table if not exists ", 1);
-            let _ = exec.execute(Sql::with(exec.engine(), &schema)).await?;
             Ok(())
         })
         .await
     }
+}
+
+async fn stripe_migration_statements(exec: Exec<'_>, organizations: bool) -> AuthResult<Vec<Sql>> {
+    let schema = match exec.engine() {
+        Engine::Sqlite => alibi_schema_registry::SQLITE_STRIPE_SCHEMA,
+        Engine::Postgres => alibi_schema_registry::POSTGRES_STRIPE_SCHEMA,
+    };
+    let mut statements = Vec::new();
+    for table in ["user", "organization"]
+        .into_iter()
+        .take(if organizations { 2 } else { 1 })
+    {
+        if !super::migrator::has_column(exec, table, "stripeCustomerId").await? {
+            let mut sql = Sql::with(exec.engine(), "ALTER TABLE ");
+            sql.ident(table);
+            sql.push(r#" ADD COLUMN "stripeCustomerId" text"#);
+            statements.push(sql);
+        }
+    }
+    let schema = schema.replacen("create table ", "create table if not exists ", 1);
+    statements.push(Sql::with(exec.engine(), &schema));
+    Ok(statements)
 }
 
 #[async_trait::async_trait]
@@ -132,9 +157,20 @@ where
         customer_id: &str,
         limit: usize,
     ) -> AuthResult<Vec<StripeSubscription>> {
+        self.list_stripe_customer_subscriptions_page(
+            customer_id,
+            alibi_core::config::FindManyLimit::Integer(limit),
+        )
+        .await
+    }
+
+    async fn list_stripe_customer_subscriptions_page(
+        &self,
+        customer_id: &str,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<StripeSubscription>> {
         let mut sql = select_by(self.exec(), "stripeCustomerId", customer_id);
-        sql.push(" LIMIT ");
-        sql.bind(i64::try_from(limit).unwrap_or(i64::MAX));
+        super::bind_limit(&mut sql, limit);
         self.exec()
             .fetch_all::<Model>(sql)
             .await?
@@ -148,14 +184,26 @@ where
         reference: &str,
         limit: usize,
     ) -> AuthResult<Vec<StripeSubscription>> {
-        if limit == 0 {
+        self.list_active_subscriptions_page(
+            reference,
+            alibi_core::config::FindManyLimit::Integer(limit),
+        )
+        .await
+    }
+
+    async fn list_active_subscriptions_page(
+        &self,
+        reference: &str,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<StripeSubscription>> {
+        if matches!(limit, alibi_core::config::FindManyLimit::Integer(0)) {
             return Ok(Vec::new());
         }
         let mut sql = select_by(self.exec(), "referenceId", reference);
         sql.push(" AND ");
         sql.column(TABLE, "status");
-        sql.push(" IN ('active', 'trialing') LIMIT ");
-        sql.bind(i64::try_from(limit).unwrap_or(i64::MAX));
+        sql.push(" IN ('active', 'trialing')");
+        super::bind_limit(&mut sql, limit);
         self.exec()
             .fetch_all::<Model>(sql)
             .await?

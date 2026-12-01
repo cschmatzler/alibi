@@ -263,19 +263,23 @@ impl StripeSubscriptions {
         let reference = self
             .reference(call, ctx, call.query(), "list-subscription")
             .await?;
-        let limit = ctx.config.advanced.database.default_find_many_limit;
+        let limit = ctx.config.advanced.database.find_many_limit();
         let subscriptions = self
             .store(ctx)?
-            .list_active_subscriptions(&reference.id, limit)
+            .list_active_subscriptions_page(&reference.id, limit)
             .await?;
         if subscriptions.is_empty() {
             return EndpointResponse::json(&Vec::<StripeSubscription>::new());
         }
+        let max_results = match limit {
+            alibi_core::config::FindManyLimit::Integer(value) => value,
+            alibi_core::config::FindManyLimit::Number(_) => subscriptions.len(),
+        };
         let plans = self.plans().await?;
         let output = subscriptions
             .into_iter()
             .filter(|record| record.belongs_to(&reference.id) && record.active())
-            .take(limit)
+            .take(max_results)
             .map(|mut subscription| {
                 subscription.fields.retain(|key, _| {
                     !matches!(

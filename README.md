@@ -120,6 +120,7 @@ Read the [documentation site](https://alibi.schmatzler.com) or browse the guides
 - [Sessions](docs/src/content/docs/concepts/session-management.md), [security](docs/src/content/docs/concepts/security.md), and [cross-origin applications](docs/src/content/docs/guides/cross-origin.md)
 - [HTTP API](docs/src/content/docs/reference/http-api.md), [configuration](docs/src/content/docs/reference/options.md), and [CLI](docs/src/content/docs/reference/cli.md)
 - [Server-side calls](docs/src/content/docs/guides/server-side-calls.md) and [writing plugins](docs/src/content/docs/guides/writing-a-plugin.md)
+- [JavaScript framework adapters](packages/frameworks/README.md)
 
 Use the official [Better Auth documentation](https://www.better-auth.com/docs/basic-usage) for frontend usage, matching the upstream version we target.
 

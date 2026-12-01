@@ -99,7 +99,7 @@ impl MemoryUserId {
     pub(crate) fn apply_list<'a>(
         users: impl Iterator<Item = (&'a Self, &'a crate::UserView)>,
         params: &crate::ListUsersParams,
-        default_limit: usize,
+        default_limit: crate::config::FindManyLimit,
     ) -> crate::AuthResult<(Vec<crate::UserView>, usize)> {
         let operator = params.filter_operator.as_deref().unwrap_or("eq");
         let mut users = users.peekable();
@@ -178,7 +178,10 @@ impl MemoryUserId {
             params.sort_by = None;
         }
         let offset = params.offset.take().unwrap_or_default();
-        let limit = params.limit.take().unwrap_or(default_limit);
+        let limit = params
+            .limit
+            .take()
+            .map_or(default_limit, crate::config::FindManyLimit::Integer);
         let (mut page, total) = crate::user_query::apply_list_users(
             users.into_iter().map(|(_, user)| user.clone()).collect(),
             &params,
@@ -187,9 +190,10 @@ impl MemoryUserId {
             .source_offset
             .map_or(offset.min(total), |value| slice_index(value, total));
         drop(page.drain(..start));
-        let end = params
-            .source_limit
-            .map_or(limit, |value| slice_index(value, page.len()));
+        let end = params.source_limit.map_or_else(
+            || limit.slice_end(page.len()),
+            |value| slice_index(value, page.len()),
+        );
         page.truncate(end);
         Ok((page, total))
     }

@@ -159,15 +159,27 @@ where
         customer_id: &str,
         limit: usize,
     ) -> AuthResult<Vec<StripeSubscription>> {
-        Entity::find()
-            .filter(Column::StripeCustomerId.eq(customer_id))
-            .limit(u64::try_from(limit).unwrap_or(u64::MAX))
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?
-            .into_iter()
-            .map(subscription)
-            .collect()
+        self.list_stripe_customer_subscriptions_page(
+            customer_id,
+            alibi_core::config::FindManyLimit::Integer(limit),
+        )
+        .await
+    }
+
+    async fn list_stripe_customer_subscriptions_page(
+        &self,
+        customer_id: &str,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<StripeSubscription>> {
+        super::select_limited(
+            Entity::find().filter(Column::StripeCustomerId.eq(customer_id)),
+            self.scoped_connection(),
+            limit,
+        )
+        .await?
+        .into_iter()
+        .map(subscription)
+        .collect()
     }
 
     async fn list_active_subscriptions(
@@ -175,19 +187,32 @@ where
         reference: &str,
         limit: usize,
     ) -> AuthResult<Vec<StripeSubscription>> {
-        if limit == 0 {
+        self.list_active_subscriptions_page(
+            reference,
+            alibi_core::config::FindManyLimit::Integer(limit),
+        )
+        .await
+    }
+
+    async fn list_active_subscriptions_page(
+        &self,
+        reference: &str,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Vec<StripeSubscription>> {
+        if matches!(limit, alibi_core::config::FindManyLimit::Integer(0)) {
             return Ok(Vec::new());
         }
-        Entity::find()
-            .filter(Column::ReferenceId.eq(reference))
-            .filter(Column::Status.is_in(["active", "trialing"]))
-            .limit(u64::try_from(limit).unwrap_or(u64::MAX))
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?
-            .into_iter()
-            .map(subscription)
-            .collect()
+        super::select_limited(
+            Entity::find()
+                .filter(Column::ReferenceId.eq(reference))
+                .filter(Column::Status.is_in(["active", "trialing"])),
+            self.scoped_connection(),
+            limit,
+        )
+        .await?
+        .into_iter()
+        .map(subscription)
+        .collect()
     }
 
     async fn find_subscription(

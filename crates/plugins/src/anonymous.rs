@@ -7,8 +7,8 @@ use super::helpers::{
 use alibi_core::error::codes;
 use alibi_core::wire::{SessionView, UserView};
 use alibi_core::{
-    AuthContext, AuthInitContext, AuthPlugin, AuthRequest, AuthResponse, AuthResult, AuthRoute,
-    AuthSchema, AuthSession, AuthUser, BeforeRequestAction, CreateUser, HttpMethod,
+    AuthContext, AuthError, AuthInitContext, AuthPlugin, AuthRequest, AuthResponse, AuthResult,
+    AuthRoute, AuthSchema, AuthSession, AuthUser, BeforeRequestAction, CreateUser, HttpMethod,
 };
 use async_trait::async_trait;
 use rand::distr::{Alphanumeric, SampleString};
@@ -141,14 +141,17 @@ impl AnonymousPlugin {
             email
         } else {
             let id = Alphanumeric.sample_string(&mut rand::rng(), 32);
-            self.config
+            let domain = self
+                .config
                 .email_domain_name
                 .as_ref()
-                .filter(|domain| !domain.is_empty())
-                .map_or_else(
-                    || format!("{id}@anonymous.placeholder.invalid"),
-                    |domain| format!("temp-{id}@{domain}"),
-                )
+                .filter(|domain| !domain.is_empty());
+            if let Some(domain) = domain {
+                format!("temp-{id}@{domain}")
+            } else {
+                alibi_core::utils::email::create_placeholder_email(&id, "anonymous")
+                    .map_err(|error| AuthError::internal(error.to_string()))?
+            }
         };
         let name = match &self.config.identity {
             Some(identity) => identity
@@ -593,10 +596,10 @@ async fn resolve_anonymous_session<S: AuthSchema>(
     }
     let session = ctx
         .database
-        .list_user_sessions_record(
+        .list_user_sessions_record_page(
             &context.0.anonymous_user_id,
             true,
-            ctx.config.advanced.database.default_find_many_limit,
+            ctx.config.advanced.database.find_many_limit(),
         )
         .await?
         .into_iter()

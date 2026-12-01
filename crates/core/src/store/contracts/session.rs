@@ -159,6 +159,24 @@ pub trait SessionStore<S: AuthSchema>: Send + Sync {
             .collect()
     }
 
+    async fn list_user_sessions_record_page(
+        &self,
+        user_id: &str,
+        only_active: bool,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<AdapterRecord<S::Session>>> {
+        if let crate::config::FindManyLimit::Integer(limit) = limit {
+            return self
+                .list_user_sessions_record(user_id, only_active, limit)
+                .await;
+        }
+        self.find_user_sessions_page(user_id, only_active.then(chrono::Utc::now), limit)
+            .await?
+            .into_iter()
+            .map(AdapterRecord::physical)
+            .collect()
+    }
+
     /// Return a retained adapter record. The default is the physical model's
     /// serialized snapshot; initialized stores apply their declared output policy.
     async fn refresh_session_record(
@@ -257,6 +275,23 @@ pub trait SessionStore<S: AuthSchema>: Send + Sync {
             .filter(|session| expires_after.is_none_or(|at| session.expires_at() > at))
             .take(limit)
             .collect())
+    }
+
+    async fn find_user_sessions_page(
+        &self,
+        user_id: &str,
+        expires_after: Option<chrono::DateTime<chrono::Utc>>,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<S::Session>> {
+        if let crate::config::FindManyLimit::Integer(limit) = limit {
+            return self.find_user_sessions(user_id, expires_after, limit).await;
+        }
+        Ok(limit.collect(
+            self.get_user_sessions(user_id)
+                .await?
+                .into_iter()
+                .filter(|session| expires_after.is_none_or(|at| session.expires_at() > at)),
+        ))
     }
 
     async fn update_session_expiry(

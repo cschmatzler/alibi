@@ -42,7 +42,10 @@ impl<S: AuthSchema> OrganizationRoleStore for SqlxStore<S> {
         );
         active.set("organizationId", data.organization_id);
         active.set("role", data.role);
-        active.set("permission", serde_json::to_string(&data.permission)?);
+        active.set(
+            "permission",
+            alibi_core::utils::json::to_string(&data.permission)?,
+        );
         active.set("createdAt", Utc::now());
         active.set("updatedAt", None::<chrono::DateTime<Utc>>);
         model::insert::<Model>(self.exec(), &active)
@@ -70,8 +73,7 @@ impl<S: AuthSchema> OrganizationRoleStore for SqlxStore<S> {
         let mut sql = model::select_model::<Model>(self.exec());
         sql.push(" WHERE ");
         sql.compare(Model::TABLE, "organizationId", " = ", organization_id);
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         self.exec()
             .fetch_all::<Model>(sql)
             .await?
@@ -109,8 +111,7 @@ impl<S: AuthSchema> OrganizationRoleStore for SqlxStore<S> {
         self.organization_models
             .member
             .compare(&mut sql, "role", " LIKE ", format!("%{role}%"))?;
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         let members = self
             .organization_models
             .member
@@ -149,7 +150,7 @@ impl<S: AuthSchema> OrganizationRoleStore for SqlxStore<S> {
             row.role = role;
         }
         if let Some(permission) = update.permission {
-            let permission = serde_json::to_string(&permission)?;
+            let permission = alibi_core::utils::json::to_string(&permission)?;
             sql.push(", ");
             sql.assign("permission", permission.clone());
             row.permission = permission;

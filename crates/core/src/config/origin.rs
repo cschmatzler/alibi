@@ -278,29 +278,7 @@ fn loopback(host: &str) -> bool {
 // Trusted-origin generation uses the server classifier, rather than the
 // deliberately permissive dev-scheme heuristic above (e.g. 127.example.test).
 fn trusted_loopback(host: &str) -> bool {
-    let host = host.trim().to_ascii_lowercase();
-    let hostname = if let Some(bracketed) = host.strip_prefix('[') {
-        bracketed.split(']').next().unwrap_or(bracketed)
-    } else if host.matches(':').count() == 1 {
-        host.split(':').next().unwrap_or(&host)
-    } else {
-        &host
-    };
-    let hostname = hostname
-        .split('%')
-        .next()
-        .unwrap_or(hostname)
-        .trim_end_matches('.');
-    hostname == "localhost"
-        || hostname.ends_with(".localhost")
-        || hostname
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| match ip {
-                std::net::IpAddr::V4(ip) => ip.is_loopback(),
-                std::net::IpAddr::V6(ip) => {
-                    ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
-                }
-            })
+    crate::utils::host::is_loopback_host(host)
 }
 
 /// Source `validateProxyHeader`: DNS labels, IPv4 or bracketed IPv6 and a

@@ -12,23 +12,22 @@ use crate::oauth::providers::OAuthTokenSet;
 use crate::oauth::providers::OAuthUserInfo;
 use crate::oauth::state::AccountCookiePayload;
 use crate::oauth::state::account_cookie_name;
-use alibi_core::AuthAccount;
-use alibi_core::AuthContext;
-use alibi_core::AuthError;
-use alibi_core::CreateUser;
-use alibi_core::UpdateAccount;
-use alibi_core::UpdateUser;
 use alibi_core::entity::AuthUser;
 use alibi_core::user_validation::UserValidationAction;
 use alibi_core::user_validation::UserValidationData;
 use alibi_core::user_validation::UserValidationSource;
 use alibi_core::user_validation::validate_user_info;
+use alibi_core::{
+    AdapterRecord, AuthAccount, AuthContext, AuthError, AuthResult, AuthSchema, AuthTransaction,
+    CreateAccount, CreateUser, UpdateAccount, UpdateUser,
+};
 pub(in crate::oauth::handlers) async fn finish_oauth_session<S: alibi_core::AuthSchema>(
     user: &alibi_core::AdapterRecord<S::User>,
     is_register: bool,
     policy: &OAuthProcessPolicy,
     meta: &alibi_core::RequestMeta,
     ctx: &AuthContext<S>,
+    transaction: Option<&dyn AuthTransaction<S>>,
 ) -> Result<crate::helpers::IssuedSessionRecord<S>, OAuthSignInError> {
     if !user.email_verified() {
         let config = ctx
@@ -83,13 +82,27 @@ pub(in crate::oauth::handlers) async fn finish_oauth_session<S: alibi_core::Auth
             return Err(OAuthSignInError::EmailNotVerified);
         }
     }
-    issue_selected_user_session_record(
-        ctx,
-        user.clone(),
-        meta.ip_address.clone(),
-        meta.user_agent.clone(),
-    )
-    .await
+    match transaction {
+        Some(tx) => {
+            crate::helpers::issue_selected_user_session_in_transaction(
+                ctx,
+                tx,
+                user.clone(),
+                meta.ip_address.clone(),
+                meta.user_agent.clone(),
+            )
+            .await
+        }
+        None => {
+            issue_selected_user_session_record(
+                ctx,
+                user.clone(),
+                meta.ip_address.clone(),
+                meta.user_agent.clone(),
+            )
+            .await
+        }
+    }
     .map_err(OAuthSignInError::from)
 }
 
@@ -294,9 +307,8 @@ pub(crate) async fn process_oauth_sign_in_with_output(
 /// `account_fields` are the provider's resolved `getAccountFields` values.
 /// Alibi's own account columns always take precedence over them.
 #[expect(
-    clippy::too_many_lines,
     clippy::too_many_arguments,
-    reason = "Keep OAuth account matching, linking policy, and signup branches together for review"
+    reason = "Keep the established OAuth handler inputs"
 )]
 pub(crate) async fn process_oauth_sign_in_with_account_fields(
     identity: OAuthIdentity<'_>,
@@ -311,6 +323,88 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
     ),
     account_fields: Option<&alibi_core::field_policy::FieldValues>,
 ) -> Result<ProcessOAuthUserResult, OAuthSignInError> {
+    process_oauth_sign_in_scoped(
+        identity,
+        policy,
+        tokens,
+        disable_sign_up,
+        meta,
+        ctx,
+        (raw_output, raw_policy),
+        account_fields,
+        None,
+    )
+    .await
+    .map(|completed| completed.result)
+}
+
+pub(crate) struct ScopedOAuthSignIn<S: AuthSchema> {
+    pub(crate) result: ProcessOAuthUserResult,
+    pub(crate) issued: crate::helpers::IssuedSessionRecord<S>,
+}
+
+pub(crate) async fn process_oauth_sign_in_in_transaction<S: AuthSchema>(
+    identity: OAuthIdentity<'_>,
+    policy: &OAuthProcessPolicy,
+    tokens: &OAuthTokenSet,
+    disable_sign_up: bool,
+    meta: &alibi_core::RequestMeta,
+    ctx: &AuthContext<S>,
+    transaction: &dyn AuthTransaction<S>,
+) -> Result<ScopedOAuthSignIn<S>, OAuthSignInError> {
+    process_oauth_sign_in_scoped(
+        identity,
+        policy,
+        tokens,
+        disable_sign_up,
+        meta,
+        ctx,
+        (None, None),
+        None,
+        Some(transaction),
+    )
+    .await
+}
+
+macro_rules! store_call {
+    ($ctx:ident, $transaction:ident, $method:ident($($arg:expr),+ $(,)?)) => {
+        match $transaction {
+            Some(tx) => tx.$method($($arg),+).await,
+            None => $ctx.database.$method($($arg),+).await,
+        }
+    };
+}
+
+async fn register_oauth_identity<S: AuthSchema>(
+    tx: &dyn AuthTransaction<S>,
+    user: CreateUser,
+    mut account: CreateAccount,
+    source: UserValidationSource,
+) -> AuthResult<(AdapterRecord<S::User>, AdapterRecord<S::Account>)> {
+    let user = tx.create_user_with_source_record(user, source).await?;
+    account.user_id = user.id().to_string();
+    let account = tx.create_account_record(account).await?;
+    Ok((user, account))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The same OAuth flow runs on the root store or an existing transaction"
+)]
+async fn process_oauth_sign_in_scoped<S: AuthSchema>(
+    identity: OAuthIdentity<'_>,
+    policy: &OAuthProcessPolicy,
+    tokens: &OAuthTokenSet,
+    disable_sign_up: bool,
+    meta: &alibi_core::RequestMeta,
+    ctx: &AuthContext<S>,
+    (raw_output, raw_policy): (
+        Option<&alibi_core::utils::json::JsObject>,
+        Option<&crate::oauth::providers::OAuthAuthorizationPolicy>,
+    ),
+    account_fields: Option<&alibi_core::field_policy::FieldValues>,
+    transaction: Option<&dyn AuthTransaction<S>>,
+) -> Result<ScopedOAuthSignIn<S>, OAuthSignInError> {
     let normalized_verification = raw_output
         .and_then(|output| output.get("emailVerified"))
         .map(|value| {
@@ -328,26 +422,28 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
         return Err(OAuthSignInError::Generic("email not found".to_owned()));
     }
 
-    let linked_account = ctx
-        .database
-        .get_account_record(
+    let linked_account = store_call!(
+        ctx,
+        transaction,
+        get_account_record(
             provider_name,
             &alibi_core::utils::json::JsString::from(&user_info.id),
         )
-        .await
-        .map_err(OAuthSignInError::from_account_lookup)?;
+    )
+    .map_err(OAuthSignInError::from_account_lookup)?;
 
     let token_bundle = encrypt_provider_token_set(ctx, tokens, raw_policy)
         .await
         .map_err(|error| error.to_string())?;
 
     if let Some(existing_account) = linked_account {
-        let existing_user = ctx
-            .database
-            .get_user_by_id_record(&existing_account.user_id())
-            .await
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "unable to link account".to_owned())?;
+        let existing_user = store_call!(
+            ctx,
+            transaction,
+            get_user_by_id_record(&existing_account.user_id())
+        )
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "unable to link account".to_owned())?;
         validate_provider_identity(
             provider_name,
             profile,
@@ -359,9 +455,10 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
         )
         .await?;
         if ctx.config.account.update_account_on_sign_in {
-            _ = ctx
-                .database
-                .update_account_record(
+            _ = store_call!(
+                ctx,
+                transaction,
+                update_account_record(
                     &existing_account.id(),
                     UpdateAccount {
                         additional_fields: account_fields.cloned().unwrap_or_default(),
@@ -374,8 +471,8 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
                         ..Default::default()
                     },
                 )
-                .await
-                .map_err(|error| error.to_string())?;
+            )
+            .map_err(|error| error.to_string())?;
         }
 
         let mut user = existing_user;
@@ -386,17 +483,18 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
                 .email()
                 .is_some_and(|email| user_info.email.eq_ignore_str(email))
         {
-            let updated = ctx
-                .database
-                .update_user_record(
+            let updated = store_call!(
+                ctx,
+                transaction,
+                update_user_record(
                     &user.id(),
                     UpdateUser {
                         email_verified: Some(true),
                         ..Default::default()
                     },
                 )
-                .await
-                .map_err(|error| error.to_string())?;
+            )
+            .map_err(|error| error.to_string())?;
             if policy.use_updated_user {
                 user = updated;
             }
@@ -405,9 +503,10 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
         if policy.override_user_info {
             let additional_fields = provider_fields(user_info, false, ctx)?;
             let verification = verification_override(&user, &user_info.email, raw_verification);
-            user = ctx
-                .database
-                .update_user_record(
+            user = store_call!(
+                ctx,
+                transaction,
+                update_user_record(
                     &user.id(),
                     UpdateUser {
                         name: user_info
@@ -438,11 +537,11 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
                         ..Default::default()
                     },
                 )
-                .await
-                .map_err(|error| error.to_string())?;
+            )
+            .map_err(|error| error.to_string())?;
         }
 
-        let issued = finish_oauth_session(&user, false, policy, meta, ctx).await?;
+        let issued = finish_oauth_session(&user, false, policy, meta, ctx, transaction).await?;
         let account_cookie = ctx
             .config
             .account
@@ -488,7 +587,7 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
             .transpose()
             .map_err(|error| error.to_string())?;
 
-        return Ok(ProcessOAuthUserResult {
+        let result = ProcessOAuthUserResult {
             session: ctx
                 .session_view(&issued.session)
                 .map_err(|error| error.to_string())?,
@@ -500,16 +599,18 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
             },
             is_register: false,
             account_cookie,
-        });
+        };
+        return Ok(ScopedOAuthSignIn { result, issued });
     }
 
-    let existing_user = ctx
-        .database
-        .get_user_by_email_record(&alibi_core::utils::json::JsString::from(
+    let existing_user = store_call!(
+        ctx,
+        transaction,
+        get_user_by_email_record(&alibi_core::utils::json::JsString::from(
             &user_info.email.to_lowercase(),
         ))
-        .await
-        .map_err(|error| error.to_string())?;
+    )
+    .map_err(|error| error.to_string())?;
 
     if let Some(existing_user) = existing_user {
         let linking = &ctx.config.account.account_linking;
@@ -539,9 +640,10 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
             ctx,
         )
         .await?;
-        let created_account = ctx
-            .database
-            .create_account_record(alibi_core::CreateAccount {
+        let created_account = store_call!(
+            ctx,
+            transaction,
+            create_account_record(alibi_core::CreateAccount {
                 additional_fields: account_fields.cloned().unwrap_or_default(),
                 ..provider_account(
                     linked_user.id().to_string(),
@@ -551,8 +653,8 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
                     tokens,
                 )
             })
-            .await
-            .map_err(|_error| "unable to link account".to_owned())?;
+        )
+        .map_err(|_error| "unable to link account".to_owned())?;
 
         if user_info.email_verified
             && !linked_user.email_verified()
@@ -560,26 +662,28 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
                 .email()
                 .is_some_and(|email| user_info.email.eq_ignore_str(email))
         {
-            let updated = ctx
-                .database
-                .update_user_record(
+            let updated = store_call!(
+                ctx,
+                transaction,
+                update_user_record(
                     &linked_user.id(),
                     UpdateUser {
                         email_verified: Some(true),
                         ..Default::default()
                     },
                 )
-                .await
-                .map_err(|error| error.to_string())?;
+            )
+            .map_err(|error| error.to_string())?;
             if policy.use_updated_user {
                 linked_user = updated;
             }
         }
 
         if linking.update_user_info_on_link {
-            match ctx
-                .database
-                .update_user_record(
+            match store_call!(
+                ctx,
+                transaction,
+                update_user_record(
                     &linked_user.id(),
                     UpdateUser {
                         name: user_info
@@ -595,8 +699,7 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
                         ..Default::default()
                     },
                 )
-                .await
-            {
+            ) {
                 Ok(updated) => linked_user = updated,
                 Err(error) => tracing::warn!(%error, "Could not update user info on account link"),
             }
@@ -606,9 +709,10 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
             let additional_fields = provider_fields(user_info, false, ctx)?;
             let verification =
                 verification_override(&linked_user, &user_info.email, raw_verification);
-            linked_user = ctx
-                .database
-                .update_user_record(
+            linked_user = store_call!(
+                ctx,
+                transaction,
+                update_user_record(
                     &linked_user.id(),
                     UpdateUser {
                         name: user_info
@@ -637,11 +741,12 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
                         ..Default::default()
                     },
                 )
-                .await
-                .map_err(|error| error.to_string())?;
+            )
+            .map_err(|error| error.to_string())?;
         }
 
-        let issued = finish_oauth_session(&linked_user, false, policy, meta, ctx).await?;
+        let issued =
+            finish_oauth_session(&linked_user, false, policy, meta, ctx, transaction).await?;
         let account_cookie = ctx
             .config
             .account
@@ -650,7 +755,7 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
             .transpose()
             .map_err(|error| error.to_string())?;
 
-        Ok(ProcessOAuthUserResult {
+        let result = ProcessOAuthUserResult {
             session: ctx
                 .session_view(&issued.session)
                 .map_err(|error| error.to_string())?,
@@ -663,7 +768,8 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
             },
             is_register: false,
             account_cookie,
-        })
+        };
+        Ok(ScopedOAuthSignIn { result, issued })
     } else {
         if disable_sign_up {
             return Err(OAuthSignInError::Generic("signup disabled".to_owned()));
@@ -697,27 +803,27 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
         );
         // OAuth registration commits its identity and provider binding together.
         // Notifications and session creation follow the committed transaction.
-        let (persisted_user, persisted_account) =
-            alibi_core::store::transaction(ctx.database.as_ref(), move |tx| {
-                Box::pin(async move {
-                    let user = tx
-                        .create_user_with_source_record(create_user, source)
-                        .await?;
-                    create_account.user_id = user.id().to_string();
-                    let account = tx.create_account_record(create_account).await?;
-                    Ok((user, account))
+        let (persisted_user, persisted_account) = match transaction {
+            Some(tx) => register_oauth_identity(tx, create_user, create_account, source).await,
+            None => {
+                alibi_core::store::transaction(ctx.database.as_ref(), move |tx| {
+                    Box::pin(register_oauth_identity(
+                        tx,
+                        create_user,
+                        create_account,
+                        source,
+                    ))
                 })
-            })
-            .await
-            .map_err(|error| {
-                if error.status_code() == 403
-                    && !matches!(error, AuthError::UserCreationCancelled)
-                {
-                    OAuthSignInError::from_identity_denial(&error)
-                } else {
-                    OAuthSignInError::Generic("unable to create user".to_owned())
-                }
-            })?;
+                .await
+            }
+        }
+        .map_err(|error| {
+            if error.status_code() == 403 && !matches!(error, AuthError::UserCreationCancelled) {
+                OAuthSignInError::from_identity_denial(&error)
+            } else {
+                OAuthSignInError::Generic("unable to create user".to_owned())
+            }
+        })?;
 
         if ctx.config.account.store_account_cookie {
             let age = account_cookie_max_age(&ctx.config);
@@ -736,7 +842,8 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
                 return Err(OAuthSignInError::Generic("unable to create user".into()));
             }
         }
-        let issued = finish_oauth_session(&persisted_user, true, policy, meta, ctx).await?;
+        let issued =
+            finish_oauth_session(&persisted_user, true, policy, meta, ctx, transaction).await?;
         let account_cookie = ctx
             .config
             .account
@@ -745,7 +852,7 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
             .transpose()
             .map_err(|error| error.to_string())?;
 
-        Ok(ProcessOAuthUserResult {
+        let result = ProcessOAuthUserResult {
             session: ctx
                 .session_view(&issued.session)
                 .map_err(|error| error.to_string())?,
@@ -758,6 +865,7 @@ pub(crate) async fn process_oauth_sign_in_with_account_fields(
             },
             is_register: true,
             account_cookie,
-        })
+        };
+        Ok(ScopedOAuthSignIn { result, issued })
     }
 }

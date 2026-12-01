@@ -31,6 +31,8 @@ compatScenario(
       "invalid-first": invalid,
       "load-error": invalid,
       dotenv: success(),
+      "hidden-config": success(),
+      "dotenv-expansion": success(),
       "referenced-alias": success(),
       jsx: success(),
       sveltekit: success(),

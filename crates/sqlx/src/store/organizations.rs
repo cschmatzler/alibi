@@ -280,8 +280,7 @@ where
         self.organization_models
             .member
             .compare(&mut members, "user_id", " = ", user_id)?;
-        members.push(" LIMIT ");
-        members.bind(self.find_many_limit());
+        super::bind_limit(&mut members, self.find_many_limit());
         let member_models = self
             .organization_models
             .member

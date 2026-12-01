@@ -116,7 +116,7 @@ impl<'a> DebugCall<'a> {
         Self {
             state,
             operation,
-            sequence: state.map_or(0, |_| NEXT.fetch_add(1, Ordering::Relaxed)),
+            sequence: NEXT.fetch_add(1, Ordering::Relaxed),
             model,
         }
     }

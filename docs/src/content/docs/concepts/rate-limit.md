@@ -88,7 +88,7 @@ fn limits() -> RateLimitConfig {
 }
 ```
 
-`RateLimitConfig::enabled(false)` turns the middleware off entirely, and `max_buckets` (default 100 000) bounds memory. When the bucket table is full, **new** clients are rejected instead of evicting active ones — a flood of spoofed keys cannot reset a real attacker's quota.
+`RateLimitConfig::enabled(false)` turns the middleware off. The process-wide memory store prunes expired buckets and evicts the oldest entries in insertion order when it exceeds `max_buckets` (default 100,000).
 
 ## Client identity
 
@@ -100,11 +100,11 @@ Quotas are keyed by `<client ip>|<path>`. The IP comes from `advanced.ip_address
 
 ## Share quotas
 
-The default store is process-local memory. Run several instances? Share the counters:
+Alibi uses the configured session secondary storage for quotas. Without secondary storage, quotas use process-wide memory. An explicit `RateLimitConfig::storage` takes precedence. To select process-wide memory explicitly, pass `MemoryRateLimitStorage::process_wide(max_buckets)`.
 
 | Storage | Scope | Window |
 | --- | --- | --- |
-| Default memory | One auth instance | Rolling |
+| Process-wide memory | All auth instances in one process | Rolling |
 | `MemoryRateLimitStorage` in an `Arc` | Several instances in one process | Rolling |
 | `CacheRateLimitStorage` (Redis via `redis-cache`) | Every process using the cache | Fixed |
 | `SqlxRateLimitStorage` / `SeaOrmRateLimitStorage` | Every process sharing the database | Rolling |
@@ -138,7 +138,7 @@ async fn shared_limits(pool: SqlxPool) -> AuthResult<RateLimitConfig> {
 }
 ```
 
-`SeaOrmRateLimitStorage::new(database)` works the same way. Implement the `RateLimitStorage` trait (`async fn consume(&self, key, rule) -> RateLimitDecision`) to use any other backend; it must decide and consume atomically.
+`SeaOrmRateLimitStorage::new(database)` works the same way. Both database stores sweep expired rows after an existing window resets, retaining rows within the longest configured window. Implement `RateLimitStorage::consume` to use another backend. The backend must decide and consume atomically.
 
 To limit your own routes, consume from the same storage and return `AuthError::rate_limited(retry_after)` for a blocked decision. Its response (`to_auth_response()`, or Axum's `IntoResponse`) is a `429` carrying `X-Retry-After`, like the middleware's:
 

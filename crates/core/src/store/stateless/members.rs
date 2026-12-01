@@ -47,7 +47,7 @@ fn matches(row: &Member, query: &MemberPageQuery) -> bool {
 #[async_trait]
 impl MemberStore for StatelessStore {
     async fn create_member(&self, data: CreateMember) -> AuthResult<Member> {
-        self.create_member_with_id(data, uuid::Uuid::new_v4().to_string())
+        self.create_member_with_id(data, self.generate_model_id("member")?)
             .await
     }
     async fn create_member_with_id(&self, data: CreateMember, id: String) -> AuthResult<Member> {
@@ -58,11 +58,12 @@ impl MemberStore for StatelessStore {
             role: data.role,
             created_at: Utc::now(),
         };
-        _ = self
-            .organization_state()?
-            .members
-            .insert(row.id.clone(), row.clone());
-        Ok(row)
+        super::insert_record(
+            &mut self.organization_state()?.members,
+            row.id.clone(),
+            row,
+            "member",
+        )
     }
     async fn get_member(&self, organization_id: &str, user_id: &str) -> AuthResult<Option<Member>> {
         Ok(self
@@ -106,13 +107,13 @@ impl MemberStore for StatelessStore {
         let mut state = self.organization_state()?;
         _ = state.members.shift_remove(id);
         if remove_team_members {
-            let teams: Vec<_> = state
-                .teams
-                .values()
-                .filter(|row| row.organization_id == organization_id)
-                .take(self.find_many_limit)
-                .map(|row| row.id.clone())
-                .collect();
+            let teams = self.find_many_limit.collect(
+                state
+                    .teams
+                    .values()
+                    .filter(|row| row.organization_id == organization_id)
+                    .map(|row| row.id.clone()),
+            );
             for team in teams {
                 _ = state.remove_team_members(&team, user_id);
             }
@@ -124,14 +125,24 @@ impl MemberStore for StatelessStore {
         organization_id: &str,
         limit: usize,
     ) -> AuthResult<Vec<Member>> {
-        Ok(self
-            .organization_state()?
-            .members
-            .values()
-            .filter(|row| row.organization_id == organization_id)
-            .take(limit)
-            .cloned()
-            .collect())
+        self.find_organization_members(
+            organization_id,
+            crate::config::FindManyLimit::Integer(limit),
+        )
+        .await
+    }
+    async fn find_organization_members(
+        &self,
+        organization_id: &str,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<Member>> {
+        Ok(limit.collect(
+            self.organization_state()?
+                .members
+                .values()
+                .filter(|row| row.organization_id == organization_id)
+                .cloned(),
+        ))
     }
     async fn list_organization_members(&self, org_id: &str) -> AuthResult<Vec<Member>> {
         let mut rows = self
@@ -194,7 +205,7 @@ impl MemberStore for StatelessStore {
         rows.truncate(slice_index(
             query
                 .limit
-                .unwrap_or_else(|| number_from_usize(self.find_many_limit)),
+                .unwrap_or_else(|| self.find_many_limit.as_number()),
             rows.len(),
         ));
         Ok((rows, total))

@@ -1,13 +1,15 @@
 use super::endpoint_hooks::with_http_endpoint_call_context;
+use super::endpoint_registry::EndpointOwner;
 use super::http_hooks::apply_http_endpoint_input;
+use super::route_pattern::{RouteMatch, segments};
 use super::{
     Alibi, Arc, AuthContext, AuthError, AuthRequest, AuthResponse, AuthResult, AuthRoute,
     AuthSchema, BeforeRequestAction, HttpEndpointResponse, HttpMethod, HttpRequestAction,
-    Middleware, RequestHookContext, core_paths, middleware, parse_dispatch_body,
+    Middleware, RequestHookContext, middleware, parse_dispatch_body,
     with_request_hook_context_value,
 };
 use alibi_core::instrumentation::{AuthSpan, http_method_name};
-use std::collections::HashMap;
+use alibi_core::plugin::RouteSyntax;
 struct HttpEndpointTrace {
     span: Arc<AuthSpan>,
     operation_id: String,
@@ -51,6 +53,9 @@ impl<S: AuthSchema> Alibi<S> {
         };
         // Source resolves request-local configuration before physical HTTP hooks.
         // Replacements change routing, but do not resolve origins/providers again.
+        // The published handler constructs its router before reading request
+        // policy. Keep that failure at the HTTP boundary and cache the parse.
+        self.route_patterns.validate_http()?;
         if let Some(response) = self.prepare_http_request(&mut req, &context).await? {
             return middleware::run_after(&self.transport_middlewares, &req, response).await;
         }
@@ -120,11 +125,12 @@ impl<S: AuthSchema> Alibi<S> {
                 }
                 response.headers = nested_headers;
                 let mut hook_request = req.clone();
-                let base_path = &self.config.base_path;
-                if !base_path.is_empty() && base_path != "/" {
+                let base_path = self.config.base_path.trim_end_matches('/');
+                if !base_path.is_empty() {
                     hook_request.path = req
                         .path()
                         .strip_prefix(base_path)
+                        .filter(|suffix| suffix.starts_with('/'))
                         .unwrap_or_else(|| req.path())
                         .to_owned();
                 }
@@ -231,13 +237,8 @@ impl<S: AuthSchema> Alibi<S> {
         req: &mut AuthRequest,
         context: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
-        let base_path = self.config.base_path.trim_end_matches('/');
-        let requested_path = req
-            .path()
-            .strip_prefix(base_path)
-            .filter(|suffix| suffix.starts_with('/'))
-            .unwrap_or_else(|| req.path());
-        let disabled_path = requested_path.trim_end_matches('/');
+        let disabled_path =
+            alibi_core::utils::normalize_auth_path(req.path(), &self.config.base_path);
         if self.config.is_path_disabled(disabled_path) {
             let mut response =
                 AuthResponse::new(404).with_header("content-type", "text/plain; charset=UTF-8");
@@ -291,8 +292,8 @@ impl<S: AuthSchema> Alibi<S> {
         // Internal routing strips the base path ("/api/auth/sign-in/email" becomes
         // "/sign-in/email") before plugin hooks, so `before_request` and
         // `on_request` see the same path.
-        let base_path = &self.config.base_path;
-        let stripped_path = if !base_path.is_empty() && base_path != "/" {
+        let base_path = self.config.base_path.trim_end_matches('/');
+        let stripped_path = if !base_path.is_empty() {
             req.path()
                 .strip_prefix(base_path)
                 .filter(|suffix| suffix.starts_with('/'))
@@ -301,6 +302,10 @@ impl<S: AuthSchema> Alibi<S> {
             req.path()
         };
 
+        if stripped_path.is_empty() || stripped_path.contains("//") {
+            return Ok(AuthResponse::new(404));
+        }
+        let trailing_slash = stripped_path.ends_with('/');
         let mut internal_req = if stripped_path == req.path() {
             req.clone()
         } else {
@@ -315,32 +320,51 @@ impl<S: AuthSchema> Alibi<S> {
 
         // The pinned router resolves the endpoint before dispatching hooks.
         // An unknown path or method cannot trigger authentication side effects.
-        let core_route = matches!(
-            (internal_req.method(), internal_req.path()),
-            (HttpMethod::Get, core_paths::OK | core_paths::ERROR)
-                | (HttpMethod::Post, core_paths::UPDATE_USER)
-        );
-        let plugin_route = self.plugins.iter().find_map(|plugin| {
-            plugin
-                .routes()
-                .into_iter()
-                .find(|route| {
-                    route.method == internal_req.method
-                        && !self.openapi.is_server_only(plugin.name(), route)
-                        && route_path_matches(&route.path, internal_req.path())
-                })
-                .map(|route| (plugin, route))
-        });
-        if (!core_route && plugin_route.is_none()) || internal_req.path().contains("//") {
+        let routing_path = internal_req.path().trim_end_matches('/');
+        let path_segments = segments(routing_path);
+        let routes = self.endpoints.http_routes(&self.plugins);
+        let mut selected: Option<(EndpointOwner, &AuthRoute, RouteMatch)> = None;
+        for (owner, route) in routes.iter() {
+            let matches_method = match &route.method {
+                HttpMethod::Other(name) => name
+                    .bytes()
+                    .map(|byte| byte.to_ascii_uppercase())
+                    .eq(internal_req.method.as_str().bytes()),
+                method => method == internal_req.method(),
+            };
+            let plugin = owner.plugin(&self.plugins);
+            let name = plugin.map_or("core", |plugin| plugin.name());
+            if !matches_method || self.openapi.is_server_only(name, route) {
+                continue;
+            }
+            let syntax = plugin.map_or(RouteSyntax::Native, |plugin| plugin.route_syntax());
+            let Some(matched) = self
+                .route_patterns
+                .best(&route.path, syntax, &path_segments)?
+            else {
+                continue;
+            };
+            if selected
+                .as_ref()
+                .is_none_or(|(_, _, best)| matched.order > best.order)
+            {
+                selected = Some((*owner, route, matched));
+            }
+        }
+        let Some((owner, global_route, matched)) = selected else {
+            return Ok(AuthResponse::new(404));
+        };
+        let plugin = owner.plugin(&self.plugins);
+        let endpoint_trailing_slash = global_route.path.ends_with('/');
+        if !self.config.advanced.skip_trailing_slashes && trailing_slash != endpoint_trailing_slash
+        {
             return Ok(AuthResponse::new(404));
         }
-        let parses_body = plugin_route
-            .as_ref()
-            .is_none_or(|(plugin, route)| plugin.parses_body(route));
+        let parses_body = plugin.is_none_or(|plugin| plugin.parses_body(global_route));
         if parses_body {
-            let allowed_media_types = plugin_route.as_ref().map_or_else(
+            let allowed_media_types = plugin.map_or_else(
                 || vec!["application/json"],
-                |(plugin, route)| plugin.allowed_media_types(route),
+                |plugin| plugin.allowed_media_types(global_route),
             );
             // Hosts can pass a bodyless POST as an empty stream. Without a
             // Content-Type, an empty stream is no body, not a media type error.
@@ -364,55 +388,30 @@ impl<S: AuthSchema> Alibi<S> {
             return Ok(response);
         }
 
-        let context_path = plugin_route
-            .as_ref()
-            .map_or_else(
-                || internal_req.path(),
-                |(_, route)| route.context_path.as_deref().unwrap_or(&route.path),
-            )
-            .to_owned();
-        let params = context_path
-            .split('/')
-            .zip(internal_req.path().split('/'))
-            .filter_map(|(part, value)| {
-                let name = part.strip_prefix(':').or_else(|| {
-                    part.strip_prefix('{')
-                        .and_then(|name| name.strip_suffix('}'))
-                })?;
-                Some((name.to_owned(), value.to_owned()))
-            })
-            .collect();
-        internal_req
-            .extensions()
-            .insert(alibi_core::plugin::ResolvedEndpoint {
-                path: context_path,
-                params,
-            });
-
-        let global_route = plugin_route.as_ref().map_or_else(
-            || {
-                AuthRoute::new(
-                    internal_req.method.clone(),
-                    internal_req.path.clone(),
-                    match internal_req.path() {
-                        core_paths::OK => "ok",
-                        core_paths::ERROR => "error",
-                        _ => "updateUser",
-                    },
-                )
-            },
-            |(_, route)| route.clone(),
-        );
         let route = global_route
             .context_path
             .as_deref()
             .unwrap_or(&global_route.path);
-        let owner = plugin_route
-            .as_ref()
-            .map_or("core", |(plugin, _)| plugin.name());
+        let context_match = if global_route.context_path.is_some() {
+            let syntax = plugin.map_or(RouteSyntax::Native, |plugin| plugin.route_syntax());
+            self.route_patterns
+                .best(route, syntax, &segments(internal_req.path()))?
+        } else {
+            None
+        };
+        let params = context_match.unwrap_or(matched).params;
+        internal_req
+            .extensions()
+            .insert(alibi_core::plugin::ResolvedEndpoint {
+                path: route.to_owned(),
+                params: params.strings(),
+            });
+        internal_req.extensions().insert(params);
+
+        let owner_name = plugin.map_or("core", |plugin| plugin.name());
         let operation_id = self
             .openapi
-            .operation_id_for(owner, &global_route.method, route)
+            .operation_id_for(owner_name, &global_route.method, route)
             .unwrap_or(&global_route.operation_id);
         let span = Arc::new(AuthSpan::endpoint(
             context.config.experimental.instrumentation.enabled,
@@ -428,7 +427,7 @@ impl<S: AuthSchema> Alibi<S> {
         }
         span.run(Box::pin(async {
             if let Some(response) = self
-                .before_http_endpoint(&mut internal_req, &global_route, context, operation_id)
+                .before_http_endpoint(&mut internal_req, global_route, context, operation_id)
                 .await?
             {
                 return Ok(response);
@@ -491,10 +490,14 @@ impl<S: AuthSchema> Alibi<S> {
                 operation_id,
             );
             let handler = async {
-                if let Some(response) = self.handle_core_request(&internal_req, context).await? {
+                if owner == EndpointOwner::Builtin
+                    && let Some(response) = self
+                        .handle_core_request(global_route, &internal_req, context)
+                        .await?
+                {
                     return Ok(response);
                 }
-                if let Some((plugin, _route)) = plugin_route
+                if let Some(plugin) = plugin
                     && let Some(response) = plugin
                         .on_http_endpoint(&internal_req, context)
                         .await
@@ -502,6 +505,19 @@ impl<S: AuthSchema> Alibi<S> {
                 {
                     return match response {
                         HttpEndpointResponse::Value(response) => Ok(response),
+                        HttpEndpointResponse::Response(response) => {
+                            if let Some(frame) = internal_req
+                                .extensions()
+                                .get::<super::http_hooks::HttpEndpointFrame>()
+                            {
+                                *frame
+                                    .returned_response
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                    Some(response.clone());
+                            }
+                            Ok(response)
+                        }
                         HttpEndpointResponse::Raw(response) => {
                             *run_after_hooks = false;
                             // A raw endpoint response bypasses the dispatch accumulator.
@@ -548,7 +564,7 @@ impl<S: AuthSchema> Alibi<S> {
                 // application hook required an accumulated HTTP frame.
                 let call = alibi_core::endpoint::EndpointCall::from_http_request(
                     &internal_req,
-                    &global_route,
+                    global_route,
                 );
                 call.extensions().insert((*context.config).clone());
                 handler_span
@@ -569,9 +585,13 @@ impl<S: AuthSchema> Alibi<S> {
         context: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
         let mut matched = Vec::new();
+        let path = segments(request.path());
         for plugin in &self.plugins {
             for pattern in plugin.http_middleware_paths() {
-                if let Some((order, params)) = match_http_middleware(pattern, request.path()) {
+                for RouteMatch { order, params } in
+                    self.route_patterns
+                        .all(pattern, plugin.route_syntax(), &path)?
+                {
                     matched.push((order, plugin, pattern, params));
                 }
             }
@@ -586,7 +606,7 @@ impl<S: AuthSchema> Alibi<S> {
                 pattern,
             );
             let result = span
-                .run_result(plugin.on_http_middleware(pattern, request, &params, context))
+                .run_result(plugin.on_http_middleware_params(pattern, request, &params, context))
                 .await
                 .map_err(wrap_unhandled_http_error)?;
             if result.is_some() {
@@ -616,95 +636,4 @@ fn unwrap_callback_failure(error: AuthError) -> AuthError {
         AuthError::CallbackFailure(cause) => *cause,
         error => error,
     }
-}
-
-fn route_path_matches(pattern: &str, path: &str) -> bool {
-    let pattern_parts = pattern.split('/');
-    let mut path_parts = path.split('/');
-    for part in pattern_parts {
-        if part == "*" {
-            return true;
-        }
-        let Some(actual) = path_parts.next() else {
-            return false;
-        };
-        let parameter = part.starts_with(':') || (part.starts_with('{') && part.ends_with('}'));
-        if (parameter && actual.is_empty()) || (!parameter && part != actual) {
-            return false;
-        }
-    }
-    path_parts.next().is_none()
-}
-
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum MiddlewareRoutePart {
-    CatchAll,
-    Parameter,
-    Literal,
-    OptionalTerminal,
-    Terminal,
-}
-
-fn match_http_middleware(
-    pattern: &str,
-    path: &str,
-) -> Option<(Vec<MiddlewareRoutePart>, HashMap<String, String>)> {
-    use MiddlewareRoutePart::{CatchAll, Literal, OptionalTerminal, Parameter, Terminal};
-    fn segments(value: &str) -> impl Iterator<Item = &str> {
-        value
-            .trim_matches('/')
-            .split('/')
-            .filter(|segment| !segment.is_empty())
-    }
-    let mut pattern = segments(pattern).peekable();
-    let mut path = segments(path);
-    let mut params = HashMap::new();
-    let mut order = Vec::new();
-    let mut unnamed = 0;
-    while let Some(segment) = pattern.next() {
-        if segment == "**" || segment.starts_with("**:") {
-            if pattern.peek().is_some() {
-                return None;
-            }
-            let remainder = path.collect::<Vec<_>>().join("/");
-            let name = segment.strip_prefix("**:");
-            if name.is_some() && remainder.is_empty() {
-                return None;
-            }
-            params.insert(name.unwrap_or("_").into(), remainder);
-            order.extend([
-                CatchAll,
-                if name.is_none() {
-                    OptionalTerminal
-                } else {
-                    Terminal
-                },
-            ]);
-            return Some((order, params));
-        }
-        match (segment, path.next()) {
-            ("*", actual) if actual.is_some() || pattern.peek().is_none() => {
-                if let Some(actual) = actual {
-                    params.insert(unnamed.to_string(), actual.into());
-                }
-                unnamed += 1;
-                order.push(Parameter);
-                if pattern.peek().is_none() {
-                    order.push(OptionalTerminal);
-                    return path.next().is_none().then_some((order, params));
-                }
-            }
-            (segment, Some(actual)) if segment.starts_with(':') => {
-                params.insert(segment[1..].into(), actual.into());
-                order.push(Parameter);
-            }
-            (segment, Some(actual)) if segment == actual => order.push(Literal),
-            _ => return None,
-        }
-    }
-    if path.next().is_some() {
-        return None;
-    }
-    order.push(Terminal);
-    Some((order, params))
 }

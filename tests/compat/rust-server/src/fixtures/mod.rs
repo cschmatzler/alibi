@@ -20,6 +20,7 @@ pub(crate) mod cloudflare_provider_fixture;
 pub(crate) mod cognito_provider_fixture;
 pub(crate) mod compromised_password_fixture;
 pub(crate) mod custom_session_fixture;
+pub(crate) mod database_limits_fixture;
 pub(crate) mod device_fixture;
 pub(crate) mod dispatch_fixture;
 pub(crate) mod dropbox_provider_fixture;
@@ -27,6 +28,7 @@ pub(crate) mod electron_fixture;
 pub(crate) mod expo_fixture;
 pub(crate) mod facebook_provider_fixture;
 pub(crate) mod figma_provider_fixture;
+pub(crate) mod framework_fixture;
 pub(crate) mod google_id_token_fixture;
 pub(crate) mod huggingface_provider_fixture;
 pub(crate) mod invitation_fixture;
@@ -102,6 +104,7 @@ pub(crate) mod reddit_provider_fixture;
 pub(crate) mod provider_batch_fixture;
 
 pub(crate) mod generic_token_params_fixture;
+pub(crate) mod oauth_memory_fixture;
 pub(crate) mod oauth_popup_fixture;
 
 pub(crate) mod generic_discovery_fixture;
@@ -119,12 +122,15 @@ pub(crate) mod server_error_fixture;
 pub(crate) mod oauth_provider_fixture;
 
 pub(crate) mod sso_fixture;
+pub(crate) mod sso_memory_fixture;
+pub(crate) mod startup_diagnostics_fixture;
 pub(crate) mod stripe_fixture;
 
 #[path = "../../../../support/sso_dns.rs"]
 pub(crate) mod sso_dns_fixture;
 
 pub(crate) mod scim_fixture;
+pub(crate) mod scim_memory_fixture;
 
 pub(crate) mod sso_date_fixture;
 
@@ -156,7 +162,8 @@ fn mapper_receipt_json(
 }
 pub(crate) mod cli_secret_fixture;
 pub(crate) mod instrumentation_fixture;
-pub(crate) mod telemetry_fixture;
 pub(crate) mod redis_storage_fixture;
 pub(crate) mod schema_validation_fixture;
+pub(crate) mod telemetry_fixture;
 pub(crate) mod test_utils_fixture;
+pub(crate) mod utility_fixture;

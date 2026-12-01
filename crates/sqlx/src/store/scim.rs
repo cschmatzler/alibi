@@ -19,7 +19,7 @@ use chrono::SubsecRound;
 #[async_trait]
 impl<S: AuthSchema> ScimManagedStore for SqlxStore<S> {
     fn supports_scim_transactions(&self) -> bool {
-        true
+        self.pool().supports_native_transactions()
     }
 
     async fn find_scim_identity_tombstone(

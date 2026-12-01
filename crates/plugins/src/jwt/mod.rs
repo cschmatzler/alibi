@@ -202,8 +202,13 @@ impl<S: AuthSchema> AuthPlugin<S> for JwtPlugin {
         req: &AuthRequest,
         ctx: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
+        // A shared endpoint override can remove the JWKS declaration without
+        // removing getToken, even when both were configured on /token.
+        let token_selected = self.config.jwks_path == "/token"
+            && alibi_core::endpoint::current_endpoint_call_context()
+                .is_some_and(|call| call.operation_id() == "get_token");
         match (req.method(), req.path()) {
-            (HttpMethod::Get, path) if path == self.config.jwks_path => {
+            (HttpMethod::Get, path) if path == self.config.jwks_path && !token_selected => {
                 Ok(Some(self.jwks(req, ctx).await.map_err(public_jwt_error)?))
             }
             (HttpMethod::Get, "/token") => Ok(Some(AuthResponse::json(

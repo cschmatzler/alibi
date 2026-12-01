@@ -6,6 +6,20 @@ pub trait ApiKeyStore: Send + Sync {
     async fn get_api_key_by_id(&self, id: &str) -> AuthResult<Option<ApiKey>>;
     async fn get_api_key_by_hash(&self, hash: &str) -> AuthResult<Option<ApiKey>>;
     async fn list_api_keys_by_reference(&self, reference_id: &str) -> AuthResult<Vec<ApiKey>>;
+    /// Fetch one adapter page before the endpoint filters configuration ownership.
+    async fn list_api_keys_page(
+        &self,
+        reference_id: &str,
+        sort_by: Option<&str>,
+        _descending: bool,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Option<Vec<ApiKey>>> {
+        if sort_by.is_some() {
+            return Ok(None);
+        }
+        let rows = self.list_api_keys_by_reference(reference_id).await?;
+        Ok(Some(limit.collect(rows.into_iter())))
+    }
     async fn update_api_key(&self, id: &str, update: UpdateApiKey) -> AuthResult<ApiKey>;
     async fn delete_api_key(&self, id: &str) -> AuthResult<()>;
     async fn delete_expired_api_keys(&self) -> AuthResult<usize>;

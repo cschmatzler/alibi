@@ -1,5 +1,10 @@
 //! Application-owned resolution of a cryptographically verified enterprise identity.
-use alibi_core::{AuthResult, AuthSchema, AuthTransaction};
+use crate::oauth::handlers::{
+    OAuthIdentity, OAuthSignInError, ProcessOAuthUserResult, process_oauth_sign_in_in_transaction,
+    transactional_identity::Identity,
+};
+use alibi_core::store::{AfterCommitErrorPolicy, SsoProvider, transaction_with_policy};
+use alibi_core::{AuthError, AuthResult, AuthSchema, AuthTransaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{any::Any, sync::Arc};
@@ -121,7 +126,95 @@ pub(super) fn resolution_error(error: &alibi_core::AuthError) -> (&str, Option<&
     };
     (code, (!message.is_empty()).then_some(message))
 }
+
+fn provider_changed() -> AuthError {
+    AuthError::Api {
+        status: 409,
+        code: Some("SSO_PROVIDER_CHANGED".into()),
+        message: "SSO provider changed while account linking was in progress".into(),
+    }
+}
+
+async fn recheck_locked_provider<S: AuthSchema>(
+    database: &dyn AuthTransaction<S>,
+    provider: &SsoProvider,
+    verified_field: bool,
+    expected: &Value,
+) -> AuthResult<()> {
+    if provider.id.is_empty() {
+        return Ok(());
+    }
+    let current = database
+        .lock_sso_provider(&provider.id, &provider.provider_id)
+        .await?
+        .ok_or_else(provider_changed)?;
+    if super::sign_in::provider_reference(&current, verified_field)? != *expected {
+        return Err(provider_changed());
+    }
+    Ok(())
+}
+
 impl super::SsoPlugin {
+    pub(super) async fn default_authentication<S: AuthSchema>(
+        &self,
+        identity: Identity<'_, S>,
+        provider: &SsoProvider,
+    ) -> Result<ProcessOAuthUserResult, OAuthSignInError> {
+        let ctx = identity.ctx.clone();
+        let scoped = ctx.clone();
+        let provider = provider.clone();
+        let verified_field = self.config.domain_verification;
+        let expected = super::sign_in::provider_reference(&provider, verified_field)
+            .map_err(OAuthSignInError::SessionAuth)?;
+        let name = identity.provider.to_owned();
+        let user = identity.user.clone();
+        let profile = identity.profile.clone();
+        let policy = identity.policy.clone();
+        let tokens = identity.tokens.clone();
+        let meta = identity.meta.clone();
+        let disabled = identity.disable_signup;
+        let completed = transaction_with_policy(
+            ctx.database.as_ref(),
+            AfterCommitErrorPolicy::Report,
+            move |database| {
+                Box::pin(async move {
+                    recheck_locked_provider(database, &provider, verified_field, &expected).await?;
+                    // The default Better Auth flow returns its sign-in outcome from
+                    // the transaction even when the ordinary OAuth operation reports an error.
+                    Ok(process_oauth_sign_in_in_transaction(
+                        OAuthIdentity {
+                            provider_name: &name,
+                            user: &user,
+                            profile: &profile,
+                        },
+                        &policy,
+                        &tokens,
+                        disabled,
+                        &meta,
+                        &scoped,
+                        database,
+                    )
+                    .await)
+                })
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            AuthError::Api {
+                code: Some(code),
+                message,
+                ..
+            } if code == "SSO_PROVIDER_CHANGED" => {
+                OAuthSignInError::IdentityDenied { code, message }
+            }
+            other => OAuthSignInError::SessionAuth(other),
+        })??;
+        crate::helpers::publish_committed_session(&ctx, &completed.issued)
+            .await
+            .map_err(OAuthSignInError::SessionAuth)?;
+        Ok(completed.result)
+    }
+
     pub(super) async fn resolved_authentication<S: AuthSchema>(
         &self,
         request: Authentication<'_, S>,
@@ -134,6 +227,13 @@ impl super::SsoPlugin {
             .resolve::<S>()?;
         let identity = request.identity;
         let ctx = identity.ctx.clone();
+        if !ctx.database.supports_native_transactions() {
+            return Err(AuthError::Api {
+                status: 501,
+                code: Some("SSO_USER_RESOLUTION_REQUIRES_NATIVE_TRANSACTIONS".into()),
+                message: "SSO user resolution requires a database adapter with native transaction support".into(),
+            });
+        }
         if ctx.config.session.stateless {
             return Err(alibi_core::AuthError::Api {
                 status: 501,
@@ -159,29 +259,13 @@ impl super::SsoPlugin {
             alibi_core::store::AfterCommitErrorPolicy::Report,
             move |database| {
                 Box::pin(async move {
-                    if !provider.id.is_empty() {
-                        let current = database
-                            .lock_sso_provider(&provider.id, &provider.provider_id)
-                            .await?
-                            .ok_or_else(|| alibi_core::AuthError::Api {
-                                status: 409,
-                                code: Some("SSO_PROVIDER_CHANGED".into()),
-                                message:
-                                    "SSO provider changed while account linking was in progress"
-                                        .into(),
-                            })?;
-                        if super::sign_in::provider_reference(&current, verified)?
-                            != input.provider_reference
-                        {
-                            return Err(alibi_core::AuthError::Api {
-                                status: 409,
-                                code: Some("SSO_PROVIDER_CHANGED".into()),
-                                message:
-                                    "SSO provider changed while account linking was in progress"
-                                        .into(),
-                            });
-                        }
-                    }
+                    recheck_locked_provider(
+                        database,
+                        &provider,
+                        verified,
+                        &input.provider_reference,
+                    )
+                    .await?;
                     let decision = resolver.resolve(input, database).await.map_err(|_| {
                         tracing::error!("SSO user resolution failed");
                         failure()

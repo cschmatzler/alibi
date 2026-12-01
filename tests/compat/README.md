@@ -275,8 +275,8 @@ expression and the comparison SDK evaluates the mutation.
 Fixture and SDK processes share instrumented code keyed by the pinned inventory,
 Node version, transform implementation, and exact input bytes. Coverage windows,
 fixture state, and execution receipts belong to each run.
-Workers read a runtime manifest with source hashes and probe locations. Only a
-source mutation replay loads the mutation definitions.
+Workers read a runtime manifest with source hashes and probe locations. A source
+mutation replay loads the selected variant from its own manifest.
 
 After the clean baseline, the runner first replays the selected scenarios named
 by the mutation's contracts. When a mutation has no selected contract scenario,
@@ -324,8 +324,10 @@ Each command owns a fresh directory under `artifacts/assurance/`, containing:
   OpenAPI scenarios can read that document from a direct JSON response or from
   the reference page's JSON script. The report applies the same JSON mutation
   operators to both pristine runs and credits a detection when the same scenario
-  rejects the change in each run. The regular mutation budget controls process
-  replays.
+  rejects the change in each run. Automatic process replays skip JSON changes
+  already rejected by a complete baseline assertion. Those changes stay in
+  the report and require the independent confirmation. Explicit
+  `--mutation` selections still request a process replay.
 - `report.json`: uncovered branches/functions, unmapped upstream obligations,
   unproven contracts, unresolved mutations and explicit scope exclusions. There
   is no percentage that can compensate for a missing obligation.
@@ -440,6 +442,42 @@ behavior are tracked through capability evidence and their own assertions.
 
 ## Focused checks
 
+The MongoDB tests use disposable databases on a replica set. Set
+`ALIBI_MONGO_URL` and install the pinned `reference-server/` dependencies
+before running the native cases. The published adapter probe uses the same
+replica set and gets a separate database for each ID mode.
+
+```bash
+devenv shell -- cargo test --features mongodb --test mongodb_adapter -- --ignored
+```
+
+The standalone framework probes install their own pinned host dependencies.
+Run `npm ci` and `npm test` from either `fixtures/next-host/` or
+`fixtures/sveltekit-host/`. Each starts the actual framework server and
+compares its response and cookie writes across both integrations.
+
+The D1 probes compare schema metadata and the credential flow against the
+published Kysely adapter on Miniflare. They also cover the Rust store's
+concurrent verification, API-key, and team writes, mapped schema changes, and Stripe migration. Run
+`npm ci` in `fixtures/d1-host/`, then run the tests from the repository root.
+
+```bash
+devenv shell -- cargo test --features sqlx-d1 --test d1_adapter -- --ignored
+```
+
+The SQL Server probe compares the Rust catalog against the pinned Kysely
+adapter and compares typed core and JWT key-ring storage against the published
+Better Auth runtime. It also exercises native transactions, `OUTPUT` postimages,
+and concurrent single-row consumption on SQL Server. Run `npm ci` in `fixtures/mssql-host/`
+and set `ALIBI_MSSQL_TEST_CONFIG` to a JSON object with `host`, `database`,
+`username`, and `password`. The optional `port` defaults to 1433.
+`trustServerCertificate` can be set for a local self-signed instance. Use a
+disposable database with permission to create tables, views, and schemas.
+
+```bash
+devenv shell -- cargo test --features mssql --test mssql_adapter -- --ignored
+```
+
 Run these in `devenv shell` after installing both projects with
 `nub install --frozen-lockfile`:
 
@@ -510,7 +548,23 @@ columns. `AuthEntity` derives bindings for declared application fields, includin
 physical column renames. Manual `SeaOrmUserModel` implementations can override
 `list_users_column` to add typed plugin/application columns.
 
-## Why upstream's own test suite is not run against the Rust server
+## Reusing upstream tests
+
+The client bridge reads original callback bodies from the verified source
+archive. It supports suites with default client setup and named cases whose
+fixtures supply equivalent test bindings. The default instance bridge creates a
+test user and supplies a request-scoped cookie to the published client during
+`runWithUser`. It can also forward original handler requests to each fixture.
+The pending batch includes error page, session, direct sign-in, user update, and
+account selection callbacks. A successful paired run records the upstream file and
+case hashes after both callbacks finish. The report resolves those hashes
+against the independently built inventory. A scenario can share a fixture across
+multiple cases. The report requires a unique, valid receipt for every case in
+the group.
+
+For synchronous utility suites, one request per runtime returns the results
+for all inputs. The bridge executes the original assertions over those results
+and records a source receipt after every row of each upstream case passes.
 
 The earlier `better-auth@1.7.6` audit found 98 non-adapter test files in
 `packages/better-auth` (2,382 cases) plus 551 cases in `@better-auth/core`.

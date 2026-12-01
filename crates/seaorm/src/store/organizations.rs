@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
-    IntoActiveModel, Iterable, QueryFilter, QuerySelect, Set, StatementBuilder, TransactionTrait,
+    IntoActiveModel, Iterable, QueryFilter, Set, StatementBuilder, TransactionTrait,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -185,12 +185,12 @@ where
     }
 
     async fn list_user_organizations(&self, user_id: &str) -> AuthResult<Vec<Organization>> {
-        let member_models = entities::member::Entity::find()
-            .filter(entities::member::Column::UserId.eq(user_id))
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?;
+        let member_models = super::select_limited(
+            entities::member::Entity::find().filter(entities::member::Column::UserId.eq(user_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await?;
 
         if member_models.is_empty() {
             return Ok(Vec::new());

@@ -270,20 +270,14 @@ where
         user_id: &str,
         now: DateTime<Utc>,
     ) -> AuthResult<Vec<S::Session>> {
-        Self::find_user_sessions_on(
-            connection,
-            user_id,
-            Some(now),
-            self.config().advanced.database.default_find_many_limit,
-        )
-        .await
+        Self::find_user_sessions_on(connection, user_id, Some(now), self.find_many_limit()).await
     }
 
-    async fn find_user_sessions_on(
+    pub(super) async fn find_user_sessions_on(
         connection: &impl ConnectionTrait,
         user_id: &str,
         expires_after: Option<DateTime<Utc>>,
-        limit: usize,
+        limit: alibi_core::config::FindManyLimit,
     ) -> AuthResult<Vec<S::Session>> {
         let user_id = S::Session::parse_user_id(user_id)?;
         let mut query = <S::Session as SeaOrmSessionModel>::Entity::find()
@@ -292,11 +286,7 @@ where
             let column = S::Session::expires_at_column();
             query = query.filter(column.gt(crate::schema::timestamp_value(column, at)));
         }
-        query
-            .limit(limit as u64)
-            .all(connection)
-            .await
-            .map_err(map_db_err)
+        super::select_limited(query, connection, limit).await
     }
 
     pub(super) async fn end_user_sessions_preserving_on<C: ConnectionTrait>(
@@ -623,6 +613,20 @@ where
         user_id: &str,
         expires_after: Option<DateTime<Utc>>,
         limit: usize,
+    ) -> AuthResult<Vec<S::Session>> {
+        self.find_user_sessions_page(
+            user_id,
+            expires_after,
+            alibi_core::config::FindManyLimit::Integer(limit),
+        )
+        .await
+    }
+
+    async fn find_user_sessions_page(
+        &self,
+        user_id: &str,
+        expires_after: Option<DateTime<Utc>>,
+        limit: alibi_core::config::FindManyLimit,
     ) -> AuthResult<Vec<S::Session>> {
         Self::find_user_sessions_on(self.scoped_connection(), user_id, expires_after, limit).await
     }

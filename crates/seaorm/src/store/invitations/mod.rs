@@ -298,12 +298,9 @@ where
         if let Some(email) = email {
             query = query.filter(Column::Email.eq(email.to_lowercase()));
         }
-        query
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
+        super::select_limited(query, self.scoped_connection(), self.find_many_limit())
             .await
             .map(|rows| rows.iter().map(Invitation::from).collect())
-            .map_err(map_db_err)
     }
     async fn update_invitation_expiry(
         &self,
@@ -362,13 +359,13 @@ where
     }
 
     async fn list_organization_invitations(&self, org_id: &str) -> AuthResult<Vec<Invitation>> {
-        Entity::find()
-            .filter(Column::OrganizationId.eq(org_id))
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
-            .await
-            .map(|models| models.iter().map(Invitation::from).collect())
-            .map_err(map_db_err)
+        super::select_limited(
+            Entity::find().filter(Column::OrganizationId.eq(org_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await
+        .map(|models| models.iter().map(Invitation::from).collect())
     }
 
     async fn count_pending_organization_invitations(&self, org_id: &str) -> AuthResult<i64> {
@@ -386,12 +383,12 @@ where
     }
 
     async fn list_user_invitations(&self, email: &str) -> AuthResult<Vec<Invitation>> {
-        Entity::find()
-            .filter(Column::Email.eq(email.to_lowercase()))
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
-            .await
-            .map(|models| models.iter().map(Invitation::from).collect())
-            .map_err(map_db_err)
+        super::select_limited(
+            Entity::find().filter(Column::Email.eq(email.to_lowercase())),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await
+        .map(|models| models.iter().map(Invitation::from).collect())
     }
 }

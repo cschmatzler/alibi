@@ -136,6 +136,14 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            read_json("packages/frameworks/package.json")["dependencies"]["better-auth"],
+            version
+        );
+        contains_or_panic(
+            "crates/cli/src/upstream.mjs",
+            &format!("const version = \"{version}\";"),
+        );
     }
 
     // Rust-specific surface: documentation, the harness schema and the Rust fixture

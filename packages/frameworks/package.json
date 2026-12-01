@@ -1,0 +1,64 @@
+{
+  "name": "@alibi-auth/frameworks",
+  "version": "0.15.0",
+  "description": "JavaScript framework adapters for Alibi authentication servers",
+  "license": "MIT",
+  "files": [
+    "*.mjs",
+    "*.d.mts"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "default": "./index.mjs"
+    },
+    "./node": {
+      "types": "./node.d.mts",
+      "default": "./node.mjs"
+    },
+    "./next-js": {
+      "types": "./next-js.d.mts",
+      "default": "./next-js.mjs"
+    },
+    "./solid-start": {
+      "types": "./solid-start.d.mts",
+      "default": "./solid-start.mjs"
+    },
+    "./svelte-kit": {
+      "types": "./svelte-kit.d.mts",
+      "default": "./svelte-kit.mjs"
+    },
+    "./tanstack-start": {
+      "types": "./tanstack-start.d.mts",
+      "default": "./tanstack-start.mjs"
+    },
+    "./tanstack-start/solid": {
+      "types": "./tanstack-start-solid.d.mts",
+      "default": "./tanstack-start-solid.mjs"
+    }
+  },
+  "dependencies": {
+    "better-auth": "1.7.29",
+    "better-call": "1.4.6"
+  },
+  "peerDependencies": {
+    "@tanstack/react-start": "^1.0.0",
+    "@tanstack/solid-start": "^1.0.0",
+    "next": "^14.0.0 || ^15.0.0 || ^16.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@tanstack/react-start": {
+      "optional": true
+    },
+    "@tanstack/solid-start": {
+      "optional": true
+    },
+    "next": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -32,6 +32,8 @@ impl ObserveAccount {
         let email = match ctx.db {
             SqlxPool::Sqlite(_) => observe!(guard.sqlite()),
             SqlxPool::Postgres(_) => observe!(guard.postgres()),
+            #[cfg(feature = "sqlx-d1")]
+            SqlxPool::D1(_) => return Err(AuthError::internal("wrong engine")),
         };
         self.0.lock().unwrap().push((ctx.tx.is_some(), email));
         Ok(())

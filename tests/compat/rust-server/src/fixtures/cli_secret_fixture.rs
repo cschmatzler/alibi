@@ -24,6 +24,10 @@ pub(crate) fn router() -> Router<Arc<Alibi<TestSchema>>> {
         .route("/api/auth/__test/cli-check", get(check_probe))
         .route("/api/auth/__test/cli-config-check", get(config_check_probe))
         .route(
+            "/api/auth/__test/cli-project-commands",
+            get(project_commands_probe),
+        )
+        .route(
             "/api/auth/__test/release-classification",
             post(release_classification),
         )
@@ -119,6 +123,24 @@ async fn config_check_probe() -> AuthResult<Json<Value>> {
     let result = observe_config_check(&path).await;
     _ = tokio::fs::remove_dir_all(&path).await;
     result.map(Json)
+}
+
+async fn project_commands_probe() -> AuthResult<Json<Value>> {
+    let executable = CLI.get_or_try_init(build_cli).await?;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/cli-project-commands.mjs");
+    let output = Command::new("node")
+        .arg(script)
+        .arg(executable)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(io_error)?;
+    if !output.status.success() {
+        return Err(AuthError::internal(String::from_utf8_lossy(&output.stderr)));
+    }
+    let value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| AuthError::internal(error.to_string()))?;
+    Ok(Json(value))
 }
 
 async fn observe_config_check(path: &Path) -> AuthResult<Value> {

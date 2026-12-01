@@ -38,7 +38,7 @@ where
         provider_id: &str,
         prepare: &alibi_core::store::SsoProviderUpdateWork,
     ) -> AuthResult<Option<SsoProvider>> {
-        let tx = self.begin(true).await?;
+        let tx = self.begin(self.pool().supports_native_transactions()).await?;
         let exec = crate::pool::Exec::tx(&tx);
         let outcome = async {
             let Some(row) = self.lock_sso_provider_with(exec, id, provider_id).await? else {
@@ -63,7 +63,7 @@ where
         id: &str,
         provider_id: &str,
     ) -> AuthResult<bool> {
-        let tx = self.begin(true).await?;
+        let tx = self.begin(self.pool().supports_native_transactions()).await?;
         let exec = crate::pool::Exec::tx(&tx);
         let outcome = self.delete_sso_provider_with(exec, id, provider_id).await;
         match outcome {
@@ -79,8 +79,7 @@ where
     }
     async fn list_sso_providers(&self) -> AuthResult<Vec<SsoProvider>> {
         let mut sql = provider_select(self.exec());
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         let rows = self.exec().fetch_all::<ProviderRow>(sql).await?;
         project_rows(rows, self.exec()).await
     }
@@ -109,8 +108,7 @@ where
         let mut sql = provider_select(self.exec());
         sql.push(" WHERE ");
         sql.compare(Model::TABLE, "userId", " = ", user_id);
-        sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        super::bind_limit(&mut sql, self.find_many_limit());
         let rows = self.exec().fetch_all::<ProviderRow>(sql).await?;
         project_rows(rows, self.exec()).await
     }

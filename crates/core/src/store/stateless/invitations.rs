@@ -16,9 +16,10 @@ impl InvitationStore for StatelessStore {
         options: InvitationCreateOptions,
     ) -> AuthResult<Invitation> {
         let row = Invitation {
-            id: options
-                .id
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            id: match options.id {
+                Some(id) => id,
+                None => self.generate_model_id("invitation")?,
+            },
             organization_id: data.organization_id,
             email: data.email,
             role: Some(data.role),
@@ -28,11 +29,12 @@ impl InvitationStore for StatelessStore {
             expires_at: data.expires_at,
             created_at: options.created_at.unwrap_or_else(Utc::now),
         };
-        _ = self
-            .organization_state()?
-            .invitations
-            .insert(row.id.clone(), row.clone());
-        Ok(row)
+        super::insert_record(
+            &mut self.organization_state()?.invitations,
+            row.id.clone(),
+            row,
+            "invitation",
+        )
     }
     async fn get_invitation_by_id(&self, id: &str) -> AuthResult<Option<Invitation>> {
         Ok(self.organization_state()?.invitations.get(id).cloned())
@@ -60,18 +62,17 @@ impl InvitationStore for StatelessStore {
         email: Option<&str>,
     ) -> AuthResult<Vec<Invitation>> {
         let email = email.map(str::to_lowercase);
-        Ok(self
-            .organization_state()?
-            .invitations
-            .values()
-            .filter(|row| {
-                row.organization_id == org_id
-                    && row.status == InvitationStatus::Pending
-                    && email.as_ref().is_none_or(|email| row.email == *email)
-            })
-            .take(self.find_many_limit)
-            .cloned()
-            .collect())
+        Ok(self.find_many_limit.collect(
+            self.organization_state()?
+                .invitations
+                .values()
+                .filter(|row| {
+                    row.organization_id == org_id
+                        && row.status == InvitationStatus::Pending
+                        && email.as_ref().is_none_or(|email| row.email == *email)
+                })
+                .cloned(),
+        ))
     }
     async fn update_invitation_expiry(
         &self,
@@ -130,14 +131,13 @@ impl InvitationStore for StatelessStore {
         Ok(Some(row.clone()))
     }
     async fn list_organization_invitations(&self, org_id: &str) -> AuthResult<Vec<Invitation>> {
-        Ok(self
-            .organization_state()?
-            .invitations
-            .values()
-            .filter(|row| row.organization_id == org_id)
-            .take(self.find_many_limit)
-            .cloned()
-            .collect())
+        Ok(self.find_many_limit.collect(
+            self.organization_state()?
+                .invitations
+                .values()
+                .filter(|row| row.organization_id == org_id)
+                .cloned(),
+        ))
     }
     async fn count_pending_organization_invitations(&self, org_id: &str) -> AuthResult<i64> {
         i64::try_from(
@@ -155,14 +155,13 @@ impl InvitationStore for StatelessStore {
     }
     async fn list_user_invitations(&self, email: &str) -> AuthResult<Vec<Invitation>> {
         let email = email.to_lowercase();
-        Ok(self
-            .organization_state()?
-            .invitations
-            .values()
-            .filter(|row| row.email == email)
-            .take(self.find_many_limit)
-            .cloned()
-            .collect())
+        Ok(self.find_many_limit.collect(
+            self.organization_state()?
+                .invitations
+                .values()
+                .filter(|row| row.email == email)
+                .cloned(),
+        ))
     }
     // The legacy combined acceptance API requires a physical session and is
     // intentionally unsupported. HTTP acceptance uses the status CAS and the

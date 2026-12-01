@@ -228,11 +228,29 @@ impl ApiKeyConfig {
             }
             Ok(keys)
         };
-        if self.storage == ApiKeyStorageMode::Database {
-            return sorted(
+        let read_database = async || {
+            let limit = ctx.config.advanced.database.find_many_limit();
+            if let Some(keys) = ctx
+                .database
+                .list_api_keys_page(
+                    reference,
+                    sort_by.filter(|field| !field.is_empty()),
+                    sort_direction == Some("desc"),
+                    limit,
+                )
+                .await?
+            {
+                return Ok(keys);
+            }
+            let mut keys = sorted(
                 ctx.database.list_api_keys_by_reference(reference).await?,
                 true,
-            );
+            )?;
+            keys.truncate(limit.slice_end(keys.len()));
+            Ok(keys)
+        };
+        if self.storage == ApiKeyStorageMode::Database {
+            return read_database().await;
         }
         let storage = self.secondary();
         if let Some(storage) = &storage {
@@ -250,10 +268,7 @@ impl ApiKeyConfig {
         if !self.fallback_to_database {
             return Ok(Vec::new());
         }
-        let keys = sorted(
-            ctx.database.list_api_keys_by_reference(reference).await?,
-            true,
-        )?;
+        let keys = read_database().await?;
         if let Some(storage) = storage
             && !keys.is_empty()
         {

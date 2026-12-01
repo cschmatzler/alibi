@@ -119,21 +119,8 @@ pub(super) fn auth_request(
     headers: &http::HeaderMap,
     body: Vec<u8>,
     base_url: &str,
-) -> AuthResult<AuthRequest> {
-    let method = match *method {
-        http::Method::GET => HttpMethod::Get,
-        http::Method::POST => HttpMethod::Post,
-        http::Method::PUT => HttpMethod::Put,
-        http::Method::DELETE => HttpMethod::Delete,
-        http::Method::PATCH => HttpMethod::Patch,
-        http::Method::OPTIONS => HttpMethod::Options,
-        http::Method::HEAD => HttpMethod::Head,
-        _ => {
-            return Err(AuthError::InvalidRequest(
-                "Unsupported HTTP method".to_owned(),
-            ));
-        }
-    };
+) -> AuthRequest {
+    let method = HttpMethod::from_name(method.as_str());
     let headers = request_headers(headers);
     let scheme = uri.scheme_str().map_or_else(
         || {
@@ -165,8 +152,8 @@ pub(super) fn auth_request(
     let mut request =
         AuthRequest::from_parts(method, uri.path().to_owned(), headers, body, HashMap::new());
     request.set_query_pairs(query);
-    Ok(match url {
+    match url {
         Some(url) => request.with_url(url),
         None => request,
-    })
+    }
 }

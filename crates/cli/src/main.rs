@@ -4,6 +4,7 @@ mod release;
 mod seaorm;
 mod selection;
 mod sqlx;
+mod upstream;
 
 use alibi_schema_registry::FieldDef;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -36,6 +37,9 @@ enum Command {
     Secret,
     /// Check that the live database can store the configured auth schema.
     Check(check::CheckArgs),
+    /// Run the pinned CLI for a Better Auth TypeScript project.
+    #[command(disable_help_flag = true)]
+    BetterAuth(upstream::ProjectArgs),
     /// Utilities for preparing release notes and versions.
     Release {
         #[command(subcommand)]
@@ -72,6 +76,7 @@ fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Secret => write_secret(),
         Command::Check(args) => return check::run(args),
+        Command::BetterAuth(args) => return upstream::run(args),
         Command::Release { command } => release::run(command),
         Command::Generate {
             backend,

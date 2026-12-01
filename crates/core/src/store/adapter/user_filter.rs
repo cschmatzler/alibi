@@ -42,7 +42,7 @@ pub fn prepare(
     if operator == "in" && !matches!(native, JsValue::Array(_)) {
         return Err(AuthError::bad_request("Value must be an array"));
     }
-    let value = transform(native, column, postgres);
+    let value = adapter_operand(native, column, postgres);
     let pattern = binding_text(&value)?;
     let operands = match value {
         JsValue::Array(values) => values,
@@ -90,8 +90,8 @@ fn binding_text(value: &JsValue) -> AuthResult<String> {
         .to_utf8_binding())
 }
 
-// The factory converts scalar booleans and all-or-none numeric string arrays.
-fn transform(value: JsValue, column: Column, supports_booleans: bool) -> JsValue {
+/// Apply the factory's scalar boolean and all-or-none numeric array rules.
+pub fn adapter_operand(value: JsValue, column: Column, supports_booleans: bool) -> JsValue {
     if matches!(column, Column::Boolean) {
         let value = match value {
             JsValue::String(value) => JsValue::Bool(value == "true"),

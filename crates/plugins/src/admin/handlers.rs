@@ -679,10 +679,10 @@ pub(crate) async fn list_user_sessions_core(
 ) -> AuthResult<ListSessionsResponse<SessionView>> {
     let sessions = ctx
         .database
-        .list_user_sessions_record(
+        .list_user_sessions_record_page(
             &body.user_id,
             false,
-            ctx.config.advanced.database.default_find_many_limit,
+            ctx.config.advanced.database.find_many_limit(),
         )
         .await?;
     Ok(ListSessionsResponse {

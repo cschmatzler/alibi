@@ -914,10 +914,10 @@ pub(crate) async fn list_sessions_core(
 ) -> AuthResult<Vec<SessionView>> {
     let sessions = ctx
         .database
-        .list_user_sessions_record(
+        .list_user_sessions_record_page(
             user_id.as_ref(),
             true,
-            ctx.config.advanced.database.default_find_many_limit,
+            ctx.config.advanced.database.find_many_limit(),
         )
         .await?;
     let now = chrono::Utc::now();
@@ -974,10 +974,10 @@ pub(crate) async fn revoke_other_sessions_core(
 ) -> AuthResult<StatusResponse> {
     let all_sessions = ctx
         .database
-        .list_user_sessions_record(
+        .list_user_sessions_record_page(
             user_id.as_ref(),
             false,
-            ctx.config.advanced.database.default_find_many_limit,
+            ctx.config.advanced.database.find_many_limit(),
         )
         .await?;
     let now = chrono::Utc::now();

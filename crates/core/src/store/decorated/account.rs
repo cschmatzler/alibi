@@ -64,8 +64,17 @@ impl<S: AuthSchema> AccountStore<S> for PluginStore<S> {
         user_id: &str,
         limit: usize,
     ) -> AuthResult<Vec<AdapterRecord<S::Account>>> {
+        self.list_user_accounts_record_page(user_id, crate::config::FindManyLimit::Integer(limit))
+            .await
+    }
+
+    async fn list_user_accounts_record_page(
+        &self,
+        user_id: &str,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<AdapterRecord<S::Account>>> {
         let mut records = Vec::new();
-        for model in self.inner.find_user_accounts(user_id, limit).await? {
+        for model in self.inner.find_user_accounts_page(user_id, limit).await? {
             records.push(self.account_record(model).await?);
         }
         Ok(records)
@@ -105,6 +114,15 @@ impl<S: AuthSchema> AccountStore<S> for PluginStore<S> {
     async fn get_user_accounts(&self, user_id: &str) -> AuthResult<Vec<S::Account>> {
         self.inner.get_user_accounts(user_id).await
     }
+
+    async fn find_user_accounts_page(
+        &self,
+        user_id: &str,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<S::Account>> {
+        self.inner.find_user_accounts_page(user_id, limit).await
+    }
+
     async fn update_account(&self, id: &str, mut update: UpdateAccount) -> AuthResult<S::Account> {
         self.field_policies()
             .account

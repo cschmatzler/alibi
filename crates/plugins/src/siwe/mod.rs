@@ -266,16 +266,18 @@ impl SiwePlugin {
         email: Option<&str>,
     ) -> SiweCallbackResult<alibi_core::AdapterRecord<S::User>> {
         let normalized_email = email.map(str::to_lowercase);
-        let wallet_email = self
+        let domain = self
             .config
             .email_domain_name
             .as_deref()
-            .filter(|domain| !domain.is_empty())
-            .map_or_else(
-                || format!("{address}@siwe.placeholder.invalid"),
-                |domain| format!("{address}@{domain}"),
-            )
-            .to_lowercase();
+            .filter(|domain| !domain.is_empty());
+        let wallet_email = if let Some(domain) = domain {
+            format!("{address}@{domain}")
+        } else {
+            alibi_core::utils::email::create_placeholder_email(address, "siwe")
+                .map_err(|error| SiweCallbackError::Failed(error.to_string()))?
+        }
+        .to_lowercase();
         let mut user_email = wallet_email.clone();
         let mut claim = None;
         if !self.config.anonymous

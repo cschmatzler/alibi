@@ -1,4 +1,5 @@
 pub mod adapter;
+pub mod d1;
 mod contracts;
 mod database_hooks;
 mod decorated;
@@ -2096,8 +2097,8 @@ pub(crate) use session_deletion::SessionDeletionHooks;
 pub use session_deletion::{SessionDeletionHook, SessionDeletionWork};
 pub use sso::{
     SsoFieldType, SsoProvider, SsoProviderStore, SsoProviderUpdate, SsoProviderUpdateWork,
-    prepare_sso_fields, project_sso_provider, sso_field_column, sso_field_definition,
-    validate_sso_fields,
+    prepare_sso_field_bindings, prepare_sso_fields, project_sso_native_provider,
+    project_sso_provider, sso_field_column, sso_field_definition, validate_sso_fields,
 };
 pub use stripe::{
     StripeCustomerReference, StripeSubscription, StripeSubscriptionColumn,

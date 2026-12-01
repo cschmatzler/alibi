@@ -4724,7 +4724,7 @@ export function compareValues(
       const resetToken = url.pathname.match(/^(.*\/reset-password\/)([^/]+)$/);
       const scimResource = isOwn
         ? url.pathname.match(
-            /^(\/(?:api\/auth|__test\/profiles\/scim\/api\/auth)\/scim\/v2\/(?:Groups|Users)\/)([^/]+)$/,
+            /^(\/(?:api\/auth|__test\/profiles\/scim(?:-memory|-no-db)?\/api\/auth)\/scim\/v2\/(?:Groups|Users)\/)([^/]+)$/,
           )
         : undefined;
       const pathname = resetToken ? resetToken[1] : scimResource ? scimResource[1] : url.pathname;

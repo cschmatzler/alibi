@@ -1,7 +1,16 @@
 use super::IpAddressConfig;
-use std::{collections::HashMap, net::IpAddr};
+use crate::utils::ip::{Network, resolve_forwarded};
+use std::collections::HashMap;
 
 impl IpAddressConfig {
+    /// Return configured entries that cannot match a trusted proxy.
+    pub fn invalid_trusted_proxies(&self) -> impl Iterator<Item = &str> {
+        self.trusted_proxies
+            .iter()
+            .map(String::as_str)
+            .filter(|value| Network::parse(value).is_none())
+    }
+
     /// Resolve a forwarded client address using the initialized IP policy.
     ///
     /// Trusted proxy matching uses the full address before IPv6 grouping.
@@ -23,144 +32,9 @@ impl IpAddressConfig {
                 headers
                     .iter()
                     .find(|(key, _)| key.eq_ignore_ascii_case(name))
-                    .and_then(|(_, value)| self.resolve_header(value, &proxies))
+                    .and_then(|(_, value)| resolve_forwarded(value, &proxies, self.ipv6_subnet))
             })
             .or_else(|| self.localhost_fallback.then(|| "127.0.0.1".to_owned()))
-    }
-
-    fn resolve_header(&self, value: &str, proxies: &[Network]) -> Option<String> {
-        let hops = value
-            .split(',')
-            .map(|hop| {
-                hop.trim_matches(|character: char| {
-                    (character.is_whitespace() && character != '\u{85}') || character == '\u{feff}'
-                })
-            })
-            .filter(|hop| !hop.is_empty())
-            .collect::<Vec<_>>();
-        if proxies.is_empty() {
-            return if hops.len() == 1 {
-                Address::parse(hops.first()?).map(|ip| ip.normalize(self.ipv6_subnet))
-            } else {
-                None
-            };
-        }
-        for hop in hops.iter().rev() {
-            let ip = Address::parse(hop)?;
-            if !proxies.iter().any(|proxy| proxy.contains(&ip.bytes)) {
-                return Some(ip.normalize(self.ipv6_subnet));
-            }
-        }
-        None
-    }
-}
-
-struct Address {
-    bytes: Vec<u8>,
-    ipv6_groups: Option<[u16; 8]>,
-}
-
-impl Address {
-    fn parse(value: &str) -> Option<Self> {
-        match value.parse::<IpAddr>().ok()? {
-            IpAddr::V4(ip) => Some(Self {
-                bytes: ip.octets().to_vec(),
-                ipv6_groups: None,
-            }),
-            IpAddr::V6(ip) => {
-                // The published parser recognizes hexadecimal mapped addresses
-                // only when the marker is spelled `ffff`; dotted mapped
-                // addresses are recognized regardless of marker case.
-                if let Some(mapped) = ip.to_ipv4_mapped().filter(|_| {
-                    value.contains('.') || value.split(':').any(|group| group == "ffff")
-                }) {
-                    return Some(Self {
-                        bytes: mapped.octets().to_vec(),
-                        ipv6_groups: None,
-                    });
-                }
-                // The parsed segments include both halves of any dotted tail.
-                Some(Self {
-                    bytes: ip.octets().to_vec(),
-                    ipv6_groups: Some(ip.segments()),
-                })
-            }
-        }
-    }
-
-    fn normalize(self, prefix: f64) -> String {
-        let Some(groups) = self.ipv6_groups else {
-            return self
-                .bytes
-                .iter()
-                .map(u8::to_string)
-                .collect::<Vec<_>>()
-                .join(".");
-        };
-        let mut bits = if prefix.is_nan() {
-            128.0
-        } else {
-            prefix.floor().clamp(0.0, 128.0)
-        };
-        groups
-            .into_iter()
-            .map(|group| {
-                let retained = (0..16_u16)
-                    .filter(|bit| f64::from(*bit) < bits)
-                    .fold(0_u16, |mask, bit| mask | (1 << (15 - bit)));
-                bits -= 16.0;
-                format!("{:04x}", group & retained)
-            })
-            .collect::<Vec<_>>()
-            .join(":")
-    }
-}
-
-struct Network {
-    bytes: Vec<u8>,
-    prefix: u8,
-}
-
-impl Network {
-    fn parse(value: &str) -> Option<Self> {
-        let (ip, prefix) = value
-            .rsplit_once('/')
-            .map_or((value, None), |(ip, prefix)| (ip, Some(prefix)));
-        let address = Address::parse(ip)?;
-        let maximum = u8::try_from(address.bytes.len() * 8).ok()?;
-        let prefix = if let Some(prefix) = prefix {
-            if prefix.is_empty() || !prefix.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            prefix
-                .parse::<u8>()
-                .ok()
-                .filter(|prefix| *prefix <= maximum)?
-        } else {
-            maximum
-        };
-        Some(Self {
-            bytes: address.bytes,
-            prefix,
-        })
-    }
-
-    fn contains(&self, bytes: &[u8]) -> bool {
-        if bytes.len() != self.bytes.len() {
-            return false;
-        }
-        let mut remaining = self.prefix;
-        for (ip, network) in bytes.iter().zip(&self.bytes) {
-            if remaining == 0 {
-                break;
-            }
-            let mask = u8::MAX << (8 - remaining.min(8));
-            if ip & mask != network & mask {
-                return false;
-            }
-            remaining = remaining.saturating_sub(8);
-        }
-        true
     }
 }
 
@@ -262,9 +136,14 @@ mod tests {
                 "0064:ff9b:0000:0000:0000:0000:c000:0221",
             ),
             ("::ffff:192.0.2.1", "192.0.2.1"),
+            ("::FFFF:C000:0201", "192.0.2.1"),
         ] {
             let headers = HashMap::from([("x-forwarded-for".into(), address.into())]);
-            assert_eq!(config.resolve_ip(&headers).as_deref(), Some(expected), "{address}");
+            assert_eq!(
+                config.resolve_ip(&headers).as_deref(),
+                Some(expected),
+                "{address}"
+            );
         }
         // CIDR matching reads the expanded groups too.
         let config = IpAddressConfig {

@@ -9,9 +9,7 @@ use alibi_core::{
     store::{CreateOAuthClient, OAuthClient, OAuthClientStore},
 };
 use async_trait::async_trait;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QuerySelect, Set,
-};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set};
 impl<S: AuthSchema> SeaOrmStore<S> {
     pub(super) async fn session_oauth_tokens<C: sea_orm::ConnectionTrait>(
         &self,
@@ -19,31 +17,28 @@ impl<S: AuthSchema> SeaOrmStore<S> {
         kind: alibi_core::store::OAuthTokenKind,
         session_id: &str,
     ) -> AuthResult<Vec<alibi_core::store::OAuthToken>> {
-        let limit = u64::try_from(self.config().advanced.database.default_find_many_limit)
-            .unwrap_or(u64::MAX);
+        let limit = self.find_many_limit();
         match kind {
-            alibi_core::store::OAuthTokenKind::Access => {
+            alibi_core::store::OAuthTokenKind::Access => super::select_limited(
                 super::entities::oauth_access_token::Entity::find()
-                    .filter(super::entities::oauth_access_token::Column::SessionId.eq(session_id))
-                    .limit(limit)
-                    .all(db)
-                    .await
-                    .map_err(map_db_err)?
-                    .into_iter()
-                    .map(TryInto::try_into)
-                    .collect()
-            }
-            alibi_core::store::OAuthTokenKind::Refresh => {
+                    .filter(super::entities::oauth_access_token::Column::SessionId.eq(session_id)),
+                db,
+                limit,
+            )
+            .await?
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect(),
+            alibi_core::store::OAuthTokenKind::Refresh => super::select_limited(
                 super::entities::oauth_refresh_token::Entity::find()
-                    .filter(super::entities::oauth_refresh_token::Column::SessionId.eq(session_id))
-                    .limit(limit)
-                    .all(db)
-                    .await
-                    .map_err(map_db_err)?
-                    .into_iter()
-                    .map(TryInto::try_into)
-                    .collect()
-            }
+                    .filter(super::entities::oauth_refresh_token::Column::SessionId.eq(session_id)),
+                db,
+                limit,
+            )
+            .await?
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect(),
         }
     }
     pub(super) async fn oauth_client_with_connection<C: sea_orm::ConnectionTrait>(
@@ -590,34 +585,30 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
             .map(Some)
     }
     async fn list_oauth_resources(&self) -> AuthResult<Vec<alibi_core::store::OAuthResource>> {
-        super::entities::oauth_resource::Entity::find()
-            .limit(
-                u64::try_from(self.config().advanced.database.default_find_many_limit)
-                    .unwrap_or(u64::MAX),
-            )
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?
-            .into_iter()
-            .map(TryInto::try_into)
-            .collect()
+        super::select_limited(
+            super::entities::oauth_resource::Entity::find(),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await?
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect()
     }
     async fn list_oauth_client_resources(
         &self,
         client_id: &str,
     ) -> AuthResult<Vec<alibi_core::store::OAuthClientResource>> {
-        super::entities::oauth_client_resource::Entity::find()
-            .filter(super::entities::oauth_client_resource::Column::ClientId.eq(client_id))
-            .limit(
-                u64::try_from(self.config().advanced.database.default_find_many_limit)
-                    .unwrap_or(u64::MAX),
-            )
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?
-            .into_iter()
-            .map(TryInto::try_into)
-            .collect()
+        super::select_limited(
+            super::entities::oauth_client_resource::Entity::find()
+                .filter(super::entities::oauth_client_resource::Column::ClientId.eq(client_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await?
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect()
     }
     async fn create_oauth_resource(
         &self,
@@ -686,18 +677,16 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
         &self,
         user_id: &str,
     ) -> AuthResult<Vec<alibi_core::store::OAuthConsent>> {
-        super::entities::oauth_consent::Entity::find()
-            .filter(super::entities::oauth_consent::Column::UserId.eq(user_id))
-            .limit(
-                u64::try_from(self.config().advanced.database.default_find_many_limit)
-                    .unwrap_or(u64::MAX),
-            )
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?
-            .into_iter()
-            .map(TryInto::try_into)
-            .collect()
+        super::select_limited(
+            super::entities::oauth_consent::Entity::find()
+                .filter(super::entities::oauth_consent::Column::UserId.eq(user_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await?
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect()
     }
     async fn update_oauth_consent_metadata(
         &self,
@@ -767,18 +756,15 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
             .await
     }
     async fn list_oauth_clients_by_user(&self, user_id: &str) -> AuthResult<Vec<OAuthClient>> {
-        Entity::find()
-            .filter(Column::UserId.eq(user_id))
-            .limit(
-                u64::try_from(self.config().advanced.database.default_find_many_limit)
-                    .unwrap_or(u64::MAX),
-            )
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?
-            .into_iter()
-            .map(TryInto::try_into)
-            .collect()
+        super::select_limited(
+            Entity::find().filter(Column::UserId.eq(user_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await?
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect()
     }
     async fn delete_oauth_consent(&self, id: &str) -> AuthResult<()> {
         super::entities::oauth_consent::Entity::delete_many()

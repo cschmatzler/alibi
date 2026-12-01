@@ -26,7 +26,7 @@ fn mutate_record<T: Clone>(
 impl TwoFactorStore for StatelessStore {
     async fn create_two_factor(&self, input: CreateTwoFactor) -> AuthResult<TwoFactor> {
         let record = TwoFactor {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: self.generate_model_id("twoFactor")?,
             user_id: input.user_id,
             secret: input.secret,
             backup_codes: input.backup_codes,
@@ -34,11 +34,12 @@ impl TwoFactorStore for StatelessStore {
             failed_verification_count: input.failed_verification_count,
             locked_until: input.locked_until,
         };
-        _ = self
-            .lock()?
-            .two_factors
-            .insert(record.id.clone(), record.clone());
-        Ok(record)
+        super::insert_record(
+            &mut self.lock()?.two_factors,
+            record.id.clone(),
+            record,
+            "twoFactor",
+        )
     }
     async fn get_two_factor_by_user_id(&self, user_id: &str) -> AuthResult<Option<TwoFactor>> {
         Ok(self
@@ -157,7 +158,7 @@ impl PasskeyStore for StatelessStore {
     async fn create_passkey(&self, mut input: CreatePasskey) -> AuthResult<Passkey> {
         input.normalize_created_at()?;
         let record = Passkey {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: self.generate_model_id("passkey")?,
             user_id: input.user_id,
             name: input.name,
             credential_id: input.credential_id,
@@ -170,11 +171,12 @@ impl PasskeyStore for StatelessStore {
             aaguid: input.aaguid,
             created_at: input.created_at,
         };
-        _ = self
-            .lock()?
-            .passkeys
-            .insert(record.id.clone(), record.clone());
-        Ok(record)
+        super::insert_record(
+            &mut self.lock()?.passkeys,
+            record.id.clone(),
+            record,
+            "passkey",
+        )
     }
     async fn get_passkey_by_id(&self, id: &str) -> AuthResult<Option<Passkey>> {
         Ok(self.lock()?.passkeys.get(id).cloned())
@@ -192,13 +194,13 @@ impl PasskeyStore for StatelessStore {
     }
     async fn list_passkeys_by_user(&self, user_id: &str) -> AuthResult<Vec<Passkey>> {
         // Source's unsorted memory query preserves insertion order.
-        Ok(self
-            .lock()?
-            .passkeys
-            .values()
-            .filter(|record| record.user_id == user_id)
-            .cloned()
-            .collect())
+        Ok(self.find_many_limit.collect(
+            self.lock()?
+                .passkeys
+                .values()
+                .filter(|record| record.user_id == user_id)
+                .cloned(),
+        ))
     }
     async fn update_passkey_authentication(
         &self,

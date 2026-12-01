@@ -77,3 +77,18 @@ alibi check schema --database-url sqlite:./db.sqlite --plugins organization
 With `--config`, the CLI loads the specified Better Auth configuration in Node.js 24 or later. When you omit the database URL and config path, it looks for an auth config in the project directory and its conventional subdirectories. The check uses the application's adapter and its configuration. Projects with the Better Auth CLI installed also get its loader dependencies for JSX, TypeScript path aliases, and framework imports.
 
 The schema check exits with `0` on success, `1` for schema drift, and `2` when the check cannot run.
+
+## `better-auth`
+
+In a TypeScript project, install `auth@1.7.29` as a development dependency. Use
+`alibi better-auth` to run that project's CLI with its own options, prompts, and
+exit codes. It looks for the pinned package in the directory selected by
+`--cwd` or in the current directory.
+
+```bash
+alibi better-auth info --cwd ./web
+alibi better-auth migrate --help
+```
+
+Use this entry point for TypeScript project commands such as `init`, `generate`,
+`migrate`, `create-admin`, and `upgrade`. Use `alibi generate` for Rust models.

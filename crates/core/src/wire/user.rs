@@ -237,6 +237,12 @@ impl AuthUser for UserView {
     fn additional_js_fields(&self) -> crate::AuthResult<crate::utils::json::JsObject> {
         Ok(self.extension_fields.clone())
     }
+    fn adapter_js_fields(
+        &self,
+        _: &std::collections::BTreeSet<String>,
+    ) -> crate::AuthResult<crate::utils::json::JsObject> {
+        Ok(self.extension_fields.clone())
+    }
     fn id(&self) -> Cow<'_, str> {
         Cow::Borrowed(&self.id)
     }

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, readFileSync } from "node:fs";
 
 import { z } from "zod";
@@ -20,6 +21,30 @@ export const coverageSchema = z
 
 export type ScenarioCoverage = z.infer<typeof coverageSchema>;
 
+export const pinnedTestSchema = z
+  .object({
+    id: z.string().min(1),
+    sourceSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    snippetSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict();
+export type PinnedTestEvidence = z.infer<typeof pinnedTestSchema>;
+const pinnedTestExecutions = new AsyncLocalStorage<PinnedTestEvidence[]>();
+
+export async function collectPinnedTests<T>(work: () => Promise<T>) {
+  const proofs: PinnedTestEvidence[] = [];
+  const result = await pinnedTestExecutions.run(proofs, work);
+  if (new Set(proofs.map(({ id }) => id)).size !== proofs.length) {
+    throw new Error("A paired scenario recorded the same upstream test more than once");
+  }
+  proofs.sort((left, right) => left.id.localeCompare(right.id));
+  return { result, proofs: proofs.length ? proofs : undefined };
+}
+
+export function recordPinnedTest(proof: PinnedTestEvidence) {
+  pinnedTestExecutions.getStore()?.push(proof);
+}
+
 export type ScenarioOutcome = {
   name: string;
   file?: string;
@@ -35,6 +60,7 @@ export type ScenarioOutcome = {
   paths?: string[];
   phase?: "TS" | "Rust";
   reproduction?: unknown;
+  pinnedTests?: PinnedTestEvidence[];
   coverage: Partial<Record<"TS" | "Rust", ScenarioCoverage>>;
 };
 

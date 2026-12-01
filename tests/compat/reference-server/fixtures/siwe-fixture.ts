@@ -1,3 +1,4 @@
+import { memoryAdapter } from "@better-auth/memory-adapter";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
@@ -94,9 +95,9 @@ export async function createSiweFixture(
   const rpcCalls: unknown[] = [];
   const profiles = new Map<string, ReturnType<typeof betterAuth>>();
 
-  for (const name of ["siwe", "siwe-email", "siwe-contract", "siwe-cookie-limit"]) {
+  const optionsFor = (name: string): BetterAuthOptions => {
     const path = `/__test/profiles/${name}/api/auth`;
-    const options: BetterAuthOptions = {
+    return {
       ...base,
       basePath: path,
       ...(name === "siwe-cookie-limit"
@@ -175,9 +176,19 @@ export async function createSiweFixture(
         }),
       ],
     };
+  };
+  for (const name of ["siwe", "siwe-email", "siwe-contract", "siwe-cookie-limit"]) {
+    const options = optionsFor(name);
     await (await getMigrations(options)).runMigrations();
-    profiles.set(path, betterAuth(options));
+    profiles.set(options.basePath!, betterAuth(options));
   }
+  const memoryOptions = optionsFor("siwe-memory");
+  const memoryProfile = () =>
+    betterAuth({
+      ...memoryOptions,
+      database: memoryAdapter({ user: [], session: [], account: [], verification: [], walletAddress: [], twoFactor: [] }),
+    });
+  let memory = memoryProfile();
 
   const primary = profiles.get("/__test/profiles/siwe/api/auth")!;
   const context = await primary.$context;
@@ -248,6 +259,13 @@ export async function createSiweFixture(
 
   async function handle(request: Request): Promise<Response | null> {
     const path = new URL(request.url).pathname;
+    if (path === "/__test/siwe-memory/reset" && request.method === "POST") {
+      memory = memoryProfile();
+      return new Response(null, { status: 204 });
+    }
+    if (path.startsWith(`${memoryOptions.basePath}/`)) {
+      return memory.handler(request);
+    }
 
     if (path === "/__test/server-api/siwe-verify" && request.method === "POST") {
       const input = await request.json();

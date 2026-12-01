@@ -137,6 +137,15 @@ pub trait MemberStore: Send + Sync {
         ))
     }
     async fn list_organization_members(&self, org_id: &str) -> AuthResult<Vec<Member>>;
+    /// Return the organization member page in the adapter's default order.
+    async fn find_organization_members(
+        &self,
+        organization_id: &str,
+        limit: crate::config::FindManyLimit,
+    ) -> AuthResult<Vec<Member>> {
+        let rows = self.list_organization_members(organization_id).await?;
+        Ok(limit.collect(rows.into_iter()))
+    }
     /// Query organization members with filter, sort, and pagination applied in
     /// the store when possible.
     async fn query_organization_members(

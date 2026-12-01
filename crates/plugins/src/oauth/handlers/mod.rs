@@ -17,10 +17,10 @@ use crate::helpers::SessionIssueError;
 use alibi_core::error::codes;
 use alibi_core::wire::{SessionView, UserView};
 use alibi_core::{AuthContext, AuthError, AuthRequest, AuthResult};
+pub(crate) use authorization::build_authorization_url;
 pub(super) use authorization::{
     link_social_core, social_sign_in_core, validate_authorization_params,
 };
-pub(crate) use authorization::build_authorization_url;
 pub(crate) use cookies::create_account_cookie_headers;
 pub(super) use cookies::decode_account_cookie;
 pub(super) use cookies::{cookie_state_header, state_cookie_header};
@@ -28,6 +28,7 @@ pub(super) use http::handle_link_social;
 pub(crate) use http::handle_social_sign_in;
 pub(super) use http::{callback_core, callback_post_response, handle_callback};
 pub(crate) use identity::process_oauth_sign_in;
+pub(crate) use identity::process_oauth_sign_in_in_transaction;
 pub(crate) use identity::process_oauth_sign_in_with_account_fields;
 pub(crate) use identity::process_oauth_sign_in_with_output;
 pub(crate) use linking::complete_link_social;
@@ -379,10 +380,11 @@ pub(crate) async fn resolve_oauth_account_fields(
     let registered = ctx
         .extensions
         .get::<alibi_core::field_policy::AdapterFieldPolicies>();
-    let declared = registered.as_ref().map_or(
-        &ctx.config.account.additional_fields,
-        |policies| &*policies.account.0,
-    );
+    let declared = registered
+        .as_ref()
+        .map_or(&ctx.config.account.additional_fields, |policies| {
+            &*policies.account.0
+        });
     let accepted: indexmap::IndexMap<String, alibi_core::utils::json::JsValue> = values
         .into_iter()
         .filter_map(|(name, value)| {
@@ -391,9 +393,10 @@ pub(crate) async fn resolve_oauth_account_fields(
                 && !RESERVED_ACCOUNT_FIELDS.contains(&name.as_str())
                 && declared.get(&name).is_some_and(|field| {
                     field.input
-                        && field.field_name.as_deref().is_none_or(|column| {
-                            !RESERVED_ACCOUNT_FIELDS.contains(&column)
-                        })
+                        && field
+                            .field_name
+                            .as_deref()
+                            .is_none_or(|column| !RESERVED_ACCOUNT_FIELDS.contains(&column))
                 }))
             .then_some((name, value))
         })

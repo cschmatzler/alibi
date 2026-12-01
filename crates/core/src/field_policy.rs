@@ -487,6 +487,35 @@ impl FieldValues {
         Ok(())
     }
 
+    /// Run input callbacks, then bind object-valued JSON according to an adapter
+    /// that stores JSON as text. Callbacks always receive the native value.
+    pub async fn apply_adapter_transforms_with_json_text(&mut self) -> AuthResult<()> {
+        let fields = self.adapter_fields.clone();
+        self.apply_adapter_transforms_async().await?;
+        let Some(fields) = fields else {
+            return Ok(());
+        };
+        for (name, field) in &*fields {
+            if field.schema.get("type").and_then(Value::as_str) != Some("json") {
+                continue;
+            }
+            if let Some(
+                value @ (JsValue::Null
+                | JsValue::Array(_)
+                | JsValue::Object(_)
+                | JsValue::Date(_)
+                | JsValue::DateReference(_)),
+            ) = self.values.get_mut(name)
+                && let Some(bytes) = crate::utils::json::stringify(value)?
+            {
+                let text = String::from_utf8(bytes)
+                    .map_err(|error| AuthError::internal(error.to_string()))?;
+                *value = JsValue::String(text.into());
+            }
+        }
+        Ok(())
+    }
+
     fn prepare_adapter_value(&mut self, name: &str, field: &FieldConfig) -> bool {
         let undefined = self.values.get(name).is_none_or(JsValue::is_undefined);
         if undefined
@@ -1071,7 +1100,7 @@ impl SessionAdapterFields {
             .collect()
     }
 
-    async fn output_with_json_support(
+    pub(crate) async fn output_with_json_support(
         &self,
         values: crate::utils::json::JsObject,
         supports_json: bool,
@@ -1176,6 +1205,40 @@ mod timestamp_input_tests {
             assert_eq!(typed, None);
             assert_eq!(fields.get("expiresAt"), Some(&value));
         }
+    }
+}
+
+#[cfg(test)]
+mod json_text_input_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn adapter_transforms_run_before_json_text_binding() {
+        let fields = SessionAdapterFields(Arc::new(FieldConfigs::from([
+            (
+                "payload".into(),
+                FieldConfig::new(serde_json::json!({"type":"json"})).transform_adapter_input(
+                    |value| async move {
+                        assert!(matches!(value, Some(JsValue::Object(_))));
+                        Ok(Some(JsValue::Null))
+                    },
+                ),
+            ),
+            (
+                "sequence".into(),
+                FieldConfig::new(serde_json::json!({"type":"json"})),
+            ),
+        ])));
+        let mut values = FieldValues::new();
+        _ = values.insert("payload".into(), JsValue::from(serde_json::json!({"a":1})));
+        _ = values.insert("sequence".into(), JsValue::Array(vec![JsValue::Undefined]));
+        fields.attach(&mut values, true);
+        values
+            .apply_adapter_transforms_with_json_text()
+            .await
+            .unwrap();
+        assert_eq!(values["payload"].as_str(), Some("null"));
+        assert_eq!(values["sequence"].as_str(), Some("[null]"));
     }
 }
 

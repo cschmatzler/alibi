@@ -171,7 +171,7 @@ async fn memory_relations_probe() -> AuthResult<Json<Value>> {
 
 async fn memory_debug_probe() -> AuthResult<Json<Value>> {
     use alibi::store::memory::{
-        MemoryAdapter, MemoryDebugLogs, MemoryPredicate, MemoryQuery, MemorySort,
+        MemoryAdapter, MemoryDatabase, MemoryDebugLogs, MemoryPredicate, MemoryQuery, MemorySort,
         MemorySortDirection,
     };
     use alibi::utils::json::JsValue;
@@ -200,6 +200,10 @@ async fn memory_debug_probe() -> AuthResult<Json<Value>> {
             ..MemoryQuery::default()
         },
     )?;
+    let silent = MemoryAdapter::new(MemoryDatabase::new(
+        [(model.into(), Vec::new())].into_iter().collect(),
+    ));
+    _ = silent.count(model, &[])?;
     _ = adapter.count(model, &filter)?;
     _ = adapter.update(model, &filter, &memory_record(json!({ "name": "Updated" })))?;
     _ = adapter.update_many(model, &filter, &memory_record(json!({ "count": 3 })))?;
@@ -216,17 +220,18 @@ async fn memory_debug_probe() -> AuthResult<Json<Value>> {
     _ = adapter.update(model, &[], &memory_record(json!({ "name": "Unused" })))?;
     adapter.delete(model, &[])?;
 
+    let logs = adapter.take_debug_logs();
+    let first_sequence = logs.first().map_or(0, |entry| entry.sequence);
     Ok(Json(Value::Array(
-        adapter
-            .take_debug_logs()
-            .into_iter()
+        logs.into_iter()
             .map(|entry| {
                 json!({
                     "operation": entry.operation.name(),
+                    "sequence": entry.sequence - first_sequence,
                     "step": entry.step,
                     "steps": entry.steps,
                     "action": entry.action,
-                "fields": JsValue::Object(entry.fields),
+                    "fields": JsValue::Object(entry.fields),
                 })
             })
             .collect(),
@@ -869,6 +874,7 @@ async fn custom_joins_probe() -> AuthResult<Json<Value>> {
         .collect(),
     ))
     .with_default_find_many_limit(2.0);
+    let fallback = adapter.clone().with_fallback_joins();
     let id = JsString::from("id");
     let user_id = JsString::from("userId");
     let user = MemoryJoin {
@@ -907,8 +913,8 @@ async fn custom_joins_probe() -> AuthResult<Json<Value>> {
         to: &user_id,
         relation: MemoryJoinRelation::Many { limit },
     };
-    let many = |limit| -> AuthResult<Vec<Value>> {
-        Ok(adapter
+    let many = |store: &MemoryAdapter, limit| -> AuthResult<Vec<Value>> {
+        Ok(store
             .find_many(
                 "account",
                 MemoryQuery {
@@ -939,26 +945,38 @@ async fn custom_joins_probe() -> AuthResult<Json<Value>> {
     let missing_table = MemoryAdapter::new(MemoryDatabase::new(
         [("account".to_owned(), users)].into_iter().collect(),
     ));
-    let missing = |id: &str| {
-        missing_table.find_many(
+    let fallback_missing = missing_table.clone().with_fallback_joins();
+    let missing = |store: &MemoryAdapter, id: &str, limit| {
+        store.find_many(
             "account",
             MemoryQuery {
                 filter: &[MemoryPredicate::equal("id", JsValue::String(id.into()))],
                 joins: &[sessions(None)],
+                limit,
                 ..MemoryQuery::default()
             },
         )
     };
-    let error = missing("ada").err().map(|error| error.error_payload().2);
+    let error = missing(&missing_table, "ada", None)
+        .err()
+        .map(|error| error.error_payload().2);
     Ok(Json(json!({
         "owner": first,
         "orphan": owner("orphan")?.and_then(|mut row| row.shift_remove("user")),
         "absentSession": owner("absent")?,
-        "defaultLimit": many(None)?,
-        "single": many(Some(1.0))?,
-        "fractional": many(Some(1.2))?,
-        "zero": many(Some(0.0))?,
+        "defaultLimit": many(&adapter, None)?,
+        "single": many(&adapter, Some(1.0))?,
+        "fractional": many(&adapter, Some(1.2))?,
+        "zero": many(&adapter, Some(0.0))?,
+        "fallback": {
+            "defaultLimit": many(&fallback, None)?,
+            "fractional": many(&fallback, Some(1.2))?,
+            "negative": many(&fallback, Some(-1.2))?,
+            "nan": many(&fallback, Some(f64::NAN))?,
+            "infinite": many(&fallback, Some(f64::INFINITY))?,
+            "skippedJoin": missing(&fallback_missing, "ada", Some(0.0))?,
+        },
         "missingJoinError": error,
-        "emptyJoin": missing("absent")?,
+        "emptyJoin": missing(&missing_table, "absent", None)?,
     })))
 }

@@ -125,12 +125,13 @@ impl<S: AuthSchema + Send + Sync> PasskeyStore for SeaOrmStore<S> {
     }
 
     async fn list_passkeys_by_user(&self, user_id: &str) -> AuthResult<Vec<Passkey>> {
-        Entity::find()
-            .filter(Column::UserId.eq(user_id))
-            .all(self.scoped_connection())
-            .await
-            .map(|models| models.iter().map(Passkey::from).collect())
-            .map_err(map_db_err)
+        super::select_limited(
+            Entity::find().filter(Column::UserId.eq(user_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await
+        .map(|models| models.iter().map(Passkey::from).collect())
     }
 
     async fn update_passkey_authentication(

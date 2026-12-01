@@ -419,14 +419,17 @@ pub(crate) async fn update_member_role_core(
         ));
     }
 
-    if target_is_owner && requester_member.id() == target_member.id() && !new_role_contains_owner {
-        let all_members = ctx.database.list_organization_members(&org_id).await?;
-        let owner_count = all_members
+    if target_is_owner && requester_member.id() == target_member.id() {
+        let members = ctx
+            .database
+            .find_organization_members(&org_id, ctx.config.advanced.database.find_many_limit())
+            .await?;
+        let owner_count = members
             .iter()
             .filter(|candidate| has_role(*candidate, config.effective_creator_role()))
             .count();
 
-        if owner_count <= 1 {
+        if owner_count <= 1 && !new_role_contains_owner {
             return Err(AuthError::bad_request(
                 "You cannot leave the organization without an owner",
             ));

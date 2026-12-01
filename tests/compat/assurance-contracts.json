@@ -16,6 +16,101 @@
   ],
   "contracts": [
     {
+      "id": "framework-next-session-context",
+      "claim": "Next.js Server Component calls suppress session refresh. Server actions and HTTP routing preserve the deferred refresh decision, and an HTTP refresh writes the expiry and returns the session cookie.",
+      "upstream": [
+        { "source": "npm:better-auth/dist/integrations/next-js.mjs", "kind": "export", "name": "toNextJsHandler" },
+        { "source": "npm:better-auth/dist/integrations/next-js.mjs", "kind": "export", "name": "nextCookies" }
+      ],
+      "scenarios": [
+        "Next.js session dispatch honors server component, action, and HTTP context"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/integrations/next-js.mjs#negate-condition:466:483",
+        "npm:better-auth/dist/integrations/next-js.mjs#negate-condition:1421:1461",
+        "npm:better-auth/dist/integrations/next-js.mjs#negate-condition:2291:2315"
+      ]
+    },
+    {
+      "id": "framework-handler-transport",
+      "claim": "The Node, SolidStart and SvelteKit adapters preserve method, query, body, response cookies and redirect location. The SvelteKit hook resolves requests during builds and outside the configured auth path.",
+      "upstream": [
+        { "source": "npm:better-auth/dist/integrations/node.mjs", "kind": "export", "name": "toNodeHandler" },
+        { "source": "npm:better-auth/dist/integrations/node.mjs", "kind": "export", "name": "fromNodeHeaders" },
+        { "source": "npm:better-auth/dist/integrations/solid-start.mjs", "kind": "export", "name": "toSolidStartHandler" },
+        { "source": "npm:better-auth/dist/integrations/svelte-kit.mjs", "kind": "export", "name": "isAuthPath" },
+        { "source": "npm:better-auth/dist/integrations/svelte-kit.mjs", "kind": "export", "name": "svelteKitHandler" },
+        { "source": "npm:better-auth/dist/integrations/svelte-kit.mjs", "kind": "export", "name": "toSvelteKitHandler" }
+      ],
+      "scenarios": [
+        "Node, SolidStart, and SvelteKit adapters preserve requests, redirects, and cookies"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/integrations/node.mjs#negate-condition:379:399",
+        "npm:better-auth/dist/integrations/solid-start.mjs#negate-condition:117:134",
+        "npm:better-auth/dist/integrations/svelte-kit.mjs#negate-condition:470:478",
+        "npm:better-auth/dist/integrations/svelte-kit.mjs#negate-condition:885:915"
+      ]
+    },
+    {
+      "id": "framework-logical-cookie-stores",
+      "claim": "Next.js, SvelteKit and both TanStack Start integrations write each logical response cookie to the host. A declined write leaves subsequent cookies eligible, and HTTP responses use their own headers.",
+      "upstream": [
+        { "source": "npm:better-auth/dist/integrations/svelte-kit.mjs", "kind": "export", "name": "sveltekitCookies" },
+        { "source": "npm:better-auth/dist/integrations/tanstack-start.mjs", "kind": "export", "name": "tanstackStartCookies" },
+        { "source": "npm:better-auth/dist/integrations/tanstack-start-solid.mjs", "kind": "export", "name": "tanstackStartCookies" }
+      ],
+      "scenarios": [
+        "framework logical cookie stores receive all cookies and tolerate a blocked write"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/integrations/next-js.mjs#negate-condition:2540:2580",
+        "npm:better-auth/dist/integrations/svelte-kit.mjs#negate-condition:1490:1530",
+        "npm:better-auth/dist/integrations/tanstack-start.mjs#negate-condition:1156:1196",
+        "npm:better-auth/dist/integrations/tanstack-start-solid.mjs#negate-condition:1177:1217"
+      ]
+    },
+    {
+      "id": "typed-plugin-endpoint-conflicts",
+      "claim": "Startup logs conflicting methods for declared plugin endpoints in encounter order, groups all participants by path, and ignores pathless operations.",
+      "upstream": [
+        { "source": "npm:better-auth/dist/api/index.mjs", "kind": "export", "name": "checkEndpointConflicts" }
+      ],
+      "scenarios": [
+        "startup logs ordered plugin endpoint conflicts and invalid trusted proxy entries"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/api/index.mjs#boundary:4069:4087",
+        "npm:better-auth/dist/api/index.mjs#negate-condition:3889:3900"
+      ]
+    },
+    {
+      "id": "pinned-error-page-description",
+      "claim": "The original Better Auth error page test verifies that HTML special characters in the description are escaped.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/api/routes/error.test.ts#upstream-test:207:622:error page security > should sanitize error description to prevent XSS" }
+      ],
+      "scenarios": [
+        "the pinned error page callbacks verify the escaped description and fallback code"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/api/routes/error.mjs#negate-condition:12172:12194"
+      ]
+    },
+    {
+      "id": "pinned-error-page-code",
+      "claim": "The original Better Auth error page test verifies the fallback code for an invalid error code.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/api/routes/error.test.ts#upstream-test:626:971:error page security > should sanitize code parameter" }
+      ],
+      "scenarios": [
+        "the pinned error page callbacks verify the escaped description and fallback code"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/api/routes/error.mjs#negate-condition:12067:12115"
+      ]
+    },
+    {
       "id": "generic-oauth-entra-userinfo",
       "claim": "The Microsoft Entra ID preset keeps the verified token object ID as account identity, accepts UserInfo only for its matching subject, retains the token profile without an access token or usable UserInfo, and rejects invalid object IDs before looking up UserInfo.",
       "upstream": [
@@ -401,6 +496,21 @@
       ]
     },
     {
+      "id": "database-default-find-many-limit",
+      "claim": "Default adapter reads bind the configured number, preserve explicit page overrides and filter live sessions before paging. SQLite applies its integer limit rules and the memory adapter uses JavaScript slice semantics.",
+      "upstream": [
+        { "id": "git:packages/core/src/types/init-options.ts#option:13425:13455:BetterAuthAdvancedOptions.database.defaultFindManyLimit" },
+        { "id": "npm:@better-auth/core/dist/types/init-options.d.mts#option:13221:13251:BetterAuthAdvancedOptions.database.defaultFindManyLimit" }
+      ],
+      "scenarios": [
+        "database default limits retain sqlite numeric paging semantics",
+        "database default limits retain memory numeric paging semantics"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13341:13357"
+      ]
+    },
+    {
       "id": "memory-adapter-debug-capture",
       "claim": "The memory adapter captures each operation's ordered diagnostic steps and payloads, including empty deletes and missing reads.",
       "upstream": [
@@ -618,6 +728,20 @@
         "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:12894:12910",
         "wire:bebdeb12ed6a3aea8e4b37f8",
         "wire:f3b7951e5dcf61078fdec95f"
+      ]
+    },
+    {
+      "id": "memory-fallback-joins",
+      "claim": "Fallback memory joins page the base rows before resolving relations, keep duplicate related IDs, and apply JavaScript slice semantics to the relation limit.",
+      "upstream": [
+        { "id": "git:packages/core/src/types/init-options.ts#option:14474:14490:BetterAuthAdvancedOptions.database.joins" },
+        { "id": "npm:@better-auth/core/dist/types/init-options.d.mts#option:14270:14286:BetterAuthAdvancedOptions.database.joins" }
+      ],
+      "scenarios": [
+        "memory joins preserve renamed models, projections, and relation limits"
+      ],
+      "mutations": [
+        "npm:@better-auth/core/dist/db/adapter/factory.mjs#negate-condition:26356:26430"
       ]
     },
     {

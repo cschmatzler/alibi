@@ -239,6 +239,9 @@ export async function harnessDigest() {
     join(CLIENT_ROOT, "vitest.config.ts"),
     join(COMPAT_ROOT, "missing-companion-routes.json"),
     ...(await filesUnder(join(COMPAT_ROOT, "fixtures"))),
+    ...(await filesUnder(join(REPO_ROOT, "packages/frameworks"), new Set(["node_modules"])).then(
+      (paths) => paths.filter((path) => /\.(?:mjs|mts|json)$/.test(path)),
+    )),
     ...(await filesUnder(join(CLIENT_ROOT, "support"))),
     ...(await filesUnder(join(CLIENT_ROOT, "tests"))),
     ...(await filesUnder(join(CLIENT_ROOT, "environment"))),
@@ -254,7 +257,7 @@ export async function harnessDigest() {
       await Promise.all(
         paths
           .sort()
-          .map(async (path) => [path.slice(COMPAT_ROOT.length), digest(await readFile(path))]),
+          .map(async (path) => [path.slice(REPO_ROOT.length), digest(await readFile(path))]),
       ),
     ),
   );

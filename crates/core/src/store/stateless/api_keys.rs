@@ -18,7 +18,7 @@ impl ApiKeyStore for StatelessStore {
             )),
         }).transpose()?;
         let row = ApiKey {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: self.generate_model_id("apikey")?,
             name: input.name,
             start,
             prefix: input.prefix,
@@ -41,8 +41,7 @@ impl ApiKeyStore for StatelessStore {
             permissions: input.permissions,
             metadata: input.metadata,
         };
-        _ = self.lock()?.api_keys.insert(row.id.clone(), row.clone());
-        Ok(row)
+        super::insert_record(&mut self.lock()?.api_keys, row.id.clone(), row, "apikey")
     }
     async fn get_api_key_by_id(&self, id: &str) -> AuthResult<Option<ApiKey>> {
         Ok(self.lock()?.api_keys.get(id).cloned())

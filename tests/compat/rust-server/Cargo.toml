@@ -57,3 +57,6 @@ opt-level = 3
 # its dependencies, not just the outer scrypt crate, without changing algorithms.
 [profile.dev]
 opt-level = 2
+# Every managed assurance run retains its exact fixture executable. Keep
+# backtrace locations without copying full dependency debug information.
+debug = "line-tables-only"

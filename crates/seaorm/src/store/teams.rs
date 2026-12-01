@@ -162,13 +162,13 @@ where
             .await
     }
     async fn list_teams(&self, organization_id: &str) -> AuthResult<Vec<Team>> {
-        team::Entity::find()
-            .filter(team::Column::OrganizationId.eq(organization_id))
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
-            .await
-            .map(|rows| rows.into_iter().map(Into::into).collect())
-            .map_err(map_db_err)
+        super::select_limited(
+            team::Entity::find().filter(team::Column::OrganizationId.eq(organization_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await
+        .map(|rows| rows.into_iter().map(Into::into).collect())
     }
     async fn update_team(
         &self,
@@ -295,21 +295,21 @@ where
             .map_err(|_error| AuthError::internal("Team membership count overflow"))
     }
     async fn list_team_members(&self, team_id: &str) -> AuthResult<Vec<TeamMember>> {
-        team_member::Entity::find()
-            .filter(team_member::Column::TeamId.eq(team_id))
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
-            .await
-            .map(|rows| rows.into_iter().map(Into::into).collect())
-            .map_err(map_db_err)
+        super::select_limited(
+            team_member::Entity::find().filter(team_member::Column::TeamId.eq(team_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await
+        .map(|rows| rows.into_iter().map(Into::into).collect())
     }
     async fn list_user_teams(&self, user_id: &str) -> AuthResult<Vec<Team>> {
-        let memberships = team_member::Entity::find()
-            .filter(team_member::Column::UserId.eq(user_id))
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
-            .all(self.scoped_connection())
-            .await
-            .map_err(map_db_err)?;
+        let memberships = super::select_limited(
+            team_member::Entity::find().filter(team_member::Column::UserId.eq(user_id)),
+            self.scoped_connection(),
+            self.find_many_limit(),
+        )
+        .await?;
         if memberships.is_empty() {
             return Ok(Vec::new());
         }

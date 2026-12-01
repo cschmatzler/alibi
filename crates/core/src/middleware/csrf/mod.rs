@@ -72,9 +72,9 @@ impl CsrfMiddleware {
     }
 
     const fn is_state_changing(method: &HttpMethod) -> bool {
-        matches!(
+        !matches!(
             method,
-            HttpMethod::Post | HttpMethod::Put | HttpMethod::Delete | HttpMethod::Patch
+            HttpMethod::Get | HttpMethod::Options | HttpMethod::Head
         )
     }
 
@@ -416,9 +416,14 @@ mod tests {
                     ("x-forwarded-host", host),
                     ("x-forwarded-proto", protocol),
                 ],
-            ).with_url(url::Url::parse("http://internal.test/api/auth/sign-out").unwrap());
+            )
+            .with_url(url::Url::parse("http://internal.test/api/auth/sign-out").unwrap());
             let response = mw.before_request(&req).await.unwrap();
-            assert_eq!(response.is_none(), allowed, "{trust_proxy} {host} {protocol}");
+            assert_eq!(
+                response.is_none(),
+                allowed,
+                "{trust_proxy} {host} {protocol}"
+            );
         }
     }
 
@@ -426,7 +431,10 @@ mod tests {
     async fn referer_validation_preserves_custom_scheme_paths() {
         let mw = CsrfMiddleware::new(
             CsrfConfig::new(),
-            test_auth_config(vec!["myapp://callback/allowed".into(), "myapp:/local".into()]),
+            test_auth_config(vec![
+                "myapp://callback/allowed".into(),
+                "myapp:/local".into(),
+            ]),
         );
         for referer in [
             "myapp://callback/allowed/nested?value=1",
@@ -434,7 +442,10 @@ mod tests {
             "http://localhost:3000/account",
         ] {
             let req = make_request("/sign-out", None, true, &[("referer", referer)]);
-            assert!(mw.before_request(&req).await.unwrap().is_none(), "{referer}");
+            assert!(
+                mw.before_request(&req).await.unwrap().is_none(),
+                "{referer}"
+            );
         }
         for referer in ["myapp://callback/other", "not a URL"] {
             let req = make_request("/sign-out", None, true, &[("referer", referer)]);

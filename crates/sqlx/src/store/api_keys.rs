@@ -139,6 +139,26 @@ where
             .collect())
     }
 
+    async fn list_api_keys_page(
+        &self,
+        reference_id: &str,
+        sort_by: Option<&str>,
+        descending: bool,
+        limit: alibi_core::config::FindManyLimit,
+    ) -> AuthResult<Option<Vec<ApiKey>>> {
+        let mut sql = model::select_model::<Model>(self.exec());
+        sql.push(" WHERE ");
+        sql.compare(Model::TABLE, "referenceId", " = ", reference_id);
+        if let Some(column) = sort_by {
+            sql.push(" ORDER BY ");
+            sql.ident(column);
+            sql.push(if descending { " DESC" } else { " ASC" });
+        }
+        super::bind_limit(&mut sql, limit);
+        let rows = self.exec().fetch_all::<Model>(sql).await?;
+        Ok(Some(rows.iter().map(ApiKey::from).collect()))
+    }
+
     async fn update_api_key(&self, id: &str, update: UpdateApiKey) -> AuthResult<ApiKey> {
         let mut sql = model::by_id::<Model>(self.exec(), id);
         model::limit_one(&mut sql);
@@ -153,99 +173,42 @@ where
             .ok_or_else(record_not_updated)
     }
 
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_precision_loss,
-        reason = "JavaScript-compatible numbers deliberately retain IEEE754 rounding and guarded integer coercion at the wire or adapter boundary"
-    )]
     async fn consume_api_key_usage(
         &self,
         id: &str,
         global_rate_limit_enabled: bool,
     ) -> AuthResult<ConsumeApiKeyResult> {
+        #[cfg(feature = "d1")]
+        if let crate::SqlxPool::D1(pool) = self.pool() {
+            return self
+                .consume_d1_usage(pool, id, global_rate_limit_enabled)
+                .await;
+        }
+
         // SQLite must acquire its write reservation before reading usage counters.
         let transaction = self.begin(true).await?;
         let exec = Exec::tx(&transaction);
-        let id = id.to_owned();
         let result = async {
-            let mut select = model::by_id::<Model>(exec, id.as_str());
+            let mut select = model::by_id::<Model>(exec, id);
             model::limit_one(&mut select);
             lock_exclusive(&mut select);
             let Some(model) = exec.fetch_optional::<Model>(select).await? else {
                 return Err(AuthError::not_found("API Key not found"));
             };
-
-            let now = Utc::now();
-            let mut update = UpdateApiKey::default();
-
-            if let Some(remaining) = model.remaining.map(|value| value.0) {
-                if let (Some(interval), Some(amount)) = (
-                    model.refill_interval.map(|value| value.0),
-                    model.refill_amount.map(|value| value.0),
-                ) && interval != 0.0
-                    && amount != 0.0
-                    && (now.timestamp_millis()
-                        - model
-                            .last_refill_at
-                            .unwrap_or(model.created_at)
-                            .timestamp_millis()) as f64
-                        > interval
-                {
-                    update.remaining = Some(amount - 1.0);
-                    update.last_refill_at = Some(Some(now.to_rfc3339()));
-                } else if remaining > 0.0 {
-                    update.remaining = Some(remaining - 1.0);
-                } else {
-                    return Ok(ConsumeApiKeyResult::UsageExhausted);
-                }
-            }
-
-            if global_rate_limit_enabled && model.rate_limit_enabled.unwrap_or(false) {
-                if let (Some(window), Some(max)) = (
-                    model.rate_limit_time_window.map(|value| value.0),
-                    model.rate_limit_max.map(|value| value.0),
-                ) {
-                    let elapsed = model
-                        .last_request
-                        .map(|last| (now.timestamp_millis() - last.timestamp_millis()) as f64);
-                    if let Some(elapsed) = elapsed
-                        && elapsed <= window
-                        && model.request_count.map_or(0.0, |value| value.0) >= max
-                    {
-                        // TS consumes quota before rejecting a rate-limited request.
-                        // A rejection preserves the rate-limit window and updated_at.
-                        if update.remaining.is_some() {
-                            let updated_at = model.updated_at;
-                            let mut active = apply_update_fields(model.into_active(), update)?;
-                            active.set("updatedAt", updated_at);
-                            _ = model::update::<Model>(exec, &active)
-                                .await?
-                                .ok_or_else(record_not_updated)?;
-                        }
-                        return Ok(ConsumeApiKeyResult::RateLimited {
-                            try_again_in: (window - elapsed).ceil(),
-                        });
+            match usage_decision(&model, global_rate_limit_enabled, Utc::now()) {
+                UsageDecision::ReadOnly(result) => Ok(result),
+                UsageDecision::Write(patch, retry_after) => {
+                    let updated_at = model.updated_at;
+                    let mut active = apply_update_fields(model.into_active(), patch)?;
+                    if retry_after.is_some() {
+                        active.set("updatedAt", updated_at);
                     }
-
-                    update.request_count =
-                        Some(if elapsed.is_none_or(|elapsed| elapsed > window) {
-                            1.0
-                        } else {
-                            model.request_count.map_or(0.0, |value| value.0) + 1.0
-                        });
-                    update.last_request = Some(Some(now.to_rfc3339()));
+                    let updated = model::update::<Model>(exec, &active)
+                        .await?
+                        .ok_or_else(record_not_updated)?;
+                    Ok(usage_result(&updated, retry_after))
                 }
-            } else {
-                update.last_request = Some(Some(now.to_rfc3339()));
             }
-
-            let active = apply_update_fields(model.into_active(), update)?;
-            let updated = model::update::<Model>(exec, &active)
-                .await?
-                .ok_or_else(record_not_updated)?;
-            Ok(ConsumeApiKeyResult::Allowed(Box::new(ApiKey::from(
-                &updated,
-            ))))
         }
         .await;
         if result.is_ok() {
@@ -274,6 +237,160 @@ where
         usize::try_from(deleted)
             .map_err(|_error| AuthError::internal("Affected row count exceeds usize"))
     }
+}
+
+#[cfg(feature = "d1")]
+impl<S: AuthSchema> SqlxStore<S> {
+    async fn consume_d1_usage(
+        &self,
+        pool: &crate::d1::D1Pool,
+        id: &str,
+        global_rate_limit_enabled: bool,
+    ) -> AuthResult<ConsumeApiKeyResult> {
+        const PREIMAGE: &[&str] = &[
+            "remaining",
+            "refillInterval",
+            "refillAmount",
+            "lastRefillAt",
+            "createdAt",
+            "rateLimitEnabled",
+            "rateLimitTimeWindow",
+            "rateLimitMax",
+            "lastRequest",
+            "requestCount",
+        ];
+
+        let exec = self.exec();
+        loop {
+            let mut select = model::by_id::<Model>(exec, id);
+            model::limit_one(&mut select);
+            let (sql, args) = select.into_parts();
+            let Some(row) = pool
+                .query(exec.qualify(sql)?, args)
+                .await?
+                .results
+                .into_iter()
+                .next()
+            else {
+                return Err(AuthError::not_found("API Key not found"));
+            };
+
+            // Use the physical preimage so old ISO date spellings and NULLs match exactly.
+            let guards = PREIMAGE
+                .iter()
+                .map(|column| {
+                    let value = row.get(*column).cloned().ok_or_else(|| {
+                        AuthError::internal(format!("D1 API key row omitted {column}"))
+                    })?;
+                    Ok((*column, crate::d1::row_value(value)?))
+                })
+                .collect::<AuthResult<Vec<_>>>()?;
+            let model = pool
+                .decode::<Model>([row])
+                .await?
+                .pop()
+                .ok_or_else(record_not_updated)?;
+            let (patch, retry_after) =
+                match usage_decision(&model, global_rate_limit_enabled, Utc::now()) {
+                    UsageDecision::ReadOnly(result) => return Ok(result),
+                    UsageDecision::Write(patch, retry_after) => (patch, retry_after),
+                };
+            let mut active = apply_update_fields(model.into_active(), patch)?;
+            if retry_after.is_some() {
+                _ = active.take("updatedAt");
+            }
+            let mut update = model::update_statement::<Model>(exec, &active);
+            update.push(" WHERE ");
+            update.compare(Model::TABLE, "id", " = ", id);
+            for (column, value) in guards {
+                update.push(" AND ");
+                update.compare(Model::TABLE, column, " IS ", value);
+            }
+            model::returning::<Model>(&mut update);
+            if let Some(updated) = exec.fetch_optional::<Model>(update).await? {
+                return Ok(usage_result(&updated, retry_after));
+            }
+        }
+    }
+}
+
+enum UsageDecision {
+    ReadOnly(ConsumeApiKeyResult),
+    Write(UpdateApiKey, Option<f64>),
+}
+
+fn usage_result(model: &Model, retry_after: Option<f64>) -> ConsumeApiKeyResult {
+    match retry_after {
+        Some(try_again_in) => ConsumeApiKeyResult::RateLimited { try_again_in },
+        None => ConsumeApiKeyResult::Allowed(Box::new(ApiKey::from(model))),
+    }
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "JavaScript-compatible numbers deliberately retain IEEE754 rounding"
+)]
+fn usage_decision(
+    model: &Model,
+    global_rate_limit_enabled: bool,
+    now: chrono::DateTime<Utc>,
+) -> UsageDecision {
+    let mut update = UpdateApiKey::default();
+    if let Some(remaining) = model.remaining.map(|value| value.0) {
+        if let (Some(interval), Some(amount)) = (
+            model.refill_interval.map(|value| value.0),
+            model.refill_amount.map(|value| value.0),
+        ) && interval != 0.0
+            && amount != 0.0
+            && (now.timestamp_millis()
+                - model
+                    .last_refill_at
+                    .unwrap_or(model.created_at)
+                    .timestamp_millis()) as f64
+                > interval
+        {
+            update.remaining = Some(amount - 1.0);
+            update.last_refill_at = Some(Some(now.to_rfc3339()));
+        } else if remaining > 0.0 {
+            update.remaining = Some(remaining - 1.0);
+        } else {
+            return UsageDecision::ReadOnly(ConsumeApiKeyResult::UsageExhausted);
+        }
+    }
+
+    if global_rate_limit_enabled && model.rate_limit_enabled.unwrap_or(false) {
+        if let (Some(window), Some(max)) = (
+            model.rate_limit_time_window.map(|value| value.0),
+            model.rate_limit_max.map(|value| value.0),
+        ) {
+            let elapsed = model
+                .last_request
+                .map(|last| (now.timestamp_millis() - last.timestamp_millis()) as f64);
+            let count = model.request_count.map_or(0.0, |value| value.0);
+            if let Some(elapsed) = elapsed
+                && elapsed <= window
+                && count >= max
+            {
+                // A rate-limited request still consumes quota and preserves the window.
+                let try_again_in = (window - elapsed).ceil();
+                return if update.remaining.is_some() {
+                    UsageDecision::Write(update, Some(try_again_in))
+                } else {
+                    UsageDecision::ReadOnly(ConsumeApiKeyResult::RateLimited { try_again_in })
+                };
+            }
+            update.request_count = Some(if elapsed.is_none_or(|elapsed| elapsed > window) {
+                1.0
+            } else {
+                count + 1.0
+            });
+            update.last_request = Some(Some(now.to_rfc3339()));
+        }
+    } else {
+        update.last_request = Some(Some(now.to_rfc3339()));
+    }
+    UsageDecision::Write(update, None)
 }
 
 /// Apply `UpdateApiKey` fields to an API key row.

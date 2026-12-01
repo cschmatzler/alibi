@@ -272,11 +272,7 @@ if (verb === "generate") {
         : undefined;
 
     const runtimeInventoryPath = join(directory, "runtime-inventory.json");
-    await writeRuntimeInventory(
-      runtimeInventoryPath,
-      inventory,
-      (verb === "run" || verb === "mutate") && !values["skip-mutations"],
-    );
+    await writeRuntimeInventory(runtimeInventoryPath, inventory);
     const owned: ManagedFixture[] = [];
     const mode = values["reference-only"] || verb === "mutate" ? "reference-only" : "parity";
     const env: Record<string, string | undefined> = {
@@ -456,7 +452,11 @@ ${cliBuild.stderr}`);
       } else {
         let campaign: Campaign | undefined;
 
-        if ((verb === "run" || verb === "mutate") && !values["skip-mutations"]) {
+        if (
+          (verb === "run" || verb === "mutate") &&
+          !values["skip-mutations"] &&
+          cleanSuite(suite)
+        ) {
           const owners = new Map(
             [
               ...Map.groupBy(

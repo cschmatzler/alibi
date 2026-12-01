@@ -95,3 +95,15 @@ pub(super) async fn run<S: AuthSchema>(
         }
     })
 }
+pub(super) fn require_native_transactions<S: alibi_core::AuthSchema>(
+    context: &alibi_core::AuthContext<S>,
+) -> alibi_core::AuthResult<()> {
+    if context.database.supports_native_transactions() {
+        return Ok(());
+    }
+    Err(alibi_core::AuthError::Api {
+        status: 501,
+        code: Some("SSO_PROVIDER_MUTATION_GUARD_REQUIRES_NATIVE_TRANSACTIONS".into()),
+        message: "SSO provider mutation guards require a database adapter with native transaction support".into(),
+    })
+}

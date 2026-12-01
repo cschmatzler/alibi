@@ -117,3 +117,60 @@ compatScenario(
     },
   },
 );
+
+compatScenario(
+  "database quota pruning runs after a window reset and preserves newer buckets",
+  async (ctx) => {
+    const profile = "rate-limit-database-first";
+    const trigger = "198.51.100.238";
+    const newClient = "198.51.100.239";
+    const getSessionKey = (ip: string) => `${ip}|/get-session`;
+    const rows = [
+      { key: getSessionKey(trigger), count: 2, ageMs: 5_000 },
+      { key: "198.51.100.240|/older-bucket", count: 10, ageMs: 300_000 },
+      { key: "198.51.100.241|/ok", count: 10, ageMs: 90_000 },
+    ];
+    const seeded = await ctx.rawRequest({
+      path: "/__test/rate-database-control",
+      method: "POST",
+      json: { action: "seed", rows },
+    });
+    expect(seeded.body).toEqual({ status: true });
+
+    const request = async (ip: string) => {
+      const response = await ctx
+        .actor("database-pruning", profile)
+        .fetch(ctx.baseURL + authProfilePath(profile) + "/get-session", {
+          headers: { "x-forwarded-for": ip },
+        });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toBeNull();
+    };
+    const read = async () => {
+      const response = await ctx.rawRequest({ path: "/__test/rate-database-state" });
+      expect(response.status).toBe(200);
+      return Object.fromEntries(
+        (response.body as { key: string; count: number }[]).map(({ key, count }) => [key, count]),
+      );
+    };
+
+    await request(newClient);
+    const beforeReset = await read();
+    expect(beforeReset).toMatchObject({
+      [rows[0]!.key]: 2,
+      [rows[1]!.key]: 10,
+      [rows[2]!.key]: 10,
+      [getSessionKey(newClient)]: 1,
+    });
+    await request(trigger);
+    const afterReset = await read();
+    expect(afterReset).toMatchObject({
+      [getSessionKey(trigger)]: 1,
+      [getSessionKey(newClient)]: 1,
+      [rows[2]!.key]: 10,
+    });
+    expect(afterReset[rows[1]!.key]).toBeUndefined();
+    return { beforeReset, afterReset };
+  },
+  ["GET /get-session"],
+);

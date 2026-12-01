@@ -262,16 +262,13 @@ fn browser(req: &impl SessionRequest) -> bool {
     let headers = req
         .physical_request()
         .map_or_else(|| req.session_headers(), |request| &request.headers);
-    let header = |key: &str| {
-        headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(key))
-            .map_or("", |(_, value)| value.as_str())
-    };
-    header("sec-fetch-mode") != "cors"
-        && (header("sec-fetch-mode") == "navigate"
-            || header("accept").contains("text/html")
-            || header("accept").contains("application/xhtml+xml"))
+    let mode = alibi_core::utils::fetch_metadata::fetch_mode(headers);
+    mode != Some("cors")
+        && (mode == Some("navigate")
+            || headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("accept")
+                    && (value.contains("text/html") || value.contains("application/xhtml+xml"))
+            }))
 }
 fn page(title: &str, body: &str, status: u16) -> EndpointResponse {
     let mut response = alibi_core::AuthResponse::new(status);

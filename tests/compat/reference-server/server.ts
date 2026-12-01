@@ -53,13 +53,18 @@ import { createCaptchaFixture } from "./fixtures/captcha-fixture";
 import { casingFixture } from "./fixtures/casing-fixture";
 import { cimdDiscoveryFixture } from "./fixtures/cimd-discovery-fixture";
 import { cimdValidation } from "./fixtures/cimd-validation-fixture";
-import { cliCheckFixture, cliConfigCheckFixture } from "./fixtures/cli-check-fixture";
+import {
+  cliCheckFixture,
+  cliConfigCheckFixture,
+  cliProjectCommandsFixture,
+} from "./fixtures/cli-check-fixture";
 import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
 import { createClientIpFixture } from "./fixtures/client-ip-fixture";
 import { cloudflareProviderFixture } from "./fixtures/cloudflare-provider-fixture";
 import { cognitoProviderFixture } from "./fixtures/cognito-provider-fixture";
 import { createCompromisedPasswordFixture } from "./fixtures/compromised-password-fixture";
 import { createCustomSessionFixture } from "./fixtures/custom-session-fixture";
+import { databaseLimitsFixture } from "./fixtures/database-limits-fixture";
 import { deleteHooksFixture } from "./fixtures/delete-hooks-fixture";
 import { deviceGrantFixture } from "./fixtures/device-grant-fixture";
 import { createDispatchFixture } from "./fixtures/dispatch-fixture";
@@ -68,6 +73,7 @@ import { electronFixture } from "./fixtures/electron-fixture";
 import { expoFixtures } from "./fixtures/expo-fixture";
 import { facebookProviderFixture } from "./fixtures/facebook-provider-fixture";
 import { figmaProviderFixture } from "./fixtures/figma-provider-fixture";
+import { createFrameworkFixture } from "./fixtures/framework-fixture";
 import { genericDiscoveryFixture } from "./fixtures/generic-discovery-fixture";
 import { genericTokenParamsFixture } from "./fixtures/generic-token-params-fixture";
 import { googleIdTokenProfiles } from "./fixtures/google-id-token-fixture";
@@ -91,6 +97,7 @@ import { createMultipleSessionFixture } from "./fixtures/multiple-session-fixtur
 import { naverProviderFixture } from "./fixtures/naver-provider-fixture";
 import { notionProviderFixture } from "./fixtures/notion-provider-fixture";
 import { oauthClientFixture } from "./fixtures/oauth-client-fixture";
+import { oauthMemoryFixture } from "./fixtures/oauth-memory-fixture";
 import { oauthPopupFixture } from "./fixtures/oauth-popup-fixture";
 import { oauthProviderDiscovery } from "./fixtures/oauth-provider-fixture";
 import { oauthProxyFixture } from "./fixtures/oauth-proxy-fixture";
@@ -136,6 +143,7 @@ import {
 import { releaseRewriteFixture } from "./fixtures/release-rewrite-fixture";
 import { schemaValidationFixture } from "./fixtures/schema-validation-fixture.ts";
 import { scimFixture } from "./fixtures/scim-fixture";
+import { scimMemoryFixture } from "./fixtures/scim-memory-fixture";
 import { createServerEndpointFixture } from "./fixtures/server-endpoint-fixture";
 import { createServerErrorFixture } from "./fixtures/server-error-fixture";
 import { createSessionAdapterFailureFixture } from "./fixtures/session-adapter-failure-fixture";
@@ -147,6 +155,8 @@ import { createSiweFixture } from "./fixtures/siwe-fixture";
 import { socialProviderFixture } from "./fixtures/social-provider-fixture";
 import { ssoDateFixture } from "./fixtures/sso-date-fixture";
 import { ssoFixture } from "./fixtures/sso-fixture";
+import { ssoMemoryFixture } from "./fixtures/sso-memory-fixture";
+import { startupDiagnosticsFixture } from "./fixtures/startup-diagnostics-fixture.ts";
 import { stripeFixture } from "./fixtures/stripe-fixture";
 import {
   TEAM_CONFIG_PROFILES,
@@ -974,21 +984,30 @@ for (const name of [
   "session-secondary-preserve-only",
   "session-secondary-combined",
   "session-secondary-preserved",
+  "session-secondary-memory-only",
+  "session-secondary-memory-combined",
+  "session-secondary-memory-preserved",
+  "session-secondary-memory-cookie-off",
 ] as const) {
   const cache = new Map<string, { value: string; expiresAt: number }>();
   secondarySessionCaches.set(name, cache);
   const path = `/__test/profiles/${name}/api/auth`;
+  const memory = name.startsWith("session-secondary-memory-");
   verificationProfiles.set(
     path,
     betterAuth({
       ...authOptions,
       basePath: path,
-      plugins: [
-        ...authOptions.plugins.filter((plugin) => plugin.id !== "api-key"),
-        apiKey({ enableSessionForAPIKeys: true }),
-        multiSession(),
-        oneTimeToken(),
-      ],
+      ...(memory && { database: undefined }),
+      ...(name.endsWith("cookie-off") && { account: { storeAccountCookie: false } }),
+      plugins: memory
+        ? []
+        : [
+            ...authOptions.plugins.filter((plugin) => plugin.id !== "api-key"),
+            apiKey({ enableSessionForAPIKeys: true }),
+            multiSession(),
+            oneTimeToken(),
+          ],
       secondaryStorage: {
         async get(key) {
           const entry = cache.get(key);
@@ -1483,6 +1502,7 @@ const verificationStorageFixture = await createVerificationStorageFixture(databa
 const signupPolicyFixture = createSignupPolicyFixture(database, authOptions);
 const compromisedPasswordFixture = await createCompromisedPasswordFixture(database, authOptions);
 const serverErrorFixture = createServerErrorFixture(authOptions);
+const frameworkFixture = createFrameworkFixture(authOptions);
 const serverEndpointFixture = await createServerEndpointFixture(database, authOptions);
 verificationProfiles.set(serverEndpointFixture.path, serverEndpointFixture.auth);
 const serverEndpointCacheFixture = await createServerEndpointFixture(
@@ -3282,6 +3302,10 @@ const memory = memoryAdapterFixture(authOptions);
 const cimdDiscovery = cimdDiscoveryFixture(authOptions);
 const oauthClients = await oauthClientFixture(authOptions);
 const ssoControl = await ssoFixture(authOptions);
+const ssoMemory = ssoMemoryFixture(authOptions);
+const scimMemory = scimMemoryFixture(authOptions, "scim-memory");
+const scimNoDatabase = scimMemoryFixture(authOptions, "scim-no-db");
+const oauthMemory = oauthMemoryFixture(authOptions);
 let scimControl: ReturnType<typeof scimFixture> | undefined;
 const ssoDateControl = await ssoDateFixture(authOptions);
 
@@ -3305,6 +3329,69 @@ const server = await serveFixture({
     await capturePasswordlessRequest(request);
     try {
       const url = new URL(request.url);
+      if (url.pathname === "/api/auth/__test/fetch-metadata" && request.method === "POST") {
+        const { isBrowserFetchRequest } = await import("@better-auth/core/utils/fetch-metadata");
+        const inputs = (await request.json()) as ([string, string][] | null)[];
+        return Response.json(inputs.map((headers) => isBrowserFetchRequest(headers ? new Headers(headers) : null)));
+      }
+      if (url.pathname === "/api/auth/__test/placeholder-email" && request.method === "POST") {
+        const { createPlaceholderEmail } = await import("@better-auth/core/utils/email");
+        const inputs = (await request.json()) as [string, string][];
+        return Response.json(inputs.map(([identifier, namespace]) => {
+          try {
+            return { value: createPlaceholderEmail({ identifier, namespace }) };
+          } catch (error) {
+            if (!(error instanceof TypeError)) throw error;
+            return { error: error.message };
+          }
+        }));
+      }
+      if (url.pathname === "/api/auth/__test/ip-utilities" && request.method === "POST") {
+        const { createRateLimitKey, findInvalidTrustedProxies, getIPFromHeader, isValidIP, normalizeIP } =
+          await import("@better-auth/core/utils/ip");
+        type Probe =
+          | { operation: "valid"; value: string }
+          | { operation: "normalize"; value: string; prefix?: number }
+          | { operation: "header"; value: string; prefix?: number; trustedProxies: string[] }
+          | { operation: "invalidProxies"; entries: string[] }
+          | { operation: "rateKey"; ip: string; path: string };
+        const probes = (await request.json()) as Probe[];
+        return Response.json(probes.map((probe) => {
+          switch (probe.operation) {
+            case "valid": return isValidIP(probe.value);
+            case "normalize": return normalizeIP(probe.value, { ipv6Subnet: probe.prefix });
+            case "header": return getIPFromHeader(probe.value, {
+              ipv6Subnet: probe.prefix,
+              trustedProxies: probe.trustedProxies,
+            });
+            case "invalidProxies": return findInvalidTrustedProxies(probe.entries);
+            case "rateKey": return createRateLimitKey(probe.ip, probe.path);
+          }
+        }));
+      }
+      if (url.pathname === "/api/auth/__test/host-classification" && request.method === "POST") {
+        const { classifyHost, isLoopbackHost, isLoopbackIP, isPublicRoutableHost } =
+          await import("@better-auth/core/utils/host");
+        const hosts = (await request.json()) as string[];
+        return Response.json(hosts.map((host) => ({
+          classification: classifyHost(host),
+          loopbackHost: isLoopbackHost(host),
+          loopbackIp: isLoopbackIP(host),
+          publiclyRoutable: isPublicRoutableHost(host),
+        })));
+      }
+      if (url.pathname === "/api/auth/__test/string-casing" && request.method === "POST") {
+        const { capitalizeFirstLetter, toCamelCase, toKebabCase, toPascalCase, toSnakeCase } =
+          await import("@better-auth/core/utils/string");
+        const inputs = (await request.json()) as string[];
+        return Response.json(inputs.map((input) => ({
+          capitalized: capitalizeFirstLetter(input),
+          camel: toCamelCase(input),
+          kebab: toKebabCase(input),
+          pascal: toPascalCase(input),
+          snake: toSnakeCase(input),
+        })));
+      }
       if (
         url.pathname === "/.well-known/oauth-protected-resource" ||
         url.pathname === "/.well-known/oauth-protected-resource/mcp"
@@ -3347,6 +3434,9 @@ const server = await serveFixture({
       if (url.pathname === "/api/auth/__test/adapter-bundled-memory" && request.method === "GET") {
         return adapterBundledMemoryFixture();
       }
+      if (url.pathname === "/api/auth/__test/database-limits" && request.method === "GET") {
+        return databaseLimitsFixture(authOptions, url);
+      }
       if (url.pathname === "/api/auth/__test/adapter-suite" && request.method === "GET") {
         return adapterSuiteFixture();
       }
@@ -3373,6 +3463,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/cli-config-check" && request.method === "GET") {
         return cliConfigCheckFixture();
+      }
+      if (url.pathname === "/api/auth/__test/cli-project-commands" && request.method === "GET") {
+        return cliProjectCommandsFixture();
       }
       if (url.pathname === "/api/auth/__test/cli-secret" && request.method === "GET") {
         return cliSecretFixture();
@@ -3411,6 +3504,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/schema-validation" && request.method === "GET") {
         return schemaValidationFixture(authOptions);
+      }
+      if (url.pathname === "/api/auth/__test/startup-diagnostics" && request.method === "GET") {
+        return startupDiagnosticsFixture(authOptions);
       }
       if (url.pathname === "/api/auth/__test/i18n/direct" && request.method === "POST") {
         const { callbackLocale, ...options } = (await request.json()) as Parameters<
@@ -3481,6 +3577,14 @@ const server = await serveFixture({
       if (stripeResponse) return stripeResponse;
       const memoryResponse = await memory(request, url.pathname);
       if (memoryResponse) return memoryResponse;
+      const ssoMemoryResponse = await ssoMemory(request, url.pathname);
+      if (ssoMemoryResponse) return ssoMemoryResponse;
+      const scimMemoryResponse = await scimMemory(request, url.pathname);
+      if (scimMemoryResponse) return scimMemoryResponse;
+      const scimNoDatabaseResponse = await scimNoDatabase(request, url.pathname);
+      if (scimNoDatabaseResponse) return scimNoDatabaseResponse;
+      const oauthMemoryResponse = await oauthMemory(request, url.pathname);
+      if (oauthMemoryResponse) return oauthMemoryResponse;
       const mcpResponse = await mcpAdmission(request);
       if (mcpResponse) return mcpResponse;
       const ssoDateResponse = await ssoDateControl(request);
@@ -4369,6 +4473,8 @@ const server = await serveFixture({
       }
       const serverErrorControl = await serverErrorFixture.control(request);
       if (serverErrorControl) return serverErrorControl;
+      const frameworkControl = await frameworkFixture.control(request, url);
+      if (frameworkControl) return frameworkControl;
       const serverEndpointControl = await serverEndpointFixture.control(request);
       for (const fixture of serverEndpointDynamicFixtures) {
         const response = await fixture.control(request);

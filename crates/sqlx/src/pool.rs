@@ -27,6 +27,8 @@ pub enum SqlxPool {
     Sqlite(SqlitePool),
     #[cfg(feature = "postgres")]
     Postgres(PgPool),
+    #[cfg(feature = "d1")]
+    D1(std::sync::Arc<crate::d1::D1Pool>),
 }
 
 #[cfg(feature = "sqlite")]
@@ -44,6 +46,23 @@ impl From<PgPool> for SqlxPool {
 }
 
 impl SqlxPool {
+    /// Share a Cloudflare D1 binding with the SQLx model store.
+    #[cfg(feature = "d1")]
+    pub async fn from_d1(
+        binding: std::sync::Arc<dyn alibi_core::store::d1::D1Binding>,
+    ) -> AuthResult<Self> {
+        Ok(Self::D1(std::sync::Arc::new(crate::d1::D1Pool::new(binding).await?)))
+    }
+
+    #[must_use]
+    pub const fn supports_native_transactions(&self) -> bool {
+        match self {
+            #[cfg(feature = "d1")]
+            Self::D1(_) => false,
+            _ => true,
+        }
+    }
+
     /// Check a list of expected auth tables against the current database.
     ///
     /// # Errors
@@ -87,6 +106,8 @@ impl SqlxPool {
             Self::Sqlite(_) => Engine::Sqlite,
             #[cfg(feature = "postgres")]
             Self::Postgres(_) => Engine::Postgres,
+            #[cfg(feature = "d1")]
+            Self::D1(_) => Engine::Sqlite,
         }
     }
 
@@ -97,6 +118,8 @@ impl SqlxPool {
             Self::Sqlite(pool) => Some(pool),
             #[cfg(feature = "postgres")]
             Self::Postgres(_) => None,
+            #[cfg(feature = "d1")]
+            Self::D1(_) => None,
         }
     }
 
@@ -107,6 +130,8 @@ impl SqlxPool {
             Self::Postgres(pool) => Some(pool),
             #[cfg(feature = "sqlite")]
             Self::Sqlite(_) => None,
+            #[cfg(feature = "d1")]
+            Self::D1(_) => None,
         }
     }
 
@@ -117,6 +142,8 @@ impl SqlxPool {
             Self::Sqlite(pool) => pool.close().await,
             #[cfg(feature = "postgres")]
             Self::Postgres(pool) => pool.close().await,
+            #[cfg(feature = "d1")]
+            Self::D1(pool) => pool.close().await,
         }
     }
 
@@ -127,6 +154,18 @@ impl SqlxPool {
     ///
     /// Returns the first driver error.
     pub async fn execute_batch(&self, statements: &[&str]) -> Result<(), sqlx::Error> {
+        #[cfg(feature = "d1")]
+        if let Self::D1(pool) = self {
+            if !statements.is_empty() {
+                let statements = statements.iter().map(|sql| {
+                    alibi_core::store::d1::D1Statement::new(*sql)
+                }).collect();
+                _ = pool.batch(statements).await.map_err(|error| {
+                    sqlx::Error::Protocol(error.to_string())
+                })?;
+            }
+            return Ok(());
+        }
         for statement in statements {
             let statement = AssertSqlSafe((*statement).to_owned());
             match self {
@@ -134,6 +173,8 @@ impl SqlxPool {
                 Self::Sqlite(pool) => _ = sqlx::raw_sql(statement).execute(pool).await?,
                 #[cfg(feature = "postgres")]
                 Self::Postgres(pool) => _ = sqlx::raw_sql(statement).execute(pool).await?,
+                #[cfg(feature = "d1")]
+                Self::D1(_) => unreachable!("D1 batches are handled before the native loop"),
             }
         }
         Ok(())
@@ -155,6 +196,14 @@ impl SqlxPool {
                 _ = immediate;
                 pool.begin().await.map(TransactionKind::Postgres)
             }
+            #[cfg(feature = "d1")]
+            Self::D1(_) if immediate => {
+                return Err(AuthError::not_implemented(
+                    "Cloudflare D1 does not support interactive write transactions",
+                ));
+            }
+            #[cfg(feature = "d1")]
+            Self::D1(pool) => Ok(TransactionKind::D1(pool.clone())),
         }
         .map_err(map_sqlx_err)?;
         Ok(SqlxTransaction {
@@ -172,6 +221,8 @@ pub(crate) enum TransactionKind {
     Sqlite(sqlx::Transaction<'static, Sqlite>),
     #[cfg(feature = "postgres")]
     Postgres(sqlx::Transaction<'static, Postgres>),
+    #[cfg(feature = "d1")]
+    D1(std::sync::Arc<crate::d1::D1Pool>),
 }
 
 /// An auth transaction shared with lifecycle hooks.
@@ -197,6 +248,8 @@ impl SqlxTransactionGuard<'_> {
             TransactionKind::Sqlite(transaction) => Some(&mut **transaction),
             #[cfg(feature = "postgres")]
             TransactionKind::Postgres(_) => None,
+            #[cfg(feature = "d1")]
+            TransactionKind::D1(_) => None,
         }
     }
 
@@ -207,6 +260,8 @@ impl SqlxTransactionGuard<'_> {
             TransactionKind::Postgres(transaction) => Some(&mut **transaction),
             #[cfg(feature = "sqlite")]
             TransactionKind::Sqlite(_) => None,
+            #[cfg(feature = "d1")]
+            TransactionKind::D1(_) => None,
         }
     }
 }
@@ -228,6 +283,8 @@ impl SqlxTransaction {
             Some(TransactionKind::Sqlite(transaction)) => transaction.commit().await,
             #[cfg(feature = "postgres")]
             Some(TransactionKind::Postgres(transaction)) => transaction.commit().await,
+            #[cfg(feature = "d1")]
+            Some(TransactionKind::D1(_)) => Ok(()),
             None => return Err(AuthError::internal("Transaction already finished")),
         }
         .map_err(map_sqlx_err)
@@ -239,6 +296,8 @@ impl SqlxTransaction {
             Some(TransactionKind::Sqlite(transaction)) => transaction.rollback().await,
             #[cfg(feature = "postgres")]
             Some(TransactionKind::Postgres(transaction)) => transaction.rollback().await,
+            #[cfg(feature = "d1")]
+            Some(TransactionKind::D1(_)) => Ok(()),
             None => return Err(AuthError::internal("Transaction already finished")),
         }
         .map_err(map_sqlx_err)
@@ -314,7 +373,7 @@ impl<'a> Exec<'a> {
         self.config
             .and_then(|config| config.advanced.database.schema_name.as_deref())
     }
-    fn qualify(self, mut sql: String) -> AuthResult<String> {
+    pub(crate) fn qualify(self, mut sql: String) -> AuthResult<String> {
         if let Some(mapping) = self
             .config
             .and_then(|config| config.advanced.database.two_factor.as_ref())
@@ -339,7 +398,8 @@ impl<'a> Exec<'a> {
 /// Bind `$sql` for the engine behind `$exec` and run `$body` with `$query`
 /// (text and arguments) on `$executor`.
 macro_rules! dispatch {
-    ($exec:expr, $sql:expr, |$query:ident, $executor:ident| $body:expr) => {{
+    ($exec:expr, $sql:expr, |$query:ident, $executor:ident| $body:expr,
+        |$d1:ident, $d1_text:ident, $d1_args:ident| $remote:expr) => {{
         let exec = $exec;
         let (text, args) = $sql.into_parts();
         let text = exec.qualify(text)?;
@@ -366,6 +426,11 @@ macro_rules! dispatch {
                     Err(error) => Err(sqlx::Error::Encode(error)),
                 }
             }
+            #[cfg(feature = "d1")]
+            ExecConnection::Pool(SqlxPool::D1($d1)) => {
+                let ($d1_text, $d1_args) = (text, args);
+                return $remote;
+            }
             ExecConnection::Tx(transaction) => {
                 let mut guard = transaction.inner.lock().await;
                 match guard.as_mut() {
@@ -390,6 +455,11 @@ macro_rules! dispatch {
                             Err(error) => Err(sqlx::Error::Encode(error)),
                         }
                     }
+                    #[cfg(feature = "d1")]
+                    Some(TransactionKind::D1($d1)) => {
+                        let ($d1_text, $d1_args) = (text, args);
+                        return $remote;
+                    }
                     None => Err(sqlx::Error::PoolClosed),
                 }
             }
@@ -399,6 +469,18 @@ macro_rules! dispatch {
 }
 
 impl Exec<'_> {
+    #[cfg(feature = "d1")]
+    pub(crate) async fn execute_d1_batch(
+        self, pool: &crate::d1::D1Pool, statements: Vec<Sql>,
+    ) -> AuthResult<Vec<alibi_core::store::d1::D1Result>> {
+        let mut prepared = Vec::with_capacity(statements.len());
+        for statement in statements {
+            let (text, args) = statement.into_parts();
+            prepared.push(crate::d1::statement(self.qualify(text)?, args)?);
+        }
+        pool.batch(prepared).await
+    }
+
     pub(crate) const fn engine(self) -> Engine {
         match self.connection {
             ExecConnection::Pool(pool) => pool.engine(),
@@ -411,7 +493,7 @@ impl Exec<'_> {
             sqlx::query_as_with(query.0, query.1)
                 .fetch_all(executor)
                 .await
-        })
+        }, |d1, text, args| d1.all::<M>(text, args).await)
     }
 
     pub(crate) async fn fetch_optional<M: SqlxRow>(self, sql: Sql) -> AuthResult<Option<M>> {
@@ -419,7 +501,7 @@ impl Exec<'_> {
             sqlx::query_as_with(query.0, query.1)
                 .fetch_optional(executor)
                 .await
-        })
+        }, |d1, text, args| d1.first::<M>(text, args).await)
     }
 
     /// Run a statement, returning its affected row count.
@@ -429,7 +511,7 @@ impl Exec<'_> {
                 .execute(executor)
                 .await
                 .map(|result| result.rows_affected())
-        })
+        }, |d1, text, args| d1.execute(text, args).await)
     }
 
     pub(crate) async fn fetch_all_scalar<T: SqlxScalar>(self, sql: Sql) -> AuthResult<Vec<T>> {
@@ -437,7 +519,7 @@ impl Exec<'_> {
             sqlx::query_scalar_with(query.0, query.1)
                 .fetch_all(executor)
                 .await
-        })
+        }, |d1, text, args| Ok(d1.all::<(T,)>(text, args).await?.into_iter().map(|(value,)| value).collect()))
     }
 
     pub(crate) async fn fetch_scalar<T: SqlxScalar>(self, sql: Sql) -> AuthResult<Option<T>> {
@@ -445,7 +527,7 @@ impl Exec<'_> {
             sqlx::query_scalar_with(query.0, query.1)
                 .fetch_optional(executor)
                 .await
-        })
+        }, |d1, text, args| Ok(d1.first::<(T,)>(text, args).await?.map(|(value,)| value)))
     }
 
     /// Run a fixed multi-statement script without bound arguments.
@@ -462,6 +544,10 @@ impl Exec<'_> {
                 .execute(pool)
                 .await
                 .map(|_| ()),
+            #[cfg(feature = "d1")]
+            ExecConnection::Pool(SqlxPool::D1(_)) => return Err(AuthError::not_implemented(
+                "Run D1 migration statements through a batch",
+            )),
             ExecConnection::Tx(transaction) => {
                 let mut guard = transaction.inner.lock().await;
                 match guard.as_mut() {
@@ -475,6 +561,10 @@ impl Exec<'_> {
                         .execute(&mut **open)
                         .await
                         .map(|_| ()),
+                    #[cfg(feature = "d1")]
+                    Some(TransactionKind::D1(_)) => return Err(AuthError::not_implemented(
+                        "Run D1 migration statements through a batch",
+                    )),
                     None => Err(sqlx::Error::PoolClosed),
                 }
             }
