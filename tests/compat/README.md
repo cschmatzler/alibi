@@ -273,12 +273,13 @@ matching server coverage. Each scenario phase has its own coverage window.
 During a source mutation replay, the reference SDK evaluates the original
 expression and the comparison SDK evaluates the mutation.
 
-After the clean baseline, the runner can try a mutation against a few scenarios
-that reached the upstream source line or observed the response field. A focused
-replay counts only when the scenario reaches the mutation and fails a behavioral
-assertion. The runner replays the full selected suite when the focused replay
-does not detect the mutation. Clean runs of the full selected suite remain
-required before and after the campaign.
+After the clean baseline, the runner first replays the selected scenarios named
+by the mutation's contracts. When a mutation has no selected contract scenario,
+the runner can try a few scenarios that reached the upstream source line or
+observed the response field. A focused replay counts only when the scenario
+reaches the mutation and fails a behavioral assertion. The runner replays the
+full selected suite when the focused replay does not detect the mutation. Clean
+runs of the full selected suite remain required before and after the campaign.
 
 Each command owns a fresh directory under `artifacts/assurance/`, containing:
 

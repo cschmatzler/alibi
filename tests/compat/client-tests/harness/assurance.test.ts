@@ -210,7 +210,7 @@ test("mutation detection requires a reached behavioral failure and clean matchin
     [sourceMutation, mutation],
     contracts,
   );
-  expect(withOwners.get(sourceMutation.id)).toEqual(["required", "owner"]);
+  expect(withOwners.get(sourceMutation.id)).toEqual(["required"]);
   expect(withOwners.get(mutation.id)).toEqual(["owner"]);
   expect(classifyMutation(sourceMutation, broader, sourceCandidate).status).toBe("inconclusive");
   expect(

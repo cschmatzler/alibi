@@ -89,10 +89,6 @@ export function planMutationScenarios(
   );
   const plans = new Map<string, Set<string>>();
   const registered = new Set(baseline.registered);
-  for (const { id } of selected) {
-    const required = owners.get(id)?.filter((name) => registered.has(name));
-    if (required?.length) plans.set(id, new Set(required));
-  }
   const add = (id: string, name: string) => {
     let names = plans.get(id);
     if (!names) {
@@ -112,6 +108,10 @@ export function planMutationScenarios(
     if (mutation.kind === "wire" && registered.has(mutation.scenario)) {
       add(mutation.id, mutation.scenario);
     }
+  }
+  for (const { id } of selected) {
+    const required = owners.get(id)?.filter((name) => registered.has(name));
+    if (required?.length) plans.set(id, new Set(required));
   }
   return new Map(
     [...plans]
