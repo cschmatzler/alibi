@@ -1646,6 +1646,22 @@
       ]
     },
     {
+      "id": "endpoint-hook-error-instrumentation",
+      "claim": "Rejected before hooks set error status and record exceptions in both the hook and endpoint spans. Redirects set the response status attribute and complete without an exception. Disabling instrumentation preserves the hook result.",
+      "upstream": [
+        { "source": "git:packages/core/src/instrumentation/instrumentation.test.ts", "kind": "upstream-test", "name": "instrumentation > records error status and exception when async function rejects" },
+        { "source": "git:packages/core/src/instrumentation/instrumentation.test.ts", "kind": "upstream-test", "name": "instrumentation > does not record error status for redirect APIErrors (async)" },
+        { "source": "git:packages/core/src/instrumentation/instrumentation.test.ts", "kind": "upstream-test", "name": "instrumentation > still records error status for non-redirect APIErrors" }
+      ],
+      "scenarios": ["OpenTelemetry records endpoint hook errors and redirects"],
+      "mutations": [
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#boundary:649:662",
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#boundary:666:678",
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#negate-condition:498:603",
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#negate-condition:795:815"
+      ]
+    },
+    {
       "id": "http-endpoint-instrumentation",
       "claim": "HTTP dispatch names endpoint and handler spans using the resolved route and operation identifier. An application span owns the dispatch span, and instance opt-out suppresses completed authentication spans.",
       "upstream": [

@@ -80,6 +80,68 @@ for (const transport of ["direct", "http", "http-hooks"] as const) {
   });
 }
 
+compatScenario("OpenTelemetry records endpoint hook errors and redirects", async (ctx) => {
+  const cases = [
+    {
+      transport: "before-api-error",
+      status: 400,
+      type: "APIError",
+      message: "trace fixture rejected",
+    },
+    { transport: "before-ordinary", status: 500, type: "Error", message: "trace fixture error" },
+    { transport: "before-redirect", status: 302, location: "/done" },
+    { transport: "before-redirect-boundary", status: 300 },
+  ];
+  for (const { transport, status, type, message, location = null } of cases) {
+    const app = {
+      name: "app request",
+      scope: "application",
+      version: null,
+      parent: null,
+      attributes: {},
+      status: { kind: "unset", message: null },
+      exceptions: [],
+    };
+    const route = {
+      "http.route": "/get-session",
+      "better_auth.operation_id": "getSession",
+      ...(type ? {} : { "http.response.status_code": status }),
+    };
+    const outcome = {
+      scope: "better-auth",
+      version: "1.7.29",
+      status: type ? { kind: "error", message } : { kind: "ok", message: null },
+      exceptions: type ? [{ "exception.type": type, "exception.message": message }] : [],
+    };
+    const endpoint = {
+      ...outcome,
+      name: "GET /get-session",
+      parent: app.name,
+      attributes: route,
+    };
+    const hook = {
+      ...outcome,
+      name: "hook before /get-session user",
+      parent: endpoint.name,
+      attributes: { ...route, "better_auth.hook.type": "before", "better_auth.context": "user" },
+    };
+    const result = { status, location };
+    await assertExactJsonModel(
+      [
+        { result, completed: [hook.name, endpoint.name, app.name], spans: [app, endpoint, hook] },
+        { result, completed: [app.name], spans: [app] },
+      ],
+      async () => {
+        const response = await ctx
+          .actor()
+          .fetch(`${ctx.baseURL}/api/auth/__test/instrumentation?transport=${transport}`);
+        expect(response.status).toBe(200);
+        return response;
+      },
+    );
+  }
+});
+
 for (const afterCommit of [false, true]) {
   const name = afterCommit
     ? "user write observers export database spans after committing the transaction"

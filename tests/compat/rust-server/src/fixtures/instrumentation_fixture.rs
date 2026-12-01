@@ -1,5 +1,7 @@
 use crate::TestSchema;
-use alibi::endpoint::{EndpointCall, EndpointHook, EndpointOptions, EndpointResponse};
+use alibi::endpoint::{
+    BeforeEndpointAction, EndpointCall, EndpointHook, EndpointOptions, EndpointResponse,
+};
 use alibi::plugins::SessionManagementPlugin;
 use alibi::store::{
     AdapterAfterHook, AdapterEvent, StatelessSchema, UserCreateHook, UserUpdateHook,
@@ -13,16 +15,54 @@ use alibi::{
 use axum::{Json, Router, extract::Query, routing::get};
 use opentelemetry::{
     Context, global,
-    trace::{FutureExt, TraceContextExt, Tracer},
+    trace::{FutureExt, Status, TraceContextExt, Tracer},
 };
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
-struct BeforeHook;
+#[derive(Clone, Copy)]
+enum BeforeError {
+    Api,
+    Redirect,
+    RedirectBoundary,
+    Ordinary,
+}
 
+struct BeforeHook(Option<BeforeError>);
+
+#[async_trait::async_trait]
 impl EndpointHook<StatelessSchema> for BeforeHook {
+    async fn before(
+        &self,
+        call: &EndpointCall,
+        _ctx: &AuthContext<StatelessSchema>,
+    ) -> AuthResult<Option<BeforeEndpointAction>> {
+        match self.0 {
+            None => Ok(None),
+            Some(BeforeError::Api) => Err(AuthError::Api {
+                status: 400,
+                code: None,
+                message: "trace fixture rejected".into(),
+            }),
+            Some(BeforeError::Redirect) => {
+                call.set_response_header("location", "/done");
+                Err(AuthError::Api {
+                    status: 302,
+                    code: None,
+                    message: String::new(),
+                })
+            }
+            Some(BeforeError::RedirectBoundary) => Err(AuthError::Api {
+                status: 300,
+                code: None,
+                message: String::new(),
+            }),
+            Some(BeforeError::Ordinary) => Err(AuthError::internal("trace fixture error")),
+        }
+    }
+
     fn matches_after(
         &self,
         _call: &EndpointCall,
@@ -180,8 +220,15 @@ async fn probe(config: AuthConfig, query: TraceQuery) -> AuthResult<Json<Value>>
         config.experimental.instrumentation.enabled = enabled;
         let database_hooks = query.transport.as_deref() == Some("database-hooks");
         let database_after_hooks = query.transport.as_deref() == Some("database-after-hooks");
+        let before_error = match query.transport.as_deref() {
+            Some("before-api-error") => Some(BeforeError::Api),
+            Some("before-redirect") => Some(BeforeError::Redirect),
+            Some("before-redirect-boundary") => Some(BeforeError::RedirectBoundary),
+            Some("before-ordinary") => Some(BeforeError::Ordinary),
+            _ => None,
+        };
         let auth = AuthBuilder::<StatelessSchema>::in_memory(config)
-            .endpoint_hook(BeforeHook)
+            .endpoint_hook(BeforeHook(before_error))
             .plugin(AfterPlugin {
                 transport_hooks: query.transport.as_deref() == Some("http-hooks"),
                 database_hooks,
@@ -214,8 +261,22 @@ async fn probe(config: AuthConfig, query: TraceQuery) -> AuthResult<Json<Value>>
             )
             .with_context(context.clone())
             .await
-            .map_err(|error| error.error)
-            .and_then(|output| output.into_response())
+            .map_or_else(
+                |failure| {
+                    if before_error.is_none() {
+                        return Err(failure.error);
+                    }
+                    AuthResponse::json(
+                        200,
+                        &json!({
+                            "status": failure.error.status_code(),
+                            "location": failure.headers.as_ref().and_then(|headers| headers.get("location")),
+                        }),
+                    )
+                    .map_err(AuthError::from)
+                },
+                |output| output.into_response(),
+            )
         };
         context.span().end();
         let result = result?;
@@ -241,16 +302,37 @@ async fn probe(config: AuthConfig, query: TraceQuery) -> AuthResult<Json<Value>>
                         (kv.key.as_str(), value)
                     })
                     .collect::<BTreeMap<_, _>>();
-                (
-                    span.name.as_ref(),
-                    json!({
-                        "name": span.name.as_ref(),
-                        "scope": span.instrumentation_scope.name(),
-                        "version": span.instrumentation_scope.version(),
-                        "parent": names.get(&span.parent_span_id),
-                        "attributes": attributes,
-                    }),
-                )
+                let mut report = json!({
+                    "name": span.name.as_ref(),
+                    "scope": span.instrumentation_scope.name(),
+                    "version": span.instrumentation_scope.version(),
+                    "parent": names.get(&span.parent_span_id),
+                    "attributes": attributes,
+                });
+                if before_error.is_some() {
+                    let (status, message) = match &span.status {
+                        Status::Unset => ("unset", None),
+                        Status::Ok => ("ok", None),
+                        Status::Error { description } => ("error", Some(description.as_ref())),
+                    };
+                    report["status"] = json!({ "kind": status, "message": message });
+                    report["exceptions"] = json!(
+                        span.events
+                            .iter()
+                            .filter(|event| event.name == "exception")
+                            .map(|event| event
+                                .attributes
+                                .iter()
+                                .filter(|attribute| matches!(
+                                    attribute.key.as_str(),
+                                    "exception.type" | "exception.message"
+                                ))
+                                .map(|attribute| (attribute.key.as_str(), attribute.value.as_str()))
+                                .collect::<BTreeMap<_, _>>())
+                            .collect::<Vec<_>>()
+                    );
+                }
+                (span.name.as_ref(), report)
             })
             .collect::<Vec<_>>();
         observed.sort_by_key(|(name, _)| name.to_ascii_lowercase());

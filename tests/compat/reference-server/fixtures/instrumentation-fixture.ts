@@ -1,12 +1,13 @@
 import { setImmediate } from "node:timers/promises";
 
 import { runWithTransaction } from "@better-auth/core/context";
+import { isAPIError } from "@better-auth/core/utils/is-api-error";
 import { memoryAdapter } from "@better-auth/memory-adapter";
-import { trace } from "@opentelemetry/api";
+import { SpanStatusCode, trace } from "@opentelemetry/api";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
-import { createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 
 let observation: { exporter: InMemorySpanExporter; provider: NodeTracerProvider } | undefined;
 
@@ -14,6 +15,11 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
   const hasTransportHooks = transport === "http-hooks";
   const hasDatabaseHooks = transport === "database-hooks";
   const hasDatabaseAfterHooks = transport === "database-after-hooks";
+  const beforeError =
+    transport === "before-api-error" ||
+    transport === "before-redirect" ||
+    transport === "before-redirect-boundary" ||
+    transport === "before-ordinary";
   if (!observation) {
     const exporter = new InMemorySpanExporter();
     const provider = new NodeTracerProvider({
@@ -30,7 +36,16 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
       secret: options.secret,
       database: memoryAdapter({}),
       experimental: { instrumentation: { enabled } },
-      hooks: { before: createAuthMiddleware(async () => {}) },
+      hooks: {
+        before: createAuthMiddleware(async (ctx) => {
+          if (transport === "before-api-error") {
+            throw new APIError(400, { message: "trace fixture rejected" });
+          }
+          if (transport === "before-redirect") throw ctx.redirect("/done");
+          if (transport === "before-redirect-boundary") throw new APIError(300);
+          if (transport === "before-ordinary") throw new Error("trace fixture error");
+        }),
+      },
       plugins: [
         {
           id: "trace-fixture",
@@ -74,7 +89,9 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
       ],
     });
     // Let the pinned runtime resolve its optional OpenTelemetry peer.
-    await auth.api.getSession({ headers: new Headers() });
+    await auth.api.getSession({ headers: new Headers() }).catch((error: unknown) => {
+      if (!beforeError) throw error;
+    });
     await setImmediate();
     exporter.reset();
     const result = await trace
@@ -103,6 +120,23 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
             );
             return response.json();
           }
+          if (beforeError) {
+            try {
+              await auth.api.getSession({ headers: new Headers() });
+            } catch (error) {
+              if (isAPIError(error)) {
+                return {
+                  status: error.statusCode,
+                  location: new Headers(error.headers).get("location"),
+                };
+              }
+              if (transport === "before-ordinary" && error instanceof Error) {
+                return { status: 500, location: null };
+              }
+              throw error;
+            }
+            throw new Error("The tracing fixture's before hook did not throw");
+          }
           return await auth.api.getSession({ headers: new Headers() });
         } finally {
           span.end();
@@ -121,6 +155,25 @@ export async function instrumentationFixture(options: BetterAuthOptions, transpo
           version: span.instrumentationScope.version ?? null,
           parent: names.get(span.parentSpanContext?.spanId ?? "") ?? null,
           attributes: span.attributes,
+          ...(beforeError
+            ? {
+                status: {
+                  kind:
+                    span.status.code === SpanStatusCode.OK
+                      ? "ok"
+                      : span.status.code === SpanStatusCode.ERROR
+                        ? "error"
+                        : "unset",
+                  message: span.status.message ?? null,
+                },
+                exceptions: span.events
+                  .filter((event) => event.name === "exception")
+                  .map((event) => ({
+                    "exception.type": event.attributes?.["exception.type"],
+                    "exception.message": event.attributes?.["exception.message"],
+                  })),
+              }
+            : {}),
         }))
         .sort((left, right) => left.name.localeCompare(right.name, "en")),
     });

@@ -165,8 +165,14 @@ impl AuthSpan {
             span.set_status(Status::Ok);
             return;
         }
+        let mut cause = error;
+        while let AuthError::CallbackFailure(inner) = cause {
+            cause = inner;
+        }
         let message = if is_api_error || status < 500 {
             error.error_payload().2
+        } else if let AuthError::Internal(message) = cause {
+            message.clone()
         } else {
             "Internal server error".to_owned()
         };
