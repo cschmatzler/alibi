@@ -91,11 +91,7 @@ pub(super) struct Gateway {
 }
 
 impl Gateway {
-    pub(super) fn from_environment() -> Result<Self, Failure> {
-        let (key, auth_method) = crate::release::environment("AI_GATEWAY_API_KEY")
-            .map(|key| (key, "api-key"))
-            .or_else(|| oidc::token().map(|key| (key, "oidc")))
-            .ok_or_else(Failure::unauthenticated)?;
+    pub(super) async fn from_environment() -> Result<Self, Failure> {
         let base = crate::release::environment("AI_GATEWAY_BASE_URL")
             .unwrap_or_else(|| DEFAULT_URL.into());
         let endpoint = format!("{}/language-model", base.trim_end_matches('/'));
@@ -103,6 +99,34 @@ impl Gateway {
             .user_agent(USER_AGENT)
             .build()
             .map_err(|error| error.to_string())?;
+        let (key, auth_method) =
+            if let Some(key) = crate::release::environment("AI_GATEWAY_API_KEY") {
+                (key, "api-key")
+            } else {
+                let credential_client = reqwest::Client::builder()
+                    .user_agent(USER_AGENT)
+                    .redirect(reqwest::redirect::Policy::custom(|redirect| {
+                        if redirect.previous().len() >= 10 {
+                            redirect.error("Vercel authentication redirect limit exceeded")
+                        } else if redirect
+                            .previous()
+                            .first()
+                            .is_some_and(|origin| origin.origin() != redirect.url().origin())
+                        {
+                            redirect.stop()
+                        } else {
+                            redirect.follow()
+                        }
+                    }))
+                    .build()
+                    .map_err(|error| error.to_string())?;
+                let key = tokio::time::timeout(DEADLINE, oidc::token(&credential_client))
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or_else(Failure::unauthenticated)?;
+                (key, "oidc")
+            };
         Ok(Self {
             client,
             endpoint,

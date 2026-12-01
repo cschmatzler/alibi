@@ -32,8 +32,9 @@ pub(in crate::release) fn run(context_path: &Path, output: &Path) -> Result<(), 
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
-    let (rewrites, fallbacks) = runtime
-        .block_on(async { rewrite(&context, batches, &Gateway::from_environment()?).await })?;
+    let (rewrites, fallbacks) = runtime.block_on(async {
+        rewrite(&context, batches, &Gateway::from_environment().await?).await
+    })?;
     if !fallbacks.is_empty() {
         let count = fallbacks.len();
         let suffix = if count == 1 { "entry" } else { "entries" };

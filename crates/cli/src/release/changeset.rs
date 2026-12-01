@@ -82,7 +82,7 @@ async fn recommend(reader: &Reader, force: bool, number: u64) -> Result<(), Stri
         diff: &diff,
     })
     .map_err(|error| error.to_string())?;
-    let description = match Gateway::from_environment() {
+    let description = match Gateway::from_environment().await {
         Ok(gateway) => gateway.changeset(prompt).await,
         Err(error) => Err(error),
     }
