@@ -271,3 +271,143 @@ compatScenario(
   [],
   120_000,
 );
+
+compatScenario(
+  "release rendering validates manifest fields and normalizes GitHub reference URLs",
+  async (ctx) => {
+    const base = manifest([entry("local", "Example release", { author: "fixture" })]);
+    const cases = [
+      {
+        manifest: { ...base, repository: "owner/repo/extra", commitRef: "", entries: [] },
+        diagnostic: [
+          String.raw`✖ Invalid string: must match pattern /^[^/]+\/[^/]+$/`,
+          "  → at repository",
+          "✖ Too small: expected string to have >=1 characters",
+          "  → at commitRef",
+          "✖ Too small: expected array to have >=1 items",
+          "  → at entries",
+        ].join("\n"),
+      },
+      {
+        manifest: {
+          ...base,
+          entries: [
+            null,
+            entry("prototype", "😀".repeat(501), {
+              changesetDescription: "a".repeat(20_001),
+              prNumber: -9_007_199_254_740_992,
+              commitAuthors: ["", null],
+              changeType: "docs",
+            }),
+          ],
+        },
+        diagnostic: [
+          "✖ Invalid input: expected object, received null",
+          "  → at entries[0]",
+          "✖ must not be a prototype property",
+          "  → at entries[1].rewriteKey",
+          "✖ Too big: expected string to have <=500 characters",
+          "  → at entries[1].title",
+          "✖ Too big: expected string to have <=20000 characters",
+          "  → at entries[1].changesetDescription",
+          "✖ Too small: expected int to be >=-9007199254740991",
+          "  → at entries[1].prNumber",
+          "✖ Too small: expected number to be >0",
+          "  → at entries[1].prNumber",
+          '✖ Invalid option: expected one of "breaking"|"feat"|"fix"',
+          "  → at entries[1].changeType",
+          "✖ Too small: expected string to have >=1 characters",
+          "  → at entries[1].commitAuthors[0]",
+          "✖ Invalid input: expected string, received null",
+          "  → at entries[1].commitAuthors[1]",
+        ].join("\n"),
+      },
+      {
+        manifest: {
+          ...base,
+          packageMetadata: {
+            [stripe]: {
+              newPackage: 2,
+              referenceLabel: "API",
+              referenceUrl: "http://example.org",
+              extra: true,
+            },
+            2: { ...base.packageMetadata[main], referenceUrl: "invalid" },
+            30: null,
+            "": false,
+          },
+        },
+        diagnostic: [
+          "✖ Invalid input: expected object, received null",
+          "  → at packageMetadata.30",
+          '✖ Unrecognized key: "extra"',
+          `  → at packageMetadata["${stripe}"]`,
+          "✖ Invalid key in record",
+          "  → at packageMetadata.",
+          "✖ Invalid URL",
+          "  → at packageMetadata.2.referenceUrl",
+          "✖ Invalid input: expected boolean, received number",
+          `  → at packageMetadata["${stripe}"].newPackage`,
+          '✖ Invalid option: expected one of "CHANGELOG"|"README"',
+          `  → at packageMetadata["${stripe}"].referenceLabel`,
+          "✖ Invalid URL",
+          `  → at packageMetadata["${stripe}"].referenceUrl`,
+          "✖ Invalid URL",
+          `  → at packageMetadata["${stripe}"].referenceUrl`,
+        ].join("\n"),
+      },
+    ];
+    const title = "😀".repeat(500);
+    const sanitized = {
+      ...base,
+      version: "1.7.29",
+      entries: [entry("local", title, { author: "fixture" })],
+      packageMetadata: {
+        ["__proto__"]: false,
+        [main]: { ...base.packageMetadata[main], referenceUrl: " \uFEFFhttps://git\nhub.com/x  " },
+      },
+    };
+    return assertExactJsonModel(
+      [
+        ...cases.map(({ diagnostic }) => ({
+          code: 1,
+          diagnostic: `Invalid release manifest <manifest>\n${diagnostic}`,
+          body: null,
+          stdout: "",
+        })),
+        {
+          code: 0,
+          diagnostic: "",
+          stdout: "Wrote AI-rewritten release notes to <output>\n",
+          body: [
+            "## `better-auth`",
+            "",
+            "### Bug Fixes",
+            "",
+            `- ${title}`,
+            "",
+            "For detailed changes, see [`CHANGELOG`](https://github.com/x)",
+            "",
+            "## Contributors",
+            "",
+            "Thanks to everyone who contributed to this release:",
+            "",
+            "@fixture",
+            "",
+            `**Full changelog:** [\`v1.6.29...v1.7.29\`](${github}/compare/v1.6.29...v1.7.29)`,
+          ].join("\n"),
+        },
+      ],
+      () =>
+        observe(
+          ctx,
+          [...cases.map(({ manifest }) => manifest), sanitized].map((manifest) => ({
+            manifest,
+            rewrites: { rewrites: [] },
+          })),
+        ),
+    );
+  },
+  [],
+  120_000,
+);

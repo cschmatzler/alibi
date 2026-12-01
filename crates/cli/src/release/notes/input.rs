@@ -1,6 +1,8 @@
-use super::super::schema_error;
+use super::super::schema_error::{Issues, Path as IssuePath, invalid_type, object_keys};
+use super::markdown::trim;
 use semver::Version;
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -10,7 +12,8 @@ pub(super) struct Manifest {
     pub repository: String,
     #[serde(deserialize_with = "strict_version")]
     pub version: Version,
-    commit_ref: String,
+    #[serde(rename = "commitRef")]
+    _commit_ref: String,
     pub entries: Vec<Entry>,
     pub previous_tag: String,
     pub package_metadata: BTreeMap<String, PackageMetadata>,
@@ -19,7 +22,8 @@ pub(super) struct Manifest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Entry {
-    id: String,
+    #[serde(rename = "id")]
+    _id: String,
     pub rewrite_key: String,
     pub title: String,
     #[serde(deserialize_with = "nullable")]
@@ -107,95 +111,262 @@ fn strict_version<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Version,
         .ok_or_else(|| serde::de::Error::custom("must be a strict semantic version"))
 }
 
-fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+fn read_json(path: &Path) -> Result<Value, String> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
     serde_json::from_slice(&bytes).map_err(|error| error.to_string())
 }
 
 pub(super) fn read_manifest(path: &Path) -> Result<Manifest, String> {
-    let manifest = read_json(path).and_then(|input: serde_json::Value| {
-        if input
-            .get("version")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|version| super::super::strict_version(version).is_none())
+    let manifest = read_json(path).and_then(|mut input| {
+        validate_manifest(&input)?;
+        if let Some(metadata) = input
+            .get_mut("packageMetadata")
+            .and_then(Value::as_object_mut)
         {
-            return Err("✖ must be a strict semantic version\n  → at version".into());
+            _ = metadata.remove("__proto__");
         }
-        let manifest = serde_json::from_value(input).map_err(|error| error.to_string())?;
-        validate_manifest(&manifest)?;
+        let mut manifest: Manifest =
+            serde_json::from_value(input).map_err(|error| error.to_string())?;
+        for metadata in manifest.package_metadata.values_mut() {
+            metadata.reference_url = trim(&metadata.reference_url).replace(['\t', '\n', '\r'], "");
+        }
         Ok(manifest)
     });
     manifest.map_err(|error| format!("Invalid release manifest {}\n{error}", path.display()))
 }
 
-fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
-    if !manifest
-        .repository
-        .split_once('/')
-        .is_some_and(|(owner, repo)| !owner.is_empty() && !repo.is_empty() && !repo.contains('/'))
+fn validate_manifest(input: &Value) -> Result<(), String> {
+    let root = IssuePath::default();
+    let mut issues = Issues::default();
+    let Some(manifest) = issues.object(
+        &root,
+        Some(input),
+        &[
+            "repository",
+            "version",
+            "commitRef",
+            "entries",
+            "previousTag",
+            "packageMetadata",
+        ],
+    ) else {
+        return issues.finish();
+    };
+    let path = root.field("repository");
+    if let Some(repository) = issues.string(&path, manifest.get("repository"))
+        && !repository.split_once('/').is_some_and(|(owner, repo)| {
+            !owner.is_empty() && !repo.is_empty() && !repo.contains('/')
+        })
     {
-        return Err("repository must contain an owner and repository name".into());
+        issues.push(
+            &path,
+            r"Invalid string: must match pattern /^[^/]+\/[^/]+$/",
+        );
     }
-    if manifest.commit_ref.is_empty()
-        || manifest.previous_tag.is_empty()
-        || manifest.entries.is_empty()
+    let path = root.field("version");
+    if let Some(version) = issues.string(&path, manifest.get("version"))
+        && super::super::strict_version(version).is_none()
     {
-        return Err("commitRef, previousTag and entries must be nonempty".into());
+        issues.push(&path, "must be a strict semantic version");
     }
-    for (index, entry) in manifest.entries.iter().enumerate() {
-        if [
-            entry.id.as_str(),
-            entry.title.as_str(),
-            entry.author.as_str(),
-            entry.domain.as_str(),
-            entry.package_name.as_str(),
-        ]
-        .into_iter()
-        .any(str::is_empty)
-            || entry.commit_authors.iter().any(String::is_empty)
-        {
-            return Err(format!("entries[{index}] has an empty field"));
+    _ = nonempty_text(
+        &mut issues,
+        &root.field("commitRef"),
+        manifest.get("commitRef"),
+    );
+    let path = root.field("entries");
+    let value = manifest.get("entries");
+    if let Some(entries) = value.and_then(Value::as_array) {
+        if entries.is_empty() {
+            issues.push(&path, "Too small: expected array to have >=1 items");
         }
-        if !valid_rewrite_key(&entry.rewrite_key) {
-            return Err(format!(
-                "entries[{index}].rewriteKey must be nonempty and must not be a prototype property"
-            ));
+        for (index, entry) in entries.iter().enumerate() {
+            validate_entry(&mut issues, &path.index(index), entry);
         }
-        if entry.title.encode_utf16().count() > 500
-            || entry
-                .changeset_description
-                .as_ref()
-                .is_some_and(|description| description.encode_utf16().count() > 20_000)
-        {
-            return Err(format!(
-                "entries[{index}] exceeds the title or changeset description length limit"
-            ));
-        }
-        if entry
-            .pr_number
-            .is_some_and(|number| !valid_pr_number(number))
-        {
-            return Err(format!(
-                "entries[{index}].prNumber must be a positive safe integer or null"
-            ));
+    } else {
+        issues.push(&path, invalid_type("array", value));
+    }
+    _ = nonempty_text(
+        &mut issues,
+        &root.field("previousTag"),
+        manifest.get("previousTag"),
+    );
+    validate_package_metadata(
+        &mut issues,
+        &root.field("packageMetadata"),
+        manifest.get("packageMetadata"),
+    );
+    issues.finish()
+}
+
+fn validate_entry(issues: &mut Issues, path: &IssuePath, value: &Value) {
+    const FIELDS: &[&str] = &[
+        "id",
+        "rewriteKey",
+        "title",
+        "changesetDescription",
+        "prNumber",
+        "author",
+        "commitAuthors",
+        "domain",
+        "packageName",
+        "changeType",
+        "breaking",
+    ];
+    let Some(entry) = issues.object(path, Some(value), FIELDS) else {
+        return;
+    };
+    for &field in FIELDS {
+        let path = path.field(field);
+        let value = entry.get(field);
+        match field {
+            "rewriteKey" => validate_rewrite_key(issues, &path, value),
+            "title" => {
+                if let Some(text) = nonempty_text(issues, &path, value) {
+                    max_text_length(issues, &path, text, 500);
+                }
+            }
+            "changesetDescription" => {
+                if !matches!(value, Some(Value::Null))
+                    && let Some(text) = issues.string(&path, value)
+                {
+                    max_text_length(issues, &path, text, 20_000);
+                }
+            }
+            "prNumber" => validate_pr_number(issues, &path, value),
+            "commitAuthors" => {
+                if let Some(authors) = value.and_then(Value::as_array) {
+                    for (index, author) in authors.iter().enumerate() {
+                        _ = nonempty_text(issues, &path.index(index), Some(author));
+                    }
+                } else {
+                    issues.push(&path, invalid_type("array", value));
+                }
+            }
+            "changeType" => {
+                if !matches!(
+                    value.and_then(Value::as_str),
+                    Some("breaking" | "feat" | "fix")
+                ) {
+                    issues.push(
+                        &path,
+                        r#"Invalid option: expected one of "breaking"|"feat"|"fix""#,
+                    );
+                }
+            }
+            "breaking" => validate_boolean(issues, &path, value),
+            _ => {
+                _ = nonempty_text(issues, &path, value);
+            }
         }
     }
-    for (name, metadata) in &manifest.package_metadata {
-        if name.is_empty()
-            || !url::Url::parse(&metadata.reference_url)
-                .is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("github.com"))
-        {
-            return Err(format!(
-                "packageMetadata[{name}] must have a name and a GitHub HTTPS reference URL"
-            ));
+}
+
+fn validate_package_metadata(issues: &mut Issues, path: &IssuePath, value: Option<&Value>) {
+    let Some(metadata) = value.and_then(Value::as_object) else {
+        issues.push(path, invalid_type("record", value));
+        return;
+    };
+    for name in object_keys(metadata) {
+        if name == "__proto__" {
+            continue;
+        }
+        let path = path.field(name);
+        if name.is_empty() {
+            issues.push(&path, "Invalid key in record");
+            continue;
+        }
+        let Some(package) = issues.object(
+            &path,
+            metadata.get(name),
+            &["newPackage", "referenceLabel", "referenceUrl"],
+        ) else {
+            continue;
+        };
+        validate_boolean(issues, &path.field("newPackage"), package.get("newPackage"));
+        if !matches!(
+            package.get("referenceLabel").and_then(Value::as_str),
+            Some("CHANGELOG" | "README")
+        ) {
+            issues.push(
+                &path.field("referenceLabel"),
+                r#"Invalid option: expected one of "CHANGELOG"|"README""#,
+            );
+        }
+        let path = path.field("referenceUrl");
+        if let Some(text) = issues.string(&path, package.get("referenceUrl")) {
+            validate_reference_url(issues, &path, text);
         }
     }
-    Ok(())
+}
+
+fn validate_reference_url(issues: &mut Issues, path: &IssuePath, text: &str) {
+    let Ok(url) = url::Url::parse(trim(text)) else {
+        issues.push(path, "Invalid URL");
+        return;
+    };
+    if url.host_str() != Some("github.com") {
+        issues.push(path, "Invalid URL");
+    }
+    if url.scheme() != "https" {
+        issues.push(path, "Invalid URL");
+    }
+}
+
+fn validate_pr_number(issues: &mut Issues, path: &IssuePath, value: Option<&Value>) {
+    if matches!(value, Some(Value::Null)) {
+        return;
+    }
+    let Some(number) = value.and_then(Value::as_f64) else {
+        issues.push(path, invalid_type("number", value));
+        return;
+    };
+    if number.fract() != 0.0 {
+        issues.push(path, invalid_type("int", value));
+        return;
+    }
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    if number > MAX_SAFE_INTEGER {
+        issues.push(path, "Too big: expected int to be <=9007199254740991");
+    }
+    if number < -MAX_SAFE_INTEGER {
+        issues.push(path, "Too small: expected int to be >=-9007199254740991");
+    }
+    if number <= 0.0 {
+        issues.push(path, "Too small: expected number to be >0");
+    }
+}
+
+fn nonempty_text<'a>(
+    issues: &mut Issues,
+    path: &IssuePath,
+    value: Option<&'a Value>,
+) -> Option<&'a str> {
+    let text = issues.string(path, value)?;
+    if text.is_empty() {
+        issues.push(path, "Too small: expected string to have >=1 characters");
+    }
+    Some(text)
+}
+
+fn max_text_length(issues: &mut Issues, path: &IssuePath, text: &str, limit: usize) {
+    if text.chars().count() > limit {
+        issues.push(
+            path,
+            format!("Too big: expected string to have <={limit} characters"),
+        );
+    }
+}
+
+fn validate_boolean(issues: &mut Issues, path: &IssuePath, value: Option<&Value>) {
+    if !matches!(value, Some(Value::Bool(_))) {
+        issues.push(path, invalid_type("boolean", value));
+    }
 }
 
 pub(super) fn read_rewrites(path: &Path) -> Result<Rewrites, String> {
-    let rewrites = read_json(path).and_then(|input: serde_json::Value| {
+    let rewrites = read_json(path).and_then(|input| {
         validate_rewrites(&input)?;
         serde_json::from_value(input).map_err(|error| error.to_string())
     });
@@ -203,104 +374,44 @@ pub(super) fn read_rewrites(path: &Path) -> Result<Rewrites, String> {
         .map_err(|error| format!("AI rewrite output must contain a valid rewrites array\n{error}"))
 }
 
-fn validate_rewrites(input: &serde_json::Value) -> Result<(), String> {
-    use serde_json::Value;
-
-    let Some(object) = input.as_object() else {
-        return Err(format!(
-            "✖ {}",
-            schema_error::invalid_type("object", Some(input))
-        ));
+fn validate_rewrites(input: &Value) -> Result<(), String> {
+    let root = IssuePath::default();
+    let mut issues = Issues::default();
+    let Some(object) = issues.object(&root, Some(input), &["rewrites"]) else {
+        return issues.finish();
     };
-    let mut issues = Vec::new();
-    if let Some(message) = extra_rewrite_keys(object, &["rewrites"]) {
-        issues.push((0, message, String::new()));
-    }
+    let path = root.field("rewrites");
     let field = object.get("rewrites");
     if let Some(rows) = field.and_then(Value::as_array) {
         if rows.len() > 250 {
-            issues.push((
-                1,
-                "Too big: expected array to have <=250 items".into(),
-                "rewrites".into(),
-            ));
+            issues.push(&path, "Too big: expected array to have <=250 items");
         }
         for (index, row) in rows.iter().enumerate() {
-            let path = format!("rewrites[{index}]");
-            let Some(rewrite) = row.as_object() else {
-                issues.push((2, schema_error::invalid_type("object", Some(row)), path));
+            let path = path.index(index);
+            let Some(rewrite) = issues.object(&path, Some(row), &["id", "title", "migration"])
+            else {
                 continue;
             };
-            if let Some(message) = extra_rewrite_keys(rewrite, &["id", "title", "migration"]) {
-                issues.push((2, message, path.clone()));
-            }
-            for name in ["id", "title", "migration"] {
-                let value = rewrite.get(name);
-                let message = match value {
-                    Some(Value::String(value)) if name == "id" && value.is_empty() => {
-                        Some("Too small: expected string to have >=1 characters".into())
-                    }
-                    Some(Value::String(value)) if name == "id" && !valid_rewrite_key(value) => {
-                        Some("must not be a prototype property".into())
-                    }
-                    Some(Value::String(_)) => None,
-                    Some(Value::Null) if name == "migration" => None,
-                    _ => Some(schema_error::invalid_type("string", value)),
-                };
-                if let Some(message) = message {
-                    issues.push((3, message, format!("{path}.{name}")));
-                }
+            validate_rewrite_key(&mut issues, &path.field("id"), rewrite.get("id"));
+            _ = issues.string(&path.field("title"), rewrite.get("title"));
+            let migration = rewrite.get("migration");
+            if !matches!(migration, Some(Value::Null)) {
+                _ = issues.string(&path.field("migration"), migration);
             }
         }
     } else {
-        issues.push((
-            1,
-            schema_error::invalid_type("array", field),
-            "rewrites".into(),
-        ));
+        issues.push(&path, invalid_type("array", field));
     }
-    if issues.is_empty() {
-        return Ok(());
-    }
-    issues.sort_by_key(|(depth, _, _)| *depth);
-    let lines = issues
-        .into_iter()
-        .map(|(_, issue, path)| {
-            if path.is_empty() {
-                format!("✖ {issue}")
-            } else {
-                format!("✖ {issue}\n  → at {path}")
-            }
-        })
-        .collect::<Vec<_>>();
-    Err(lines.join("\n"))
+    issues.finish()
 }
 
-fn extra_rewrite_keys(
-    object: &serde_json::Map<String, serde_json::Value>,
-    fields: &[&str],
-) -> Option<String> {
-    let mut names: Vec<_> = object
-        .keys()
-        .filter(|name| !fields.contains(&name.as_str()))
-        .collect();
-    names.sort_by_cached_key(|name| {
-        alibi_core::utils::json::array_index(name.as_str()).unwrap_or(u32::MAX)
-    });
-    let label = match names.len() {
-        0 => return None,
-        1 => "key",
-        _ => "keys",
-    };
-    let values = names
-        .into_iter()
-        .map(|name| format!("\"{name}\""))
-        .collect::<Vec<_>>();
-    Some(format!("Unrecognized {label}: {}", values.join(", ")))
-}
-
-fn valid_rewrite_key(key: &str) -> bool {
-    !key.is_empty() && !matches!(key, "__proto__" | "constructor" | "prototype")
+fn validate_rewrite_key(issues: &mut Issues, path: &IssuePath, value: Option<&Value>) {
+    if matches!(
+        nonempty_text(issues, path, value),
+        Some("__proto__" | "constructor" | "prototype")
+    ) {
+        issues.push(path, "must not be a prototype property");
+    }
 }
 
 pub(super) fn valid_pr_number(number: f64) -> bool {

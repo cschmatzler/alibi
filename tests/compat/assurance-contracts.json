@@ -2529,7 +2529,7 @@
     },
     {
       "id": "release-tooling-render",
-      "claim": "The release renderer groups visible entries, prints shared migrations once, preserves package and contributor ordering, falls back on invalid generated copy, and reports the invalid fields in rewrite artifacts before writing Markdown.",
+      "claim": "The release renderer preserves release grouping and ordering, falls back on invalid generated copy, and reports invalid manifest and rewrite fields before writing Markdown.",
       "upstream": [
         {
           "id": "git:packages/release-tooling/src/release-notes/render.ts#export:1762:5711:formatReleaseBody"
@@ -2545,11 +2545,24 @@
         },
         {
           "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:580:721:releaseRewriteKeySchema"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:321:348:releaseTitleMaxLength"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:737:1167:releaseEntrySchema"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:1270:1428:packageReleaseMetadataSchema"
+        },
+        {
+          "id": "git:packages/release-tooling/src/release-notes/schema.ts#export:1444:1755:releaseManifestSchema"
         }
       ],
       "scenarios": [
         "release rendering preserves package order, approved actions, and deterministic Markdown",
-        "release rendering rejects invalid artifacts before writing to disk"
+        "release rendering rejects invalid artifacts before writing to disk",
+        "release rendering validates manifest fields and normalizes GitHub reference URLs"
       ],
       "mutations": [
         "wire:92acf93881bb5a9ab0f4e0c6",
