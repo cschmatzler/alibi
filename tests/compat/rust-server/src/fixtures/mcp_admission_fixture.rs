@@ -22,6 +22,8 @@ use std::{
 };
 use tokio::sync::watch;
 
+mod cache_aging;
+
 const ISSUER: &str = "https://issuer.fixture.test/mcp";
 const AUDIENCE: &str = "https://mcp.fixture.test/mcp/";
 
@@ -88,6 +90,8 @@ pub(crate) fn router(auth: Arc<Alibi<TestSchema>>, jwt: JwtPlugin) -> AuthResult
     let release = outage.clone();
     let restore = outage.clone();
     let jwks_fetches = Arc::new(AtomicUsize::new(0));
+    let cache_auth = auth.clone();
+    let cache_jwt = jwt.clone();
     let cache_counter = jwks_fetches.clone();
     let jwks_auth = auth.clone();
     let local_auth = auth.clone();
@@ -97,6 +101,10 @@ pub(crate) fn router(auth: Arc<Alibi<TestSchema>>, jwt: JwtPlugin) -> AuthResult
     let presented_origin = origin.clone();
     Ok(
         Router::new()
+            .route(
+                "/api/auth/__test/mcp-cache-aging",
+                get(move || async move { render(cache_aging::probe(&cache_auth, &cache_jwt).await) }),
+            )
             .route(
                 "/api/auth/__test/mcp-key-selection",
                 get(move || async move {

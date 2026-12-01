@@ -12,7 +12,7 @@ hickory-proto = "0.26.3"
 uuid = { version = "1", features = ["v4"] }
 alibi = { path = "../../..", features = ["axum", "seaorm", "passkey", "redis-cache"] }
 sqlx = { version = "0.9", default-features = false, features = ["sqlite", "chrono", "json", "derive"] }
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["full", "test-util"] }
 axum = "0.8"
 futures-util = "0.3"
 tower = { version = "0.5", features = ["util"] }

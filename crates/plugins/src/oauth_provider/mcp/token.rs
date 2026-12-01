@@ -8,9 +8,12 @@ use std::{
     fmt,
     str::FromStr,
     sync::{Arc, LazyLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::sync::{Mutex, watch};
+use tokio::{
+    sync::{Mutex, watch},
+    time::Instant,
+};
 
 pub(super) type LocalJwks<'a> = dyn Fn() -> BoxFuture<'a, AuthResult<Value>> + Sync + 'a;
 
@@ -119,7 +122,7 @@ struct PendingJwks {
 
 impl PendingJwks {
     async fn wait(mut self) -> AuthResult<Arc<Value>> {
-        let deadline = tokio::time::Instant::from_std(self.started + FETCH_TIMEOUT);
+        let deadline = self.started + FETCH_TIMEOUT;
         tokio::time::timeout_at(deadline, self.keys.changed())
             .await
             .map_err(|_| AuthError::internal("JWKS fetch timed out"))?

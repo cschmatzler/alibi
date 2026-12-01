@@ -51,6 +51,14 @@ export function mcpAdmissionFixture(createAuth: () => McpAuth, baseURL: string) 
   let jwksFetches = 0;
   return async (request: Request): Promise<Response | undefined> => {
     switch (new URL(request.url).pathname) {
+      case "/api/auth/__test/mcp-cache-aging":
+        return cacheAging(
+          await auth.api.signJWT({
+            body: { payload: { iss: issuer, aud: audience, azp: "fixture-client" } },
+          }),
+          await auth.api.getJwks(),
+          request.url,
+        );
       case "/api/auth/__test/mcp-key-selection":
         if (request.method === "POST") {
           const cases = (await request.json()) as { mode: string; token: string; key: object }[];
@@ -199,4 +207,62 @@ async function observeKeySelection(url: string, mode: string, token: string, key
     if (!(error instanceof errors.JWKSMultipleMatchingKeys) && !unsupportedUsage) throw error;
     return { mode, status: 500, invalid: false, message: null };
   }
+}
+
+async function cacheAging(signed: { token: string }, jwks: { keys: object[] }, url: string) {
+  const [encoded, claims, signature] = signed.token.split(".");
+  const header = JSON.parse(Buffer.from(encoded!, "base64url").toString("utf8"));
+  header.kid = "unavailable-kid";
+  const unknown = [
+    Buffer.from(JSON.stringify(header)).toString("base64url"),
+    claims,
+    signature,
+  ].join(".");
+  let online = true;
+  let fetches = 0;
+  let now = Date.now();
+  const handler = createMcpProtectedRequestHandler(
+    {
+      issuer,
+      audience,
+      jwksCacheKey: {},
+      async jwksFetch() {
+        fetches++;
+        if (!online) throw new Error("JWKS fetch failed");
+        return jwks;
+      },
+    },
+    () => new Response(null, { status: 204 }),
+  );
+  const timestamps = [
+    ["warm", 0, true, signed.token],
+    ["fresh", 299_999, false, signed.token],
+    ["firstExpired", 1, false, signed.token],
+    ["cooldown", 1, false, signed.token],
+    ["unknownDuringCooldown", 0, false, unknown],
+    ["beforeRetry", 29_998, false, signed.token],
+    ["recover", 1, true, signed.token],
+    ["maximumStale", 600_000, false, signed.token],
+  ] as const;
+  const results = [];
+  const originalNow = Date.now;
+  Date.now = () => now;
+  try {
+    for (const [phase, elapsed, available, token] of timestamps) {
+      now += elapsed;
+      online = available;
+      const request = new Request(url, { headers: { authorization: `Bearer ${token}` } });
+      let status;
+      try {
+        status = (await handler(request)).status;
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "JWKS fetch failed") throw error;
+        status = 503;
+      }
+      results.push({ phase, status, fetches });
+    }
+  } finally {
+    Date.now = originalNow;
+  }
+  return Response.json(results);
 }

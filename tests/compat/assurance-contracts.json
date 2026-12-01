@@ -1949,6 +1949,29 @@
       ]
     },
     {
+      "id": "mcp-expired-jwks-cache",
+      "claim": "MCP applies the five-minute freshness boundary and the thirty-second retry cooldown. It refuses a stale key set at ten minutes. An unknown key cannot use the stale fallback.",
+      "upstream": [
+        {
+          "id": "npm:@better-auth/core/dist/oauth2/verify.mjs#unmeasured-control-flow:8871:9170:CatchClause"
+        },
+        {
+          "id": "npm:@better-auth/core/dist/oauth2/verify.mjs#unmeasured-control-flow:9067:9081:OptionalMemberExpression"
+        }
+      ],
+      "scenarios": [
+        "MCP retries expired JWKS and bounds its stale-key fallback"
+      ],
+      "mutations": [
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#boundary:7913:7954",
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#boundary:8211:8252",
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#boundary:3708:3804",
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:8569:8615",
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:8625:8639",
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:9067:9081"
+      ]
+    },
+    {
       "id": "mcp-protected-resource-discovery",
       "claim": "The root and resource alias publish matching protected resource metadata and provide the corresponding HEAD and method rejection responses.",
       "upstream": [

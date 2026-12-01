@@ -124,3 +124,23 @@ compatScenario(
     );
   },
 );
+
+compatScenario("MCP retries expired JWKS and bounds its stale-key fallback", async (ctx) => {
+  return assertExactJsonModel(
+    [
+      { phase: "warm", status: 204, fetches: 1 },
+      { phase: "fresh", status: 204, fetches: 1 },
+      { phase: "firstExpired", status: 204, fetches: 2 },
+      { phase: "cooldown", status: 204, fetches: 2 },
+      { phase: "unknownDuringCooldown", status: 503, fetches: 2 },
+      { phase: "beforeRetry", status: 204, fetches: 2 },
+      { phase: "recover", status: 204, fetches: 3 },
+      { phase: "maximumStale", status: 503, fetches: 4 },
+    ],
+    async () => {
+      const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/mcp-cache-aging`);
+      expect(response.status).toBe(200);
+      return response;
+    },
+  );
+});
