@@ -2755,12 +2755,13 @@
     },
     {
       "id": "release-tooling-rewrite-gateway-failures",
-      "claim": "Release rewriting handles API-key and OIDC credentials, retries eligible responses, reports schema issues without generated copy, and preserves deterministic fallback when a repair generation fails.",
+      "claim": "Release rewriting handles API-key and OIDC credentials, including the linked project cache, retries eligible responses, reports schema issues without generated copy, and preserves deterministic fallback when a repair generation fails.",
       "upstream": [
         { "id": "git:packages/release-tooling/src/ai/generate-structured.ts#export:2076:3261:generateStructured" }
       ],
       "scenarios": [
-        "release rewrite matches Gateway authentication, structured errors, retries and repair failure"
+        "release rewrite matches Gateway authentication, structured errors, retries and repair failure",
+        "release rewrite uses a linked project's valid cached OIDC credential"
       ],
       "mutations": [
         "wire:a8920ad7134b79a724eca47a",
@@ -2768,7 +2769,10 @@
         "wire:a27100fa75e7c369da884ee1",
         "wire:598dbd89494033bb94b1d6e0",
         "wire:e8d6686071a7cc8f8747208c",
-        "wire:f0668b19033c9c1363a929b6"
+        "wire:f0668b19033c9c1363a929b6",
+        "wire:b22e4b3eec3b1c38287df30c",
+        "wire:914061e9f7a3bf6d3752a1ea",
+        "wire:e03611d555127b493f724912"
       ]
     },
     {

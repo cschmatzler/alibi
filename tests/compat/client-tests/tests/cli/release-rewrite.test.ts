@@ -290,3 +290,50 @@ compatScenario(
   [],
   120_000,
 );
+
+compatScenario(
+  "release rewrite uses a linked project's valid cached OIDC credential",
+  async (ctx) => {
+    const context = { alpha: entry("Alpha raw", 12) };
+    const replies = [
+      { rewrites: { alpha: copy("Alpha copy") } },
+      { reviews: { alpha: review(true) } },
+    ];
+    const credentials = [
+      { credentials: "none", oidcCache: "valid" },
+      { credentials: "expired-oidc", oidcCache: "valid" },
+      { credentials: "oidc", oidcCache: "expired" },
+      { credentials: "none", oidcCache: "expired" },
+      { credentials: "none", oidcCache: "invalid" },
+      { credentials: "malformed-oidc", oidcCache: "valid" },
+    ];
+    const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/release-rewrite`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(credentials.map((config) => ({ context, replies, ...config }))),
+    });
+    expect(response.status).toBe(200);
+    const receipts = await response.json();
+    expect(receipts).toHaveLength(6);
+    const body = JSON.stringify({ rewrites: [{ id: "alpha", ...copy("Alpha copy") }] }, null, 2);
+    const authenticationError =
+      "GatewayError: Unauthenticated. Configure AI_GATEWAY_API_KEY or use a provider module. Learn more: https://ai-sdk.dev/unauthenticated-ai-gateway";
+    for (const receipt of receipts.slice(0, 3)) {
+      expect(receipt.code).toBe(0);
+      expect(receipt.body).toBe(body);
+      expect(receipt.requests).toHaveLength(2);
+      for (const request of receipt.requests) {
+        expect(request).toMatchObject({ authMethod: "oidc", authenticated: true });
+      }
+    }
+    for (const receipt of receipts.slice(3)) {
+      expect(receipt.code).toBe(1);
+      expect(receipt.body).toBeNull();
+      expect(receipt.diagnostic).toBe(authenticationError);
+      expect(receipt.requests).toEqual([]);
+    }
+    return receipts;
+  },
+  [],
+  120_000,
+);

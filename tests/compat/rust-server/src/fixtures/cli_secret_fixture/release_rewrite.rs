@@ -15,6 +15,7 @@ use std::sync::Arc;
 use tokio::{process::Command, sync::Mutex};
 
 const OIDC_TOKEN: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDB9.signature";
+const EXPIRED_OIDC_TOKEN: &str = "e30.eyJleHAiOiIxIn0.signature";
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -24,6 +25,16 @@ enum Credentials {
     Both,
     Oidc,
     None,
+    ExpiredOidc,
+    MalformedOidc,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum OidcCache {
+    Valid,
+    Expired,
+    Invalid,
 }
 
 #[derive(Deserialize)]
@@ -41,6 +52,8 @@ pub(super) struct RewriteCase {
     credentials: Credentials,
     #[serde(rename = "actionsFile")]
     actions_file: Option<ActionsFile>,
+    #[serde(rename = "oidcCache")]
+    oidc_cache: Option<OidcCache>,
 }
 
 #[derive(Default)]
@@ -147,6 +160,12 @@ async fn observe(
         if !matches!(case.actions_file, Some(ActionsFile::Missing)) {
             tokio::fs::write(&actions, "").await.map_err(io_error)?;
         }
+        let data = directory.join(format!("data-{index}"));
+        let cwd = if let Some(cache) = case.oidc_cache {
+            write_oidc_cache(directory, index, &data, cache).await?
+        } else {
+            directory.to_owned()
+        };
         let gateway = Arc::new(Mutex::new(Gateway {
             replies: case.replies,
             ..Gateway::default()
@@ -165,7 +184,7 @@ async fn observe(
             .arg(&context)
             .arg("--output")
             .arg(&output)
-            .current_dir(directory)
+            .current_dir(cwd)
             .env("GITHUB_WORKSPACE", &workspace)
             .env(
                 "GITHUB_OUTPUT",
@@ -176,14 +195,21 @@ async fn observe(
             )
             .env("AI_GATEWAY_BASE_URL", endpoint)
             .env("NODE_ENV", "production")
+            .env("XDG_DATA_HOME", data)
             .env_remove("AI_GATEWAY_API_KEY")
             .env_remove("VERCEL_OIDC_TOKEN")
             .kill_on_drop(true);
         if matches!(case.credentials, Credentials::ApiKey | Credentials::Both) {
             command.env("AI_GATEWAY_API_KEY", "fixture-token");
         }
-        if matches!(case.credentials, Credentials::Oidc | Credentials::Both) {
-            command.env("VERCEL_OIDC_TOKEN", OIDC_TOKEN);
+        let token = match case.credentials {
+            Credentials::Oidc | Credentials::Both => Some(OIDC_TOKEN),
+            Credentials::ExpiredOidc => Some(EXPIRED_OIDC_TOKEN),
+            Credentials::MalformedOidc => Some("malformed"),
+            Credentials::ApiKey | Credentials::None => None,
+        };
+        if let Some(token) = token {
+            command.env("VERCEL_OIDC_TOKEN", token);
         }
         let result = command.output().await;
         task.abort();
@@ -207,4 +233,37 @@ async fn observe(
         observations.push(receipt.into());
     }
     Ok(observations)
+}
+
+async fn write_oidc_cache(
+    directory: &Path,
+    index: usize,
+    data: &Path,
+    cache: OidcCache,
+) -> AuthResult<std::path::PathBuf> {
+    let project = directory.join(format!("project-{index}"));
+    let configuration = project.join(".vercel");
+    let cwd = project.join("nested");
+    let tokens = data.join("com.vercel.token");
+    for path in [&configuration, &cwd, &tokens] {
+        tokio::fs::create_dir_all(path).await.map_err(io_error)?;
+    }
+    let token = match cache {
+        OidcCache::Valid => json!(OIDC_TOKEN),
+        OidcCache::Expired => json!(EXPIRED_OIDC_TOKEN),
+        OidcCache::Invalid => json!({}),
+    };
+    tokio::fs::write(
+        configuration.join("project.json"),
+        r#"{"projectId":"prj_fixture"}"#,
+    )
+    .await
+    .map_err(io_error)?;
+    tokio::fs::write(
+        tokens.join("prj_fixture.json"),
+        json!({ "token": token }).to_string(),
+    )
+    .await
+    .map_err(io_error)?;
+    Ok(cwd)
 }

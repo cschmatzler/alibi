@@ -8,6 +8,7 @@ import { withReleaseSource } from "./release-render-fixture";
 
 const execute = promisify(execFile);
 const oidcToken = "e30.eyJleHAiOjQxMDI0NDQ4MDB9.signature";
+const expiredOidcToken = "e30.eyJleHAiOiIxIn0.signature";
 
 const program = `
 import { readFileSync, writeFileSync } from "node:fs";
@@ -52,7 +53,8 @@ export async function releaseRewriteFixture(request: Request) {
   const cases = (await request.json()) as {
     context: unknown;
     replies: unknown[];
-    credentials?: "api-key" | "both" | "oidc" | "none";
+    credentials?: "api-key" | "both" | "oidc" | "none" | "expired-oidc" | "malformed-oidc";
+    oidcCache?: "valid" | "expired" | "invalid";
     actionsFile?: "relative" | "missing";
   }[];
   return withReleaseSource(async (checkout) => {
@@ -74,9 +76,31 @@ export async function releaseRewriteFixture(request: Request) {
         input.actionsFile !== "missing" && writeFile(actions, ""),
       ]);
       const credentials = input.credentials ?? "api-key";
+      const data = join(checkout, `data-${index}`);
+      let cwd = checkout;
+      if (input.oidcCache) {
+        const project = join(checkout, `project-${index}`);
+        const config = join(project, ".vercel");
+        const tokens = join(data, "com.vercel.token");
+        cwd = join(project, "nested");
+        await Promise.all(
+          [config, cwd, tokens].map((directory) => mkdir(directory, { recursive: true })),
+        );
+        const token = { valid: oidcToken, expired: expiredOidcToken, invalid: {} }[input.oidcCache];
+        await Promise.all([
+          writeFile(join(config, "project.json"), JSON.stringify({ projectId: "prj_fixture" })),
+          writeFile(join(tokens, "prj_fixture.json"), JSON.stringify({ token })),
+        ]);
+      }
+      const environmentTokens: Partial<Record<typeof credentials, string>> = {
+        both: oidcToken,
+        oidc: oidcToken,
+        "expired-oidc": expiredOidcToken,
+        "malformed-oidc": "malformed",
+      };
       const result = await collectCliExit(
         execute(process.execPath, [script, context, output, replies, requests], {
-          cwd: checkout,
+          cwd,
           timeout: 20_000,
           env: {
             PATH: process.env.PATH,
@@ -87,7 +111,8 @@ export async function releaseRewriteFixture(request: Request) {
             AI_GATEWAY_API_KEY: ["api-key", "both"].includes(credentials)
               ? "fixture-token"
               : undefined,
-            VERCEL_OIDC_TOKEN: ["oidc", "both"].includes(credentials) ? oidcToken : undefined,
+            VERCEL_OIDC_TOKEN: environmentTokens[credentials],
+            XDG_DATA_HOME: data,
           },
         }),
       );

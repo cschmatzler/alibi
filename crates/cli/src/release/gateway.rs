@@ -1,7 +1,7 @@
 mod failure;
+mod oidc;
 mod output;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 pub(super) use failure::Failure;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -94,7 +94,7 @@ impl Gateway {
     pub(super) fn from_environment() -> Result<Self, Failure> {
         let (key, auth_method) = crate::release::environment("AI_GATEWAY_API_KEY")
             .map(|key| (key, "api-key"))
-            .or_else(|| oidc_token().map(|key| (key, "oidc")))
+            .or_else(|| oidc::token().map(|key| (key, "oidc")))
             .ok_or_else(Failure::unauthenticated)?;
         let base = crate::release::environment("AI_GATEWAY_BASE_URL")
             .unwrap_or_else(|| DEFAULT_URL.into());
@@ -185,28 +185,6 @@ impl Gateway {
         }
         unreachable!("the final attempt returns a result")
     }
-}
-
-fn oidc_token() -> Option<String> {
-    let token = crate::release::environment("VERCEL_OIDC_TOKEN")?;
-    let mut parts = token.split('.');
-    let payload = parts.nth(1)?;
-    _ = parts.next()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    let payload: Value =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?)
-            .ok()?;
-    let now = std::time::UNIX_EPOCH.elapsed().ok()?.as_secs_f64();
-    if payload
-        .get("exp")
-        .and_then(Value::as_f64)
-        .is_some_and(|expires| expires < now)
-    {
-        return None;
-    }
-    Some(token)
 }
 
 fn strict_object(properties: Map<String, Value>) -> Map<String, Value> {
