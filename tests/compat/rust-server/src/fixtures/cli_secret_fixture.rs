@@ -470,7 +470,7 @@ async fn import_git_fixture(workspace: &Path, history: &[u8]) -> AuthResult<()> 
         .await
         .map_err(io_error)?;
     if !init.status.success() {
-        return Err(AuthError::internal("Release history Git init failed"));
+        return Err(AuthError::internal("Release fixture Git init failed"));
     }
     let mut import = Command::new("git")
         .args(["fast-import", "--quiet"])
@@ -484,13 +484,7 @@ async fn import_git_fixture(workspace: &Path, history: &[u8]) -> AuthResult<()> 
         .stdin
         .take()
         .ok_or_else(|| AuthError::internal("Missing Git import input"))?;
-    stdin
-        .write_all(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../fixtures/release-history.fast-import"
-        )))
-        .await
-        .map_err(io_error)?;
+    stdin.write_all(history).await.map_err(io_error)?;
     drop(stdin);
     if !import
         .wait_with_output()
@@ -499,7 +493,7 @@ async fn import_git_fixture(workspace: &Path, history: &[u8]) -> AuthResult<()> 
         .status
         .success()
     {
-        return Err(AuthError::internal("Release history Git import failed"));
+        return Err(AuthError::internal("Release fixture Git import failed"));
     }
     Ok(())
 }
