@@ -209,3 +209,33 @@ compatScenario(
     });
   },
 );
+
+compatScenario(
+  "telemetry reports JavaScript runtime precedence and absent versions from both entry points",
+  async (ctx) => {
+    const runtimes = {
+      workerd: { name: "workerd", version: null },
+      deno: { name: "deno", version: "2.5" },
+      denoWithoutVersion: { name: "deno", version: null },
+      bun: { name: "bun", version: "1.3" },
+      bunWithoutVersion: { name: "bun", version: null },
+      node: { name: "node", version: "22.19" },
+      edge: { name: "edge", version: null },
+      emptyNode: { name: "edge", version: null },
+      emptyDeno: { name: "deno", version: "" },
+    };
+    const expected = Object.fromEntries(
+      Object.entries(runtimes).map(([label, runtime]) => [
+        label,
+        { node: runtime, default: runtime },
+      ]),
+    );
+    return assertExactJsonModel(expected, async () => {
+      const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/telemetry/runtime`);
+      expect(response.status).toBe(200);
+      return response;
+    });
+  },
+  [],
+  60_000,
+);

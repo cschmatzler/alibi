@@ -3,6 +3,7 @@
 mod auth_config;
 mod better_auth;
 mod project;
+mod runtime;
 mod system;
 
 use async_trait::async_trait;
@@ -12,6 +13,7 @@ pub use better_auth::{
     BetterAuthTelemetryTracker,
 };
 pub use project::{ProjectTelemetry, TelemetryComponent};
+pub use runtime::{JavaScriptRuntime, RuntimeTelemetry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;

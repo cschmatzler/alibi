@@ -45,9 +45,9 @@ import { createCaptchaFixture } from "./fixtures/captcha-fixture";
 import { casingFixture } from "./fixtures/casing-fixture";
 import { cimdDiscoveryFixture } from "./fixtures/cimd-discovery-fixture";
 import { cimdValidation } from "./fixtures/cimd-validation-fixture";
+import { adapterGeneratedRowsFixture, adapterSuiteFixture } from "./fixtures/adapter-generated-rows";
 import { cliCheckFixture } from "./fixtures/cli-check-fixture";
 import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
-import { adapterGeneratedRowsFixture } from "./fixtures/adapter-generated-rows";
 import { releaseCollectionFixture } from "./fixtures/release-collection-fixture";
 import {
   releaseClassificationFixture,
@@ -85,6 +85,7 @@ import {
   telemetryProjectFixture,
   telemetryTransportFixture,
   telemetryVendorFixture,
+  telemetryRuntimeFixture,
 } from "./fixtures/telemetry-fixture.ts";
 import { createJwtKeyringFixture } from "./fixtures/jwt-keyring-fixture";
 import { createRemoteJwtFixture } from "./fixtures/jwt-remote-fixture";
@@ -3318,6 +3319,9 @@ const server = await serveFixture({
       if (url.pathname === "/api/auth/__test/adapter-generated-rows" && request.method === "GET") {
         return adapterGeneratedRowsFixture();
       }
+      if (url.pathname === "/api/auth/__test/adapter-suite" && request.method === "GET") {
+        return adapterSuiteFixture();
+      }
       if (url.pathname === "/api/auth/__test/release-collection" && request.method === "GET") {
         return releaseCollectionFixture();
       }
@@ -3341,6 +3345,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/telemetry/auth-config" && request.method === "GET") {
         return telemetryAuthConfigFixture();
+      }
+      if (url.pathname === "/api/auth/__test/telemetry/runtime" && request.method === "GET") {
+        return telemetryRuntimeFixture();
       }
       if (url.pathname === "/api/auth/__test/telemetry/containers" && request.method === "GET") {
         return telemetryContainerFixture();

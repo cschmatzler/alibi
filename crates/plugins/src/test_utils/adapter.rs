@@ -1,6 +1,7 @@
 //! Adapter conformance helpers for application-owned fixture data.
 
 mod fixtures;
+mod suite;
 
 use alibi_core::utils::json::array_index;
 pub use fixtures::{
@@ -9,6 +10,11 @@ pub use fixtures::{
 };
 use indexmap::IndexMap;
 use std::future::Future;
+pub use suite::{
+    AdapterCaseFailure, AdapterCaseOutcome, AdapterGroupingStats, AdapterRunReport, AdapterSuite,
+    AdapterSuiteContext, AdapterSuiteDriver, AdapterSuiteOptions, AdapterSuiteStats,
+    run_adapter_suites,
+};
 
 pub type RowsByModel<Row> = IndexMap<String, Vec<Row>>;
 

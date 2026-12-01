@@ -5,7 +5,12 @@ import { promisify } from "node:util";
 const execute = promisify(execFile);
 const cli = fileURLToPath(new URL("../node_modules/auth/dist/index.mjs", import.meta.url));
 
-type CliOptions = { cwd: string; env: NodeJS.ProcessEnv; timeout: number };
+type CliOptions = {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  timeout: number;
+  vitestReceiptDirectory?: string;
+};
 type CliResult = { code: number; stdout: string; stderr: string };
 type CliRunner = (args: string[], options: CliOptions) => Promise<CliResult>;
 
@@ -46,5 +51,20 @@ export function runProgram(program: string, cwd: string, args: string[]) {
     cwd,
     env: { PATH: process.env.PATH, NO_COLOR: "1", BETTER_AUTH_TELEMETRY: "false" },
     timeout: 10_000,
+  });
+}
+
+export function runVitestProbe(
+  cwd: string,
+  receiptDirectory: string,
+  file: string,
+  receipt: string,
+) {
+  const vitest = fileURLToPath(new URL("../node_modules/vitest/vitest.mjs", import.meta.url));
+  return executeCli([vitest, "run", "--pool=forks", "--no-file-parallelism", file], {
+    cwd,
+    env: { PATH: process.env.PATH, NO_COLOR: "1", ALIBI_ADAPTER_FIXTURE_RECEIPT: receipt },
+    timeout: 25_000,
+    vitestReceiptDirectory: receiptDirectory,
   });
 }

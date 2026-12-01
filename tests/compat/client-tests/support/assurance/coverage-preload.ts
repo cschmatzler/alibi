@@ -21,8 +21,14 @@ const inventoryPath = process.env.COMPAT_ASSURANCE_INVENTORY;
 const instrumentCache = process.env.COMPAT_ASSURANCE_INSTRUMENT_CACHE;
 const programReceipt = process.env.COMPAT_ASSURANCE_PROGRAM_COVERAGE;
 const programToken = process.env.COMPAT_ASSURANCE_PROGRAM_TOKEN;
+const vitestWorker = process.env.COMPAT_ASSURANCE_VITEST_WORKER === "1";
 
-if (!runId || !inventoryPath || (!readyPath && !(programReceipt && programToken))) {
+if (
+  !runId ||
+  !inventoryPath ||
+  (!readyPath && !(programReceipt && programToken)) ||
+  (vitestWorker && (readyPath || !programReceipt || !programToken))
+) {
   throw new Error("Coverage preload requires an owned run, inventory, and receipt path");
 }
 
@@ -53,7 +59,7 @@ const runtime = globalThis as typeof globalThis & {
   __compatCoverage?: Record<string, FileCoverageData>;
 };
 
-const scope = new CoverageScope();
+const scope = new CoverageScope(vitestWorker);
 let mutationHits = 0;
 
 Object.defineProperty(runtime, "__compatApplySourceMutation", {
@@ -201,16 +207,35 @@ function snapshot(scenario: string) {
 }
 
 if (programReceipt && programToken) {
-  scope.active = programToken;
-  Object.defineProperty(runtime, "__compatRunProgram", {
-    value: (work: () => Promise<unknown>) => scope.run(work),
-  });
-  process.once("exit", () => {
+  const finish = () => {
     writeFileSync(programReceipt, JSON.stringify(snapshot(programToken)), {
       flag: "wx",
       mode: 0o600,
     });
-  });
+  };
+  if (vitestWorker) {
+    Object.defineProperty(runtime, "__compatBeginVitest", {
+      value: () => {
+        if (scope.active !== null) throw new Error("Overlapping Vitest worker coverage");
+        scope.active = programToken;
+        clearCounters();
+      },
+    });
+    Object.defineProperty(runtime, "__compatFinishVitest", {
+      value: () => {
+        if (scope.active !== programToken)
+          throw new Error("Vitest worker coverage was not started");
+        finish();
+        scope.active = null;
+      },
+    });
+  } else {
+    scope.active = programToken;
+    Object.defineProperty(runtime, "__compatRunProgram", {
+      value: (work: () => Promise<unknown>) => scope.run(work),
+    });
+    process.once("exit", finish);
+  }
 } else if (readyPath) {
   await startBridge(readyPath);
 }
@@ -220,29 +245,27 @@ async function startBridge(path: string) {
   setCliRunner(async (args, options) => {
     if (!scope.accepts()) return collectCliExit(execute(process.execPath, args, options));
     const receiptToken = crypto.randomUUID();
-    const receiptPath = join(options.cwd, `coverage-${receiptToken}.json`);
+    const probe = options.vitestReceiptDirectory;
+    const receiptPath = join(probe ?? options.cwd, `coverage-${receiptToken}.json`);
+    const preload = `--import=${fileURLToPath(import.meta.url)}`;
+    const command = probe
+      ? [...args, `--execArgv=${preload}`]
+      : [preload, fileURLToPath(new URL("./cli-program.ts", import.meta.url)), ...args];
     const result = await collectCliExit(
-      execute(
-        process.execPath,
-        [
-          `--import=${fileURLToPath(import.meta.url)}`,
-          fileURLToPath(new URL("./cli-program.ts", import.meta.url)),
-          ...args,
-        ],
-        {
-          ...options,
-          timeout: 25_000,
-          env: {
-            ...options.env,
-            COMPAT_ASSURANCE_RUN_ID: runId,
-            COMPAT_ASSURANCE_INVENTORY: inventoryPath,
-            COMPAT_ASSURANCE_SOURCE_MUTATION: mutation?.id,
-            COMPAT_ASSURANCE_INSTRUMENT_CACHE: instrumentCache,
-            COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
-            COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
-          },
+      execute(process.execPath, command, {
+        ...options,
+        timeout: 25_000,
+        env: {
+          ...options.env,
+          COMPAT_ASSURANCE_RUN_ID: runId,
+          COMPAT_ASSURANCE_INVENTORY: inventoryPath,
+          COMPAT_ASSURANCE_SOURCE_MUTATION: mutation?.id,
+          COMPAT_ASSURANCE_INSTRUMENT_CACHE: instrumentCache,
+          COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
+          COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
+          COMPAT_ASSURANCE_VITEST_WORKER: probe ? "1" : undefined,
         },
-      ),
+      }),
     );
     const observation = coverageSchema.parse(await readJSON(receiptPath));
     if (
@@ -254,7 +277,7 @@ async function startBridge(path: string) {
       !observation.loaded.length ||
       observation.loaded.some((id) => !expected.has(id))
     ) {
-      throw new Error("CLI subprocess coverage has mismatched provenance");
+      throw new Error("Subprocess coverage has mismatched provenance");
     }
     if (scope.accepts()) {
       for (const source of observation.loaded) loaded.add(source);

@@ -1,6 +1,7 @@
 use alibi::telemetry::{
     BetterAuthTelemetry, BetterAuthTelemetryEvent, BetterAuthTelemetryOptions,
-    BetterAuthTelemetryTracker, ProjectTelemetry, TelemetryEvent, get_telemetry_auth_config,
+    BetterAuthTelemetryTracker, JavaScriptRuntime, ProjectTelemetry, RuntimeTelemetry,
+    TelemetryEvent, get_telemetry_auth_config,
 };
 use alibi::{AuthError, AuthResult};
 use axum::{
@@ -56,6 +57,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(fingerprint_fixture),
         )
         .route("/api/auth/__test/telemetry/vendors", get(vendor_fixture))
+        .route("/api/auth/__test/telemetry/runtime", get(runtime_fixture))
         .route(
             "/api/auth/__test/telemetry/containers",
             get(container_fixture),
@@ -472,4 +474,28 @@ async fn auth_config_fixture() -> AuthResult<Json<Value>> {
         (name, get_telemetry_auth_config(&case.options, case.context.as_ref()))
     }).collect();
     Ok(Json(json!({ "node": configs, "default": configs })))
+}
+
+async fn runtime_fixture() -> AuthResult<Json<Value>> {
+    #[derive(Deserialize)]
+    struct Case {
+        label: String,
+        #[serde(flatten)]
+        host: serde_json::Map<String, Value>,
+    }
+    let cases: Vec<Case> =
+        serde_json::from_slice(include_bytes!("../../../fixtures/telemetry-runtime.json"))?;
+    let results = cases
+        .into_iter()
+        .map(|case| {
+            let runtime = RuntimeTelemetry::from_javascript(JavaScriptRuntime {
+                user_agent: case.host.get("userAgent").and_then(Value::as_str),
+                deno: case.host.get("deno").map(Value::as_str),
+                bun: case.host.get("bun").map(Value::as_str),
+                node_version: case.host.get("nodeVersion").and_then(Value::as_str),
+            });
+            (case.label, json!({ "node": runtime, "default": runtime }))
+        })
+        .collect();
+    Ok(Json(Value::Object(results)))
 }

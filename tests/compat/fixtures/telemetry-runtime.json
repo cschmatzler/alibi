@@ -1,0 +1,11 @@
+[
+  { "label": "workerd", "userAgent": "Cloudflare-Workers", "deno": "2.5", "bun": "1.3", "nodeVersion": "22.19" },
+  { "label": "deno", "deno": "2.5", "bun": "1.3", "nodeVersion": "22.19" },
+  { "label": "denoWithoutVersion", "deno": null, "bun": "1.3", "nodeVersion": "22.19" },
+  { "label": "bun", "bun": "1.3", "nodeVersion": "22.19" },
+  { "label": "bunWithoutVersion", "bun": null, "nodeVersion": "22.19" },
+  { "label": "node", "userAgent": "cloudflare-workers", "nodeVersion": "22.19" },
+  { "label": "edge", "userAgent": "An Edge Runtime" },
+  { "label": "emptyNode", "nodeVersion": "" },
+  { "label": "emptyDeno", "deno": "", "nodeVersion": "22.19" }
+]

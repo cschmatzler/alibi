@@ -1,3 +1,4 @@
+import "./adapter-probe-coverage.mjs";
 import { writeFile } from "node:fs/promises";
 
 import { memoryAdapter } from "@better-auth/memory-adapter";

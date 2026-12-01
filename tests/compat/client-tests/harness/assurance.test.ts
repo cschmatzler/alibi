@@ -621,6 +621,23 @@ test("delayed upstream work cannot credit a later scenario's coverage", async ()
   expect(counter.hits).toBe(1);
 });
 
+test("a dedicated Vitest worker credits only work between its coverage boundaries", async () => {
+  const scope = new CoverageScope(true);
+  const counter = scope.counters({ hits: 0 });
+  const work = async () => {
+    await setTimeout(0);
+    counter.hits++;
+  };
+  await work();
+  expect(counter.hits).toBe(0);
+  scope.active = "worker-window";
+  await work();
+  expect(counter.hits).toBe(1);
+  scope.active = null;
+  await work();
+  expect(counter.hits).toBe(1);
+});
+
 test("response mutation preserves fetch metadata independently of its changed header", async () => {
   const directory = await mkdtemp(join(tmpdir(), "compat-wire-"));
   const server = await serveFixture({

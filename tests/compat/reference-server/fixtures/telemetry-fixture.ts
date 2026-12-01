@@ -184,6 +184,10 @@ export function telemetryContainerFixture() {
   return telemetryProbeCases("telemetry-container-detection", "telemetry-container");
 }
 
+export function telemetryRuntimeFixture() {
+  return telemetryProbeCases("telemetry-runtime", "telemetry-runtime");
+}
+
 async function telemetryProbeCases(fixture: string, probe: string) {
   const cases = JSON.parse(
     await readFile(new URL(`../../fixtures/${fixture}.json`, import.meta.url), "utf8"),

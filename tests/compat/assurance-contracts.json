@@ -928,6 +928,26 @@
       ]
     },
     {
+      "id": "published-adapter-suite-lifecycle",
+      "claim": "The published runner groups consecutive cases by migration options, preserves the defaults applied by scheduled and manual migrations, and cleans seeded rows at the boundaries of passing and runtime-skipped cases. Disabled cases still contribute to grouping statistics when the suite records them.",
+      "upstream": [
+        { "id": "git:packages/test-utils/src/adapter/create-test-suite.ts#export:2209:2578:TestSuiteStats" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/create-test-suite.d.mts#export:900:1289:TestSuiteStats" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/create-test-suite.mjs#unmeasured-control-flow:11388:11396:CatchClause" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/create-test-suite.mjs#unmeasured-control-flow:12149:12900:ForStatement" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/create-test-suite.mjs#unmeasured-control-flow:14298:16155:ForStatement" }
+      ],
+      "scenarios": [
+        "adapter suites group migrations, honor skips, and clean up rows at the published boundaries"
+      ],
+      "mutations": [
+        "npm:@better-auth/test-utils/dist/adapter/create-test-suite.mjs#boundary:13599:13607",
+        "npm:@better-auth/test-utils/dist/adapter/create-test-suite.mjs#negate-condition:11405:11452",
+        "npm:@better-auth/test-utils/dist/adapter/create-test-suite.mjs#negate-condition:15547:15610",
+        "npm:@better-auth/test-utils/dist/adapter/create-test-suite.mjs#omit-effect:4815:4924"
+      ]
+    },
+    {
       "id": "test-utils-scim-http-lifecycle",
       "claim": "The test utility runs the SCIM User and Group lifecycle over HTTP, returns the resource identity and locations, observes each completed checkpoint when requested, and verifies that a failed projection rolls back membership.",
       "upstream": [
@@ -2614,6 +2634,25 @@
       "mutations": [
         "wire:f8408b1906b8665feaf6932b",
         "wire:e5bdef026a9de3191956abea"
+      ]
+    },
+    {
+      "id": "telemetry-javascript-runtime",
+      "claim": "Both published telemetry entry points report Workers, Deno, Bun, Node.js, and the edge fallback in detection order. Workers and an undetected runtime have no version. Declared Deno and Bun globals can omit the version.",
+      "upstream": [
+        { "id": "git:packages/telemetry/src/detectors/detect-runtime.ts#export:128:610:detectRuntime" },
+        { "id": "git:packages/telemetry/src/detectors/detect-runtime.test.ts#upstream-test:280:555:detectRuntime > reports Workers with nodejs_compat as workerd, not node" },
+        { "id": "git:packages/telemetry/src/detectors/detect-runtime.test.ts#upstream-test:559:763:detectRuntime > reports an undetected runtime as edge" },
+        { "id": "git:packages/core/src/env/runtime.test.ts#upstream-test:651:849:getRuntimeName > detects Bun before the Node.js version it reports" },
+        { "id": "git:packages/core/src/env/runtime.test.ts#upstream-test:853:1054:getRuntimeName > detects Deno before the Node.js version it reports" }
+      ],
+      "scenarios": [
+        "telemetry reports JavaScript runtime precedence and absent versions from both entry points"
+      ],
+      "mutations": [
+        "npm:@better-auth/core/dist/env/runtime.mjs#negate-condition:641:652",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:8660:8675",
+        "npm:@better-auth/telemetry/dist/index.mjs#negate-condition:11127:11142"
       ]
     },
     {

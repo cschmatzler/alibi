@@ -6,11 +6,21 @@ export class CoverageScope {
   private resetting = false;
   private readonly context = new AsyncLocalStorage<string | null>();
 
+  private readonly ownsProcess: boolean;
+
+  // Only a worker created for one scenario can attribute all its async contexts to it.
+  constructor(ownsProcess = false) {
+    this.ownsProcess = ownsProcess;
+  }
+
   run<T>(work: () => T): T {
     return this.context.run(this.active, work);
   }
   accepts(): boolean {
-    return this.resetting || (this.active !== null && this.context.getStore() === this.active);
+    return (
+      this.resetting ||
+      (this.active !== null && (this.ownsProcess || this.context.getStore() === this.active))
+    );
   }
   reset(work: () => void) {
     this.resetting = true;
