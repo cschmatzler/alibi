@@ -786,12 +786,13 @@ export function compareValues(
             ? cookieOwners.get(JSON.stringify([left.sessionCookie, right.sessionCookie]))
             : undefined;
 
-        // Enabling a factor rotates the authenticated session, but its response
-        // contains setup data rather than the new token. Bind that rotation to
-        // the previously proved owner and the actual signed primary cookie.
+        // A two-factor write can replace the authenticated session while
+        // retaining its original creation time. OTP also returns the new
+        // owner's token and user, which must agree with the signed cookie.
+        const otpRotation = owner && trace.path === `${owner.authPath}/two-factor/verify-otp`;
         if (
           owner &&
-          trace.path === `${owner.authPath}/two-factor/enable` &&
+          (trace.path === `${owner.authPath}/two-factor/enable` || otpRotation) &&
           context.sessionCookieSecret &&
           left.issuedSessionCookie &&
           right.issuedSessionCookie
@@ -817,6 +818,15 @@ export function compareValues(
           if (
             at &&
             bt &&
+            (!otpRotation ||
+              (record(a) &&
+                record(b) &&
+                a.token === at &&
+                b.token === bt &&
+                record(a.user) &&
+                record(b.user) &&
+                a.user.id === owner.leftUser &&
+                b.user.id === owner.rightUser)) &&
             signedCookieIssuances.has(previous) &&
             !identities.has(`token:${at}`) &&
             !reverseIdentities.has(`token:${bt}`)

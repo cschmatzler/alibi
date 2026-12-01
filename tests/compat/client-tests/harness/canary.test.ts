@@ -1384,3 +1384,110 @@ test("discarded successful bodies and response policy headers remain observable"
     server.stop(true);
   }
 });
+
+test("OTP session rotation uses its own clock and requires the signed replacement and original owner", () => {
+  const secret = "otp-rotation-test-secret";
+  const cookie = (token: string) =>
+    `better-auth.session_token=${encodeURIComponent(
+      `${token}.${createHmac("sha256", secret).update(token).digest("base64")}`,
+    )}`;
+  function fixtures(side: string, signup: number, verify: number) {
+    const original = `${side}-session`;
+    const token = `${side}-rotated-session`;
+    const user = { id: `${side}-owner` };
+    const session = {
+      id: `${side}-row`,
+      userId: user.id,
+      token,
+      createdAt: new Date(signup + 50).toISOString(),
+      updatedAt: new Date(verify + 50).toISOString(),
+      expiresAt: new Date(verify + 50 + 604_800_000).toISOString(),
+    };
+    return {
+      observation: {
+        session,
+        traces: [
+          {
+            method: "POST",
+            path: "/api/auth/sign-up/email",
+            responseStatus: 200,
+            responseBody: { token: original, user },
+          },
+          {
+            method: "POST",
+            path: "/api/auth/two-factor/verify-otp",
+            responseStatus: 200,
+            responseBody: { token, user },
+          },
+          {
+            method: "GET",
+            path: "/api/auth/get-session",
+            responseStatus: 200,
+            responseBody: { session, user },
+          },
+        ],
+      },
+      windows: [
+        {
+          startedAt: signup,
+          finishedAt: signup + 100,
+          inputDates: {},
+          issuedSessionCookie: cookie(original),
+          sessionCookie: undefined,
+        },
+        {
+          startedAt: verify,
+          finishedAt: verify + 100,
+          inputDates: {},
+          issuedSessionCookie: cookie(token),
+          sessionCookie: cookie(original),
+        },
+        {
+          startedAt: verify + 500,
+          finishedAt: verify + 600,
+          inputDates: {},
+          issuedSessionCookie: undefined,
+          sessionCookie: cookie(token),
+        },
+      ],
+    };
+  }
+  const left = fixtures("left", 10_000, 12_000);
+  const right = fixtures("right", 20_000, 35_000);
+  const context = {
+    leftBaseURL: "http://localhost:3100",
+    rightBaseURL: "http://localhost:3200",
+    leftStartedAt: 10_000,
+    rightStartedAt: 20_000,
+    sessionCookieSecret: secret,
+    leftRequestWindows: left.windows,
+    rightRequestWindows: right.windows,
+  };
+  expect(compareValues(left.observation, right.observation, context)).toEqual([]);
+
+  for (const change of ["signature", "owner", "clock", "lifetime"] as const) {
+    const altered = structuredClone(right);
+    switch (change) {
+      case "signature":
+        altered.windows[1]!.issuedSessionCookie += "invalid";
+        break;
+      case "owner":
+        altered.observation.traces[1]!.responseBody.user = { id: "another-user" };
+        break;
+      case "clock":
+        altered.windows[1]!.startedAt += 5_000;
+        altered.windows[1]!.finishedAt += 5_000;
+        break;
+      case "lifetime":
+        altered.observation.session.expiresAt = new Date(50_000 + 604_800_000).toISOString();
+        break;
+    }
+    const diff = compareValues(left.observation, altered.observation, {
+      ...context,
+      rightRequestWindows: altered.windows,
+    });
+    expect(
+      diff.some(({ path }) => path.endsWith(change === "lifetime" ? "expiresAt" : "updatedAt")),
+    ).toBe(true);
+  }
+});
