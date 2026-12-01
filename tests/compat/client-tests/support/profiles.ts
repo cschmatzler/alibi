@@ -41,6 +41,7 @@ export const FIXTURE_PROFILES = [
   "otp-change-hooks",
   "otp-change-disabled-omitted",
   "otp-change-disabled-false",
+  "generic-oauth-presets",
   ...variants("generic-discovery-", [
     "success",
     "static-params",

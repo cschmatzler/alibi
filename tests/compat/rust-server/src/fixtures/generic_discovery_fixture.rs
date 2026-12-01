@@ -247,6 +247,19 @@ pub(crate) async fn router(
         );
         router = router.nest(&path, auth.clone().axum_router().with_state(auth));
     }
+    let path = "/__test/profiles/generic-oauth-presets/api/auth";
+    let settings = config.clone().base_path(path);
+    let presets = preset_plugin(&fixture.base).await?;
+    let auth = Arc::new(
+        AuthBuilder::<TestSchema>::new(settings.clone())
+            .store(crate::backend::store::<TestSchema>(settings, database))
+            .rate_limit(RateLimitConfig::new().enabled(false))
+            .plugin(SessionManagementPlugin::new())
+            .plugin(presets)
+            .build()
+            .await?,
+    );
+    router = router.nest(path, auth.clone().axum_router().with_state(auth));
     let controls = Router::new()
         .route(
             "/__test/generic-discovery/control",
@@ -259,14 +272,17 @@ pub(crate) async fn router(
         )
         .route(
             "/__test/generic-discovery/receipts",
-            get(|State(f): State<Fixture>, Query(query): Query<std::collections::HashMap<String, String>>| async move {
-                let rows = f.receipts.lock().await;
-                let receipts = rows.iter().filter(|row| match query.get("metadata") {
-                    Some(mode) => row["mode"].as_str() == Some(mode.as_str()),
-                    None => row["path"] != "/metadata",
-                });
-                Json(receipts.cloned().collect::<Vec<_>>())
-            }),
+            get(
+                |State(f): State<Fixture>,
+                 Query(query): Query<std::collections::HashMap<String, String>>| async move {
+                    let rows = f.receipts.lock().await;
+                    let receipts = rows.iter().filter(|row| match query.get("metadata") {
+                        Some(mode) => row["mode"].as_str() == Some(mode.as_str()),
+                        None => row["path"] != "/metadata",
+                    });
+                    Json(receipts.cloned().collect::<Vec<_>>())
+                },
+            ),
         )
         .with_state(fixture.clone());
     Ok((router.merge(controls), fixture))
@@ -293,12 +309,65 @@ async fn metadata(
         document["issuer"] = json!("https://issuer.example.invalid");
         document["jwks_uri"] = json!("http://[bad");
     }
-    if mode == "oidc" || mode == "nonce-unbound" {
+    if matches!(mode.as_str(), "oidc" | "nonce-unbound" | "preset") {
         document["issuer"] = json!("https://issuer.example.invalid");
         document["jwks_uri"] = json!("keys");
         document["id_token_signing_alg_values_supported"] = json!(["RS256"]);
     }
     (StatusCode::OK, Json(document))
+}
+async fn preset_plugin(origin: &str) -> AuthResult<OAuthPlugin> {
+    let client = "preset-client";
+    let secret = "preset-secret";
+    let mut unbound = GenericOAuthConfig::line(client, secret);
+    unbound.provider.authorization.as_mut().unwrap().pkce = false;
+    let presets = [
+        (
+            "auth0",
+            GenericOAuthConfig::auth0(client, secret, "tenant.example.invalid")?,
+        ),
+        ("gumroad", GenericOAuthConfig::gumroad(client, secret)),
+        ("hubspot", GenericOAuthConfig::hubspot(client, secret)),
+        (
+            "keycloak",
+            GenericOAuthConfig::keycloak(client, secret, "https://issuer.example.invalid/realm"),
+        ),
+        ("line", GenericOAuthConfig::line(client, secret)),
+        ("line-no-pkce", unbound),
+        (
+            "microsoft-entra-id",
+            GenericOAuthConfig::microsoft_entra_id(
+                client,
+                secret,
+                "abcdef00-0123-4567-8901-abcdef012345",
+            )?,
+        ),
+        (
+            "okta",
+            GenericOAuthConfig::okta(
+                client,
+                secret,
+                "https://issuer.example.invalid/oauth2/default",
+            ),
+        ),
+        ("patreon", GenericOAuthConfig::patreon(client, secret)),
+        ("slack", GenericOAuthConfig::slack(client, secret)),
+        ("yandex", GenericOAuthConfig::yandex(client, secret)),
+    ];
+    let mut plugin = OAuthPlugin::new();
+    for (name, mut preset) in presets {
+        if preset.discovery_url.is_some() {
+            preset.discovery_url = Some(format!("{origin}/metadata/preset"));
+        }
+        if matches!(name, "line" | "line-no-pkce") {
+            preset.token_url = Some(format!("{origin}/token/{name}"));
+        }
+        plugin = plugin
+            .add_generic_provider(name, preset)
+            .await
+            .map_err(|error| alibi::AuthError::config(error.to_string()))?;
+    }
+    Ok(plugin)
 }
 async fn token(
     State(f): State<Fixture>,

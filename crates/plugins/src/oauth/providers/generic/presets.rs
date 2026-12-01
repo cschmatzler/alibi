@@ -1,4 +1,3 @@
-use super::super::OAuthAuthorizationPolicy;
 use super::GenericOAuthConfig;
 use alibi_core::{AuthError, AuthResult};
 
@@ -75,11 +74,6 @@ impl GenericOAuthConfig {
         let mut config = Self::new(client_id, client_secret);
         config.discovery_url = Some(discovery_url);
         config.provider.scopes = ["openid", "profile", "email"].map(str::to_owned).into();
-        config
-            .provider
-            .authorization
-            .get_or_insert_with(OAuthAuthorizationPolicy::default)
-            .pkce = false;
         config
     }
 }
@@ -215,10 +209,6 @@ impl GenericOAuthConfig {
         self.token_url = Some(token_url.to_owned());
         self.user_info_url = user_info_url.map(str::to_owned);
         self.provider.scopes = scopes.iter().map(|scope| (*scope).to_owned()).collect();
-        self.provider
-            .authorization
-            .get_or_insert_with(OAuthAuthorizationPolicy::default)
-            .pkce = false;
         self.provider.get_user_info = Some(Arc::new(profile));
         self.provider.account_subject = Some(match profile {
             GenericProfile::Line | GenericProfile::Slack => |value| raw_subject(value.get("sub")),
@@ -532,20 +522,30 @@ impl OAuthUserInfoHandler for GenericProfile {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::tests::recording_server;
+    use super::*;
     use serde_json::json;
 
     #[tokio::test]
     async fn preset_profile_fetch_requires_success_status() {
         let (base, _) = recording_server(|_, path| {
-            let status = if path == "/multiple-choices" { 300 } else { 200 };
+            let status = if path == "/multiple-choices" {
+                300
+            } else {
+                200
+            };
             (status, None, r#"{"id":"fixture"}"#.to_owned())
         })
         .await;
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        assert!(fetch_json(client.get(format!("{base}/multiple-choices"))).await.is_none());
-        let profile = fetch_json(client.get(format!("{base}/profile"))).await.unwrap();
+        assert!(
+            fetch_json(client.get(format!("{base}/multiple-choices")))
+                .await
+                .is_none()
+        );
+        let profile = fetch_json(client.get(format!("{base}/profile")))
+            .await
+            .unwrap();
         assert_eq!(profile.get("id").and_then(JsValue::as_str), Some("fixture"));
     }
 
@@ -592,7 +592,7 @@ mod tests {
             GenericOAuthConfig::slack("id", "secret"),
         ] {
             assert_eq!(config.provider.scopes, ["openid", "profile", "email"]);
-            assert!(!config.provider.authorization.unwrap().pkce);
+            assert!(config.provider.authorization.unwrap().pkce);
         }
         assert_eq!(
             GenericOAuthConfig::hubspot("id", "secret").provider.scopes,

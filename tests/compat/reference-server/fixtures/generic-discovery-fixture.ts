@@ -1,7 +1,19 @@
 import { readFileSync } from "node:fs";
 
 import { betterAuth, type BetterAuthOptions } from "better-auth";
-import { genericOAuth } from "better-auth/plugins";
+import {
+  auth0,
+  genericOAuth,
+  gumroad,
+  hubspot,
+  keycloak,
+  line,
+  microsoftEntraId,
+  okta,
+  patreon,
+  slack,
+  yandex,
+} from "better-auth/plugins/generic-oauth";
 
 import { serveFixture } from "../http.ts";
 export async function genericDiscoveryFixture(base: BetterAuthOptions) {
@@ -35,7 +47,7 @@ export async function genericDiscoveryFixture(base: BetterAuthOptions) {
           ...(mode === "invalid-jwks"
             ? { issuer: "https://issuer.example.invalid", jwks_uri: "http://[bad" }
             : {}),
-          ...(["oidc", "nonce-unbound"].includes(mode)
+          ...(["oidc", "nonce-unbound", "preset"].includes(mode)
             ? {
                 issuer: "https://issuer.example.invalid",
                 jwks_uri: "keys",
@@ -215,6 +227,35 @@ export async function genericDiscoveryFixture(base: BetterAuthOptions) {
       }),
     );
   }
+  const credentials = { clientId: "preset-client", clientSecret: "preset-secret" };
+  const presets: Parameters<typeof genericOAuth>[0]["config"] = [
+    auth0({ ...credentials, domain: "tenant.example.invalid" }),
+    gumroad(credentials),
+    hubspot(credentials),
+    keycloak({ ...credentials, issuer: "https://issuer.example.invalid/realm" }),
+    line(credentials),
+    line({ ...credentials, providerId: "line-no-pkce", pkce: false }),
+    microsoftEntraId({ ...credentials, tenantId: "abcdef00-0123-4567-8901-abcdef012345" }),
+    okta({ ...credentials, issuer: "https://issuer.example.invalid/oauth2/default" }),
+    patreon(credentials),
+    slack(credentials),
+    yandex(credentials),
+  ];
+  for (const preset of presets) {
+    if (preset.discoveryUrl) preset.discoveryUrl = `${transport.url}metadata/preset`;
+    if (preset.providerId === "line" || preset.providerId === "line-no-pkce") {
+      preset.tokenUrl = `${transport.url}token/${preset.providerId}`;
+    }
+  }
+  const presetPath = "/__test/profiles/generic-oauth-presets/api/auth";
+  profiles.set(
+    presetPath,
+    betterAuth({
+      ...base,
+      basePath: presetPath,
+      plugins: [genericOAuth({ config: presets })],
+    }),
+  );
   return {
     profiles,
     reset() {

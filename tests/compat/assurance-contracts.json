@@ -1996,6 +1996,19 @@
       ]
     },
     {
+      "id": "generic-oauth-preset-pkce",
+      "claim": "All ten generic OAuth presets send an S256 challenge by default. The LINE grant sends the verifier that hashes to its challenge, and explicit PKCE opt-out omits the challenge and verifier.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/plugins/generic-oauth/types.ts#option:4430:4457:GenericOAuthConfig.pkce" },
+        { "id": "npm:better-auth/dist/plugins/generic-oauth/types.d.mts#option:4466:4493:GenericOAuthConfig.pkce" }
+      ],
+      "scenarios": ["generic OAuth presets use PKCE by default and honor an explicit opt-out"],
+      "mutations": [
+        "npm:better-auth/dist/plugins/generic-oauth/index.mjs#negate-condition:10575:10589",
+        "npm:better-auth/dist/plugins/generic-oauth/index.mjs#negate-condition:11567:11581"
+      ]
+    },
+    {
       "id": "mcp-expired-jwks-cache",
       "claim": "MCP applies the five-minute freshness boundary and the thirty-second retry cooldown. It refuses a stale key set at ten minutes. An unknown key cannot use the stale fallback.",
       "upstream": [
