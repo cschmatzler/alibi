@@ -433,15 +433,7 @@ fn signature_result(
                 && curve.is_none_or(|curve| key.get("crv").and_then(Value::as_str) == Some(curve))
                 && key.get("alg").is_none_or(|alg| alg == algorithm)
                 && key.get("use").is_none_or(|usage| usage == "sig")
-                && key.get("key_ops").is_none_or(|ops| {
-                    ops.as_array().is_some_and(|ops| {
-                        ops.iter().any(|op| op == "verify")
-                            && ops.iter().enumerate().all(|(index, op)| {
-                                op.is_string()
-                                    && !ops.iter().take(index).any(|previous| previous == op)
-                            })
-                    })
-                })
+                && crate::oauth2::jwk_allows_verification(key)
                 && header.get("kid").is_none_or(|kid| {
                     kid.as_str()
                         .is_some_and(|kid| key.get("kid").and_then(Value::as_str) == Some(kid))

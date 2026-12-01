@@ -1,8 +1,8 @@
 use crate::TestSchema;
 use alibi::plugins::jwt::{JwtPlugin, JwtSignOptions};
 use alibi::plugins::oauth_provider::mcp::{
-    McpAuthHandler, McpAuthOptions, McpHandlerError, McpIntrospection, McpRequestHandler,
-    McpVerificationOptions,
+    McpAuthHandler, McpAuthOptions, McpHandlerError, McpIntrospection, McpJwksFetch,
+    McpRequestHandler, McpVerificationOptions,
 };
 use alibi::{Alibi, AuthError, AuthRequest, AuthResponse, AuthResult, HttpMethod};
 use axum::{
@@ -92,8 +92,13 @@ pub(crate) fn router(auth: Arc<Alibi<TestSchema>>, jwt: JwtPlugin) -> AuthResult
     let jwks_auth = auth.clone();
     let local_auth = auth.clone();
     let local_origin = origin.clone();
+    let selection_auth = auth.clone();
+    let selection_jwt = jwt.clone();
     Ok(
         Router::new()
+            .route("/api/auth/__test/mcp-key-selection", get(move || async move {
+                render(key_selection(&selection_auth, &selection_jwt).await)
+            }))
             .route(
                 "/__test/mcp/prepare",
                 post(move || async move {
@@ -242,6 +247,90 @@ pub(crate) fn router(auth: Arc<Alibi<TestSchema>>, jwt: JwtPlugin) -> AuthResult
             )
             .route("/__test/mcp/introspect", post(introspect)),
     )
+}
+
+#[derive(Debug)]
+struct FixtureKeys(Vec<Value>);
+
+#[async_trait::async_trait]
+impl McpJwksFetch for FixtureKeys {
+    async fn fetch(&self) -> AuthResult<Value> {
+        Ok(json!({"keys": self.0}))
+    }
+}
+
+async fn key_selection(auth: &Alibi<TestSchema>, jwt: &JwtPlugin) -> AuthResult<AuthResponse> {
+    let claims = Map::from_iter([
+        ("iss".into(), json!(ISSUER)),
+        ("aud".into(), json!(AUDIENCE)),
+        ("azp".into(), json!("fixture-client")),
+        ("sub".into(), json!("member")),
+    ]);
+    let token = jwt
+        .sign_jwt(claims, &JwtSignOptions::default(), None, auth.context())
+        .await?;
+    let response = auth
+        .handle_request(AuthRequest::new(HttpMethod::Get, "/api/auth/jwks"))
+        .await?;
+    let jwks: Value = serde_json::from_slice(&response.body)?;
+    let key = jwks
+        .get("keys")
+        .and_then(Value::as_array)
+        .and_then(|keys| keys.first())
+        .and_then(Value::as_object)
+        .ok_or_else(|| AuthError::internal("Missing fixture signing key"))?;
+    let public = Value::Object(key.clone());
+    let with_ops = |ops| {
+        let mut key = key.clone();
+        _ = key.insert("key_ops".into(), ops);
+        Value::Object(key)
+    };
+    let cases = [
+        ("single", vec![public.clone()]),
+        ("ambiguous", vec![public.clone(), public.clone()]),
+        (
+            "duplicateOperations",
+            vec![with_ops(json!(["verify", "verify"])), public.clone()],
+        ),
+        (
+            "malformedOperations",
+            vec![with_ops(json!(["verify", 7])), public],
+        ),
+        ("missingVerify", vec![with_ops(json!(["sign"]))]),
+    ];
+    let url = url::Url::parse(&format!(
+        "{}/api/auth/__test/mcp-key-selection",
+        auth.context().config.base_url
+    ))
+    .map_err(|error| AuthError::internal(error.to_string()))?;
+    let mut request = AuthRequest::new(HttpMethod::Get, url.path()).with_url(url.clone());
+    _ = request
+        .headers
+        .insert("authorization".into(), format!("Bearer {token}"));
+    let mut results = Vec::new();
+    for (mode, keys) in cases {
+        let mut verification = McpVerificationOptions::new(ISSUER, AUDIENCE);
+        verification.jwks_fetch = Some(Arc::new(FixtureKeys(keys)));
+        let handler = McpRequestHandler::new(verification, McpAuthOptions::default())?;
+        let response = handler
+            .handle(&request, |_, _| async { Ok(AuthResponse::new(204)) })
+            .await;
+        let (status, invalid) = match response {
+            Ok(response) => (
+                response.status,
+                response
+                    .headers
+                    .get("www-authenticate")
+                    .is_some_and(|challenge| challenge.contains("error=\"invalid_token\"")),
+            ),
+            Err(AuthError::Internal(message)) if message == "multiple matching JWKS keys" => {
+                (500, false)
+            }
+            Err(error) => return Err(error),
+        };
+        results.push(json!({"mode": mode, "status": status, "invalid": invalid}));
+    }
+    AuthResponse::json(200, &results).map_err(AuthError::from)
 }
 
 fn request(origin: &str, uri: OriginalUri, headers: HeaderMap) -> AuthResult<AuthRequest> {

@@ -603,17 +603,17 @@ fn check_signature(
     let Some(keys) = jwks.get("keys").and_then(Value::as_array) else {
         return Signature::NoMatchingKey;
     };
-    let mut matches = 0;
-    for key in keys.iter().filter(|key| key_matches(key, kid, algorithm)) {
-        matches += 1;
-        if verify_key(key, algorithm, signed, signature) {
-            return Signature::Valid;
-        }
+    let mut candidates = keys.iter().filter(|key| key_matches(key, kid, algorithm));
+    let Some(key) = candidates.next() else {
+        return Signature::NoMatchingKey;
+    };
+    if candidates.next().is_some() {
+        return Signature::Ambiguous;
     }
-    match matches {
-        0 => Signature::NoMatchingKey,
-        1 => Signature::Invalid,
-        _ => Signature::Ambiguous,
+    if verify_key(key, algorithm, signed, signature) {
+        Signature::Valid
+    } else {
+        Signature::Invalid
     }
 }
 
@@ -637,11 +637,7 @@ fn key_matches(key: &Value, kid: Option<&str>, algorithm: &str) -> bool {
         && key
             .get("use")
             .is_none_or(|value| value.as_str() == Some("sig"))
-        && key.get("key_ops").is_none_or(|value| {
-            value
-                .as_array()
-                .is_some_and(|ops| ops.iter().any(|op| op.as_str() == Some("verify")))
-        })
+        && crate::oauth2::jwk_allows_verification(key)
         && key.get("d").is_none()
         && key.get("priv").is_none()
 }

@@ -2,6 +2,7 @@ import { createMcpProtectedRequestHandler, requireMcpAuth } from "@better-auth/m
 import type { betterAuth } from "better-auth";
 import { createInsufficientScopeError } from "better-auth/oauth2";
 import type { jwt } from "better-auth/plugins";
+import { errors } from "jose";
 
 const path = "/__test/mcp";
 const issuer = "https://issuer.fixture.test/mcp";
@@ -50,6 +51,14 @@ export function mcpAdmissionFixture(createAuth: () => McpAuth, baseURL: string) 
   let jwksFetches = 0;
   return async (request: Request): Promise<Response | undefined> => {
     switch (new URL(request.url).pathname) {
+      case "/api/auth/__test/mcp-key-selection":
+        return keySelection(
+          await auth.api.signJWT({
+            body: { payload: { iss: issuer, aud: audience, azp: "fixture-client", sub: "member" } },
+          }),
+          await auth.api.getJwks(),
+          request.url,
+        );
       case `${path}/local`:
         return local(request);
       case `${path}/remote`:
@@ -135,4 +144,37 @@ export function mcpAdmissionFixture(createAuth: () => McpAuth, baseURL: string) 
         return undefined;
     }
   };
+}
+
+async function keySelection(signed: { token: string }, jwks: { keys: object[] }, url: string) {
+  const [key] = jwks.keys;
+  if (!key) throw new Error("Missing fixture signing key");
+  const cases = {
+    single: [key],
+    ambiguous: [key, key],
+    duplicateOperations: [{ ...key, key_ops: ["verify", "verify"] }, key],
+    malformedOperations: [{ ...key, key_ops: ["verify", 7] }, key],
+    missingVerify: [{ ...key, key_ops: ["sign"] }],
+  };
+  const result = [];
+  for (const [mode, keys] of Object.entries(cases)) {
+    const handler = createMcpProtectedRequestHandler(
+      { issuer, audience, jwksFetch: async () => ({ keys }) },
+      () => new Response(null, { status: 204 }),
+    );
+    try {
+      const request = new Request(url, { headers: { authorization: `Bearer ${signed.token}` } });
+      const response = await handler(request);
+      result.push({
+        mode,
+        status: response.status,
+        invalid:
+          response.headers.get("www-authenticate")?.includes('error="invalid_token"') ?? false,
+      });
+    } catch (error) {
+      if (!(error instanceof errors.JWKSMultipleMatchingKeys)) throw error;
+      result.push({ mode, status: 500, invalid: false });
+    }
+  }
+  return Response.json(result);
 }

@@ -7,12 +7,31 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::{collections::HashMap, str::FromStr, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+    sync::Mutex,
+};
 
 pub const DPOP_AUTHORIZATION_SCHEME: &str = "DPoP";
 pub const BEARER_AUTHORIZATION_SCHEME: &str = "Bearer";
 pub const DPOP_PROOF_TYPE: &str = "dpop+jwt";
 pub const DPOP_SIGNING_ALGORITHMS: [&str; 5] = ["EdDSA", "ES256", "ES512", "PS256", "RS256"];
+
+/// A JWKS key with explicit operations is eligible only when it lists verify
+/// and every operation is a unique string.
+pub(crate) fn jwk_allows_verification(key: &Value) -> bool {
+    key.get("key_ops").is_none_or(|value| {
+        value.as_array().is_some_and(|operations| {
+            let mut unique = HashSet::new();
+            operations
+                .iter()
+                .all(|operation| operation.as_str().is_some_and(|name| unique.insert(name)))
+                && unique.contains("verify")
+        })
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct DpopError {
     pub code: Option<String>,

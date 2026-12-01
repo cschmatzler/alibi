@@ -2301,6 +2301,25 @@
       ]
     },
     {
+      "id": "mcp-jwks-key-selection",
+      "claim": "MCP verification requires a single eligible signing key. Duplicate matching keys fail verification, while malformed key operation arrays do not compete with an eligible key.",
+      "upstream": [
+        {
+          "id": "git:packages/core/src/oauth2/verify.ts#export:11878:12895:verifyJwsToken"
+        },
+        {
+          "id": "git:packages/core/src/oauth2/verify.ts#export:13031:13648:verifyJwsAccessToken"
+        }
+      ],
+      "scenarios": [
+        "MCP requires one eligible JWKS key and ignores malformed key operation arrays"
+      ],
+      "mutations": [
+        "wire:0b44b58989e5430125d8edcf",
+        "wire:fa45fb81853781638ecb5c04"
+      ]
+    },
+    {
       "id": "api-key-custom-expiration-policy",
       "claim": "Disabling custom expiration rejects caller-supplied lifetimes on create and update. The configured default is stored at creation and survives an unrelated update.",
       "upstream": [
