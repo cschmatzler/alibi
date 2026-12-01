@@ -1,6 +1,6 @@
 use alibi::telemetry::{
     BetterAuthTelemetry, BetterAuthTelemetryEvent, BetterAuthTelemetryOptions,
-    BetterAuthTelemetryTracker, ProjectTelemetry, TelemetryEvent,
+    BetterAuthTelemetryTracker, ProjectTelemetry, TelemetryEvent, get_telemetry_auth_config,
 };
 use alibi::{AuthError, AuthResult};
 use axum::{
@@ -50,6 +50,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/auth/__test/telemetry", get(probe))
         .route("/api/auth/__test/telemetry/projects", get(project_fixture))
+        .route("/api/auth/__test/telemetry/auth-config", get(auth_config_fixture))
         .route(
             "/api/auth/__test/telemetry/fingerprints",
             get(fingerprint_fixture),
@@ -456,4 +457,19 @@ async fn observe_containers(root: &std::path::Path) -> AuthResult<Value> {
         _ = results.insert(case.label, serde_json::to_value(detected)?);
     }
     Ok(Value::Object(results))
+}
+
+async fn auth_config_fixture() -> AuthResult<Json<Value>> {
+    #[derive(Deserialize)]
+    struct Case {
+        options: Value,
+        context: Option<Value>,
+    }
+    let cases: std::collections::BTreeMap<String, Case> = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/telemetry-auth-configuration.json"
+    ))?;
+    let configs: serde_json::Map<String, Value> = cases.into_iter().map(|(name, case)| {
+        (name, get_telemetry_auth_config(&case.options, case.context.as_ref()))
+    }).collect();
+    Ok(Json(json!({ "node": configs, "default": configs })))
 }

@@ -77,6 +77,7 @@ import { huggingfaceProviderFixture } from "./fixtures/huggingface-provider-fixt
 import { idStrategyFixture } from "./fixtures/id-strategy-fixture";
 import { instrumentationFixture } from "./fixtures/instrumentation-fixture.ts";
 import {
+  telemetryAuthConfigFixture,
   telemetryContainerFixture,
   telemetryFingerprintFixture,
   telemetryFixture,
@@ -3333,6 +3334,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/test-utils/cleanup" && request.method === "GET") {
         return testUtilsCleanup();
+      }
+      if (url.pathname === "/api/auth/__test/telemetry/auth-config" && request.method === "GET") {
+        return telemetryAuthConfigFixture();
       }
       if (url.pathname === "/api/auth/__test/telemetry/containers" && request.method === "GET") {
         return telemetryContainerFixture();

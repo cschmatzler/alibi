@@ -1,0 +1,726 @@
+{
+  "defaults": {
+    "options": {},
+    "expected": {
+      "emailVerification": {
+        "sendVerificationEmail": false,
+        "sendOnSignUp": false,
+        "sendOnSignIn": false,
+        "autoSignInAfterVerification": false,
+        "beforeEmailVerification": false,
+        "afterEmailVerification": false
+      },
+      "emailAndPassword": {
+        "enabled": false,
+        "disableSignUp": false,
+        "requireEmailVerification": false,
+        "sendResetPassword": false,
+        "onPasswordReset": false,
+        "password": {
+          "hash": false,
+          "verify": false
+        },
+        "autoSignIn": false,
+        "revokeSessionsOnPasswordReset": false
+      },
+      "socialProviders": [],
+      "user": {
+        "changeEmail": {
+          "sendChangeEmailConfirmation": false
+        }
+      },
+      "verification": {},
+      "session": {
+        "cookieCache": {}
+      },
+      "account": {
+        "accountLinking": {}
+      },
+      "hooks": {
+        "after": false,
+        "before": false
+      },
+      "secondaryStorage": false,
+      "advanced": {
+        "cookiePrefix": false,
+        "cookies": false,
+        "crossSubDomainCookies": {
+          "domain": false
+        },
+        "database": {},
+        "ipAddress": {},
+        "cookieAttributes": {
+          "domain": false
+        }
+      },
+      "rateLimit": {
+        "customStorage": false
+      },
+      "onAPIError": {
+        "onError": false
+      },
+      "logger": {
+        "log": false
+      },
+      "databaseHooks": {
+        "user": {
+          "create": {
+            "after": false,
+            "before": false
+          },
+          "update": {
+            "after": false,
+            "before": false
+          }
+        },
+        "session": {
+          "create": {
+            "after": false,
+            "before": false
+          },
+          "update": {
+            "after": false,
+            "before": false
+          }
+        },
+        "account": {
+          "create": {
+            "after": false,
+            "before": false
+          },
+          "update": {
+            "after": false,
+            "before": false
+          }
+        },
+        "verification": {
+          "create": {
+            "after": false,
+            "before": false
+          },
+          "update": {
+            "after": false,
+            "before": false
+          }
+        }
+      }
+    }
+  },
+  "configured": {
+    "context": {
+      "database": "sqlite",
+      "adapter": "kysely",
+      "unused": "omit-context-value"
+    },
+    "providerFactories": [
+      "google"
+    ],
+    "options": {
+      "baseURL": "https://private.example.test",
+      "secret": "omit-auth-secret",
+      "emailVerification": {
+        "sendVerificationEmail": true,
+        "sendOnSignUp": true,
+        "sendOnSignIn": true,
+        "autoSignInAfterVerification": true,
+        "beforeEmailVerification": true,
+        "afterEmailVerification": true,
+        "expiresIn": 120
+      },
+      "emailAndPassword": {
+        "enabled": true,
+        "disableSignUp": true,
+        "requireEmailVerification": true,
+        "sendResetPassword": true,
+        "onPasswordReset": true,
+        "autoSignIn": true,
+        "revokeSessionsOnPasswordReset": true,
+        "maxPasswordLength": 120,
+        "minPasswordLength": 12,
+        "resetPasswordTokenExpiresIn": 60,
+        "password": {
+          "hash": true,
+          "verify": true
+        }
+      },
+      "socialProviders": {
+        "github": {
+          "clientSecret": "omit-provider-secret",
+          "disableSignUp": false,
+          "disableImplicitSignUp": true,
+          "scope": [
+            "read:user"
+          ]
+        },
+        "google": {
+          "mapProfileToUser": true,
+          "disableDefaultScope": true,
+          "disableIdTokenSignIn": true,
+          "getUserInfo": true,
+          "overrideUserInfoOnSignIn": true,
+          "verifyIdToken": true,
+          "refreshAccessToken": true,
+          "prompt": "consent",
+          "disableSignUp": true,
+          "clientId": "omit-client-id"
+        },
+        "discord": null
+      },
+      "plugins": [
+        {
+          "id": "username",
+          "settings": "omit-plugin-settings"
+        },
+        {
+          "id": "admin"
+        }
+      ],
+      "user": {
+        "modelName": "customers",
+        "fields": {
+          "name": "displayName"
+        },
+        "additionalFields": {
+          "locale": {
+            "type": "string",
+            "required": false
+          }
+        },
+        "changeEmail": {
+          "enabled": false,
+          "sendChangeEmailConfirmation": true
+        }
+      },
+      "verification": {
+        "modelName": "proofs",
+        "disableCleanup": true,
+        "fields": {
+          "value": "secretProof"
+        }
+      },
+      "session": {
+        "modelName": "active_sessions",
+        "cookieCache": {
+          "enabled": true,
+          "maxAge": 120,
+          "strategy": "jwt",
+          "refreshCache": true
+        },
+        "additionalFields": {
+          "region": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "token": "session_token"
+        },
+        "disableSessionRefresh": true,
+        "expiresIn": 3600,
+        "freshAge": 30,
+        "preserveSessionInDatabase": false,
+        "storeSessionInDatabase": true,
+        "updateAge": 0
+      },
+      "account": {
+        "modelName": "linked_accounts",
+        "fields": {
+          "accountId": "external_id"
+        },
+        "encryptOAuthTokens": true,
+        "updateAccountOnSignIn": false,
+        "accountLinking": {
+          "enabled": true,
+          "trustedProviders": [
+            "github"
+          ],
+          "updateUserInfoOnLink": true,
+          "allowUnlinkingAll": false
+        }
+      },
+      "hooks": {
+        "after": false,
+        "before": true
+      },
+      "secondaryStorage": {},
+      "advanced": {
+        "cookiePrefix": "omit-cookie-prefix",
+        "cookies": {
+          "session_token": "omit-cookie-setting"
+        },
+        "crossSubDomainCookies": {
+          "domain": "omit-cookie-domain.test",
+          "enabled": true,
+          "additionalCookies": [
+            "account"
+          ]
+        },
+        "database": {
+          "generateId": "serial",
+          "defaultFindManyLimit": 42
+        },
+        "useSecureCookies": true,
+        "ipAddress": {
+          "disableIpTracking": true,
+          "ipAddressHeaders": [
+            "cf-connecting-ip"
+          ]
+        },
+        "disableCSRFCheck": false,
+        "defaultCookieAttributes": {
+          "expires": "2030-01-01T00:00:00.000Z",
+          "secure": true,
+          "sameSite": "strict",
+          "domain": "omit-default-cookie-domain.test",
+          "path": "/auth",
+          "httpOnly": false
+        }
+      },
+      "trustedOrigins": [
+        "https://hidden-one.example",
+        "https://hidden-two.example"
+      ],
+      "rateLimit": {
+        "storage": "database",
+        "modelName": "request_quota",
+        "window": 30,
+        "customStorage": {},
+        "enabled": true,
+        "max": 6
+      },
+      "onAPIError": {
+        "errorURL": "/errors",
+        "onError": true,
+        "throw": false
+      },
+      "logger": {
+        "disabled": true,
+        "level": "warn",
+        "log": true
+      },
+      "databaseHooks": {
+        "user": {
+          "create": {
+            "after": true,
+            "before": false
+          },
+          "update": {
+            "after": true,
+            "before": false
+          }
+        },
+        "session": {
+          "create": {
+            "after": true,
+            "before": false
+          },
+          "update": {
+            "after": true,
+            "before": false
+          }
+        },
+        "account": {
+          "create": {
+            "after": true,
+            "before": false
+          },
+          "update": {
+            "after": true,
+            "before": false
+          }
+        },
+        "verification": {
+          "create": {
+            "after": true,
+            "before": false
+          },
+          "update": {
+            "after": true,
+            "before": false
+          }
+        }
+      }
+    },
+    "expected": {
+      "database": "sqlite",
+      "adapter": "kysely",
+      "emailVerification": {
+        "sendVerificationEmail": true,
+        "sendOnSignUp": true,
+        "sendOnSignIn": true,
+        "autoSignInAfterVerification": true,
+        "expiresIn": 120,
+        "beforeEmailVerification": true,
+        "afterEmailVerification": true
+      },
+      "emailAndPassword": {
+        "enabled": true,
+        "disableSignUp": true,
+        "requireEmailVerification": true,
+        "maxPasswordLength": 120,
+        "minPasswordLength": 12,
+        "sendResetPassword": true,
+        "resetPasswordTokenExpiresIn": 60,
+        "onPasswordReset": true,
+        "password": {
+          "hash": true,
+          "verify": true
+        },
+        "autoSignIn": true,
+        "revokeSessionsOnPasswordReset": true
+      },
+      "socialProviders": [
+        {
+          "id": "github",
+          "mapProfileToUser": false,
+          "disableDefaultScope": false,
+          "disableIdTokenSignIn": false,
+          "disableImplicitSignUp": true,
+          "disableSignUp": false,
+          "getUserInfo": false,
+          "overrideUserInfoOnSignIn": false,
+          "verifyIdToken": false,
+          "scope": [
+            "read:user"
+          ],
+          "refreshAccessToken": false
+        },
+        {
+          "id": "google",
+          "mapProfileToUser": true,
+          "disableDefaultScope": true,
+          "disableIdTokenSignIn": true,
+          "disableSignUp": true,
+          "getUserInfo": true,
+          "overrideUserInfoOnSignIn": true,
+          "prompt": "consent",
+          "verifyIdToken": true,
+          "refreshAccessToken": true
+        },
+        {}
+      ],
+      "plugins": [
+        "username",
+        "admin"
+      ],
+      "user": {
+        "modelName": "customers",
+        "fields": {
+          "name": "displayName"
+        },
+        "additionalFields": {
+          "locale": {
+            "type": "string",
+            "required": false
+          }
+        },
+        "changeEmail": {
+          "enabled": false,
+          "sendChangeEmailConfirmation": true
+        }
+      },
+      "verification": {
+        "modelName": "proofs",
+        "disableCleanup": true,
+        "fields": {
+          "value": "secretProof"
+        }
+      },
+      "session": {
+        "modelName": "active_sessions",
+        "additionalFields": {
+          "region": {
+            "type": "string"
+          }
+        },
+        "cookieCache": {
+          "enabled": true,
+          "maxAge": 120,
+          "strategy": "jwt"
+        },
+        "disableSessionRefresh": true,
+        "expiresIn": 3600,
+        "fields": {
+          "token": "session_token"
+        },
+        "freshAge": 30,
+        "preserveSessionInDatabase": false,
+        "storeSessionInDatabase": true,
+        "updateAge": 0
+      },
+      "account": {
+        "modelName": "linked_accounts",
+        "fields": {
+          "accountId": "external_id"
+        },
+        "encryptOAuthTokens": true,
+        "updateAccountOnSignIn": false,
+        "accountLinking": {
+          "enabled": true,
+          "trustedProviders": [
+            "github"
+          ],
+          "updateUserInfoOnLink": true,
+          "allowUnlinkingAll": false
+        }
+      },
+      "hooks": {
+        "after": false,
+        "before": true
+      },
+      "secondaryStorage": true,
+      "advanced": {
+        "cookiePrefix": true,
+        "cookies": true,
+        "crossSubDomainCookies": {
+          "domain": true,
+          "enabled": true,
+          "additionalCookies": [
+            "account"
+          ]
+        },
+        "database": {
+          "generateId": "serial",
+          "defaultFindManyLimit": 42
+        },
+        "useSecureCookies": true,
+        "ipAddress": {
+          "disableIpTracking": true,
+          "ipAddressHeaders": [
+            "cf-connecting-ip"
+          ]
+        },
+        "disableCSRFCheck": false,
+        "cookieAttributes": {
+          "expires": "2030-01-01T00:00:00.000Z",
+          "secure": true,
+          "sameSite": "strict",
+          "domain": true,
+          "path": "/auth",
+          "httpOnly": false
+        }
+      },
+      "trustedOrigins": 2,
+      "rateLimit": {
+        "storage": "database",
+        "modelName": "request_quota",
+        "window": 30,
+        "customStorage": true,
+        "enabled": true,
+        "max": 6
+      },
+      "onAPIError": {
+        "errorURL": "/errors",
+        "onError": true,
+        "throw": false
+      },
+      "logger": {
+        "disabled": true,
+        "level": "warn",
+        "log": true
+      },
+      "databaseHooks": {
+        "user": {
+          "create": {
+            "after": true,
+            "before": false
+          },
+          "update": {
+            "after": true,
+            "before": false
+          }
+        },
+        "session": {
+          "create": {
+            "after": true,
+            "before": false
+          },
+          "update": {
+            "after": true,
+            "before": false
+          }
+        },
+        "account": {
+          "create": {
+            "after": true,
+            "before": false
+          },
+          "update": {
+            "after": true,
+            "before": false
+          }
+        },
+        "verification": {
+          "create": {
+            "after": true,
+            "before": false
+          },
+          "update": {
+            "after": true,
+            "before": false
+          }
+        }
+      }
+    }
+  },
+  "explicitDefaults": {
+    "options": {
+      "trustedOrigins": [],
+      "plugins": [],
+      "emailVerification": {
+        "expiresIn": 0,
+        "sendOnSignIn": false
+      },
+      "session": {
+        "updateAge": 0,
+        "cookieCache": {
+          "enabled": false
+        }
+      },
+      "advanced": {
+        "cookiePrefix": "",
+        "defaultCookieAttributes": {
+          "path": "",
+          "domain": ""
+        }
+      },
+      "socialProviders": {
+        "1": {},
+        "3": null,
+        "custom": {}
+      }
+    },
+    "expected": {
+      "emailVerification": {
+        "sendVerificationEmail": false,
+        "sendOnSignUp": false,
+        "sendOnSignIn": false,
+        "autoSignInAfterVerification": false,
+        "expiresIn": 0,
+        "beforeEmailVerification": false,
+        "afterEmailVerification": false
+      },
+      "emailAndPassword": {
+        "enabled": false,
+        "disableSignUp": false,
+        "requireEmailVerification": false,
+        "sendResetPassword": false,
+        "onPasswordReset": false,
+        "password": {
+          "hash": false,
+          "verify": false
+        },
+        "autoSignIn": false,
+        "revokeSessionsOnPasswordReset": false
+      },
+      "socialProviders": [
+        {
+          "id": "1",
+          "mapProfileToUser": false,
+          "disableDefaultScope": false,
+          "disableIdTokenSignIn": false,
+          "getUserInfo": false,
+          "overrideUserInfoOnSignIn": false,
+          "verifyIdToken": false,
+          "refreshAccessToken": false
+        },
+        {},
+        {
+          "id": "custom",
+          "mapProfileToUser": false,
+          "disableDefaultScope": false,
+          "disableIdTokenSignIn": false,
+          "getUserInfo": false,
+          "overrideUserInfoOnSignIn": false,
+          "verifyIdToken": false,
+          "refreshAccessToken": false
+        }
+      ],
+      "plugins": [],
+      "user": {
+        "changeEmail": {
+          "sendChangeEmailConfirmation": false
+        }
+      },
+      "verification": {},
+      "session": {
+        "cookieCache": {
+          "enabled": false
+        },
+        "updateAge": 0
+      },
+      "account": {
+        "accountLinking": {}
+      },
+      "hooks": {
+        "after": false,
+        "before": false
+      },
+      "secondaryStorage": false,
+      "advanced": {
+        "cookiePrefix": false,
+        "cookies": false,
+        "crossSubDomainCookies": {
+          "domain": false
+        },
+        "database": {},
+        "ipAddress": {},
+        "cookieAttributes": {
+          "domain": false,
+          "path": ""
+        }
+      },
+      "trustedOrigins": 0,
+      "rateLimit": {
+        "customStorage": false
+      },
+      "onAPIError": {
+        "onError": false
+      },
+      "logger": {
+        "log": false
+      },
+      "databaseHooks": {
+        "user": {
+          "create": {
+            "after": false,
+            "before": false
+          },
+          "update": {
+            "after": false,
+            "before": false
+          }
+        },
+        "session": {
+          "create": {
+            "after": false,
+            "before": false
+          },
+          "update": {
+            "after": false,
+            "before": false
+          }
+        },
+        "account": {
+          "create": {
+            "after": false,
+            "before": false
+          },
+          "update": {
+            "after": false,
+            "before": false
+          }
+        },
+        "verification": {
+          "create": {
+            "after": false,
+            "before": false
+          },
+          "update": {
+            "after": false,
+            "before": false
+          }
+        }
+      }
+    }
+  }
+}

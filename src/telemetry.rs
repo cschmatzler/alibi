@@ -1,10 +1,12 @@
 //! Application-owned telemetry and the Better Auth event format.
 
+mod auth_config;
 mod better_auth;
 mod project;
 mod system;
 
 use async_trait::async_trait;
+pub use auth_config::get_telemetry_auth_config;
 pub use better_auth::{
     BetterAuthTelemetry, BetterAuthTelemetryEvent, BetterAuthTelemetryOptions,
     BetterAuthTelemetryTracker,

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
 import { expect } from "vitest";
 
@@ -170,7 +171,9 @@ compatScenario(
       containerOnWslVersion: ordinary,
     };
     return assertExactJsonModel(expected, async () => {
-      const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/telemetry/containers`);
+      const response = await ctx
+        .actor()
+        .fetch(`${ctx.baseURL}/api/auth/__test/telemetry/containers`);
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")?.split(";")[0]).toBe("application/json");
       return response;
@@ -178,4 +181,26 @@ compatScenario(
   },
   [],
   120_000,
+);
+
+compatScenario(
+  "telemetry reports auth settings and callback presence while limiting configuration fields",
+  async (ctx) => {
+    const cases = JSON.parse(
+      await readFile(
+        new URL("../../../../fixtures/telemetry-auth-configuration.json", import.meta.url),
+        "utf8",
+      ),
+    ) as Record<string, { expected: unknown }>;
+    const expected = Object.fromEntries(
+      Object.entries(cases).map(([name, { expected }]) => [name, expected]),
+    );
+    return assertExactJsonModel({ node: expected, default: expected }, async () => {
+      const response = await ctx
+        .actor()
+        .fetch(`${ctx.baseURL}/api/auth/__test/telemetry/auth-config`);
+      expect(response.status).toBe(200);
+      return response;
+    });
+  },
 );

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createTelemetry } from "@better-auth/telemetry";
+import { createTelemetry, getTelemetryAuthConfig } from "@better-auth/telemetry";
 
 import { serveFixture } from "../http.ts";
 import { runProgram } from "./cli-runner.ts";
@@ -201,4 +201,41 @@ async function telemetryProbeCases(fixture: string, probe: string) {
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+}
+
+export async function telemetryAuthConfigFixture() {
+  type Arguments = Parameters<typeof getTelemetryAuthConfig>;
+  const cases = JSON.parse(
+    await readFile(
+      new URL("../../fixtures/telemetry-auth-configuration.json", import.meta.url),
+      "utf8",
+    ),
+  ) as Record<
+    string,
+    {
+      options: { socialProviders?: Record<string, unknown> };
+      context?: Arguments[1];
+      providerFactories?: string[];
+    }
+  >;
+  const defaultEntry = new URL(
+    "../node_modules/@better-auth/telemetry/dist/index.mjs",
+    import.meta.url,
+  );
+  const { getTelemetryAuthConfig: getDefaultAuthConfig } = (await import(defaultEntry.href)) as {
+    getTelemetryAuthConfig: typeof getTelemetryAuthConfig;
+  };
+  const node = Object.create(null) as Record<string, unknown>;
+  const fallback = Object.create(null) as Record<string, unknown>;
+  for (const [name, input] of Object.entries(cases)) {
+    for (const id of input.providerFactories ?? []) {
+      const providers = input.options.socialProviders!;
+      const provider = providers[id];
+      providers[id] = async () => provider;
+    }
+    const options = input.options as Arguments[0];
+    node[name] = await getTelemetryAuthConfig(options, input.context);
+    fallback[name] = await getDefaultAuthConfig(options, input.context);
+  }
+  return Response.json({ node, default: fallback });
 }

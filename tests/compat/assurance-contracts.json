@@ -2600,6 +2600,36 @@
       ]
     },
     {
+      "id": "telemetry-auth-configuration",
+      "claim": "The telemetry configuration fingerprint preserves reported auth settings, records callback presence, and omits credentials and private cookie and origin values.",
+      "upstream": [
+        {
+          "id": "git:packages/telemetry/src/detectors/detect-auth-config.ts#export:118:7557:getTelemetryAuthConfig"
+        },
+        {
+          "id": "git:packages/telemetry/src/index.ts#export:774:796:getTelemetryAuthConfig"
+        },
+        {
+          "id": "git:packages/telemetry/src/node.ts#export:810:832:getTelemetryAuthConfig"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/index.mjs#export:13992:14014:getTelemetryAuthConfig"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#export:16644:16666:getTelemetryAuthConfig"
+        }
+      ],
+      "scenarios": [
+        "telemetry reports auth settings and callback presence while limiting configuration fields"
+      ],
+      "mutations": [
+        "npm:@better-auth/telemetry/dist/index.mjs#negate-condition:2055:2057",
+        "npm:@better-auth/telemetry/dist/index.mjs#negate-condition:2090:2113",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:2180:2182",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:2215:2238"
+      ]
+    },
+    {
       "id": "release-tooling-collection",
       "claim": "Release collection reads consumed changesets, groups entries across packages, resolves beta history, deduplicates cherry-picked PRs, and validates the manifest before writing artifacts.",
       "upstream": [
