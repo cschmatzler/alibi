@@ -1,3 +1,8 @@
+mod failure;
+mod output;
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+pub(super) use failure::Failure;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
@@ -70,14 +75,11 @@ pub(super) struct Gateway {
 }
 
 impl Gateway {
-    pub(super) fn from_environment() -> Result<Self, String> {
+    pub(super) fn from_environment() -> Result<Self, Failure> {
         let (key, auth_method) = crate::release::environment("AI_GATEWAY_API_KEY")
             .map(|key| (key, "api-key"))
-            .or_else(|| crate::release::environment("VERCEL_OIDC_TOKEN").map(|key| (key, "oidc")))
-            .ok_or_else(|| {
-                "AI Gateway credentials are required. Set AI_GATEWAY_API_KEY or VERCEL_OIDC_TOKEN."
-                    .to_owned()
-            })?;
+            .or_else(|| oidc_token().map(|key| (key, "oidc")))
+            .ok_or_else(Failure::unauthenticated)?;
         let base = crate::release::environment("AI_GATEWAY_BASE_URL")
             .unwrap_or_else(|| DEFAULT_URL.into());
         let endpoint = format!("{}/language-model", base.trim_end_matches('/'));
@@ -98,7 +100,7 @@ impl Gateway {
         phase: Phase,
         prompt: String,
         ids: &[&str],
-    ) -> Result<Map<String, Value>, String> {
+    ) -> Result<Map<String, Value>, Failure> {
         let body = json!({
             "maxOutputTokens": MAX_TOKENS,
             "temperature": 0,
@@ -116,12 +118,11 @@ impl Gateway {
         let raw = tokio::time::timeout(DEADLINE, self.request(phase, &body))
             .await
             .map_err(|_| format!("AI generation {} timed out", phase.name()))??;
-        decode_output(phase, ids, &raw)
+        output::decode(phase, ids, &raw)
     }
 
-    async fn request(&self, phase: Phase, body: &Value) -> Result<Value, String> {
-        let mut retries = 0;
-        loop {
+    async fn request(&self, phase: Phase, body: &Value) -> Result<Value, Failure> {
+        for attempt in 1..=3 {
             let response = self
                 .client
                 .post(&self.endpoint)
@@ -133,30 +134,53 @@ impl Gateway {
                 .header("ai-language-model-streaming", "false")
                 .json(body)
                 .send()
-                .await
-                .map_err(|error| format!("AI generation {} failed: {error}", phase.name()))?;
-            let status = response.status();
-            if status.is_success() {
-                return response.json().await.map_err(|error| error.to_string());
-            }
-            if retries < 2 && (status.is_server_error() || matches!(status.as_u16(), 408 | 429)) {
-                let delay = response
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .map_or_else(|| Duration::from_secs(2 << retries), Duration::from_secs);
-                tokio::time::sleep(delay).await;
-                retries += 1;
-                continue;
-            }
-            let payload: Value = response.json().await.unwrap_or_default();
-            let message = payload.pointer("/error/message").and_then(Value::as_str);
-            return Err(
-                message.map_or_else(|| format!("AI Gateway returned {status}"), str::to_owned)
-            );
+                .await;
+            let (failure, headers) = match response {
+                Ok(response) => {
+                    let status = response.status();
+                    let headers = response.headers().clone();
+                    let payload = response.json().await;
+                    if status.is_success()
+                        && let Ok(payload) = payload
+                    {
+                        return Ok(payload);
+                    }
+                    (Failure::http(status, &payload.unwrap_or_default()), headers)
+                }
+                Err(_) => (
+                    Failure::invalid_response(true),
+                    reqwest::header::HeaderMap::new(),
+                ),
+            };
+            let Some(delay) = failure.retry_delay(attempt, &headers) else {
+                return Err(failure.final_attempt(attempt));
+            };
+            tokio::time::sleep(delay).await;
         }
+        unreachable!("the final attempt returns a result")
     }
+}
+
+fn oidc_token() -> Option<String> {
+    let token = crate::release::environment("VERCEL_OIDC_TOKEN")?;
+    let mut parts = token.split('.');
+    let payload = parts.nth(1)?;
+    _ = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let payload: Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?)
+            .ok()?;
+    let now = std::time::UNIX_EPOCH.elapsed().ok()?.as_secs_f64();
+    if payload
+        .get("exp")
+        .and_then(Value::as_f64)
+        .is_some_and(|expires| expires < now)
+    {
+        return None;
+    }
+    Some(token)
 }
 
 fn strict_object(properties: Map<String, Value>) -> Map<String, Value> {
@@ -208,88 +232,4 @@ fn schema(phase: Phase, ids: &[&str]) -> Value {
         Value::Object(keyed),
     )])));
     Value::Object(output)
-}
-
-fn decode_output(phase: Phase, ids: &[&str], raw: &Value) -> Result<Map<String, Value>, String> {
-    let text = raw
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
-        .collect::<String>();
-    if text.is_empty() {
-        return Err(format!(
-            "AI generation {} returned no structured output",
-            phase.name()
-        ));
-    }
-    let tokens = |path| raw.pointer(path).and_then(Value::as_u64);
-    let usage = tokens("/usage/inputTokens/total")
-        .zip(tokens("/usage/outputTokens/total"))
-        .and_then(|(input, output)| input.checked_add(output))
-        .map_or_else(|| "unknown".to_owned(), |usage| usage.to_string());
-    let reason = raw
-        .pointer("/finishReason/unified")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown");
-    let invalid = |detail| {
-        format!(
-            "AI generation {} did not match its schema ({}, {usage} tokens, finish reason: {reason}): {detail}",
-            phase.name(),
-            phase.model()
-        )
-    };
-    let mut output: Map<String, Value> = serde_json::from_str(&text).map_err(|error| {
-        invalid(if error.is_data() {
-            "schema validation failed"
-        } else {
-            "output was not valid JSON"
-        })
-    })?;
-    if output.len() != 1 {
-        return Err(invalid("schema validation failed"));
-    }
-    let Some(Value::Object(mut rows)) = output.remove(phase.field()) else {
-        return Err(invalid("schema validation failed"));
-    };
-    if rows.len() != ids.len()
-        || ids
-            .iter()
-            .any(|id| !rows.get(*id).is_some_and(|row| valid_row(phase, row)))
-    {
-        return Err(invalid("schema validation failed"));
-    }
-    if phase.is_review() {
-        for fields in rows.values_mut().filter_map(Value::as_object_mut) {
-            if let Some(Value::String(feedback)) = fields.get_mut("feedback") {
-                *feedback = super::super::markdown::trim(feedback).to_owned();
-            }
-        }
-    }
-    println!("AI generation: {} ({usage} tokens)", phase.model());
-    Ok(rows)
-}
-
-fn valid_row(phase: Phase, value: &Value) -> bool {
-    let Some(row) = value.as_object() else {
-        return false;
-    };
-    if row.len() != 2 {
-        return false;
-    }
-    if phase.is_review() {
-        row.get("approved").is_some_and(Value::is_boolean)
-            && match row.get("feedback") {
-                Some(Value::Null) => true,
-                Some(Value::String(text)) => {
-                    (1..=500).contains(&super::super::markdown::trim(text).chars().count())
-                }
-                _ => false,
-            }
-    } else {
-        row.get("title").is_some_and(Value::is_string)
-            && matches!(row.get("migration"), Some(Value::Null | Value::String(_)))
-    }
 }

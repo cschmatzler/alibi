@@ -2754,6 +2754,24 @@
       ]
     },
     {
+      "id": "release-tooling-rewrite-gateway-failures",
+      "claim": "Release rewriting handles API-key and OIDC credentials, retries eligible responses, reports schema issues without generated copy, and preserves deterministic fallback when a repair generation fails.",
+      "upstream": [
+        { "id": "git:packages/release-tooling/src/ai/generate-structured.ts#export:2076:3261:generateStructured" }
+      ],
+      "scenarios": [
+        "release rewrite matches Gateway authentication, structured errors, retries and repair failure"
+      ],
+      "mutations": [
+        "wire:a8920ad7134b79a724eca47a",
+        "wire:5f8455238bfeb379a8e50c84",
+        "wire:a27100fa75e7c369da884ee1",
+        "wire:598dbd89494033bb94b1d6e0",
+        "wire:e8d6686071a7cc8f8747208c",
+        "wire:f0668b19033c9c1363a929b6"
+      ]
+    },
+    {
       "id": "release-tooling-json-syntax",
       "claim": "Malformed release manifests, rewrites, comment fallbacks, and changeset state produce the Node JSON syntax message with exit code one and leave output artifacts absent.",
       "upstream": [

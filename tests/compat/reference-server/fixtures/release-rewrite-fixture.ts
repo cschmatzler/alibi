@@ -7,6 +7,7 @@ import { collectCliExit } from "./cli-runner";
 import { withReleaseSource } from "./release-render-fixture";
 
 const execute = promisify(execFile);
+const oidcToken = "e30.eyJleHAiOjQxMDI0NDQ4MDB9.signature";
 
 const program = `
 import { readFileSync, writeFileSync } from "node:fs";
@@ -29,13 +30,15 @@ globalThis.fetch = async (target, options) => {
     protocol: headers.get("ai-gateway-protocol-version"),
     streaming: headers.get("ai-language-model-streaming"),
     authMethod: headers.get("ai-gateway-auth-method"),
-    authenticated: headers.get("authorization") === "Bearer fixture-token",
+    authenticated: ["Bearer fixture-token", "Bearer ${oidcToken}"].includes(headers.get("authorization")),
   });
   const reply = replies.shift();
   if (reply === undefined) throw new Error("Unexpected Gateway call");
-  if (reply.error) return Response.json({ error: reply.error }, { status: 400 });
+  if (reply.http) {
+    return Response.json(reply.http.body, { status: reply.http.status, headers: reply.http.headers });
+  }
   return Response.json({
-    content: [{ type: "text", text: JSON.stringify(reply) }],
+    content: [{ type: "text", text: reply.text ?? JSON.stringify(reply) }],
     finishReason: { unified: "stop", raw: "stop" },
     usage: { inputTokens: { total: 3 }, outputTokens: { total: 5 } },
     warnings: [],
@@ -46,7 +49,11 @@ writeFileSync(receiptPath, JSON.stringify(requests));
 `;
 
 export async function releaseRewriteFixture(request: Request) {
-  const cases = (await request.json()) as { context: unknown; replies: unknown[] }[];
+  const cases = (await request.json()) as {
+    context: unknown;
+    replies: unknown[];
+    credentials?: "api-key" | "both" | "oidc" | "none";
+  }[];
   return withReleaseSource(async (checkout) => {
     const script = join(checkout, "compat-release-rewrite.mjs");
     await writeFile(script, program);
@@ -62,6 +69,7 @@ export async function releaseRewriteFixture(request: Request) {
         writeFile(replies, JSON.stringify(input.replies)),
         writeFile(actions, ""),
       ]);
+      const credentials = input.credentials ?? "api-key";
       const result = await collectCliExit(
         execute(process.execPath, [script, context, output, replies, requests], {
           cwd: checkout,
@@ -70,7 +78,11 @@ export async function releaseRewriteFixture(request: Request) {
             PATH: process.env.PATH,
             NO_COLOR: "1",
             GITHUB_OUTPUT: actions,
-            AI_GATEWAY_API_KEY: "fixture-token",
+            NODE_ENV: "production",
+            AI_GATEWAY_API_KEY: ["api-key", "both"].includes(credentials)
+              ? "fixture-token"
+              : undefined,
+            VERCEL_OIDC_TOKEN: ["oidc", "both"].includes(credentials) ? oidcToken : undefined,
           },
         }),
       );

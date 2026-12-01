@@ -4,7 +4,7 @@ mod gateway;
 use super::approve_rewrite;
 use super::input::{Rewrite, Rewrites};
 use context::{Context, Entry};
-use gateway::{Gateway, Phase};
+use gateway::{Failure, Gateway, Phase};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -160,7 +160,7 @@ async fn repair<'a>(
     batch: &Batch<'a>,
     feedback: &IndexMap<&'a str, Repair>,
     decisions: &mut Decisions<'a>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let ids: Vec<_> = feedback.keys().copied().collect();
     let repair_context: Batch<'a> = ids
         .iter()
@@ -200,7 +200,7 @@ async fn review(
     batch: &Batch<'_>,
     rewrites: &[Rewrite],
     ids: &[&str],
-) -> Result<serde_json::Map<String, Value>, String> {
+) -> Result<serde_json::Map<String, Value>, Failure> {
     let prompt = serde_json::to_string_pretty(&json!({ "context": batch, "rewrites": rewrites }))
         .map_err(encode_error)?;
     gateway.generate(phase, prompt, ids).await
@@ -211,15 +211,15 @@ async fn generate_rewrites(
     phase: Phase,
     prompt: String,
     ids: &[&str],
-) -> Result<Vec<Rewrite>, String> {
+) -> Result<Vec<Rewrite>, Failure> {
     let mut rows = gateway.generate(phase, prompt, ids).await?;
     ids.iter()
         .map(|&id| {
             let Some(Value::Object(mut entry)) = rows.remove(id) else {
-                return Err(format!("AI result for {id} is missing"));
+                return Err(format!("AI result for {id} is missing").into());
             };
             _ = entry.insert("id".into(), id.into());
-            serde_json::from_value(Value::Object(entry)).map_err(encode_error)
+            Ok(serde_json::from_value(Value::Object(entry)).map_err(encode_error)?)
         })
         .collect()
 }

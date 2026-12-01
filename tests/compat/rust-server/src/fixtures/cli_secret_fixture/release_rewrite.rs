@@ -3,7 +3,8 @@ use alibi::{AuthError, AuthResult};
 use axum::{
     Json, Router,
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     routing::post,
 };
 use serde::Deserialize;
@@ -13,10 +14,24 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::{process::Command, sync::Mutex};
 
+const OIDC_TOKEN: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDB9.signature";
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Credentials {
+    #[default]
+    ApiKey,
+    Both,
+    Oidc,
+    None,
+}
+
 #[derive(Deserialize)]
 pub(super) struct RewriteCase {
     context: Value,
     replies: VecDeque<Value>,
+    #[serde(default)]
+    credentials: Credentials,
 }
 
 #[derive(Default)]
@@ -29,7 +44,7 @@ async fn generate(
     State(gateway): State<Arc<Mutex<Gateway>>>,
     headers: HeaderMap,
     Json(mut body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
+) -> Response {
     if let Some(headers) = body.get_mut("headers").and_then(Value::as_object_mut) {
         _ = headers.remove("user-agent");
     }
@@ -42,26 +57,56 @@ async fn generate(
         "protocol": header("ai-gateway-protocol-version"),
         "streaming": header("ai-language-model-streaming"),
         "authMethod": header("ai-gateway-auth-method"),
-        "authenticated": header("authorization") == Some("Bearer fixture-token"),
+        "authenticated": header("authorization") == Some("Bearer fixture-token")
+            || header("authorization").and_then(|value| value.strip_prefix("Bearer ")) == Some(OIDC_TOKEN),
     }));
     let Some(reply) = gateway.replies.pop_front() else {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": { "message": "Unexpected Gateway call" } })),
-        );
+        )
+            .into_response();
     };
-    if let Some(error) = reply.get("error") {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": error })));
+    if let Some(http) = reply.get("http") {
+        let status = http
+            .get("status")
+            .and_then(Value::as_u64)
+            .and_then(|code| u16::try_from(code).ok())
+            .and_then(|code| StatusCode::from_u16(code).ok())
+            .unwrap_or(StatusCode::BAD_REQUEST);
+        let headers: HeaderMap = http
+            .get("headers")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| {
+                Some((
+                    HeaderName::from_bytes(name.as_bytes()).ok()?,
+                    HeaderValue::from_str(value.as_str()?).ok()?,
+                ))
+            })
+            .collect();
+        return (
+            status,
+            headers,
+            Json(http.get("body").cloned().unwrap_or_default()),
+        )
+            .into_response();
     }
+    let text = reply
+        .get("text")
+        .and_then(Value::as_str)
+        .map_or_else(|| reply.to_string(), str::to_owned);
     (
         StatusCode::OK,
         Json(json!({
-            "content": [{ "type": "text", "text": reply.to_string() }],
+            "content": [{ "type": "text", "text": text }],
             "finishReason": { "unified": "stop", "raw": "stop" },
             "usage": { "inputTokens": { "total": 3 }, "outputTokens": { "total": 5 } },
             "warnings": [],
         })),
     )
+        .into_response()
 }
 
 pub(super) async fn probe(Json(cases): Json<Vec<RewriteCase>>) -> AuthResult<Json<Vec<Value>>> {
@@ -100,18 +145,26 @@ async fn observe(
             .map_err(io_error)?;
         let endpoint = format!("http://{}/v4/ai", server.local_addr().map_err(io_error)?);
         let task = tokio::spawn(async move { axum::serve(server, routes).await });
-        let result = Command::new(executable)
+        let mut command = Command::new(executable);
+        command
             .args(["release", "rewrite", "--context"])
             .arg(&context)
             .arg("--output")
             .arg(&output)
             .env("GITHUB_WORKSPACE", directory)
             .env("GITHUB_OUTPUT", &actions)
-            .env("AI_GATEWAY_API_KEY", "fixture-token")
             .env("AI_GATEWAY_BASE_URL", endpoint)
-            .kill_on_drop(true)
-            .output()
-            .await;
+            .env("NODE_ENV", "production")
+            .env_remove("AI_GATEWAY_API_KEY")
+            .env_remove("VERCEL_OIDC_TOKEN")
+            .kill_on_drop(true);
+        if matches!(case.credentials, Credentials::ApiKey | Credentials::Both) {
+            command.env("AI_GATEWAY_API_KEY", "fixture-token");
+        }
+        if matches!(case.credentials, Credentials::Oidc | Credentials::Both) {
+            command.env("VERCEL_OIDC_TOKEN", OIDC_TOKEN);
+        }
+        let result = command.output().await;
         task.abort();
         let receipt = observe_artifact(result.map_err(io_error)?, &output, Some(&context)).await?;
         let Value::Object(mut receipt) = receipt else {

@@ -167,3 +167,90 @@ compatScenario(
   [],
   120_000,
 );
+
+compatScenario(
+  "release rewrite matches Gateway authentication, structured errors, retries and repair failure",
+  async (ctx) => {
+    const context = { alpha: entry("Alpha raw", 12) };
+    const valid = { rewrites: { alpha: copy("Alpha copy") } };
+    const approved = { reviews: { alpha: review(true) } };
+    const rejected = { reviews: { alpha: review(false, "Describe the effect") } };
+    const http = (status: number, type: string, message: string, generationId?: string) => ({
+      http: {
+        status,
+        headers: { "retry-after-ms": "0", "retry-after": "15" },
+        body: { error: { type, message }, generationId },
+      },
+    });
+    const disposable = http(500, "internal_server_error", "Try again");
+    const permanent = http(400, "invalid_request_error", "Rejected");
+    const missing = http(404, "model_not_found", "Model unavailable", "fixture-generation");
+    const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/release-rewrite`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([
+        { context, credentials: "none", replies: [] },
+        { context, credentials: "oidc", replies: [valid, approved] },
+        {
+          context,
+          credentials: "both",
+          replies: [http(401, "authentication_error", "Private provider detail")],
+        },
+        { context, replies: [http(409, "invalid_request_error", "Try again"), valid, approved] },
+        { context, replies: [disposable, disposable, disposable] },
+        { context, replies: [disposable, missing] },
+        { context, replies: [{ text: "{broken" }] },
+        {
+          context,
+          replies: [
+            {
+              rewrites: { alpha: { title: 23, migration: [], privateKey: 42 }, unpredictable: {} },
+              invalid: true,
+            },
+          ],
+        },
+        { context, replies: [valid, { reviews: { alpha: review(false, " ") } }] },
+        { context, replies: [valid, rejected, permanent] },
+      ]),
+    });
+    expect(response.status).toBe(200);
+    const receipts = await response.json();
+    expect(receipts.map((receipt: { code: number }) => receipt.code)).toEqual([
+      1, 0, 1, 0, 1, 1, 1, 1, 1, 0,
+    ]);
+    const methods = (index: number) =>
+      receipts[index].requests.map((request: { authMethod: string }) => request.authMethod);
+    expect(methods(0)).toEqual([]);
+    expect(methods(1)).toEqual(["oidc", "oidc"]);
+    expect(methods(2)).toEqual(["api-key"]);
+    expect(methods(3)).toEqual(["api-key", "api-key", "api-key"]);
+    expect(methods(4)).toHaveLength(3);
+    expect(methods(5)).toHaveLength(2);
+    expect(
+      receipts.every((receipt: { requests: { authenticated: boolean }[] }) =>
+        receipt.requests.every(({ authenticated }) => authenticated),
+      ),
+    ).toBe(true);
+    const authenticationError =
+      "GatewayError: Unauthenticated. Configure AI_GATEWAY_API_KEY or use a provider module. Learn more: https://ai-sdk.dev/unauthenticated-ai-gateway";
+    expect(receipts.map((receipt: { diagnostic: string }) => receipt.diagnostic)).toEqual([
+      authenticationError,
+      "",
+      authenticationError,
+      "",
+      "AI_RetryError: Failed after 3 attempts. Last error: GatewayInternalServerError: Try again",
+      "AI_RetryError: Failed after 2 attempts with non-retryable error: 'GatewayModelNotFoundError: Model unavailable [fixture-generation]'",
+      "AI generation release_note_rewrites did not match its schema (anthropic/claude-sonnet-5.5, 8 tokens, finish reason: stop): output was not valid JSON",
+      "AI generation release_note_rewrites did not match its schema (anthropic/claude-sonnet-5.5, 8 tokens, finish reason: stop): rewrites.alpha.title: invalid_type; rewrites.alpha.migration: invalid_type; rewrites.alpha: unrecognized_keys; rewrites: unrecognized_keys; (root): unrecognized_keys",
+      "AI generation release_note_reviews did not match its schema (openai/gpt-6.1-sol, 8 tokens, finish reason: stop): reviews.alpha.feedback: too_small",
+      "AI release-note repair failed; using deterministic copy for alpha: Rejected\nUsing deterministic copy for 1 release-note entry",
+    ]);
+    expect(receipts[9].actions).toBe(
+      'fallbacks<<<delimiter>\n[{"title":"Alpha raw","prNumber":12,"reason":"Describe the effect"}]\n<delimiter>\n',
+    );
+    expect(receipts[9].body).toBe(JSON.stringify({ rewrites: [] }, null, 2));
+    return receipts;
+  },
+  [],
+  120_000,
+);
