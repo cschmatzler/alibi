@@ -2,14 +2,20 @@ use crate::TestSchema;
 use alibi::integrations::axum::AxumIntegration;
 use alibi::middleware::RateLimitConfig;
 use alibi::plugins::jwt::JwtPlugin;
-use alibi::plugins::oauth_provider::cimd::{CimdClientEvent, CimdHooks, CimdOptions};
+use alibi::plugins::oauth_provider::cimd::{
+    CimdClientEvent, CimdFetchPolicy, CimdHooks, CimdOptions,
+};
 use alibi::plugins::{
     OAuthClientMetadataFetchOptions, OAuthClientMetadataFetchResponse,
     OAuthClientMetadataResourceFetch, OAuthProviderConfig, OAuthProviderPlugin,
 };
 use alibi::seaorm::DatabaseConnection;
-use alibi::{AuthBuilder, AuthConfig, AuthError, AuthResult};
-use axum::{Json, Router, extract::Query, routing::get};
+use alibi::{Alibi, AuthBuilder, AuthConfig, AuthError, AuthResult};
+use axum::{
+    Json, Router,
+    extract::Query,
+    routing::{get, post},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -18,6 +24,9 @@ use std::{
     time::Duration,
 };
 
+use tokio::sync::Notify;
+
+const GOVERNOR_PREFIX: &str = "/__test/profiles/cimd-governor/api/auth";
 const PREFIX: &str = "/__test/profiles/cimd/api/auth";
 const REDIRECT: &str = "https://cimd-client.example/callback";
 
@@ -25,6 +34,7 @@ const REDIRECT: &str = "https://cimd-client.example/callback";
 struct Fixture {
     requests: Mutex<HashMap<String, Vec<Value>>>,
     events: Mutex<HashMap<String, Vec<&'static str>>>,
+    pending: Mutex<HashMap<String, Arc<Notify>>>,
 }
 
 impl Fixture {
@@ -66,6 +76,15 @@ impl OAuthClientMetadataResourceFetch for Fixture {
         options: OAuthClientMetadataFetchOptions,
     ) -> AuthResult<OAuthClientMetadataFetchResponse> {
         let etag = options.headers.get("if-none-match");
+        let fail = id.ends_with("/hold-failure");
+        let hold = (id.ends_with("/hold") || fail).then(|| {
+            let gate = Arc::new(Notify::new());
+            self.pending
+                .lock()
+                .unwrap()
+                .insert(id.to_owned(), gate.clone());
+            gate
+        });
         let count = {
             let mut requests = self
                 .requests
@@ -78,15 +97,21 @@ impl OAuthClientMetadataResourceFetch for Fixture {
         if id.ends_with("/cached") {
             tokio::time::sleep(Duration::from_millis(120)).await;
         }
+        if let Some(gate) = hold {
+            gate.notified().await;
+            self.pending.lock().unwrap().remove(id);
+        }
         let terminal = id.ends_with("/terminal") && count == 2;
-        let status =
-            if id.ends_with("/transient") && count > 1 || id.ends_with("/terminal") && count > 2 {
-                503
-            } else if etag.is_some() && id.ends_with("/revalidated") {
-                304
-            } else {
-                200
-            };
+        let status = if fail
+            || id.ends_with("/transient") && count > 1
+            || id.ends_with("/terminal") && count > 2
+        {
+            503
+        } else if etag.is_some() && id.ends_with("/revalidated") {
+            304
+        } else {
+            200
+        };
         let body = if status == 200 {
             serde_json::to_vec(&json!({
                 "client_id": if terminal || id.ends_with("/invalid") { "https://wrong.example/client" } else { id },
@@ -132,6 +157,30 @@ struct Selection {
     client_id: String,
 }
 
+async fn build(
+    config: &AuthConfig,
+    database: DatabaseConnection,
+    prefix: &str,
+    options: CimdOptions,
+) -> AuthResult<Arc<Alibi<TestSchema>>> {
+    let provider = OAuthProviderPlugin::with_config(OAuthProviderConfig {
+        scopes: vec!["openid".into()],
+        login_page: "/login".into(),
+        consent_page: "/consent".into(),
+        ..Default::default()
+    })
+    .with_cimd_client_discovery::<TestSchema>(options)?;
+    let config = config.clone().base_path(prefix);
+    AuthBuilder::<TestSchema>::new(config.clone())
+        .store(crate::backend::store::<TestSchema>(config, database))
+        .rate_limit(RateLimitConfig::new().enabled(false))
+        .plugin(JwtPlugin::new())
+        .plugin(provider)
+        .build()
+        .await
+        .map(Arc::new)
+}
+
 pub(crate) async fn router(
     config: &AuthConfig,
     database: DatabaseConnection,
@@ -141,25 +190,35 @@ pub(crate) async fn router(
     options.metadata_stale_if_error = Some(Duration::from_secs(300));
     options.fetch_policy.minimum_fetch_interval = Duration::ZERO;
     options.hooks = Some(fixture.clone());
-    let provider = OAuthProviderPlugin::with_config(OAuthProviderConfig {
-        scopes: vec!["openid".into()],
-        login_page: "/login".into(),
-        consent_page: "/consent".into(),
-        ..Default::default()
-    })
-    .with_cimd_client_discovery::<TestSchema>(options)?;
-    let config = config.clone().base_path(PREFIX);
-    let auth = Arc::new(
-        AuthBuilder::<TestSchema>::new(config.clone())
-            .store(crate::backend::store::<TestSchema>(config, database))
-            .rate_limit(RateLimitConfig::new().enabled(false))
-            .plugin(JwtPlugin::new())
-            .plugin(provider)
-            .build()
-            .await?,
-    );
+    let auth = build(config, database.clone(), PREFIX, options).await?;
+    let mut options = CimdOptions::new(fixture.clone());
+    options.hooks = Some(fixture.clone());
+    options.fetch_policy = CimdFetchPolicy {
+        minimum_fetch_interval: Duration::from_secs(30),
+        maximum_concurrent_fetches: 2,
+        maximum_concurrent_fetches_per_origin: 1,
+        maximum_fetches_per_minute: 4,
+        maximum_fetches_per_origin_per_minute: 2,
+    };
+    let governor = build(config, database, GOVERNOR_PREFIX, options).await?;
+    let release = fixture.clone();
     let state = auth.clone();
     Ok(Router::new()
+        .route(
+            "/__test/cimd/release",
+            post(move |Query(selection): Query<Selection>| async move {
+                let gate = release
+                    .pending
+                    .lock()
+                    .unwrap()
+                    .get(&selection.client_id)
+                    .cloned();
+                if let Some(gate) = &gate {
+                    gate.notify_one();
+                }
+                Json(json!({"released":gate.is_some()}))
+            }),
+        )
         .route(
             "/__test/cimd/discovery-state",
             get(move |Query(selection): Query<Selection>| async move {
@@ -189,5 +248,9 @@ pub(crate) async fn router(
                 Json(json!({"stored":stored,"requests":requests,"events":events}))
             }),
         )
-        .nest(PREFIX, auth.clone().axum_router().with_state(auth)))
+        .nest(PREFIX, auth.clone().axum_router().with_state(auth))
+        .nest(
+            GOVERNOR_PREFIX,
+            governor.clone().axum_router().with_state(governor),
+        ))
 }

@@ -16,6 +16,41 @@
   ],
   "contracts": [
     {
+      "id": "cimd-metadata-fetch-governor",
+      "claim": "The CIMD resolver enforces the latest failed fetch interval per client and the global and per-origin concurrency and rate thresholds. Refused clients do not fetch or persist metadata, and completed requests release concurrency permits.",
+      "upstream": [
+        {
+          "id": "git:packages/cimd/src/index.ts#export:2658:2681:CimdMetadataFetchPolicy"
+        },
+        {
+          "id": "git:packages/cimd/src/types.ts#export:1064:1995:CimdMetadataFetchPolicy"
+        },
+        {
+          "id": "git:packages/cimd/src/types.ts#option:4790:4836:CimdOptions.metadataFetchPolicy"
+        },
+        {
+          "id": "npm:@better-auth/cimd/dist/index.d.mts#export:11833:11856:CimdMetadataFetchPolicy"
+        },
+        {
+          "id": "npm:@better-auth/cimd/dist/index.d.mts#option:4860:4906:CimdOptions.metadataFetchPolicy"
+        }
+      ],
+      "scenarios": [
+        "CIMD limits metadata fetch concurrency and rate without saving rejected clients"
+      ],
+      "mutations": [
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:32550:32688",
+        "npm:@better-auth/cimd/dist/index.mjs#boundary:33027:33083",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:33027:33083",
+        "npm:@better-auth/cimd/dist/index.mjs#boundary:33186:33263",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:33186:33263",
+        "npm:@better-auth/cimd/dist/index.mjs#boundary:33377:33446",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:33377:33446",
+        "npm:@better-auth/cimd/dist/index.mjs#boundary:33542:33626",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:33542:33626"
+      ]
+    },
+    {
       "id": "generic-oauth-gumroad-userinfo",
       "claim": "The Gumroad preset reads the bearer-authenticated user endpoint and projects the user ID, name, email, and profile image from the successful response.",
       "upstream": [
