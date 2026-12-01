@@ -351,6 +351,10 @@ pub(crate) async fn remove_member_core(
     if let (Some(hooks), Some(original)) = (&config.member_removal_hooks, original) {
         hooks.after_remove(&original).await?;
     }
+    Box::pin(crate::stripe::organization::organization_members_changed(
+        ctx, org_id,
+    ))
+    .await;
 
     Ok(response)
 }

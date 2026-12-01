@@ -3,6 +3,8 @@ import { createHash as createFixtureHash } from "node:crypto";
 import { readFile as readFixtureFile } from "node:fs/promises";
 
 import { apiKey } from "@better-auth/api-key";
+import { i18n, locales } from "@better-auth/i18n";
+import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
 import { SettingsService } from "@simplewebauthn/server";
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
@@ -41,6 +43,14 @@ import { atlassianProviderFixture } from "./fixtures/atlassian-provider-fixture"
 import { createBearerFixture } from "./fixtures/bearer-fixture";
 import { createCaptchaFixture } from "./fixtures/captcha-fixture";
 import { casingFixture } from "./fixtures/casing-fixture";
+import { cimdDiscoveryFixture } from "./fixtures/cimd-discovery-fixture";
+import { cimdValidation } from "./fixtures/cimd-validation-fixture";
+import { cliCheckFixture } from "./fixtures/cli-check-fixture";
+import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
+import {
+  releaseClassificationFixture,
+  releaseConventionalHeaderFixture,
+} from "./fixtures/release-classification-fixture";
 import { createClientIpFixture } from "./fixtures/client-ip-fixture";
 import { cloudflareProviderFixture } from "./fixtures/cloudflare-provider-fixture";
 import { cognitoProviderFixture } from "./fixtures/cognito-provider-fixture";
@@ -50,6 +60,8 @@ import { deleteHooksFixture } from "./fixtures/delete-hooks-fixture";
 import { deviceGrantFixture } from "./fixtures/device-grant-fixture";
 import { createDispatchFixture } from "./fixtures/dispatch-fixture";
 import { dropboxProviderFixture } from "./fixtures/dropbox-provider-fixture";
+import { electronFixture } from "./fixtures/electron-fixture";
+import { expoFixtures } from "./fixtures/expo-fixture";
 import { facebookProviderFixture } from "./fixtures/facebook-provider-fixture";
 import { figmaProviderFixture } from "./fixtures/figma-provider-fixture";
 import { genericDiscoveryFixture } from "./fixtures/generic-discovery-fixture";
@@ -57,6 +69,15 @@ import { genericTokenParamsFixture } from "./fixtures/generic-token-params-fixtu
 import { googleIdTokenProfiles } from "./fixtures/google-id-token-fixture";
 import { huggingfaceProviderFixture } from "./fixtures/huggingface-provider-fixture";
 import { idStrategyFixture } from "./fixtures/id-strategy-fixture";
+import { instrumentationFixture } from "./fixtures/instrumentation-fixture.ts";
+import {
+  telemetryContainerFixture,
+  telemetryFingerprintFixture,
+  telemetryFixture,
+  telemetryProjectFixture,
+  telemetryTransportFixture,
+  telemetryVendorFixture,
+} from "./fixtures/telemetry-fixture.ts";
 import { createJwtKeyringFixture } from "./fixtures/jwt-keyring-fixture";
 import { createRemoteJwtFixture } from "./fixtures/jwt-remote-fixture";
 import { kakaoProviderFixture } from "./fixtures/kakao-provider-fixture";
@@ -67,6 +88,8 @@ import { lineProviderFixture } from "./fixtures/line-provider-fixture";
 import { linearProviderFixture } from "./fixtures/linear-provider-fixture";
 import { linkedinProviderFixture } from "./fixtures/linkedin-provider-fixture";
 import { createManagedSecretsFixture } from "./fixtures/managed-secrets-fixture";
+import { mcpAdmissionFixture } from "./fixtures/mcp-admission-fixture";
+import { memoryAdapterFixture } from "./fixtures/memory-adapter-fixture";
 import { microsoftProviderFixture } from "./fixtures/microsoft-provider-fixture";
 import { createMultipleSessionFixture } from "./fixtures/multiple-session-fixture";
 import { naverProviderFixture } from "./fixtures/naver-provider-fixture";
@@ -103,6 +126,8 @@ import { providerBatchFixture } from "./fixtures/provider-batch-fixture";
 import { railwayProviderFixture } from "./fixtures/railway-provider-fixture";
 import { createRateLimitFixture } from "./fixtures/rate-limit-fixture";
 import { redditProviderFixture } from "./fixtures/reddit-provider-fixture";
+import { redisScanFixture, redisStorageFixture } from "./fixtures/redis-storage-fixture.ts";
+import { schemaValidationFixture } from "./fixtures/schema-validation-fixture.ts";
 import { scimFixture } from "./fixtures/scim-fixture";
 import { createServerEndpointFixture } from "./fixtures/server-endpoint-fixture";
 import { createServerErrorFixture } from "./fixtures/server-error-fixture";
@@ -115,11 +140,13 @@ import { createSiweFixture } from "./fixtures/siwe-fixture";
 import { socialProviderFixture } from "./fixtures/social-provider-fixture";
 import { ssoDateFixture } from "./fixtures/sso-date-fixture";
 import { ssoFixture } from "./fixtures/sso-fixture";
+import { stripeFixture } from "./fixtures/stripe-fixture";
 import {
   TEAM_CONFIG_PROFILES,
   teamConfigOptions,
   teamConfigEvidence,
 } from "./fixtures/team-config-fixture";
+import { testUtilsCleanup, testUtilsDefaults, testUtilsFixture } from "./fixtures/test-utils-fixture.ts";
 import { createTwoFactorDeliveryFixture } from "./fixtures/two-factor-delivery-fixture";
 import { createTwoFactorOtpFixture } from "./fixtures/two-factor-otp-fixture";
 import { createTwoFactorPendingLookupFixture } from "./fixtures/two-factor-pending-lookup-fixture";
@@ -988,6 +1015,8 @@ for (const name of [
   "session-deferred-no-refresh",
   "session-no-freshness",
   "session-cookie-cleanup",
+  "i18n",
+  "bounded-account-session-lists",
   "account-unlink-all",
 ]) {
   const path = `/__test/profiles/${name}/api/auth`;
@@ -997,6 +1026,37 @@ for (const name of [
       ...authOptions,
       basePath: path,
       ...(name.startsWith("stateless-refresh-") ? { database: undefined } : {}),
+      ...(name === "bounded-account-session-lists"
+        ? {
+            advanced: {
+              ...authOptions.advanced,
+              database: { ...authOptions.advanced?.database, defaultFindManyLimit: 1 },
+            },
+          }
+        : {}),
+      ...(name === "i18n"
+        ? {
+            plugins: [
+              ...authOptions.plugins,
+              i18n({
+                translations: {
+                  ...locales,
+                  "": { INVALID_EMAIL_OR_PASSWORD: "Empty locale dictionary" },
+                  qx: {},
+                  qy: { INVALID_EMAIL_OR_PASSWORD: "" },
+                  de: {
+                    ...locales.de,
+                    INVALID_USERNAME_OR_PASSWORD: "Benutzername oder Passwort ungültig",
+                  },
+                },
+                detection: ["header", "cookie", "session", "callback"],
+                userLocaleField: "name",
+                localeCookie: "auth-language",
+                getLocale: async (ctx) => ctx.headers?.get("x-auth-language") ?? null,
+              }),
+            ],
+          }
+        : {}),
       session: {
         ...authOptions.session,
         ...(name.startsWith("stateless-refresh-")
@@ -2950,7 +3010,7 @@ async function teamFixture(request: Request, url: URL): Promise<Response | undef
             organizationId: body.organizationId,
             role: body.role,
             permission: permissionJson,
-            createdAt: new Date(),
+            createdAt: typeof body.createdAt === "string" ? new Date(body.createdAt) : new Date(),
           },
         });
         return jsonResponse({
@@ -3176,6 +3236,28 @@ async function oneTimeTokenControl(request: Request, url: URL): Promise<Response
 
 const openApiInstances = openApiProfiles(PORT, database);
 const oauthProviderMetadata = oauthProviderDiscovery(`http://localhost:${PORT}`);
+const mcpResource = "https://mcp.fixture.test/mcp/";
+const createMcpAuth = () =>
+  betterAuth({
+    ...authOptions,
+    plugins: [
+      jwt({ jwt: { issuer: "https://issuer.fixture.test/mcp" } }),
+      mcp({
+        loginPage: "/login",
+        consentPage: "/consent",
+        resource: mcpResource,
+        scopes: ["openid", "offline_access", "mcp:read"],
+        resources: [{ identifier: mcpResource, dpopBoundAccessTokensRequired: true }],
+      }),
+    ],
+  });
+const mcpAuth = createMcpAuth();
+const mcpAdmission = mcpAdmissionFixture(createMcpAuth, authOptions.baseURL);
+const expoFixture = expoFixtures(authOptions);
+const electron = electronFixture(authOptions);
+const stripe = stripeFixture(authOptions);
+const memory = memoryAdapterFixture(authOptions);
+const cimdDiscovery = cimdDiscoveryFixture(authOptions);
 const oauthClients = await oauthClientFixture(authOptions);
 const ssoControl = await ssoFixture(authOptions);
 let scimControl: ReturnType<typeof scimFixture> | undefined;
@@ -3201,6 +3283,133 @@ const server = await serveFixture({
     await capturePasswordlessRequest(request);
     try {
       const url = new URL(request.url);
+      if (
+        url.pathname === "/.well-known/oauth-protected-resource" ||
+        url.pathname === "/.well-known/oauth-protected-resource/mcp"
+      ) {
+        return mcpAuth.handler(request);
+      }
+      if (url.pathname === "/api/auth/__test/redis-storage" && request.method === "GET") {
+        return redisStorageFixture(url);
+      }
+      if (url.pathname === "/api/auth/__test/redis-storage/scan" && request.method === "GET") {
+        return redisScanFixture(url, request.headers);
+      }
+      if (url.pathname === "/api/auth/__test/test-utils" && request.method === "GET") {
+        return testUtilsFixture(authOptions);
+      }
+      if (url.pathname === "/api/auth/__test/test-utils/defaults" && request.method === "GET") {
+        return testUtilsDefaults(authOptions);
+      }
+      if (url.pathname === "/api/auth/__test/release-classification" && request.method === "POST") {
+        return releaseClassificationFixture(request);
+      }
+      if (url.pathname === "/api/auth/__test/release-conventional-header" && request.method === "POST") {
+        return releaseConventionalHeaderFixture(request);
+      }
+      if (url.pathname === "/api/auth/__test/cli-check" && request.method === "GET") {
+        return cliCheckFixture();
+      }
+      if (url.pathname === "/api/auth/__test/cli-secret" && request.method === "GET") {
+        return cliSecretFixture();
+      }
+      if (url.pathname === "/api/auth/__test/test-utils/cleanup" && request.method === "GET") {
+        return testUtilsCleanup();
+      }
+      if (url.pathname === "/api/auth/__test/telemetry/containers" && request.method === "GET") {
+        return telemetryContainerFixture();
+      }
+      if (url.pathname === "/api/auth/__test/telemetry/vendors" && request.method === "GET") {
+        return telemetryVendorFixture();
+      }
+      if (url.pathname === "/api/auth/__test/telemetry/fingerprints" && request.method === "GET") {
+        return telemetryFingerprintFixture();
+      }
+      if (url.pathname === "/api/auth/__test/telemetry/projects" && request.method === "GET") {
+        return telemetryProjectFixture();
+      }
+      if (url.pathname === "/api/auth/__test/telemetry" && request.method === "GET") {
+        return url.searchParams.get("transport") === "http"
+          ? telemetryTransportFixture()
+          : telemetryFixture();
+      }
+      if (url.pathname === "/api/auth/__test/instrumentation" && request.method === "GET") {
+        return instrumentationFixture(authOptions, url.searchParams.get("transport"));
+      }
+      if (url.pathname === "/api/auth/__test/schema-validation" && request.method === "GET") {
+        return schemaValidationFixture(authOptions);
+      }
+      if (url.pathname === "/api/auth/__test/i18n/direct" && request.method === "POST") {
+        const { callbackLocale, ...options } = (await request.json()) as Parameters<
+          typeof i18n
+        >[0] & { callbackLocale?: string };
+        const plugin = i18n({
+          ...options,
+          ...(callbackLocale === undefined
+            ? {}
+            : {
+                detection: ["callback"],
+                getLocale: (ctx) => (ctx.request === undefined ? callbackLocale : null),
+              }),
+        });
+        const auth = betterAuth({
+          baseURL: "http://localhost:3000",
+          secret: authOptions.secret,
+          emailAndPassword: { enabled: true },
+          rateLimit: { enabled: false },
+          plugins: [plugin],
+        });
+        return auth.api.signInEmail({
+          body: { email: "missing@example.test", password: "wrongpassword" },
+          asResponse: true,
+        });
+      }
+      if (url.pathname === "/api/auth/__test/i18n/options" && request.method === "POST") {
+        const input = (await request.json()) as Parameters<typeof i18n>[0];
+        try {
+          const { options } = i18n(input);
+          return Response.json({
+            defaultLocale: options.defaultLocale,
+            detection: options.detection,
+            localeCookie: options.localeCookie,
+            userLocaleField: options.userLocaleField,
+          });
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          return Response.json({ error: error.message });
+        }
+      }
+      if (url.pathname === "/api/auth/__test/i18n/dictionaries" && request.method === "GET") {
+        const checksums = Object.fromEntries(
+          Object.entries(locales).map(([locale, dictionary]) => {
+            const sorted = Object.fromEntries(
+              Object.keys(dictionary)
+                .sort()
+                .map((key) => [key, dictionary[key as keyof typeof dictionary]]),
+            );
+            return [
+              locale,
+              createFixtureHash("sha256").update(JSON.stringify(sorted)).digest("base64url"),
+            ];
+          }),
+        );
+        return Response.json(checksums);
+      }
+      if (url.pathname === "/__test/cimd/validate" && request.method === "POST") {
+        return cimdValidation(request);
+      }
+      const discovered = await cimdDiscovery(request, url);
+      if (discovered) return discovered;
+      const expoResponse = await expoFixture(request, url.pathname);
+      if (expoResponse) return expoResponse;
+      const electronResponse = await electron(request, url.pathname);
+      if (electronResponse) return electronResponse;
+      const stripeResponse = await stripe(request, url.pathname);
+      if (stripeResponse) return stripeResponse;
+      const memoryResponse = await memory(request, url.pathname);
+      if (memoryResponse) return memoryResponse;
+      const mcpResponse = await mcpAdmission(request);
+      if (mcpResponse) return mcpResponse;
       const ssoDateResponse = await ssoDateControl(request);
       if (ssoDateResponse) return ssoDateResponse;
       if (
@@ -4284,6 +4493,7 @@ const server = await serveFixture({
       }
       if (url.pathname === "/__test/reset-state" && request.method === "POST") {
         Object.assign(ottCallbackState, { mode: "success", events: [], serial: 0 });
+        stripe.reset();
         // SCIM owns a separate in-memory database from resetDatabaseState.
         if (scimControl) {
           (await scimControl).close();
@@ -4334,6 +4544,7 @@ const server = await serveFixture({
         twoFactorPolicyFixture.reset();
         twoFactorOtpFixture.reset();
         await rateLimitFixture.reset();
+        await postgresSchema.reset();
         await resetDatabaseState();
         emailOtpOutbox.clear();
         magicLinkOutbox.clear();

@@ -27,10 +27,15 @@ type Receipt = {
 compatScenario(
   "Salesforce loginUrl and sandbox select the complete HTTPS endpoint family",
   async (ctx) => {
-    // Both runtimes use the same local HTTPS upstream; receipts come from actual TLS requests.
+    // Each TypeScript fixture owns its HTTPS transport. Rust uses the oracle transport.
+    const transportPath = "/__test/salesforce-transport";
+    const configuration = await fetch(`${ctx.baseURL}${transportPath}/config`);
+    expect([200, 404]).toContain(configuration.status);
+    await configuration.arrayBuffer();
+    const transportBaseURL = configuration.ok ? ctx.baseURL : TS_BASE_URL;
     const transport = async (path: string, input?: unknown) => {
       const response = await fetch(
-        `${TS_BASE_URL}/__test/salesforce-transport/${path}`,
+        `${transportBaseURL}${transportPath}/${path}`,
         input === undefined
           ? undefined
           : {
@@ -121,10 +126,16 @@ compatScenario(
       expect(account.accessToken ?? account.access_token).toBe("family-access");
       expect(account.refreshToken ?? account.refresh_token).toBe("family-refresh");
       expect(loggedIn.accounts.filter((row) => row.id !== account.id)).toEqual(before.accounts);
+      const refreshStartedAt = Date.now();
       const refresh = await actor.client.refreshToken({ accountId: String(account.id) });
+      const refreshFinishedAt = Date.now();
       expect(refresh.error).toBeNull();
       expect(refresh.data!.accessToken).toBe("family-refreshed-access");
       expect(refresh.data!.refreshToken).toBe("family-rotated-refresh");
+      const { accessTokenExpiresAt, ...refreshData } = refresh.data!;
+      const tokenIssuedAt = new Date(accessTokenExpiresAt!).getTime() - 3_600_000;
+      expect(tokenIssuedAt).toBeGreaterThanOrEqual(refreshStartedAt - 5);
+      expect(tokenIssuedAt).toBeLessThanOrEqual(refreshFinishedAt);
       const wire = (await transport("receipts")) as Receipt[];
       expect(wire.map((row) => row.destination)).toEqual([
         `https://${host}/services/oauth2/token`,
@@ -168,7 +179,7 @@ compatScenario(
         start,
         callback: { status: callback.status, location: callback.headers.get("location") },
         session,
-        refresh,
+        refresh: { ...refresh, data: { ...refreshData, accessTokenLifetimeSeconds: 3600 } },
         wire: wire.map((row) => ({
           ...row,
           body: row.body?.code_verifier

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import { parse } from "yaml";
@@ -16,13 +16,83 @@ import {
   upstreamPin,
 } from "./common";
 
+async function extractPublished(name: string, integrity: string) {
+  await mkdir(CACHE_ROOT, { recursive: true });
+  const cache = join(CACHE_ROOT, `${digest(integrity)}.tgz`);
+  const cached = await readFile(cache).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  });
+  let bytes: Uint8Array;
+  if (cached) {
+    bytes = cached;
+  } else {
+    const basename = name.split("/").at(-1)!;
+    const response = await fetch(
+      `https://registry.npmjs.org/${name}/-/${basename}-${upstreamPin.version}.tgz`,
+      { signal: AbortSignal.timeout(120_000) },
+    );
+    if (!response.ok) {
+      throw new Error(`Cannot download published oracle: ${name}`);
+    }
+    bytes = new Uint8Array(await response.arrayBuffer());
+  }
+  if (`sha512-${createHash("sha512").update(bytes).digest("base64")}` !== integrity) {
+    throw new Error(`Published oracle integrity mismatch: ${name}`);
+  }
+  if (!cached) {
+    const temporary = `${cache}.${crypto.randomUUID()}.tmp`;
+    await writeFile(temporary, bytes);
+    await rename(temporary, cache);
+  }
+  const root = await mkdtemp(join(CACHE_ROOT, "published-"));
+  try {
+    const unpack = await command([
+      "tar",
+      "-xzf",
+      cache,
+      "--strip-components=1",
+      "--no-same-owner",
+      "--no-same-permissions",
+      "-C",
+      root,
+    ]);
+    if (unpack.code !== 0) {
+      throw new Error(`Cannot unpack authenticated package: ${name}`);
+    }
+    const metadata = z
+      .object({ name: z.string(), version: z.string() })
+      .parse(await readJSON(join(root, "package.json")));
+    if (metadata.name !== name || metadata.version !== upstreamPin.version) {
+      throw new Error(`Wrong package identity for authenticated archive: ${name}`);
+    }
+    return root;
+  } catch (error) {
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Inspect a published distribution without installing or executing its dependencies. */
+export async function withPublishedArchive(
+  name: string,
+  integrity: string,
+  inspect: (path: string) => Promise<void>,
+) {
+  const root = await extractPublished(name, integrity);
+  try {
+    await inspect(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
 /** Authenticate installed oracle bytes against the committed npm tarball integrity. */
 export async function verifiedPublishedRoots() {
   const roots = await packageRoots();
   const lock = z
     .object({ packages: z.record(z.string(), z.unknown()) })
     .parse(parse(await readFile(join(REFERENCE_ROOT, "nub.lock"), "utf8")));
-  await mkdir(CACHE_ROOT, { recursive: true });
 
   for (const root of roots) {
     const entry = z
@@ -34,54 +104,11 @@ export async function verifiedPublishedRoots() {
     if (!entry.success) {
       throw new Error(`Missing published integrity for ${root.name}`);
     }
-    const integrity = entry.data.resolution.integrity;
-
-    const cache = join(CACHE_ROOT, `${digest(integrity)}.tgz`);
-    let bytes: Uint8Array;
-
-    try {
-      bytes = await readFile(cache);
-    } catch (error) {
-      if (!error || typeof error !== "object" || !("code" in error) || error.code !== "ENOENT") {
-        throw error;
-      }
-
-      const basename = root.name.split("/").at(-1)!;
-      const response = await fetch(
-        `https://registry.npmjs.org/${root.name}/-/${basename}-${upstreamPin.version}.tgz`,
-        { signal: AbortSignal.timeout(120_000) },
-      );
-
-      if (!response.ok) {
-        throw new Error(`Cannot download published oracle: ${root.name}`);
-      }
-
-      bytes = new Uint8Array(await response.arrayBuffer());
+    const distributionPin = upstreamPin.additionalPublishedIntegrities[root.name];
+    if (distributionPin && distributionPin !== entry.data.resolution.integrity) {
+      throw new Error(`Published integrity differs from the independent pin for ${root.name}`);
     }
-
-    if (`sha512-${createHash("sha512").update(bytes).digest("base64")}` !== integrity) {
-      throw new Error(`Published oracle integrity mismatch: ${root.name}`);
-    }
-
-    await writeFile(cache, bytes);
-    const extracted = await mkdtemp(join(CACHE_ROOT, "published-"));
-
-    try {
-      const unpack = await command([
-        "tar",
-        "-xzf",
-        cache,
-        "--strip-components=1",
-        "--no-same-owner",
-        "--no-same-permissions",
-        "-C",
-        extracted,
-      ]);
-
-      if (unpack.code !== 0) {
-        throw new Error(`Cannot unpack authenticated package: ${root.name}`);
-      }
-
+    await withPublishedArchive(root.name, entry.data.resolution.integrity, async (extracted) => {
       const expected = (await filesUnder(extracted))
         .filter((path) => path.includes("/dist/") || path === join(extracted, "package.json"))
         .map((path) => relative(extracted, path))
@@ -107,9 +134,7 @@ export async function verifiedPublishedRoots() {
           );
         }
       }
-    } finally {
-      await rm(extracted, { recursive: true, force: true });
-    }
+    });
   }
 
   return roots;

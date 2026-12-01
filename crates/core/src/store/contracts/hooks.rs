@@ -1,4 +1,5 @@
 use crate::AdapterRecord;
+use crate::instrumentation::AuthSpan;
 use crate::{AuthResult, AuthSchema, AuthStore, CreateUser};
 use async_trait::async_trait;
 
@@ -26,14 +27,20 @@ pub trait UserCreateHook<S: AuthSchema>: Send + Sync {
 
 pub(crate) enum UserCreateStep<S: AuthSchema> {
     Transform(UserCreateTransform),
-    Hook(Arc<dyn UserCreateHook<S>>),
+    Hook {
+        hook: Arc<dyn UserCreateHook<S>>,
+        plugin: Option<&'static str>,
+    },
 }
 
 impl<S: AuthSchema> Clone for UserCreateStep<S> {
     fn clone(&self) -> Self {
         match self {
             Self::Transform(transform) => Self::Transform(Arc::clone(transform)),
-            Self::Hook(hook) => Self::Hook(Arc::clone(hook)),
+            Self::Hook { hook, plugin } => Self::Hook {
+                hook: Arc::clone(hook),
+                plugin: *plugin,
+            },
         }
     }
 }
@@ -52,7 +59,16 @@ pub(in crate::store) async fn create_user_data<S: AuthSchema>(
                 transformed.reconcile_native_shadows(&before);
                 transformed
             }
-            UserCreateStep::Hook(hook) => hook.before_create(data, context, transaction).await?,
+            UserCreateStep::Hook { hook, plugin } => {
+                AuthSpan::database_hook(
+                    context.config.experimental.instrumentation.enabled,
+                    "create.before",
+                    "user",
+                    *plugin,
+                )
+                .run_result(hook.before_create(data, context, transaction))
+                .await?
+            }
         };
     }
     Ok(data)
@@ -82,14 +98,20 @@ pub enum UserUpdateHookResult {
 
 pub(crate) enum UserUpdateStep<S: AuthSchema> {
     Transform(Arc<dyn Fn(&str, crate::UpdateUser) -> AuthResult<crate::UpdateUser> + Send + Sync>),
-    Hook(Arc<dyn UserUpdateHook<S>>),
+    Hook {
+        hook: Arc<dyn UserUpdateHook<S>>,
+        plugin: Option<&'static str>,
+    },
 }
 
 impl<S: AuthSchema> Clone for UserUpdateStep<S> {
     fn clone(&self) -> Self {
         match self {
             Self::Transform(transform) => Self::Transform(Arc::clone(transform)),
-            Self::Hook(hook) => Self::Hook(Arc::clone(hook)),
+            Self::Hook { hook, plugin } => Self::Hook {
+                hook: Arc::clone(hook),
+                plugin: *plugin,
+            },
         }
     }
 }
@@ -123,9 +145,15 @@ pub(in crate::store) async fn update_user_data<S: AuthSchema>(
                 }
                 UserUpdateHookResult::Data(UserUpdatePatch(patch))
             }
-            UserUpdateStep::Hook(hook) => {
-                hook.before_update(id, original, context, transaction)
-                    .await?
+            UserUpdateStep::Hook { hook, plugin } => {
+                AuthSpan::database_hook(
+                    context.config.experimental.instrumentation.enabled,
+                    "update.before",
+                    "user",
+                    *plugin,
+                )
+                .run_result(hook.before_update(id, original, context, transaction))
+                .await?
             }
         };
         match result {

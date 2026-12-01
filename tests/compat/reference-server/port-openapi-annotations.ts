@@ -7,8 +7,12 @@ import { createHash } from "node:crypto";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 
 import { apiKey } from "@better-auth/api-key";
+import { electron } from "@better-auth/electron";
+import { expo } from "@better-auth/expo";
 import { passkey } from "@better-auth/passkey";
+import { stripe } from "@better-auth/stripe";
 import * as plugins from "better-auth/plugins";
+import Stripe from "stripe";
 
 const root = new URL("../../../", import.meta.url);
 const source = await readFile(
@@ -51,6 +55,14 @@ try {
     }),
     apiKey(),
     passkey(),
+    electron(),
+    expo(),
+    stripe({
+      stripeClient: new Stripe("sk_test_compat_fixture"),
+      stripeWebhookSecret: "whsec_compat_fixture",
+      subscription: { enabled: true, plans: [] },
+      organization: { enabled: true },
+    }),
   ];
   const json = (value: unknown) => JSON.stringify(value);
   const optional = (value: string | undefined) =>

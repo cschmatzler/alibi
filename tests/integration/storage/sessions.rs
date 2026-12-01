@@ -259,7 +259,7 @@ async fn batch_session_lookup_returns_token_index_order_and_includes_expired_row
             .iter()
             .map(AuthSession::token)
             .collect::<Vec<_>>(),
-        vec!["a-token", "m-token"]
+        vec!["a-token", "m-token", "z-token"]
     );
     store.delete_session("m-token").await?;
     assert_eq!(

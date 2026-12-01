@@ -66,6 +66,13 @@ with `TEST=0`, checking the dependency's process-initialization behavior. Run it
 alone with `tests/compat/client-tests/run-against-both.sh environment` inside the
 development shell.
 
+The Redis storage scenarios use two disposable Redis 7 servers.
+`BETTER_AUTH_TEST_REDIS_URL` selects the standard server.
+`BETTER_AUTH_TEST_LEGACY_REDIS_URL` selects the one started with
+`--rename-command GETDEL ''`. Run `tests/core/session/redis-storage.test.ts`
+against one adapter at a time with those variables set. The test reads
+server-wide command counters, so keep the two servers reserved for that run.
+
 Each SDK scenario runs against TypeScript and then Rust and defaults to a
 60-second test deadline, including real password hashing and multi-step tables.
 Workers take the next scenario file from a shared queue, prioritizing measured
@@ -244,7 +251,8 @@ campaign with clean executions before and after it. The strict command exits
 nonzero while any in-scope obligation lacks evidence. `--report-only` permits
 coverage gaps for exploration; broken execution still fails. The default budget
 is a bounded sample, and every unrun mutation stays unresolved. Use repeated
-`--tests tests/path.test.ts` or `--mutation ID` for focused work. For example:
+`--tests tests/path.test.ts` or `--mutation ID` for focused work. With `--jobs N`,
+each mutation worker uses its own fixtures. The default is one worker. For example:
 
 ```bash
 nub run assurance run --report-only --budget 5 \
@@ -254,6 +262,18 @@ nub run assurance:mutate --tests tests/core/password/password.test.ts \
   --mutation 'npm:better-auth/dist/api/routes/password.mjs#omit-effect:6479:6541' \
   --report-only
 ```
+
+Run client IP environment scenarios in their own campaign with `--tests environment`.
+Choose `--fixture-env dev`, `development`, `test`, or `test-flag`. The default
+`test-flag` mode starts the fixtures with `NODE_ENV=production` and `TEST=0`.
+The mutation baseline, variants, and confirmation use the same environment.
+
+After the clean baseline, the runner can try a mutation against a few scenarios
+that reached the upstream source line or observed the response field. A focused
+replay counts only when the scenario reaches the mutation and fails a behavioral
+assertion. The runner replays the full selected suite when the focused replay
+does not detect the mutation. Clean runs of the full selected suite remain
+required before and after the campaign.
 
 Each command owns a fresh directory under `artifacts/assurance/`, containing:
 
@@ -270,17 +290,30 @@ Each command owns a fresh directory under `artifacts/assurance/`, containing:
   Istanbul are explicit unmeasured obligations.
 - `parity/suite.json` and `events.jsonl`: registered and completed scenarios,
   per-scenario oracle coverage, run identity and harness fingerprint. Parity runs
-  also record the tested Rust executable and build-input fingerprints; reporting
-  refuses changed inputs. Only passing
-  dual-fixture scenarios contribute coverage. Startup and reset execution are
-cleared before each scenario. Missing acknowledgements and incomplete runs fail.
+  also record the tested Rust executable and build-input fingerprints. A complete
+  report requires a fixture built by the assurance command. An executable supplied
+  through `COMPAT_RUST_EXECUTABLE` can be used with `--report-only` for exploratory
+  runs. Set `BETTER_AUTH_COMPAT_BACKEND=seaorm` to build the SeaORM fixture. Only
+  passing dual-fixture scenarios contribute coverage. Startup and reset execution
+  are cleared before each scenario. Changed inputs, missing acknowledgements and
+  incomplete runs fail. Managed server processes use the production SDK fixture
+  settings and the oracle's loopback Salesforce transport.
 - `campaign/mutations.json`: reached and detected source/response mutations,
   survivors, unreachable changes, unchanged targets, inconclusive executions and
   unrun candidates. Source mutations negate conditions, alter comparison boundaries
-  or omit persistent/delivery effects. Response mutations remove or change fields,
+  or omit persistent/delivery effects during the measured scenario window. Fixture
+  initialization and reset use the original source. Response mutations remove or change fields,
   status, headers and cookie protection. A detection requires a behavioral failure
   in the same scenario that reached the changed behavior. Startup failures, generic
   exceptions, timeouts, stale evidence and unrelated failures never count as kills.
+  `--verify-exact-json` also replays JSON field mutations against complete response
+  assertions. A scenario can define its expected JSON before issuing the request
+  or use a response from a different method or route as the comparison input.
+  OpenAPI scenarios can read that document from a direct JSON response or from
+  the reference page's JSON script. The report applies the same JSON mutation
+  operators to both pristine runs and credits a detection when the same scenario
+  rejects the change in each run. The regular mutation budget controls process
+  replays.
 - `report.json`: uncovered branches/functions, unmapped upstream obligations,
   unproven contracts, unresolved mutations and explicit scope exclusions. There
   is no percentage that can compensate for a missing obligation.
@@ -290,7 +323,11 @@ required mutations. Start with the reset-delivery, single-use and account-deleti
 contracts; other obligations intentionally remain unmapped until reviewed. A
 matching route or test name alone does not create a semantic binding. New upstream
 exports, options and source files enter the denominator even if our tests never
-mention them. The nine documented integration exclusions remain visible with reasons.
+mention them. The runner instruments installed pinned distributions, including
+dependencies of the reference server's dependencies. It inventories the rest
+from their integrity-pinned npm archives. The policy excludes zero packages and
+zero surfaces. The report gives each package's total and pending entries by kind
+and retains the identifiers for individual gaps.
 Equivalent mutations require explicit, reviewed reasons; survivors are never
 automatically classified as equivalent.
 
@@ -306,7 +343,16 @@ nub run assurance:generate --seed 42 --steps 50 --profile session-deferred
 nub run assurance replay --replay artifacts/assurance/RUN/replay.json --report-only
 nub run assurance shrink --replay artifacts/assurance/RUN/parity/replay-0.json --budget 100
 nub run assurance:report --directory artifacts/assurance/RUN
+nub run assurance:report --directory artifacts/assurance/RUN --include-run artifacts/assurance/OTHER_RUN
 ```
+
+Repeat `--include-run` to produce `combined-report.json` from focused runs.
+Each run must have the same pinned upstream inventory, current harness and build
+inputs, and the same Rust backend. The report verifies each retained fixture
+binary and each run's controls, baseline, confirmation, and mutation results
+before combining evidence. A wire mutation discovered in any included baseline
+remains in the combined report until resolved. Use an inventory surface's exact
+`id` in a contract when the source, kind, and name match several records.
 
 Failed generated cases save their symbolic actions as replay files without
 ephemeral credentials. Reduction accepts only the same behavioral failure with
@@ -327,6 +373,9 @@ cannot hide core methods). HTTP method is part of identity; parameter names are
 normalized to `{}`. Device authorization is included in the Rust fixture.
 Server-only functions and plugins outside that profile are not HTTP inventory
 entries. The file explicitly marks routes absent from Rust and missing evidence.
+The differential gate also compares route declarations for Expo, OAuth popup,
+the OAuth provider, SSO and SCIM against the pinned runtime. The companion check measures
+methods and paths. The SDK scenarios exercise their behavior.
 
 Each route has four evidence categories: success, rejection, authorization
 (a 401/403 or ownership denial) and state (a scenario that declares the
@@ -343,12 +392,12 @@ An empty category fails the gate, so absence is always either explained or
 listed. Regeneration preserves existing requirements and refuses missing
 scenarios, removed routes and duplicate declarations.
 
-What this proves: every upstream HTTP route exists in Rust and has passing
-differential evidence for each applicable category. What it does not prove:
-configuration options, server-only APIs, hooks and plugin combinations are not
-in this denominator. They are covered only where a scenario exercises them,
-and by the assurance runner below, which is not part of the gate. The open
-work is tracked in [PARITY-BACKLOG.md](PARITY-BACKLOG.md).
+The capability gate verifies the core and bundled plugin routes in
+`capabilities.json` and the differential evidence listed for them. A companion
+route check compares installed upstream packages with Alibi's registrations and
+the [missing companion routes](missing-companion-routes.json). The assurance
+runner tracks evidence for configuration options, server-only APIs, hooks, and
+plugin combinations. The [parity audit](PARITY-BACKLOG.md) records open work.
 
 To update the inventory deliberately after adding routes or tests:
 
@@ -438,7 +487,7 @@ physical column renames. Manual `SeaOrmUserModel` implementations can override
 
 ## Why upstream's own test suite is not run against the Rust server
 
-The pinned `better-auth@1.7.6` repository ships 98 non-adapter test files in
+The earlier `better-auth@1.7.6` audit found 98 non-adapter test files in
 `packages/better-auth` (2,382 cases) plus 551 cases in `@better-auth/core`.
 They are not an HTTP conformance suite: every file constructs its own
 `betterAuth(options)` through `getTestInstance`, 53 of 98 files call server-side
@@ -457,23 +506,18 @@ record which ones each flow reproduces.
 
 ## Supported scope and remaining behavior
 
-The current wrap checkpoint and review/evidence owners are recorded in the
-[implementation ledger](IMPLEMENTATION-LEDGER.md). The
-[GitHub triage index](https://github.com/cschmatzler/better-auth-rs/issues/234)
-links the remaining 96 scoped issues; [the backlog](PARITY-BACKLOG.md) summarizes
-missing plugins, modes, providers and unproved configuration/integration branches.
-All selected-profile HTTP routes being registered is not a full-parity claim.
-The nine package/integration exclusions requested by the user remain explicit.
+The [parity audit](PARITY-BACKLOG.md) records current differences and evidence
+gaps. The [implementation ledger](IMPLEMENTATION-LEDGER.md) records earlier
+validation runs. The closed [GitHub triage index](https://github.com/cschmatzler/alibi/issues/234)
+links issues from the earlier 1.7.6 audit.
 
 The stateful compact-cache implementation exposes `CookieCacheConfig` with a
 floating-point maximum age and async version callback. Created callbacks receive
 actual model references; stored/cached reads receive their filtered public
-projections. Selected ordinary endpoint guards use cached projections, while
-`AuthContext::require_session` retains physical authorization. JWT/JWE cache
-and stateless modes are not implemented. `OAuthProxyConfig` configures explicit
-current/production URLs, an optional dedicated secret and a floating-point maximum
-payload age; `OAuthProxyPlugin` implements database-state GET completion and
-retains the legacy completion route. Cookie-state mode is rejected explicitly.
+projections. Selected ordinary endpoint guards use cached projections.
+`AuthContext::require_session` retains physical authorization. The suite also
+exercises JWT and JWE caches, stateless sessions, and OAuth proxy completion
+with database and cookie state.
 
 OAuth account encryption uses the pinned SHA-256/XChaCha20-Poly1305 wire format.
 Previously persisted native AES ciphertext has no live fallback and is not

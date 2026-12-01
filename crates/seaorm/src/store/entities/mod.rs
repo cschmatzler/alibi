@@ -27,6 +27,7 @@ pub mod oauth_refresh_token;
 pub mod oauth_resource;
 
 pub mod sso_provider;
+pub mod subscription;
 
 pub mod scim_managed_connection;
 

@@ -677,7 +677,14 @@ pub(crate) async fn list_user_sessions_core(
     body: &UserIdRequest,
     ctx: &AuthContext<impl alibi_core::AuthSchema>,
 ) -> AuthResult<ListSessionsResponse<SessionView>> {
-    let sessions = ctx.database.get_user_sessions_record(&body.user_id).await?;
+    let sessions = ctx
+        .database
+        .list_user_sessions_record(
+            &body.user_id,
+            false,
+            ctx.config.advanced.database.default_find_many_limit,
+        )
+        .await?;
     Ok(ListSessionsResponse {
         sessions: sessions
             .iter()

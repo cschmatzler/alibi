@@ -24,6 +24,14 @@ pub enum AuthError {
         message: String,
     },
 
+    /// An intentional API error with a protocol-specific response body.
+    #[error("{message}")]
+    ApiDocument {
+        status: u16,
+        message: String,
+        body: Box<crate::utils::json::JsValue>,
+    },
+
     /// A documented upstream API error whose message is safe to return publicly.
     #[error("{message}")]
     Upstream {
@@ -106,6 +114,9 @@ pub enum AuthError {
     #[error("Configuration error: {0}")]
     Config(String),
 
+    #[error(transparent)]
+    SchemaMismatch(#[from] crate::store::SchemaMismatch),
+
     #[error("Database error: {0}")]
     Database(#[from] DatabaseError),
 
@@ -168,7 +179,9 @@ impl AuthError {
     #[must_use]
     pub const fn status_code(&self) -> u16 {
         match self {
-            Self::Api { status, .. } | Self::Upstream { status, .. } => *status,
+            Self::Api { status, .. }
+            | Self::ApiDocument { status, .. }
+            | Self::Upstream { status, .. } => *status,
             Self::BadRequest(_) | Self::InvalidRequest(_) | Self::Validation(_) => 400,
             Self::InvalidCredentials
             | Self::Unauthenticated
@@ -188,6 +201,7 @@ impl AuthError {
             Self::NotImplemented(_) => 501,
             Self::Config(_)
             | Self::Database(_)
+            | Self::SchemaMismatch(_)
             | Self::Serialization(_)
             | Self::Plugin { .. }
             | Self::Internal(_)
@@ -198,11 +212,21 @@ impl AuthError {
         }
     }
 
+    pub(crate) fn api_document(&self) -> Option<&crate::utils::json::JsValue> {
+        match self {
+            Self::ApiDocument { body, .. } => Some(body.as_ref()),
+            _ => None,
+        }
+    }
+
     /// Mark an ordinary application callback failure, whose HTTP contract is an
     /// empty 500. Explicit API errors keep their own public response.
     pub(crate) fn into_callback_failure(self) -> Self {
         match self {
-            Self::Api { .. } | Self::Upstream { .. } | Self::CallbackFailure(_) => self,
+            Self::Api { .. }
+            | Self::ApiDocument { .. }
+            | Self::Upstream { .. }
+            | Self::CallbackFailure(_) => self,
             other => Self::CallbackFailure(Box::new(other)),
         }
     }
@@ -229,6 +253,7 @@ impl AuthError {
         let status = self.status_code();
         let (code, message) = match self {
             Self::Api { code, message, .. } => (code.clone(), message.clone()),
+            Self::ApiDocument { message, .. } => (None, message.clone()),
             Self::Upstream { code, message, .. } => {
                 (Some((*code).to_owned()), (*message).to_owned())
             }
@@ -255,6 +280,15 @@ impl AuthError {
     /// `IntoResponse::into_response` when the `axum` feature is enabled.
     #[must_use]
     pub fn to_auth_response(self) -> AuthResponse {
+        if let Self::ApiDocument {
+            status,
+            message,
+            body,
+        } = &self
+        {
+            return AuthResponse::json_value(*status, body)
+                .unwrap_or_else(|_| AuthResponse::text(*status, message));
+        }
         if matches!(&self, Self::CallbackFailure(_) | Self::Encryption(_)) {
             tracing::error!(error = %self, "Authentication operation failed");
             return AuthResponse::new(500);

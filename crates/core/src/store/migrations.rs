@@ -14,4 +14,14 @@ pub trait SchemaMigrator: Send + Sync {
     ///
     /// Returns the database error. A failed migration is not recorded.
     async fn migrate(&self) -> AuthResult<()>;
+
+    /// Install the default Stripe model after the bundled auth schema.
+    ///
+    /// # Errors
+    /// Returns a migration error if the database cannot install the Stripe model.
+    async fn migrate_stripe(&self, _organizations: bool) -> AuthResult<()> {
+        Err(crate::AuthError::not_implemented(
+            "Stripe schema migration is unavailable",
+        ))
+    }
 }

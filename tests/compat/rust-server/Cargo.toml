@@ -10,7 +10,7 @@ quick-xml = "=0.41.0"
 flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
 hickory-proto = "0.26.3"
 uuid = { version = "1", features = ["v4"] }
-alibi = { path = "../../..", features = ["axum", "seaorm", "passkey"] }
+alibi = { path = "../../..", features = ["axum", "seaorm", "passkey", "redis-cache"] }
 sqlx = { version = "0.9", default-features = false, features = ["sqlite", "chrono", "json", "derive"] }
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
@@ -30,6 +30,9 @@ hmac = "0.13"
 chrono = "0.4.44"
 url = "2.5.8"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
+redis = "1.7"
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["testing"] }
 
 [features]
 # Serve every fixture from the SeaORM store instead of the default SQLx store.

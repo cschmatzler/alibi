@@ -5,8 +5,10 @@ import { compatScenario } from "../support/scenario";
 // Run with actual fixture processes initialized in development/test mode, or
 // with the published TEST environment flag. The regular production suite
 // independently proves unresolved addresses remain empty.
+const fixtureEnvironment = process.env.COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT;
+const scenario = "client IP actual process environment fallback preserves tracking opt-out";
 compatScenario(
-  "client IP actual process environment fallback preserves tracking opt-out",
+  fixtureEnvironment ? `${scenario} (${fixtureEnvironment})` : scenario,
   async (ctx) => {
     const observations = [];
     for (const profile of ["client-ip-default", "client-ip-empty", "client-ip-disabled"] as const) {

@@ -5,7 +5,7 @@ import { parse } from "@babel/parser";
 import { createInstrumenter } from "istanbul-lib-instrument";
 
 import { digest, filesUnder, upstreamPin, writeJSON } from "./common";
-import { upstreamSource, verifiedPublishedRoots } from "./source";
+import { upstreamSource, verifiedPublishedRoots, withPublishedArchive } from "./source";
 
 type Node = {
   type: string;
@@ -448,7 +448,7 @@ async function buildInventory(): Promise<Inventory> {
   const surfaces: Surface[] = [];
   const mutations: SourceMutation[] = [];
 
-  for (const { name, root } of await verifiedPublishedRoots()) {
+  const collectPublished = async (name: string, root: string) => {
     const text = await readFile(join(root, "package.json"), "utf8");
     const manifest: Source = {
       id: `npm:${name}/package.json`,
@@ -458,7 +458,15 @@ async function buildInventory(): Promise<Inventory> {
       sha256: digest(text),
     };
     sources.push(manifest);
-    const exports = (JSON.parse(text) as { exports?: unknown }).exports;
+    surfaces.push({
+      id: `${manifest.id}#package`,
+      source: manifest.id,
+      kind: "package",
+      name,
+      line: 1,
+    });
+    const metadata = JSON.parse(text) as { exports?: unknown; bin?: unknown };
+    const exports = metadata.exports;
 
     if (exports && typeof exports === "object") {
       for (const path of Object.keys(exports)) {
@@ -471,9 +479,20 @@ async function buildInventory(): Promise<Inventory> {
         });
       }
     }
+    if (metadata.bin && typeof metadata.bin === "object") {
+      for (const binary of Object.keys(metadata.bin)) {
+        surfaces.push({
+          id: `${manifest.id}#bin:${binary}`,
+          source: manifest.id,
+          kind: "export",
+          name: binary,
+          line: 1,
+        });
+      }
+    }
 
     for (const path of (await filesUnder(join(root, "dist"))).filter((path) =>
-      /\.(?:mjs|d\.mts)$/.test(path),
+      /\.(?:[cm]?js|d\.[cm]?ts)$/.test(path),
     )) {
       const text = await readFile(path, "utf8");
       const relativePath = relative(root, path).replaceAll("\\", "/");
@@ -487,12 +506,24 @@ async function buildInventory(): Promise<Inventory> {
       sources.push(source);
       surfaces.push(...sourceSurfaces(source, text));
 
-      if (path.endsWith(".mjs")) {
+      if (/\.[cm]?js$/.test(path)) {
         const evidence = runtimeEvidence(source, text);
         surfaces.push(...evidence.surfaces);
         mutations.push(...evidence.mutations);
       }
     }
+  };
+  const installed = await verifiedPublishedRoots();
+  const installedNames = new Set(installed.map(({ name }) => name));
+  const additional = Object.entries(upstreamPin.additionalPublishedIntegrities).filter(
+    ([name]) => !installedNames.has(name),
+  );
+  const published = new Set([...installedNames, ...additional.map(([name]) => name)]);
+  for (const { name, root } of installed) {
+    await collectPublished(name, root);
+  }
+  for (const [name, integrity] of additional) {
+    await withPublishedArchive(name, integrity, (root) => collectPublished(name, root));
   }
 
   const repository = await upstreamSource();
@@ -508,7 +539,16 @@ async function buildInventory(): Promise<Inventory> {
       const root = join(repository, "packages", entry.name);
       const metadataPath = join(root, "package.json");
       const metadataText = await readFile(metadataPath, "utf8");
-      const metadata = JSON.parse(metadataText) as { name: string };
+      const metadata = JSON.parse(metadataText) as {
+        name: string;
+        private?: boolean;
+        version: string;
+      };
+      if (!metadata.private) {
+        if (metadata.version !== upstreamPin.version || !published.delete(metadata.name)) {
+          throw new Error(`Upstream package is missing its pinned distribution: ${metadata.name}`);
+        }
+      }
       const pkg: Source = {
         id: `git:packages/${entry.name}/package.json`,
         package: metadata.name,
@@ -552,6 +592,11 @@ async function buildInventory(): Promise<Inventory> {
           ),
         );
       }
+    }
+    if (published.size) {
+      throw new Error(
+        `Distribution pins have no corresponding upstream package: ${[...published].join(", ")}`,
+      );
     }
   } finally {
     await rm(repository, { recursive: true, force: true });

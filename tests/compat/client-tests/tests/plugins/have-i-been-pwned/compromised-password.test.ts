@@ -307,6 +307,36 @@ compatScenario(
     const other = await foreign(ctx);
     const observations = [];
 
+    const signupWindows = new Map<unknown, { start: number; end: number }>();
+    const observe = (state: State) => {
+      const value = observed(state);
+      const project = (row: Row, kind: "account" | "session") => {
+        const window = signupWindows.get(row.userId);
+        if (!window) return row;
+        const { createdAt, updatedAt, ...fields } = row;
+        const created = Date.parse(String(createdAt));
+        const updated = Date.parse(String(updatedAt));
+        const lifetime = 604800000;
+        const timestamps = [created, updated];
+        if (kind === "session") {
+          timestamps.push(Date.parse(String(row.expiresAt)) - lifetime);
+        }
+        for (const time of timestamps) {
+          expect(time).toBeGreaterThanOrEqual(window.start);
+          expect(time).toBeLessThanOrEqual(window.end);
+        }
+        if (kind === "session") {
+          delete fields.expiresAt;
+          return { ...fields, signupClock: { lifetime } };
+        }
+        return { ...fields, signupClock: {} };
+      };
+      return {
+        ...value,
+        accounts: value.accounts.map((row) => project(row, "account")),
+        sessions: value.sessions.map((row) => project(row, "session")),
+      };
+    };
     for (const profile of [
       "pwned-disabled",
       "pwned-empty",
@@ -317,11 +347,13 @@ compatScenario(
     ] as const) {
       const configured = await range(ctx, `${suffix(password)}:3`);
       const before = await state(ctx);
+      const start = Date.now();
       const result = await ctx.actor(profile, profile).client.signUp.email({
         email: ctx.uniqueEmail(profile),
         name: "Configured Policy",
         password,
       });
+      const end = Date.now();
       const after = await state(ctx);
 
       if (profile === "pwned-message" || profile === "pwned-empty-message") {
@@ -342,14 +374,22 @@ compatScenario(
 
         const account = after.accounts.find((row) => row.userId === result.data!.user.id)!;
         expect(await verifyPassword({ hash: String(account.password), password })).toBe(true);
+        expect(after.accounts.filter((row) => row.userId !== result.data!.user.id)).toEqual(
+          before.accounts,
+        );
+        expect(after.sessions.filter((row) => row.userId !== result.data!.user.id)).toEqual(
+          before.sessions,
+        );
+        expect(after.sessions.filter((row) => row.userId === result.data!.user.id)).toHaveLength(1);
+        signupWindows.set(result.data!.user.id, { start, end });
       }
 
       observations.push({
         profile,
         configured,
-        before: observed(before),
+        before: observe(before),
         result,
-        after: observed(after),
+        after: observe(after),
       });
     }
 
@@ -978,16 +1018,17 @@ for (const method of ["email-otp", "phone-number"] as const) {
       expect(after.users).toEqual(before.users);
       expect(after.accounts).toEqual(before.accounts);
       expect(after.sessions).toEqual(before.sessions);
-      // Successful preflight consumes and restores the proof with the same
-      // value, attempts and expiry. The restored physical row has a new ID.
+      // The default verification ID is derived from the identifier on both
+      // issuance and restore. Preflight retains the original generation.
       expect(after.verifications).toHaveLength(1);
       expect(before.verifications).toHaveLength(1);
       expect(after.verifications[0]).toMatchObject({
+        id: before.verifications[0]!.id,
         identifier: before.verifications[0]!.identifier,
         value: before.verifications[0]!.value,
+        createdAt: before.verifications[0]!.createdAt,
         expiresAt: before.verifications[0]!.expiresAt,
       });
-      expect(after.verifications[0]!.id).not.toBe(before.verifications[0]!.id);
       expect(stages(after)).toEqual(["range"]);
 
       receipt(after, password);

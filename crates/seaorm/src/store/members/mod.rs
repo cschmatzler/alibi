@@ -18,11 +18,21 @@ impl<S: AuthSchema> SeaOrmStore<S> {
         connection: &C,
         member: CreateMember,
     ) -> AuthResult<Member> {
+        let id = self
+            .generated_id(connection, "member", "member", "id")
+            .await?
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        self.insert_member(connection, member, id).await
+    }
+
+    async fn insert_member<C: sea_orm::ConnectionTrait>(
+        &self,
+        connection: &C,
+        member: CreateMember,
+        id: String,
+    ) -> AuthResult<Member> {
         ActiveModel {
-            id: Set(self
-                .generated_id(connection, "member", "member", "id")
-                .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string())),
+            id: Set(id),
             organization_id: Set(member.organization_id),
             user_id: Set(member.user_id),
             role: Set(member.role),
@@ -42,6 +52,11 @@ where
 {
     async fn create_member(&self, member: CreateMember) -> AuthResult<Member> {
         self.create_member_with_connection(self.scoped_connection(), member)
+            .await
+    }
+
+    async fn create_member_with_id(&self, member: CreateMember, id: String) -> AuthResult<Member> {
+        self.insert_member(self.scoped_connection(), member, id)
             .await
     }
 

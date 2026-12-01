@@ -19,10 +19,8 @@ impl<S: AuthSchema> SqlxStore<S> {
         exec: Exec<'_>,
         member: CreateMember,
     ) -> AuthResult<Member> {
-        let mut active = ActiveRow::new();
-        active.set(
-            "id",
-            self.generated_id(
+        let id = self
+            .generated_id(
                 exec,
                 "member",
                 self.organization_models.member.table(),
@@ -34,8 +32,18 @@ impl<S: AuthSchema> SqlxStore<S> {
                     })?,
             )
             .await?
-            .unwrap_or_else(|| self.organization_models.member.new_id()),
-        );
+            .unwrap_or_else(|| self.organization_models.member.new_id());
+        self.insert_member(exec, member, id).await
+    }
+
+    async fn insert_member(
+        &self,
+        exec: Exec<'_>,
+        member: CreateMember,
+        id: String,
+    ) -> AuthResult<Member> {
+        let mut active = ActiveRow::new();
+        active.set("id", id);
         active.set("organization_id", member.organization_id);
         active.set("user_id", member.user_id);
         active.set("role", member.role);
@@ -187,6 +195,10 @@ where
     async fn create_member(&self, member: CreateMember) -> AuthResult<Member> {
         self.create_member_with_connection(self.exec(), member)
             .await
+    }
+
+    async fn create_member_with_id(&self, member: CreateMember, id: String) -> AuthResult<Member> {
+        self.insert_member(self.exec(), member, id).await
     }
 
     async fn get_member(&self, organization_id: &str, user_id: &str) -> AuthResult<Option<Member>> {

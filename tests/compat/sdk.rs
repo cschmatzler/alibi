@@ -253,7 +253,7 @@ fn run_nub_suite(
     coverage: bool,
     ts_server: &mut ManagedChild,
     rust_server: &mut ManagedChild,
-) {
+) -> Result<(), String> {
     let started = std::time::Instant::now();
     let output = Command::new("nub")
         .args(["exec", "vitest", "run"])
@@ -280,19 +280,20 @@ fn run_nub_suite(
         "{}",
         String::from_utf8_lossy(&output.stderr)
     ));
-    drop(writeln!(
-        std::io::stderr().lock(),
-        "Compatibility file time [{}] {paths:?}: {:.3}s",
+    let timing = format!(
+        "Compatibility file time [{}] {paths:?}: {:.3}s\n",
         std::env::var("BETTER_AUTH_COMPAT_BACKEND").unwrap_or_else(|_| "sqlx".into()),
         started.elapsed().as_secs_f64()
-    ));
+    );
+    drop(std::io::stderr().lock().write_all(timing.as_bytes()));
     if !output.status.success() {
-        panic!(
+        return Err(format!(
             "Nub compatibility suite failed for {paths:?}; fixture exit states: TS={:?}, Rust={:?}; diagnostics printed above",
             ts_server.try_wait(),
             rust_server.try_wait()
-        );
+        ));
     }
+    Ok(())
 }
 
 fn check_compat_evidence(inventory_only: bool) {
@@ -519,18 +520,26 @@ async fn run_client_compat_in_environment(
     wait_for_health(rust_port, &mut rust_server, Duration::from_secs(90)).await;
 
     if let Some(work) = work {
+        let mut failures = Vec::new();
         loop {
             let next = work.lock().expect("scenario work queue").pop_front();
             let Some(path) = next else { break };
-            run_nub_suite(
+            if let Err(error) = run_nub_suite(
                 &[&path],
                 ts_port,
                 rust_port,
                 coverage,
                 &mut ts_server,
                 &mut rust_server,
-            );
+            ) {
+                failures.push(error);
+                // Other workers can drain the queue if this fixture pair died.
+                if ts_server.try_wait().is_some() || rust_server.try_wait().is_some() {
+                    break;
+                }
+            }
         }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     } else {
         run_nub_suite(
             paths,
@@ -539,7 +548,8 @@ async fn run_client_compat_in_environment(
             coverage,
             &mut ts_server,
             &mut rust_server,
-        );
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
     }
 }
 

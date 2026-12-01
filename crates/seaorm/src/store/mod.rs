@@ -586,6 +586,7 @@ mod oauth_clients;
 mod organization_roles;
 mod organizations;
 mod passkeys;
+mod schema_check;
 mod scoped_connection;
 mod sessions;
 mod teams;
@@ -636,6 +637,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct SeaOrmStore<S: AuthSchema> {
     config: Arc<AuthConfig>,
+    schema_validation: Arc<alibi_core::store::schema_validation::SchemaValidation>,
     db: ScopedConnection,
     hooks: Vec<Arc<dyn DatabaseHooks<S, SeaOrmBackend>>>,
     _schema: PhantomData<S>,
@@ -695,6 +697,7 @@ impl<S: AuthSchema> SeaOrmStore<S> {
         let sso_provider = config.advanced.database.sso_provider.clone();
         Self {
             config,
+            schema_validation: Arc::new(schema_check::validation(&db)),
             db: ScopedConnection {
                 inner: db,
                 schema,
@@ -786,82 +789,93 @@ impl<S: AuthSchema> SeaOrmStore<S> {
 
 #[async_trait]
 impl<S: AuthSchema> SchemaMigrator for SeaOrmStore<S> {
-    async fn migrate(&self) -> AuthResult<()> {
-        self.migrate_bundled_schema().await?;
-        if self.config.advanced.database.serial_ids() {
-            use sea_orm::ConnectionTrait;
-            let [ddl, _] = alibi_core::config::serial_id_statements("", "", false);
-            _ = self.db.execute_unprepared(&ddl).await.map_err(map_db_err)?;
-        }
-        if let Some(mapping) = &self.config.advanced.database.two_factor {
-            use sea_orm::ConnectionTrait;
-            let commands = mapping.migration_statements()?;
-            let transaction = self.db.begin().await.map_err(map_db_err)?;
-            if transaction
-                .has_table("twoFactor")
-                .await
-                .map_err(map_db_err)?
-            {
-                for command in commands {
-                    _ = transaction
-                        .execute_unprepared(&command)
-                        .await
-                        .map_err(map_db_err)?;
-                }
-            }
-            transaction.commit().await.map_err(map_db_err)?;
-        }
-        if let Some(mapping) = &self.config.advanced.database.sso_provider {
-            use sea_orm::ConnectionTrait;
-            let commands = mapping.migration_statements()?;
-            let transaction = self.db.begin().await.map_err(map_db_err)?;
-            if transaction
-                .has_table("ssoProvider")
-                .await
-                .map_err(map_db_err)?
-            {
-                for command in commands {
-                    _ = transaction
-                        .execute_unprepared(&command)
-                        .await
-                        .map_err(map_db_err)?;
-                }
-            }
-            transaction.commit().await.map_err(map_db_err)?;
-        }
+    async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
+        SeaOrmStore::migrate_stripe(self, organizations).await
+    }
 
-        let storage = &self.config.advanced.database;
-        alibi_core::store::validate_sso_fields(storage)?;
-        if !storage.sso_provider_fields.0.is_empty() {
-            use sea_orm::ConnectionTrait;
-            let table = storage
-                .sso_provider
-                .as_ref()
-                .map_or("ssoProvider", |mapping| mapping.table_name.as_str());
-            let transaction = self.db.begin().await.map_err(map_db_err)?;
-            for (name, field) in &storage.sso_provider_fields.0 {
-                let column = alibi_core::store::sso_field_column(name, field);
-                if !transaction
-                    .has_column(table, column)
+    async fn migrate(&self) -> AuthResult<()> {
+        let result = async {
+            self.migrate_bundled_schema().await?;
+            if self.config.advanced.database.serial_ids() {
+                use sea_orm::ConnectionTrait;
+                let [ddl, _] = alibi_core::config::serial_id_statements("", "", false);
+                _ = self.db.execute_unprepared(&ddl).await.map_err(map_db_err)?;
+            }
+            if let Some(mapping) = &self.config.advanced.database.two_factor {
+                use sea_orm::ConnectionTrait;
+                let commands = mapping.migration_statements()?;
+                let transaction = self.db.begin().await.map_err(map_db_err)?;
+                if transaction
+                    .has_table("twoFactor")
                     .await
                     .map_err(map_db_err)?
                 {
-                    let definition = alibi_core::store::sso_field_definition(
-                        name,
-                        field,
-                        transaction.get_database_backend() == sea_orm::DbBackend::Postgres,
-                    )?;
-                    let table = format!("\"{}\"", table.replace('"', "\"\""));
-                    _ = transaction
-                        .execute_unprepared(&format!("ALTER TABLE {table} ADD COLUMN {definition}"))
-                        .await
-                        .map_err(map_db_err)?;
+                    for command in commands {
+                        _ = transaction
+                            .execute_unprepared(&command)
+                            .await
+                            .map_err(map_db_err)?;
+                    }
                 }
+                transaction.commit().await.map_err(map_db_err)?;
             }
-            transaction.commit().await.map_err(map_db_err)?;
-        }
+            if let Some(mapping) = &self.config.advanced.database.sso_provider {
+                use sea_orm::ConnectionTrait;
+                let commands = mapping.migration_statements()?;
+                let transaction = self.db.begin().await.map_err(map_db_err)?;
+                if transaction
+                    .has_table("ssoProvider")
+                    .await
+                    .map_err(map_db_err)?
+                {
+                    for command in commands {
+                        _ = transaction
+                            .execute_unprepared(&command)
+                            .await
+                            .map_err(map_db_err)?;
+                    }
+                }
+                transaction.commit().await.map_err(map_db_err)?;
+            }
 
-        Ok(())
+            let storage = &self.config.advanced.database;
+            alibi_core::store::validate_sso_fields(storage)?;
+            if !storage.sso_provider_fields.0.is_empty() {
+                use sea_orm::ConnectionTrait;
+                let table = storage
+                    .sso_provider
+                    .as_ref()
+                    .map_or("ssoProvider", |mapping| mapping.table_name.as_str());
+                let transaction = self.db.begin().await.map_err(map_db_err)?;
+                for (name, field) in &storage.sso_provider_fields.0 {
+                    let column = alibi_core::store::sso_field_column(name, field);
+                    if !transaction
+                        .has_column(table, column)
+                        .await
+                        .map_err(map_db_err)?
+                    {
+                        let definition = alibi_core::store::sso_field_definition(
+                            name,
+                            field,
+                            transaction.get_database_backend() == sea_orm::DbBackend::Postgres,
+                        )?;
+                        let table = format!("\"{}\"", table.replace('"', "\"\""));
+                        _ = transaction
+                            .execute_unprepared(&format!(
+                                "ALTER TABLE {table} ADD COLUMN {definition}"
+                            ))
+                            .await
+                            .map_err(map_db_err)?;
+                    }
+                }
+                transaction.commit().await.map_err(map_db_err)?;
+            }
+
+            Ok(())
+        }
+        .await;
+        self.schema_validation.invalidate();
+        result
     }
 }
 
@@ -1141,8 +1155,23 @@ where
         alibi_core::store::ScimGroupRecord,
         Vec<alibi_core::store::ScimProjectionPreparedUser>,
     )> {
+        self.patch_scim_group_recording_claims(id, connection, domain, patch, roles, &mut None)
+            .await
+    }
+    async fn patch_scim_group_recording_claims(
+        &self,
+        id: &str,
+        connection: &str,
+        domain: &str,
+        patch: alibi_core::store::ScimGroupPatch,
+        roles: bool,
+        claims: &mut Option<alibi_core::store::ScimGroupKeyClaims>,
+    ) -> AuthResult<(
+        alibi_core::store::ScimGroupRecord,
+        Vec<alibi_core::store::ScimProjectionPreparedUser>,
+    )> {
         self.store
-            .patch_scim_group_with_connection(self.tx, id, connection, domain, patch, roles)
+            .patch_scim_group_with_connection(self.tx, id, connection, domain, patch, roles, claims)
             .await
     }
     async fn replace_scim_group(
@@ -1561,6 +1590,31 @@ where
     S::Session: SeaOrmSessionModel,
     S::Verification: SeaOrmVerificationModel,
 {
+    fn schema_adapter_id(&self) -> &'static str {
+        "seaorm"
+    }
+
+    fn supports_schema_check(&self) -> bool {
+        true
+    }
+
+    async fn check_schema(&self) -> AuthResult<()> {
+        self.check_schema_tables(&[]).await
+    }
+
+    async fn check_schema_tables(
+        &self,
+        tables: &[alibi_core::store::schema_validation::ExpectedTable],
+    ) -> AuthResult<()> {
+        self.schema_validation
+            .check(tables, || schema_check::inspect(self, tables))
+            .await
+    }
+
+    fn stripe_subscriptions(&self) -> Option<&dyn alibi_core::store::StripeSubscriptionStore> {
+        Some(self)
+    }
+
     async fn transaction_boxed(
         &self,
         work: Box<TransactionWork<S>>,
@@ -1693,6 +1747,7 @@ pub(crate) fn bind_page(
 }
 
 mod sso;
+mod stripe;
 
 mod scim;
 mod scim_decommission;

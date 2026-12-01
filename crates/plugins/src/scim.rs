@@ -337,6 +337,10 @@ fn mutated_resource(path: &str, method: &HttpMethod) -> Option<attribute_names::
 }
 #[async_trait]
 impl<S: AuthSchema> AuthPlugin<S> for ScimPlugin {
+    fn instruments_http_request(&self) -> bool {
+        true
+    }
+
     async fn on_http_request_action(
         &self,
         req: &AuthRequest,
@@ -401,7 +405,11 @@ impl<S: AuthSchema> AuthPlugin<S> for ScimPlugin {
         if let Some(resource) = mutated_resource(path, req.method()) {
             let normalized = if req.method() == &HttpMethod::Patch {
                 attribute_names::canonicalize_patch(&body, |path, value| match resource {
-                    attribute_names::Resource::User => user_patch::canonicalize_value(path, value),
+                    attribute_names::Resource::User => {
+                        let mut value = user_patch::canonicalize_value(path, value)?;
+                        compatibility::normalize_user_patch_value(path, &mut value);
+                        Ok(value)
+                    }
                     attribute_names::Resource::Group => {
                         attribute_names::canonicalize_group_patch_value(path, value)
                     }
@@ -411,7 +419,14 @@ impl<S: AuthSchema> AuthPlugin<S> for ScimPlugin {
                     .map(|body| null_attributes::strip_resource(&body))
             };
             match normalized {
-                Ok(normalized) => body = normalized,
+                Ok(mut normalized) => {
+                    if matches!(resource, attribute_names::Resource::User)
+                        && req.method() != &HttpMethod::Patch
+                    {
+                        compatibility::normalize_user(&mut normalized);
+                    }
+                    body = normalized;
+                }
                 Err(detail) => {
                     return Ok(Some(alibi_core::HttpRequestAction::Respond(
                         resources::to_http_response(&resources::error(

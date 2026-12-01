@@ -26,6 +26,8 @@ pub mod entity;
 pub mod error;
 pub mod field_policy;
 pub mod hooks;
+#[doc(hidden)]
+pub mod instrumentation;
 pub mod middleware;
 pub mod openapi;
 pub mod plugin;
@@ -504,7 +506,12 @@ pub(crate) mod test_store {
                 .filter(|(key, _)| key.as_str().is_some_and(|key| update.declares(key)))
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect();
-            crate::store::memory_user_id::MemoryUserId::update_rows(&mut state.users, id, data)
+            crate::store::memory_user_id::MemoryUserId::update_rows(
+                &mut state.users,
+                crate::store::memory_user_id::MemoryUserId::string(id),
+                false,
+                data,
+            )
         }
 
         async fn delete_user(&self, id: &str) -> AuthResult<()> {
@@ -514,11 +521,12 @@ pub(crate) mod test_store {
             Ok(())
         }
 
-        async fn list_users(&self, _params: ListUsersParams) -> AuthResult<(Vec<UserView>, usize)> {
+        async fn list_users(&self, params: ListUsersParams) -> AuthResult<(Vec<UserView>, usize)> {
             let state = self.lock();
             crate::store::memory_user_id::MemoryUserId::apply_list(
                 state.users.iter().map(|(id, user)| (id, user)),
-                &_params,
+                &params,
+                100,
             )
         }
     }

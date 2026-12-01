@@ -1433,8 +1433,11 @@ mod tests {
             Some(body.to_string().into_bytes()),
             HashMap::new(),
         );
-        let response = plugin.handle_sign_in_username(&req, &ctx).await.unwrap();
-        assert_eq!(response.status, 401);
+        let error = plugin
+            .handle_sign_in_username(&req, &ctx)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status_code(), 401);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert!(
             ctx.database
@@ -1592,7 +1595,8 @@ mod tests {
         let response = plugin
             .handle_is_username_available(&req, &ctx)
             .await
-            .unwrap();
+            .unwrap_err()
+            .to_auth_response();
         assert_eq!(response.status, 422);
         let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(
@@ -1643,7 +1647,7 @@ mod tests {
                 } else {
                     plugin.handle_sign_in_username(&req, &ctx).await
                 }
-                .unwrap();
+                .unwrap_or_else(AuthError::to_auth_response);
                 assert_eq!(
                     response.status,
                     if normalized { accepted_status } else { 422 }
@@ -1679,7 +1683,8 @@ mod tests {
         let response = plugin
             .handle_is_username_available(&req, &ctx)
             .await
-            .unwrap();
+            .unwrap_err()
+            .to_auth_response();
         assert_eq!(response.status, 422);
         let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(

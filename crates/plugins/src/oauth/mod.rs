@@ -46,17 +46,17 @@ pub use providers::{
     LineOptions, LinearOptions, LinkedInOptions, MicrosoftOptions, MicrosoftProfilePhotoSize,
     NaverOptions, NotionOptions, OAuthAccountFields, OAuthAccountFieldsResolver, OAuthAccountKey,
     OAuthAccountKeyContext, OAuthAccountKeyResolver, OAuthAccountSubject,
-    OAuthAuthorizationCodeCallback, OAuthAuthorizationCodeContext,
-    OAuthAuthorizationCodeHandler, OAuthAuthorizationPolicy, OAuthCallbackUserName,
-    OAuthCallbackUserPayload, OAuthClientAssertion, OAuthClientAssertionContext,
-    OAuthClientAssertionGetter, OAuthConfig, OAuthEndSessionConfig, OAuthIdTokenVerifier,
-    OAuthProfileMapper, OAuthProvider, OAuthRefreshContext, OAuthRefreshTokenHandler,
-    OAuthRefreshTokenParams, OAuthRefreshTokenParamsResolver, OAuthScopeEncoding, OAuthScopeOrder,
-    OAuthTokenEndpointAuth, OAuthTokenGrant, OAuthTokenSet, OAuthUserInfo, OAuthUserInfoHandler,
-    OAuthUserInfoRequest, OAuthUserInfoResponse, PayPalEnvironment, PayPalOptions, PaybinOptions,
-    PolarOptions, RailwayOptions, RedditOptions, RobloxOptions, SalesforceEnvironment,
-    SalesforceOptions, SlackOptions, SpotifyOptions, TikTokOptions, TwitchOptions, TwitterOptions,
-    VercelOptions, VkOptions, WeChatLanguage, WeChatOptions, ZoomOptions,
+    OAuthAuthorizationCodeCallback, OAuthAuthorizationCodeContext, OAuthAuthorizationCodeHandler,
+    OAuthAuthorizationPolicy, OAuthCallbackUserName, OAuthCallbackUserPayload,
+    OAuthClientAssertion, OAuthClientAssertionContext, OAuthClientAssertionGetter, OAuthConfig,
+    OAuthEndSessionConfig, OAuthIdTokenVerifier, OAuthProfileMapper, OAuthProvider,
+    OAuthRefreshContext, OAuthRefreshTokenHandler, OAuthRefreshTokenParams,
+    OAuthRefreshTokenParamsResolver, OAuthScopeEncoding, OAuthScopeOrder, OAuthTokenEndpointAuth,
+    OAuthTokenGrant, OAuthTokenSet, OAuthUserInfo, OAuthUserInfoHandler, OAuthUserInfoRequest,
+    OAuthUserInfoResponse, PayPalEnvironment, PayPalOptions, PaybinOptions, PolarOptions,
+    RailwayOptions, RedditOptions, RobloxOptions, SalesforceEnvironment, SalesforceOptions,
+    SlackOptions, SpotifyOptions, TikTokOptions, TwitchOptions, TwitterOptions, VercelOptions,
+    VkOptions, WeChatLanguage, WeChatOptions, ZoomOptions,
 };
 pub(crate) use state::{
     CapturedOAuthServerContext, OAuthServerContext, RecoveredOAuthServerContext,
@@ -86,6 +86,7 @@ impl OAuthPlugin {
 
     #[must_use]
     pub fn add_provider(mut self, name: &str, provider: OAuthProvider) -> Self {
+        _ = self.config.generic_provider_ids.remove(name);
         _ = self.config.providers.insert(name.to_owned(), provider);
         self
     }
@@ -101,7 +102,9 @@ impl OAuthPlugin {
         config: GenericOAuthConfig,
     ) -> Result<Self, GenericOAuthError> {
         if let Some(resolved) = config.clone().resolve().await? {
-            return Ok(self.add_provider(name, resolved.provider));
+            let mut plugin = self.add_provider(name, resolved.provider);
+            _ = plugin.config.generic_provider_ids.insert(name.to_owned());
+            return Ok(plugin);
         }
         _ = std::sync::Arc::make_mut(&mut self.config.deferred)
             .insert(name.to_owned(), providers::DeferredDiscovery::new(config));
@@ -217,13 +220,17 @@ impl<S: alibi_core::AuthSchema> AuthPlugin<S> for OAuthPlugin {
         if self.config.deferred.is_empty() {
             return Ok(None);
         }
-        let body = req.extensions().get::<alibi_core::types::ParsedRequestBody>();
+        let body = req
+            .extensions()
+            .get::<alibi_core::types::ParsedRequestBody>();
         let body = body.as_deref().and_then(|body| match body {
             alibi_core::types::ParsedRequestBody::Value(value) => Some(value),
             alibi_core::types::ParsedRequestBody::Opaque(_) => None,
         });
         let query = req.query_as_js_value();
-        let endpoint = req.extensions().get::<alibi_core::plugin::ResolvedEndpoint>();
+        let endpoint = req
+            .extensions()
+            .get::<alibi_core::plugin::ResolvedEndpoint>();
         let path_id = endpoint
             .as_deref()
             .and_then(|endpoint| endpoint.params.get("id"))
@@ -364,6 +371,10 @@ impl OAuthPlugin {
 
 #[async_trait]
 impl<S: alibi_core::AuthSchema> alibi_core::endpoint::EndpointHook<S> for OAuthPlugin {
+    fn trace_as_endpoint_hook(&self) -> bool {
+        false
+    }
+
     fn matches_before(
         &self,
         call: &alibi_core::endpoint::EndpointCall,

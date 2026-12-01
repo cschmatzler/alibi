@@ -152,6 +152,11 @@ pub struct VerificationSnapshot {
     physical_expiry: Option<DateTime<Utc>>,
     original_model: Option<Arc<dyn Any + Send + Sync>>,
 }
+
+pub(crate) type VerificationCreatedObserver = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub(crate) struct VerificationCreatedObservers(pub(crate) Vec<VerificationCreatedObserver>);
 impl fmt::Debug for VerificationSnapshot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("VerificationSnapshot")

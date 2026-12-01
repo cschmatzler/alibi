@@ -361,6 +361,85 @@ pub(super) fn models(plugin: &str) -> Option<Vec<OpenApiModel>> {
                 OpenApiField::new("aaguid", json!({"type":"string"}), false),
             ],
         )],
+        "electron" => vec![],
+        "expo" => vec![],
+        "stripe" => vec![
+            OpenApiModel::new(
+                "Subscription",
+                vec![
+                    OpenApiField::new("plan", json!({"type":"string"}), true),
+                    OpenApiField::new("referenceId", json!({"type":"string"}), true).read_only(),
+                    OpenApiField::new("stripeCustomerId", json!({"type":"string"}), false)
+                        .read_only(),
+                    OpenApiField::new("stripeSubscriptionId", json!({"type":"string"}), false)
+                        .read_only(),
+                    OpenApiField::new(
+                        "status",
+                        json!({"type":"string","default":"incomplete"}),
+                        false,
+                    )
+                    .read_only(),
+                    OpenApiField::new(
+                        "periodStart",
+                        json!({"type":"string","format":"date-time"}),
+                        false,
+                    ),
+                    OpenApiField::new(
+                        "periodEnd",
+                        json!({"type":"string","format":"date-time"}),
+                        false,
+                    ),
+                    OpenApiField::new(
+                        "trialStart",
+                        json!({"type":"string","format":"date-time"}),
+                        false,
+                    ),
+                    OpenApiField::new(
+                        "trialEnd",
+                        json!({"type":"string","format":"date-time"}),
+                        false,
+                    ),
+                    OpenApiField::new(
+                        "cancelAtPeriodEnd",
+                        json!({"type":"boolean","default":false}),
+                        false,
+                    ),
+                    OpenApiField::new(
+                        "cancelAt",
+                        json!({"type":"string","format":"date-time"}),
+                        false,
+                    ),
+                    OpenApiField::new(
+                        "canceledAt",
+                        json!({"type":"string","format":"date-time"}),
+                        false,
+                    ),
+                    OpenApiField::new(
+                        "endedAt",
+                        json!({"type":"string","format":"date-time"}),
+                        false,
+                    ),
+                    OpenApiField::new("seats", json!({"type":"number"}), false),
+                    OpenApiField::new("billingInterval", json!({"type":"string"}), false),
+                    OpenApiField::new("stripeScheduleId", json!({"type":"string"}), false)
+                        .read_only(),
+                ],
+            ),
+            OpenApiModel::new(
+                "User",
+                vec![
+                    OpenApiField::new("stripeCustomerId", json!({"type":"string"}), false)
+                        .read_only(),
+                ],
+            ),
+            OpenApiModel::new(
+                "Organization",
+                vec![
+                    OpenApiField::new("stripeCustomerId", json!({"type":"string"}), false)
+                        .read_only(),
+                ],
+            ),
+        ],
         _ => return None,
     })
 }

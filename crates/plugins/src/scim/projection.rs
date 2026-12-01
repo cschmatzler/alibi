@@ -190,6 +190,10 @@ impl<S: AuthSchema> AuthPlugin<S> for ConfiguredScimPlugin<S> {
     ) -> AuthResult<EndpointResponse> {
         self.base.on_endpoint(call, ctx).await
     }
+    fn instruments_http_request(&self) -> bool {
+        true
+    }
+
     async fn on_http_request_action(
         &self,
         req: &AuthRequest,

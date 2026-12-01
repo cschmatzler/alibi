@@ -2,18 +2,24 @@ import { z } from "zod";
 
 import { digest, upstreamPin } from "./common";
 import { coverageSchema } from "./evidence";
-import type { Inventory, Surface } from "./inventory";
+import { exactJsonDetections, exactJsonPairSchema } from "./exact-json";
+import type { Inventory, Source, Surface } from "./inventory";
 import {
   type Campaign,
   classifyMutation,
   cleanSuite,
   type Mutation,
   matchingSuites,
+  planMutationScenarios,
 } from "./mutations";
 import { type SuiteResult, suiteSchema } from "./processes";
 import { wireMutationSchema } from "./wire";
 
 const reason = z.string().min(12);
+export const missingRoutesSchema = z.record(
+  z.string(),
+  z.array(z.string().regex(/^[A-Z]+ \/\S+$/)).nonempty(),
+);
 
 export const policySchema = z
   .object({
@@ -30,23 +36,26 @@ export const policySchema = z
           claim: reason,
           upstream: z
             .array(
-              z
-                .object({
-                  source: z.string(),
-                  kind: z.enum([
-                    "package",
-                    "source-file",
-                    "export",
-                    "option",
-                    "upstream-test",
-                    "test-file",
-                    "branch",
-                    "function",
-                    "unmeasured-control-flow",
-                  ]),
-                  name: z.string(),
-                })
-                .strict(),
+              z.union([
+                z.object({ id: z.string().min(1) }).strict(),
+                z
+                  .object({
+                    source: z.string(),
+                    kind: z.enum([
+                      "package",
+                      "source-file",
+                      "export",
+                      "option",
+                      "upstream-test",
+                      "test-file",
+                      "branch",
+                      "function",
+                      "unmeasured-control-flow",
+                    ]),
+                    name: z.string(),
+                  })
+                  .strict(),
+              ]),
             )
             .min(1),
           scenarios: z.array(z.string()).min(1),
@@ -68,6 +77,7 @@ export const campaignSchema = z
     confirmation: suiteSchema.optional(),
     universe: z.array(z.string()),
     selected: z.array(z.string()),
+    scenarioOwners: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).optional(),
     results: z.array(
       z
         .object({
@@ -105,28 +115,31 @@ export const executionSchema = z
         executable: z.string(),
         sha256: z.string(),
         sourceDigest: z.string(),
+        builtByRun: z.boolean().default(false),
+        backend: z.enum(["sqlx", "seaorm"]).optional(),
       })
       .strict()
       .optional(),
   })
   .strict();
 
-/** This is a gap report, not a weighted score that can hide missing evidence. */
-export function assuranceReport(
+type EvidenceRun = {
+  suite: SuiteResult;
+  campaign?: Campaign;
+  mode: "parity" | "reference-only";
+  controls?: z.infer<typeof controlsSchema>;
+  candidateBuiltByRun?: boolean;
+};
+
+function validateRun(
   inventory: Inventory,
-  rawPolicy: unknown,
-  suite: SuiteResult,
-  campaign: Campaign | undefined,
-  mode: "parity" | "reference-only",
-  controls?: z.infer<typeof controlsSchema>,
+  sources: ReadonlyMap<string, Source>,
+  surfaces: ReadonlyMap<string, Surface>,
+  sourceCandidates: ReadonlyMap<string, Mutation>,
+  { suite: rawSuite, campaign: rawCampaign, controls }: EvidenceRun,
 ) {
-  suite = suiteSchema.parse(suite);
-
-  if (campaign) {
-    campaign = campaignSchema.parse(campaign);
-  }
-
-  const policy = policySchema.parse(rawPolicy);
+  const suite = suiteSchema.parse(rawSuite);
+  const campaign = rawCampaign && campaignSchema.parse(rawCampaign);
   const errors: string[] = [];
 
   if (
@@ -139,32 +152,6 @@ export function assuranceReport(
     errors.push("Missing, stale or failing harness negative controls");
   }
 
-  const sources = new Map(inventory.sources.map((source) => [source.id, source]));
-  const surfaces = new Map(inventory.surfaces.map((surface) => [surface.id, surface]));
-  const excluded = new Set(policy.excludedPackages.map((item) => item.package));
-  const explicitlyExcluded = new Set(policy.excludedSurfaces.map((item) => item.id));
-
-  for (const id of explicitlyExcluded) {
-    if (!surfaces.has(id)) {
-      errors.push(`Unknown excluded surface: ${id}`);
-    }
-  }
-
-  const excludedSurfaces = inventory.surfaces.filter(
-    (surface) =>
-      excluded.has(sources.get(surface.source)!.package) || explicitlyExcluded.has(surface.id),
-  );
-  const excludedIds = new Set(excludedSurfaces.map((surface) => surface.id));
-  const included = inventory.surfaces.filter((surface) => !excludedIds.has(surface.id));
-  const mutationIds = new Set(inventory.mutations.map((mutation) => mutation.id));
-  const equivalent = new Set(policy.equivalentMutations.map((item) => item.id));
-
-  for (const id of equivalent) {
-    if (!mutationIds.has(id) && !campaign?.universe.includes(id)) {
-      errors.push(`Unknown equivalent mutation: ${id}`);
-    }
-  }
-
   if (
     inventory.version !== upstreamPin.version ||
     inventory.commit !== upstreamPin.commit ||
@@ -175,10 +162,6 @@ export function assuranceReport(
 
   if (!cleanSuite(suite)) {
     errors.push("Compatibility execution was incomplete or had failures");
-  }
-
-  if (mode === "reference-only") {
-    errors.push("Two upstream fixtures validate the harness; they do not establish Rust parity");
   }
 
   const hits = new Set<string>();
@@ -219,9 +202,7 @@ export function assuranceReport(
     }
   }
 
-  const candidates = new Map<string, Mutation>(
-    inventory.mutations.map((mutation) => [mutation.id, { ...mutation, kind: "source" }]),
-  );
+  const candidates = new Map(sourceCandidates);
 
   // The candidate artifact cannot shrink the independently established denominator.
   if (campaign) {
@@ -246,6 +227,27 @@ export function assuranceReport(
     !campaign.errors.length;
 
   if (campaign) {
+    const selected = new Set(campaign.selected);
+    const registered = new Set(campaign.baseline.registered);
+    const scenarioOwners = new Map(Object.entries(campaign.scenarioOwners ?? {}));
+    for (const [id, names] of scenarioOwners) {
+      if (
+        !selected.has(id) ||
+        new Set(names).size !== names.length ||
+        names.some((name) => !registered.has(name))
+      ) {
+        campaignValid = false;
+      }
+    }
+    const replayPlan = planMutationScenarios(
+      inventory,
+      campaign.baseline,
+      campaign.selected.flatMap((id) => {
+        const candidate = candidates.get(id);
+        return candidate ? [candidate] : [];
+      }),
+      scenarioOwners,
+    );
     if (
       !equalSet(campaign.universe, [...candidates.keys()]) ||
       !equalSet(
@@ -254,7 +256,7 @@ export function assuranceReport(
       ) ||
       !equalSet(
         campaign.notRun,
-        [...candidates.keys()].filter((id) => !campaign.selected.includes(id)),
+        [...candidates.keys()].filter((id) => !selected.has(id)),
       ) ||
       campaign.selected.some((id) => !candidates.has(id))
     ) {
@@ -267,7 +269,12 @@ export function assuranceReport(
         continue;
       }
       if (result.execution) {
-        const actual = classifyMutation(candidate, campaign.baseline, result.execution);
+        const actual = classifyMutation(
+          candidate,
+          campaign.baseline,
+          result.execution,
+          replayPlan.get(result.id),
+        );
         if (
           actual.status !== result.status ||
           !equalSet(actual.killingScenarios, result.killingScenarios)
@@ -285,12 +292,155 @@ export function assuranceReport(
   }
 
   const detections = new Map(
-    campaignValid
+    campaignValid && errors.length === 0
       ? campaign!.results
           .filter((result) => result.status === "killed")
           .map((result) => [result.id, result.killingScenarios])
       : [],
   );
+  const exactJsonMutationIds = new Set<string>();
+  if (
+    campaignValid &&
+    campaign?.confirmation &&
+    errors.length === 0 &&
+    (campaign.baseline.exactJsonPairs?.length || campaign.confirmation.exactJsonPairs?.length)
+  ) {
+    try {
+      const wireCandidates = [...candidates.values()].filter((item) => item.kind === "wire");
+      const provedBy = (trial: SuiteResult) =>
+        exactJsonDetections(
+          wireCandidates,
+          (trial.exactJsonPairs ?? []).map((pair) => exactJsonPairSchema.parse(pair)),
+          trial.runId,
+          new Set(
+            trial.outcomes.filter(({ status }) => status === "passed").map(({ name }) => name),
+          ),
+        );
+      const baseline = provedBy(campaign.baseline);
+      const confirmation = provedBy(campaign.confirmation);
+      for (const [id, owners] of baseline) {
+        const confirmed = confirmation.get(id);
+        const repeated = [...owners].filter((name) => confirmed?.has(name));
+        if (repeated.length) {
+          detections.set(id, [...new Set([...(detections.get(id) ?? []), ...repeated])]);
+          exactJsonMutationIds.add(id);
+        }
+      }
+    } catch (error) {
+      errors.push(`Exact JSON mutation evidence is invalid: ${String(error)}`);
+    }
+  }
+  return { suite, hits, candidates, detections, exactJsonMutationIds, campaignValid, errors };
+}
+
+/** This is a gap report, not a weighted score that can hide missing evidence. */
+export function assuranceReport(
+  inventory: Inventory,
+  rawPolicy: unknown,
+  suite: SuiteResult,
+  campaign: Campaign | undefined,
+  mode: EvidenceRun["mode"],
+  evidence: {
+    controls?: EvidenceRun["controls"];
+    routeGaps?: z.infer<typeof missingRoutesSchema>;
+    candidateBuiltByRun?: boolean;
+  } = {},
+) {
+  return assuranceReportForRuns(
+    inventory,
+    rawPolicy,
+    [{ suite, campaign, mode, ...evidence }],
+    evidence.routeGaps,
+  );
+}
+
+export function assuranceReportForRuns(
+  inventory: Inventory,
+  rawPolicy: unknown,
+  runs: [EvidenceRun, ...EvidenceRun[]],
+  routeGaps: z.infer<typeof missingRoutesSchema> = {},
+) {
+  const { suite, mode, controls } = runs[0];
+  const policy = policySchema.parse(rawPolicy);
+  const errors: string[] = [];
+  const sources = new Map(inventory.sources.map((source) => [source.id, source]));
+  const surfaces = new Map(inventory.surfaces.map((surface) => [surface.id, surface]));
+  const sourceCandidates = new Map<string, Mutation>(
+    inventory.mutations.map((mutation) => [mutation.id, { ...mutation, kind: "source" }]),
+  );
+  const candidates = new Map(sourceCandidates);
+  const hits = new Set<string>();
+  const detections = new Map<string, Set<string>>();
+  const exactJsonMutationIds = new Set<string>();
+  const registered = new Set<string>();
+  const passed = new Set<string>();
+  const runIds = new Set<string>();
+  let hasValidCampaign = false;
+
+  for (const run of runs) {
+    const runId = run.suite.runId;
+    if (runIds.has(runId)) {
+      errors.push(`Duplicate assurance run: ${runId}`);
+      continue;
+    }
+    runIds.add(runId);
+
+    if (run.mode !== mode || run.suite.harnessDigest !== suite.harnessDigest) {
+      errors.push(`Assurance run ${runId} has a different mode or harness fingerprint`);
+      continue;
+    }
+
+    const validated = validateRun(inventory, sources, surfaces, sourceCandidates, run);
+    const record = (error: string) => errors.push(runs.length === 1 ? error : `${runId}: ${error}`);
+    if (mode === "reference-only") {
+      record("Two upstream fixtures validate the harness; they do not establish Rust parity");
+    } else if (!run.candidateBuiltByRun) {
+      record("The assurance run did not build the Rust fixture from the recorded inputs");
+    }
+    validated.errors.forEach(record);
+    for (const [id, candidate] of validated.candidates) candidates.set(id, candidate);
+    for (const name of validated.suite.registered) registered.add(name);
+    if (validated.errors.length) continue;
+
+    hasValidCampaign ||= !!validated.campaignValid;
+    for (const id of validated.exactJsonMutationIds) exactJsonMutationIds.add(id);
+    for (const id of validated.hits) hits.add(id);
+    for (const outcome of validated.suite.outcomes) {
+      if (outcome.status === "passed") passed.add(outcome.name);
+    }
+    for (const [id, names] of validated.detections) {
+      const owners = detections.get(id) ?? new Set();
+      for (const name of names) owners.add(name);
+      detections.set(id, owners);
+    }
+  }
+
+  const excluded = new Set(policy.excludedPackages.map((item) => item.package));
+  const explicitlyExcluded = new Set(policy.excludedSurfaces.map((item) => item.id));
+
+  for (const id of explicitlyExcluded) {
+    if (!surfaces.has(id)) {
+      errors.push(`Unknown excluded surface: ${id}`);
+    }
+  }
+
+  const excludedSurfaces = inventory.surfaces.filter(
+    (surface) =>
+      excluded.has(sources.get(surface.source)!.package) || explicitlyExcluded.has(surface.id),
+  );
+  const excludedIds = new Set(excludedSurfaces.map((surface) => surface.id));
+  const included = inventory.surfaces.filter((surface) => !excludedIds.has(surface.id));
+  const equivalent = new Set(policy.equivalentMutations.map((item) => item.id));
+
+  for (const id of equivalent) {
+    if (!candidates.has(id)) {
+      errors.push(`Unknown equivalent mutation: ${id}`);
+    }
+  }
+
+  const selectorKey = ({ source, kind, name }: Pick<Surface, "source" | "kind" | "name">) =>
+    JSON.stringify([source, kind, name]);
+  const surfacesByKey = Map.groupBy(inventory.surfaces, selectorKey);
   const mapped = new Set<string>();
   const owners = new Map<string, string>();
   const contracts = policy.contracts.map((contract) => {
@@ -304,21 +454,22 @@ export function assuranceReport(
     owners.set(contract.id, contract.claim);
 
     for (const selector of contract.upstream) {
-      const matches = inventory.surfaces.filter(
-        (surface) =>
-          surface.source === selector.source &&
-          surface.kind === selector.kind &&
-          surface.name === selector.name,
-      );
+      const matches = "id" in selector ? undefined : surfacesByKey.get(selectorKey(selector));
+      const surface =
+        "id" in selector
+          ? surfaces.get(selector.id)
+          : matches?.length === 1
+            ? matches[0]
+            : undefined;
 
-      if (matches.length !== 1) {
+      if (!surface) {
         gaps.push(
-          `Upstream selector resolves to ${matches.length} records: ${JSON.stringify(selector)}`,
+          `Upstream selector resolves to ${matches?.length ?? 0} records: ${JSON.stringify(selector)}`,
         );
         continue;
       }
 
-      const id = matches[0]!.id;
+      const { id } = surface;
 
       if (excludedIds.has(id)) {
         gaps.push(`Contract refers to excluded surface: ${id}`);
@@ -329,15 +480,15 @@ export function assuranceReport(
     }
 
     for (const name of contract.scenarios) {
-      if (!suite.outcomes.some((outcome) => outcome.name === name && outcome.status === "passed")) {
+      if (!passed.has(name)) {
         gaps.push(`Missing successful scenario: ${name}`);
       }
     }
 
     for (const id of contract.mutations) {
-      if (!mutationIds.has(id) && !campaign?.universe.includes(id)) {
+      if (!candidates.has(id)) {
         gaps.push(`Unknown required mutation: ${id}`);
-      } else if (!detections.get(id)?.some((name) => contract.scenarios.includes(name))) {
+      } else if (!contract.scenarios.some((name) => detections.get(id)?.has(name))) {
         gaps.push(`Required mutation has no detection by its contract owner: ${id}`);
       }
     }
@@ -373,10 +524,28 @@ export function assuranceReport(
         ),
     )
     .map(([id]) => id);
+  const pending = new Set([...unmapped, ...branches.missing, ...functions.missing]);
+  const missingRoutes = Object.entries(routeGaps).flatMap(([plugin, routes]) =>
+    routes.map((route) => ({ plugin, route })),
+  );
+  const packages = Object.fromEntries(
+    [...Map.groupBy(included, (surface) => sources.get(surface.source)!.package)]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([name, entries]) => {
+        const kinds = [...Map.groupBy(entries, (entry) => entry.kind)].map(([kind, records]) => [
+          kind,
+          {
+            total: records.length,
+            pending: records.filter((record) => pending.has(record.id)).length,
+          },
+        ]);
+        return [name, Object.fromEntries(kinds)];
+      }),
+  );
   const complete =
-    !!campaign &&
-    campaignValid &&
+    hasValidCampaign &&
     errors.length === 0 &&
+    missingRoutes.length === 0 &&
     unmapped.length === 0 &&
     !branches.missing.length &&
     !functions.missing.length &&
@@ -385,6 +554,7 @@ export function assuranceReport(
   return {
     schemaVersion: 1,
     runId: suite.runId,
+    runIds: [...runIds],
     version: inventory.version,
     commit: inventory.commit,
     inventoryDigest: inventory.digest,
@@ -394,10 +564,11 @@ export function assuranceReport(
     status: complete ? "complete-within-declared-scope" : "incomplete",
     errors,
     summary: {
-      scenarios: suite.outcomes.length,
-      passed: suite.outcomes.filter((outcome) => outcome.status === "passed").length,
+      scenarios: registered.size,
+      passed: passed.size,
       upstreamSurfaces: inventory.surfaces.length,
       excludedSurfaces: excludedSurfaces.length,
+      missingRoutes: missingRoutes.length,
       unmapped: unmapped.length,
       branchArms: branches.total,
       reachedBranchArms: branches.reached,
@@ -406,11 +577,14 @@ export function assuranceReport(
       contracts: contracts.length,
       provenContracts: contracts.filter((contract) => contract.status === "proven").length,
       mutationDetections: detections.size,
+      exactJsonMutationDetections: exactJsonMutationIds.size,
       unresolvedMutations: unresolvedMutations.length,
     },
     contracts,
+    packages,
     branches,
     functions,
+    missingRoutes,
     unmapped,
     unresolvedMutations,
     exclusions: {

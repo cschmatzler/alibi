@@ -5,6 +5,7 @@ mod authentication;
 pub use client_secret::{OAuthClientSecretCipher, OAuthClientSecretHasher};
 mod assertion;
 mod authorization;
+pub mod cimd;
 mod claims_request;
 mod client_jwks;
 mod client_secret;
@@ -45,6 +46,7 @@ pub use initial_access_token::{
 };
 mod logout;
 mod machine;
+pub mod mcp;
 mod post_login;
 mod rate_limit;
 mod refresh;
@@ -381,6 +383,7 @@ pub struct OAuthProviderPlugin {
     config: OAuthProviderConfig,
     client_jwks: std::sync::Arc<client_jwks::Cache>,
     trusted_clients: std::sync::Arc<discovery::TrustedCache>,
+    mcp_resource: Option<mcp::McpResource>,
 }
 impl OAuthProviderPlugin {
     #[must_use]
@@ -576,6 +579,18 @@ pub(super) fn endpoint_error_response(error: EndpointError) -> EndpointResponse 
 }
 #[async_trait]
 impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
+    fn instruments_http_request(&self) -> bool {
+        true
+    }
+
+    async fn on_http_request(
+        &self,
+        req: &AuthRequest,
+        ctx: &AuthContext<S>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        self.mcp_resource_metadata(req, ctx)
+    }
+
     fn name(&self) -> &'static str {
         "oauth-provider"
     }
@@ -1481,6 +1496,14 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             ids: self.config.cached_trusted_clients.clone(),
             cache: self.trusted_clients.clone(),
         });
+        if self
+            .config
+            .client_discoveries
+            .iter()
+            .any(|discovery| discovery.id() == "cimd")
+        {
+            ctx.extensions.insert(self.clone());
+        }
         ctx.extensions.insert(discovery::ClientDiscoveries(
             self.config.client_discoveries.clone(),
         ));

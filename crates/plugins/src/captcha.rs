@@ -384,6 +384,10 @@ impl<S: AuthSchema> AuthPlugin<S> for CaptchaPlugin {
     fn routes(&self) -> Vec<AuthRoute> {
         Vec::new()
     }
+    fn instruments_http_request(&self) -> bool {
+        true
+    }
+
     async fn on_http_request(
         &self,
         request: &AuthRequest,

@@ -48,15 +48,15 @@ for (const [index, c] of cases.entries()) {
     async (ctx) => {
       const profile = `generic-token-base-${c.mode}` as const;
       const actor = ctx.actor("owner", profile);
-      const state = async () =>
+      const state = async (action = "state") =>
         (
           await ctx.rawRequest({
             path: "/__test/user-lifecycle/control",
             method: "POST",
-            json: { profile: "default", action: "state" },
+            json: { profile: "default", action },
           })
         ).body as any;
-      const before = await state();
+      const before = await state("reset");
       const headers: Record<string, string> = { host: c.host };
       if ("forwarded" in c) headers["x-forwarded-host"] = c.forwarded;
       if ("proto" in c) headers["x-forwarded-proto"] = c.proto;

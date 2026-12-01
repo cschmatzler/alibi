@@ -1,0 +1,13 @@
+[
+  {"label":"nonLinux","platform":"darwin","release":"Microsoft","version":"Microsoft"},
+  {"label":"ordinaryLinux","release":"6.6.1","version":"Linux 6.6.1","cgroup":"0::/libpod"},
+  {"label":"missingFiles"},
+  {"label":"wslRelease","release":"5.4.72-MICROSOFT-standard"},
+  {"label":"wslVersion","release":"6.6.1","version":"Linux 6.6.1 Microsoft"},
+  {"label":"dockerFile","dockerenv":true},
+  {"label":"dockerCgroup","cgroup":"0::/docker/123"},
+  {"label":"containerOnWsl","release":"Microsoft","containerenv":true},
+  {"label":"dockerOnWsl","version":"Microsoft","dockerenv":true},
+  {"label":"dockerCgroupOnWsl","release":"Microsoft","cgroup":"0::/docker/123"},
+  {"label":"containerOnWslVersion","version":"Microsoft","containerenv":true}
+]

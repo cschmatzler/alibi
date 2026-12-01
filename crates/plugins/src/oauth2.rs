@@ -488,7 +488,11 @@ fn prepare_dpop_mldsa_key(
         operations.is_none_or(|values| !values.is_empty()),
     ))
 }
-fn verify_dpop_mldsa<P: ml_dsa::MlDsaParams>(jwk: &Value, input: &[u8], signature: &[u8]) -> bool {
+pub(crate) fn verify_mldsa_signature<P: ml_dsa::MlDsaParams>(
+    jwk: &Value,
+    input: &[u8],
+    signature: &[u8],
+) -> bool {
     use ml_dsa::{KeyInit as _, Verifier as _};
     let Ok(bytes) = mldsa_key_bytes(jwk, "pub") else {
         return false;
@@ -501,7 +505,7 @@ fn verify_dpop_mldsa<P: ml_dsa::MlDsaParams>(jwk: &Value, input: &[u8], signatur
     };
     key.verify(input, &signature).is_ok()
 }
-fn check_dpop_rsa_size(algorithm: &str, jwk: &Value) -> Result<(), DpopError> {
+pub(crate) fn check_rsa_key_size(algorithm: &str, jwk: &Value) -> Result<(), DpopError> {
     if (algorithm.starts_with("RS") || algorithm.starts_with("PS"))
         && let Some(n) = jwk.get("n").and_then(Value::as_str)
         && let Ok(bytes) = crate::jwt::decode_compact_part(n, false)
@@ -598,18 +602,18 @@ pub async fn verify_dpop_proof(
             "CryptoKey does not support this operation, its usages must include verify.",
         ));
     }
-    check_dpop_rsa_size(algorithm, &public)?;
+    check_rsa_key_size(algorithm, &public)?;
     let native_algorithm = if algorithm == "Ed25519" {
         Some(crate::jwt::JwtAlgorithm::EdDsa)
     } else {
         crate::jwt::JwtAlgorithm::from_str(algorithm).ok()
     };
     let valid = if algorithm == "ML-DSA-44" {
-        verify_dpop_mldsa::<ml_dsa::MlDsa44>(&public, input.as_bytes(), &signature_bytes)
+        verify_mldsa_signature::<ml_dsa::MlDsa44>(&public, input.as_bytes(), &signature_bytes)
     } else if algorithm == "ML-DSA-65" {
-        verify_dpop_mldsa::<ml_dsa::MlDsa65>(&public, input.as_bytes(), &signature_bytes)
+        verify_mldsa_signature::<ml_dsa::MlDsa65>(&public, input.as_bytes(), &signature_bytes)
     } else if algorithm == "ML-DSA-87" {
-        verify_dpop_mldsa::<ml_dsa::MlDsa87>(&public, input.as_bytes(), &signature_bytes)
+        verify_mldsa_signature::<ml_dsa::MlDsa87>(&public, input.as_bytes(), &signature_bytes)
     } else if let Some(algorithm) = native_algorithm {
         crate::jwt::crypto::verify(algorithm, &public, input.as_bytes(), &signature_bytes)
             .unwrap_or(false)

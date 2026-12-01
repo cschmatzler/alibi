@@ -147,6 +147,10 @@ pub struct TwoFactorDatabaseConfig {
 /// Database-related advanced options.
 #[derive(Debug, Clone)]
 pub struct AdvancedDatabaseConfig {
+    /// Check the live database schema before HTTP and direct API dispatch.
+    /// The default checks supported adapters and logs skipped checks at debug level.
+    /// Explicitly enabling the check raises skipped checks to warning level.
+    pub validate_schema: Option<bool>,
     /// Default `LIMIT` for "find many" queries.
     pub default_find_many_limit: usize,
 
@@ -189,6 +193,7 @@ impl Default for IpAddressConfig {
 impl Default for AdvancedDatabaseConfig {
     fn default() -> Self {
         Self {
+            validate_schema: None,
             default_find_many_limit: 100,
             schema_name: None,
             two_factor: None,

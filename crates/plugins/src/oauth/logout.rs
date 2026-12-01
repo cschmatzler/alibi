@@ -10,7 +10,14 @@ pub(crate) async fn provider_logout_url<S: AuthSchema>(
     ctx: &AuthContext<S>,
 ) -> Option<String> {
     let config = ctx.extensions.get::<OAuthConfig>()?;
-    let mut accounts = ctx.database.get_user_accounts_record(user_id).await.ok()?;
+    let mut accounts = ctx
+        .database
+        .list_user_accounts_record(
+            user_id,
+            ctx.config.advanced.database.default_find_many_limit,
+        )
+        .await
+        .ok()?;
     accounts.sort_by_key(|account| std::cmp::Reverse(account.updated_at()));
     let base = url::Url::parse(&crate::helpers::auth_base_url(&ctx.config)).ok()?;
     let mut seen = HashSet::new();

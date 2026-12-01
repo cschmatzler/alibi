@@ -20,6 +20,7 @@ use alibi_core::{AuthContext, AuthError, AuthRequest, AuthResult};
 pub(super) use authorization::{
     link_social_core, social_sign_in_core, validate_authorization_params,
 };
+pub(crate) use authorization::build_authorization_url;
 pub(crate) use cookies::create_account_cookie_headers;
 pub(super) use cookies::decode_account_cookie;
 pub(super) use cookies::{cookie_state_header, state_cookie_header};

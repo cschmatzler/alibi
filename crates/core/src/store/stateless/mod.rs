@@ -12,7 +12,8 @@ use crate::{
     Passkey, Team, TeamMember, TwoFactor, WalletAddressStore,
 };
 use indexmap::IndexMap;
-use std::sync::{Mutex, MutexGuard};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 mod accounts;
 mod sessions;
 mod users;
@@ -49,12 +50,17 @@ pub struct StatelessStore {
     state: Mutex<IdentityState>,
     organizations: Mutex<OrganizationState>,
     find_many_limit: usize,
+    retain_sessions: bool,
+    instrument_database: bool,
+    database_ids: Option<crate::config::AdvancedDatabaseConfig>,
+    serial_ids: Arc<Mutex<HashMap<&'static str, u64>>>,
 }
 
 #[derive(Default, Clone)]
 struct IdentityState {
     users: Vec<(crate::store::memory_user_id::MemoryUserId, UserView)>,
     accounts: IndexMap<String, AccountView>,
+    sessions: IndexMap<String, SessionView>,
     verifications: IndexMap<String, VerificationView>,
     two_factors: IndexMap<String, TwoFactor>,
     passkeys: IndexMap<String, Passkey>,
@@ -88,7 +94,85 @@ impl StatelessStore {
             state: Mutex::default(),
             organizations: Mutex::default(),
             find_many_limit,
+            retain_sessions: false,
+            instrument_database: false,
+            database_ids: None,
+            serial_ids: Arc::default(),
         }
+    }
+
+    /// Use the configured OpenTelemetry provider for in-memory database operations.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_database_instrumentation(mut self, enabled: bool) -> Self {
+        self.instrument_database = enabled;
+        self
+    }
+
+    /// Create an in-memory adapter with session rows that live with this store.
+    #[must_use]
+    pub fn with_in_memory_sessions(find_many_limit: usize) -> Self {
+        Self {
+            retain_sessions: true,
+            database_ids: Some(crate::config::AdvancedDatabaseConfig::default()),
+            ..Self::with_find_many_limit(find_many_limit)
+        }
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_database_id_policy(
+        mut self,
+        policy: crate::config::AdvancedDatabaseConfig,
+    ) -> Self {
+        self.database_ids = Some(policy);
+        self
+    }
+
+    fn uses_serial_ids(&self) -> bool {
+        self.database_ids
+            .as_ref()
+            .is_some_and(crate::config::AdvancedDatabaseConfig::serial_ids)
+    }
+
+    fn generate_model_id(&self, model: &'static str) -> AuthResult<String> {
+        let Some(policy) = &self.database_ids else {
+            return Ok(uuid::Uuid::new_v4().to_string());
+        };
+        if !policy.serial_ids() {
+            return Ok(policy
+                .generated_id(model)?
+                .unwrap_or_else(|| crate::utils::id::generate_id(32)));
+        }
+
+        let floor = match model {
+            "user" => self
+                .lock()?
+                .users
+                .iter()
+                .filter_map(|(id, _)| id.serial_value())
+                .max(),
+            "verification" => self
+                .lock()?
+                .verifications
+                .keys()
+                .filter_map(|id| id.parse::<u64>().ok())
+                .max(),
+            _ => None,
+        };
+        let mut counters = self
+            .serial_ids
+            .lock()
+            .map_err(|_| AuthError::internal("In-memory serial ID state poisoned"))?;
+        let last = counters.entry(model).or_default();
+        *last = (*last)
+            .max(floor.unwrap_or(0))
+            .checked_add(1)
+            .filter(|value| *value <= 9_007_199_254_740_991)
+            .ok_or_else(|| {
+                AuthError::internal("In-memory serial ID exceeds the safe integer range")
+            })?;
+        Ok(last.to_string())
     }
 
     fn organization_state(&self) -> AuthResult<MutexGuard<'_, OrganizationState>> {

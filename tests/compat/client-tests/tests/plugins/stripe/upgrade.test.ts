@@ -1,0 +1,161 @@
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+
+import type { BetterAuthClientPlugin } from "@better-auth/core";
+import { createAuthClient } from "better-auth/client";
+import { expect } from "vitest";
+
+import { authProfilePath } from "../../../support/profiles";
+import { compatScenario } from "../../../support/scenario";
+
+const profile = "stripe-subscriptions";
+const subscriptionPath = `${authProfilePath(profile)}/subscription`;
+const requireReference = createRequire(
+  new URL("../../../../reference-server/package.json", import.meta.url),
+);
+
+async function upgrade(
+  fetch: typeof globalThis.fetch,
+  baseURL: string,
+  payload: Record<string, unknown>,
+) {
+  const response = await fetch(`${baseURL}${subscriptionPath}/upgrade`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    redirect: "manual",
+  });
+  return { status: response.status, data: await response.json() };
+}
+
+compatScenario(
+  "Stripe creates checkout with protected metadata, pricing, and trial history",
+  async (ctx) => {
+    const moduleURL = pathToFileURL(requireReference.resolve("@better-auth/stripe/client")).href;
+    const { stripeClient } = (await import(/* @vite-ignore */ moduleURL)) as {
+      stripeClient(options: { subscription: true }): BetterAuthClientPlugin;
+    };
+    const rows = [];
+    for (const [name, actorName, trial] of [
+      ["Stripe Upgrade New", "stripe-upgrade-new", 7],
+      ["Stripe Trial History", "stripe-upgrade-trial", null],
+    ] as const) {
+      const owner = ctx.actor(actorName, profile);
+      const signup = await owner.client.signUp.email({
+        name,
+        email: ctx.uniqueEmail(actorName),
+        password: "password123",
+      });
+      expect(signup.error).toBeNull();
+
+      const client = createAuthClient({
+        baseURL: `${ctx.baseURL}${authProfilePath(profile)}`,
+        plugins: [stripeClient({ subscription: true })],
+        fetchOptions: { customFetchImpl: owner.fetch },
+      }) as unknown as {
+        subscription: {
+          upgrade(body: Record<string, unknown>): Promise<{ data: unknown; error: unknown }>;
+        };
+      };
+      const checkout = await client.subscription.upgrade({
+        plan: "STANDARD",
+        seats: 2,
+        successUrl: "/confirmation?x=1",
+        cancelUrl: "/billing",
+        disableRedirect: true,
+        metadata: { userId: "spoof", subscriptionId: "spoof", label: "request" },
+      });
+      expect(checkout).toMatchObject({
+        error: null,
+        data: { id: "cs_upgrade", price: "price_monthly", quantity: 2, trial, redirect: false },
+      });
+      const retry = await upgrade(owner.fetch, ctx.baseURL, {
+        plan: "Metered",
+        seats: 3,
+        successUrl: "/confirmation?x=1",
+        cancelUrl: "/billing",
+      });
+      expect(retry).toMatchObject({
+        status: 200,
+        data: {
+          id: "cs_upgrade",
+          price: "price_metered",
+          quantity: null,
+          trial: null,
+          redirect: true,
+        },
+      });
+      rows.push({ checkout, retry });
+    }
+    return rows;
+  },
+);
+
+compatScenario(
+  "Stripe upgrades active subscriptions through a portal, a schedule, and prorated item changes",
+  async (ctx) => {
+    const owner = ctx.actor("stripe-upgrade-active", profile);
+    const signup = await owner.client.signUp.email({
+      name: "Stripe Upgrade Active",
+      email: ctx.uniqueEmail("stripe-upgrade-active"),
+      password: "password123",
+    });
+    expect(signup.error).toBeNull();
+    const send = (body: Record<string, unknown>) =>
+      upgrade(owner.fetch, ctx.baseURL, {
+        subscriptionId: "sub_upgrade_active",
+        returnUrl: "/billing",
+        ...body,
+      });
+
+    const same = await send({ plan: "standard" });
+    expect(same).toMatchObject({ status: 400, data: { code: "ALREADY_SUBSCRIBED_PLAN" } });
+    const unknown = await send({ plan: "unknown" });
+    expect(unknown).toMatchObject({ status: 400, data: { code: "SUBSCRIPTION_PLAN_NOT_FOUND" } });
+    const missing = await send({ plan: "Standard", subscriptionId: "sub_missing" });
+    expect(missing).toMatchObject({ status: 400, data: { code: "SUBSCRIPTION_NOT_FOUND" } });
+    const external = await send({ plan: "Standard", returnUrl: "https://untrusted.example/" });
+    expect(external).toMatchObject({ status: 403, data: { code: "INVALID_CALLBACK_URL" } });
+
+    const portal = await send({ plan: "Standard", annual: true });
+    expect(portal).toMatchObject({
+      status: 200,
+      data: { url: "https://billing.fixture.test/change", redirect: true },
+    });
+    const scheduled = await send({
+      plan: "Metered",
+      scheduleAtPeriodEnd: true,
+      disableRedirect: true,
+    });
+    expect(scheduled).toMatchObject({
+      status: 200,
+      data: { url: `${ctx.baseURL}/billing`, redirect: false },
+    });
+    const direct = await send({ plan: "Metered" });
+    expect(direct).toMatchObject({
+      status: 200,
+      data: { url: `${ctx.baseURL}/billing`, redirect: true },
+    });
+    const list = await owner.fetch(`${ctx.baseURL}${subscriptionPath}/list`);
+    expect(list.status).toBe(200);
+    const rows = await list.json();
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    const persisted = { plan: row.plan, seats: row.seats, stripeScheduleId: row.stripeScheduleId };
+    expect(persisted).toEqual({ plan: "metered", seats: 0, stripeScheduleId: null });
+
+    return {
+      same,
+      unknown,
+      missing,
+      external,
+      portal,
+      persisted,
+      scheduled: {
+        ...scheduled,
+        data: { ...scheduled.data, url: new URL(scheduled.data.url).pathname },
+      },
+      direct: { ...direct, data: { ...direct.data, url: new URL(direct.data.url).pathname } },
+    };
+  },
+);

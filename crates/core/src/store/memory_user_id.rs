@@ -1,3 +1,4 @@
+use crate::utils::javascript::slice_index;
 use crate::utils::json::JsValue;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -10,6 +11,24 @@ pub(crate) enum MemoryUserId {
 impl MemoryUserId {
     pub(crate) fn string(value: &str) -> Self {
         Self::String(value.to_owned())
+    }
+
+    pub(crate) fn serial(value: &str) -> Self {
+        value
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map_or_else(
+                || Self::string(value),
+                |value| Self::Number(if value == 0.0 { 0 } else { value.to_bits() }),
+            )
+    }
+
+    pub(crate) fn serial_value(&self) -> Option<u64> {
+        let Self::Number(value) = self else {
+            return None;
+        };
+        f64::from_bits(*value).to_string().parse().ok()
     }
 
     pub(crate) fn supplied(native: Option<&JsValue>) -> crate::AuthResult<Option<(Self, String)>> {
@@ -45,10 +64,10 @@ impl MemoryUserId {
 
     pub(crate) fn update_rows(
         users: &mut [(Self, crate::UserView)],
-        id: &str,
+        locator: Self,
+        serial: bool,
         mut data: crate::utils::json::JsObject,
     ) -> crate::AuthResult<crate::UserView> {
-        let locator = Self::string(id);
         let replacement = data
             .shift_remove("id")
             .map(|value| {
@@ -59,6 +78,10 @@ impl MemoryUserId {
                 })
             })
             .transpose()?;
+        let replacement = replacement.map(|(key, id)| {
+            let key = if serial { Self::serial(&id) } else { key };
+            (key, id)
+        });
         let mut output = None;
         for (key, user) in users.iter_mut() {
             if *key == locator {
@@ -76,8 +99,19 @@ impl MemoryUserId {
     pub(crate) fn apply_list<'a>(
         users: impl Iterator<Item = (&'a Self, &'a crate::UserView)>,
         params: &crate::ListUsersParams,
+        default_limit: usize,
     ) -> crate::AuthResult<(Vec<crate::UserView>, usize)> {
         let operator = params.filter_operator.as_deref().unwrap_or("eq");
+        let mut users = users.peekable();
+        if matches!(operator, "in" | "not_in")
+            && params
+                .filter_value
+                .as_ref()
+                .is_some_and(|value| value.native().as_array().is_none())
+            && (operator == "in" || users.peek().is_some())
+        {
+            return Err(crate::AuthError::bad_request("Value must be an array"));
+        }
         let filter = params.filter_value.as_ref().filter(|_| {
             matches!(params.filter_field.as_deref(), Some("id" | "_id"))
                 && matches!(
@@ -143,9 +177,20 @@ impl MemoryUserId {
             users = indices.into_iter().map(|index| users[index]).collect();
             params.sort_by = None;
         }
-        crate::user_query::apply_list_users(
+        let offset = params.offset.take().unwrap_or_default();
+        let limit = params.limit.take().unwrap_or(default_limit);
+        let (mut page, total) = crate::user_query::apply_list_users(
             users.into_iter().map(|(_, user)| user.clone()).collect(),
             &params,
-        )
+        )?;
+        let start = params
+            .source_offset
+            .map_or(offset.min(total), |value| slice_index(value, total));
+        drop(page.drain(..start));
+        let end = params
+            .source_limit
+            .map_or(limit, |value| slice_index(value, page.len()));
+        page.truncate(end);
+        Ok((page, total))
     }
 }

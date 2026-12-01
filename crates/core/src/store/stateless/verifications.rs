@@ -12,7 +12,10 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
     ) -> AuthResult<Option<crate::verification::VerificationSnapshot>> {
         let snapshot = if publication.store_in_database {
             let model = VerificationView {
-                id: data.id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                id: match data.id {
+                    Some(id) => id,
+                    None => self.generate_model_id("verification")?,
+                },
                 identifier: data.identifier,
                 value: data.value,
                 expires_at: data.expires_at,
@@ -105,7 +108,7 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
     ) -> AuthResult<VerificationView> {
         let now = Utc::now();
         let verification = VerificationView {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: self.generate_model_id("verification")?,
             identifier: verification.identifier,
             value: verification.value,
             expires_at: verification.expires_at,

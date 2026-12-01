@@ -586,7 +586,9 @@ impl<S: AuthSchema> AuthContext<S> {
             for (name, field) in fields {
                 let column = field.field_name.as_deref().unwrap_or(name);
                 if let Some(value) = physical.get(name).or_else(|| physical.get(column)) {
-                    _ = view.extension_fields.insert(name.clone().into(), value.clone());
+                    _ = view
+                        .extension_fields
+                        .insert(name.clone().into(), value.clone());
                 }
             }
         }
@@ -823,8 +825,13 @@ impl<S: AuthSchema> AuthContext<S> {
             logical: logical.clone(),
             stateful,
         };
-        let read =
-            crate::session::cookie_cache::runtime::authenticated(self, &authoritative, false);
+        // The endpoint and request scopes retain their future by value.
+        // Pin the session read before entering them to limit stack use.
+        let read = Box::pin(crate::session::cookie_cache::runtime::authenticated(
+            self,
+            &authoritative,
+            false,
+        ));
         let read = if let Some(logical) = logical {
             crate::endpoint::with_endpoint_call_context(logical, read).await
         } else {

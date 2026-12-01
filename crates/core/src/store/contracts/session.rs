@@ -145,6 +145,20 @@ pub trait SessionStore<S: AuthSchema>: Send + Sync {
             .collect()
     }
 
+    /// Return the bounded session collection used for endpoint reads.
+    async fn list_user_sessions_record(
+        &self,
+        user_id: &str,
+        only_active: bool,
+        limit: usize,
+    ) -> AuthResult<Vec<AdapterRecord<S::Session>>> {
+        self.find_user_sessions(user_id, only_active.then(chrono::Utc::now), limit)
+            .await?
+            .into_iter()
+            .map(AdapterRecord::physical)
+            .collect()
+    }
+
     /// Return a retained adapter record. The default is the physical model's
     /// serialized snapshot; initialized stores apply their declared output policy.
     async fn refresh_session_record(
@@ -228,6 +242,22 @@ pub trait SessionStore<S: AuthSchema>: Send + Sync {
     }
 
     async fn get_user_sessions(&self, user_id: &str) -> AuthResult<Vec<S::Session>>;
+    /// Read up to `limit` sessions in the adapter's native order, filtering
+    /// expiry at the storage boundary when a cutoff is supplied.
+    async fn find_user_sessions(
+        &self,
+        user_id: &str,
+        expires_after: Option<chrono::DateTime<chrono::Utc>>,
+        limit: usize,
+    ) -> AuthResult<Vec<S::Session>> {
+        Ok(self
+            .get_user_sessions(user_id)
+            .await?
+            .into_iter()
+            .filter(|session| expires_after.is_none_or(|at| session.expires_at() > at))
+            .take(limit)
+            .collect())
+    }
 
     async fn update_session_expiry(
         &self,

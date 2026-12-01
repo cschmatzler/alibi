@@ -269,6 +269,7 @@ impl<S: AuthSchema> SqlxStore<S> {
         domain: &str,
         patch: alibi_core::store::ScimGroupPatch,
         roles: bool,
+        claims: &mut Option<alibi_core::store::ScimGroupKeyClaims>,
     ) -> AuthResult<(ScimGroupRecord, Vec<ScimProjectionPreparedUser>)> {
         use alibi_core::store::{
             ScimGroupPatch, apply_scim_group_patch, check_scim_group_cardinality,
@@ -287,6 +288,7 @@ impl<S: AuthSchema> SqlxStore<S> {
                     .map(|member| member.scim_user_id.clone())
                     .collect::<Vec<_>>();
                 let data = apply_scim_group_patch(&group_record(&current), &ids, &operations)?;
+                *claims = Some((&data).into());
                 self.apply_full_group_with_exec(exec, current, data, existing, roles, true)
                     .await
             }

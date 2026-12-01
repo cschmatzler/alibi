@@ -551,6 +551,8 @@ mod sso_signing_policy;
 mod sso_encryption_policy;
 
 mod sso_storage_mapping;
+mod stripe_storage;
+mod test_utils;
 #[path = "../../../support/sso_storage_schema.rs"]
 mod sso_storage_schema;
 
@@ -581,6 +583,7 @@ mod scim_projection_admission;
 mod scim_read_limits;
 mod scim_role_projection;
 mod scim_terminal_binding;
+mod scim_uniqueness;
 
 mod scim_group_read;
 

@@ -2,40 +2,2297 @@
   "schemaVersion": 1,
   "upstreamVersion": "1.7.29",
   "commit": "1e479e3ef6690fac21e8e17b81eef2794c808d60",
-  "excludedPackages": [
-    { "package": "@better-auth/oauth-provider", "reason": "Explicit integration exclusion in the compatibility scope." },
-    { "package": "@better-auth/mcp", "reason": "Explicit integration exclusion in the compatibility scope." },
-    { "package": "@better-auth/cimd", "reason": "Explicit integration exclusion in the compatibility scope." },
-    { "package": "@better-auth/sso", "reason": "Explicit integration exclusion in the compatibility scope." },
-    { "package": "@better-auth/scim", "reason": "Explicit integration exclusion in the compatibility scope." },
-    { "package": "@better-auth/stripe", "reason": "Explicit integration exclusion in the compatibility scope." },
-    { "package": "@better-auth/i18n", "reason": "Explicit integration exclusion in the compatibility scope." },
-    { "package": "@better-auth/expo", "reason": "Explicit integration exclusion in the compatibility scope." },
-    { "package": "@better-auth/electron", "reason": "Explicit integration exclusion in the compatibility scope." }
-  ],
+  "excludedPackages": [],
   "excludedSurfaces": [],
-  "equivalentMutations": [],
+  "equivalentMutations": [
+    {
+      "id": "npm:better-auth/dist/test-utils/test-instance.mjs#boundary:1404:1421",
+      "reason": "The cleanup collects errors in a local array and throws the sole error when its length equals one. The following comparison runs synchronously on that unchanged array, so greater-than and greater-than-or-equal differ on an already handled length."
+    },
+    {
+      "id": "npm:@better-auth/cimd/dist/index.mjs#boundary:2481:2511",
+      "reason": "The only changed input to the comparison is zero. The preceding guard returns when firstPathOrSuffixDelimiter equals zero, and this value is the unmodified integer returned by String.prototype.search."
+    }
+  ],
   "contracts": [
+    {
+      "id": "release-tooling-change-classification",
+      "claim": "Release classification applies scope and path precedence, resolves package names, selects version bumps and release-note types, and recognizes versioned maintenance branches.",
+      "upstream": [
+        {
+          "id": "git:packages/release-tooling/src/change-classifier.ts#export:4818:5387:resolveDomain"
+        },
+        {
+          "id": "git:packages/release-tooling/src/change-classifier.ts#export:5396:5789:mapTypeToBump"
+        },
+        {
+          "id": "git:packages/release-tooling/src/change-classifier.ts#export:5804:5976:DOMAIN_ORDER"
+        },
+        {
+          "id": "git:packages/release-tooling/src/change-classifier.ts#export:5992:6038:FILTERED_DOMAINS"
+        },
+        {
+          "id": "git:packages/release-tooling/src/change-classifier.ts#export:6048:6151:isMaintenanceBranch"
+        },
+        {
+          "id": "git:packages/release-tooling/src/change-classifier.ts#export:8210:9139:resolvePackage"
+        },
+        {
+          "id": "git:packages/release-tooling/src/change-classifier.ts#export:9148:9332:classifyChangeType"
+        },
+        {
+          "id": "git:packages/release-tooling/src/change-classifier.ts#source-file"
+        },
+        {
+          "id": "git:packages/release-tooling/test/change-classifier.test.ts#test-file"
+        },
+        {
+          "id": "git:packages/release-tooling/test/change-classifier.test.ts#upstream-test:1071:1321:change classification > maps the %s scope to the %s package"
+        },
+        {
+          "id": "git:packages/release-tooling/test/change-classifier.test.ts#upstream-test:1325:1547:change classification > prefers a specific package over the core catch-all"
+        },
+        {
+          "id": "git:packages/release-tooling/test/change-classifier.test.ts#upstream-test:1551:2003:change classification > classifies semver and release-note change types"
+        },
+        {
+          "id": "git:packages/release-tooling/test/change-classifier.test.ts#upstream-test:230:514:change classification > recognizes versioned maintenance branches"
+        },
+        {
+          "id": "git:packages/release-tooling/test/change-classifier.test.ts#upstream-test:518:749:change classification > maps the %s scope to the %s domain"
+        },
+        {
+          "id": "git:packages/release-tooling/test/change-classifier.test.ts#upstream-test:753:1067:change classification > maps %s to the %s domain"
+        }
+      ],
+      "scenarios": [
+        "release classification preserves scope, path precedence, bumps and maintenance branches"
+      ],
+      "mutations": [
+        "wire:3c1ed53f2bcb7363ab405a22",
+        "wire:edcc2ebfd25656db9de3f814"
+      ]
+    },
+    {
+      "id": "telemetry-project-fingerprint",
+      "claim": "Project telemetry detects the first supported database and framework, uses the project manifest before installed package metadata, and identifies package managers and environments with Better Auth precedence.",
+      "upstream": [
+        {
+          "id": "git:packages/telemetry/src/detectors/detect-project-info.ts#export:125:496:detectPackageManager"
+        },
+        {
+          "id": "git:packages/telemetry/src/detectors/detect-project-info.ts#source-file"
+        },
+        {
+          "id": "git:packages/telemetry/src/detectors/detect-runtime.ts#export:619:784:detectEnvironment"
+        },
+        {
+          "id": "git:packages/telemetry/src/detectors/detect-system-info.ts#export:1907:2427:isCI"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:9632:9668:OptionalMemberExpression"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:9672:9711:OptionalMemberExpression"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:9715:9755:OptionalMemberExpression"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:10062:10070:CatchClause"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:14025:14387:ForOfStatement"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:14430:14838:ForOfStatement"
+        }
+      ],
+      "scenarios": [
+        "telemetry detects project dependencies, package managers, and environment precedence"
+      ],
+      "mutations": [
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:7841:7851",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:8016:8037",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:8834:8872",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:8890:8896",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:8906:8914",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:9607:9623",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:9799:9803",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:10219:10224",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:14342:14349",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:14793:14800",
+        "wire:d3aef496bb9361c84b483890",
+        "wire:0a86af1fd7c7aff6e9852b25"
+      ]
+    },
+    {
+      "id": "oauth-provider-consent-list-ownership",
+      "claim": "Listing consent grants requires an authenticated session and returns only durable grants belonging to that user, with the accepted scopes and persisted record fields.",
+      "upstream": [
+        {
+          "id": "git:packages/oauth-provider/src/oauthConsent/endpoints.ts#export:1194:1568:getConsentsEndpoint"
+        },
+        {
+          "id": "git:packages/oauth-provider/src/oauthConsent/endpoints.test.ts#upstream-test:4092:4302:oauthConsent > should get user's consents"
+        }
+      ],
+      "scenarios": [
+        "Consent listing returns only the current users durable grants"
+      ],
+      "mutations": [
+        "npm:@better-auth/oauth-provider/dist/authorize-BNRNu0Vn.mjs#negate-condition:265386:265394"
+      ]
+    },
+    {
+      "id": "memory-custom-model-guarded-mutations",
+      "claim": "Shared custom model collections support guarded updates, unfiltered bulk counts, atomic consume and increment, zero-based absent counters, rollback, and commit to the caller's original database.",
+      "upstream": [
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:2367:2894:memory adapter singular mutation with empty predicate > singular update with an empty where is a no-op and leaves every row untouched"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:2898:3269:memory adapter singular mutation with empty predicate > singular delete with an empty where is a no-op and removes no rows"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:3336:4120:memory adapter updateMany return shape > returns the number of affected rows, not a record"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:4176:4767:memory adapter incrementOne > applies a positive delta and returns the updated row"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:4771:5198:memory adapter incrementOne > applies a negative delta to decrement"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:5202:5629:memory adapter incrementOne > treats a missing counter field as zero before applying the delta"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:5633:6149:memory adapter incrementOne > applies absolute set assignments alongside increments"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:6153:6863:memory adapter incrementOne > mutates only the single guarded row matching the where clause"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:6867:7613:memory adapter incrementOne > when the guard matches no row, returns null and mutates nothing"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:7617:8340:memory adapter incrementOne > participates in copy-on-write so a failed transaction discards the increment"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:13778:14209:memory adapter transaction isolation > a committed transaction mutates the original db object in place"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:15013:15149:ForOfStatement"
+        }
+      ],
+      "scenarios": [
+        "memory custom models support guarded updates, counters, and rollback"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:12257:12273",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13675:13693",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13950:13968",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:14395:14415",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:14711:14718",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:14986:14993",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:15086:15119",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:15159:15162",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:3390:3442",
+        "wire:6e738017c7c5cfbd27f80daf",
+        "wire:5bdc6434ab93934ea508c007"
+      ]
+    },
+    {
+      "id": "memory-custom-model-serial-reservations",
+      "claim": "In-memory serial IDs respect a seeded numeric floor, survive deletes and rollback, and are reserved by the shared database across concurrent adapters and transactions.",
+      "upstream": [
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:14535:15252:memory adapter serial ids > does not reuse a stored serial id after a delete"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:15256:16075:memory adapter serial ids > gives overlapping transactions distinct serial ids"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:16079:17014:memory adapter serial ids > gives overlapping transactions from two adapters on one db distinct serial ids"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:4951:5042:ForOfStatement"
+        }
+      ],
+      "scenarios": [
+        "memory custom models share serial reservations across adapters and transactions"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:4985:5027",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:12144:12195",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:3560:3614"
+      ]
+    },
+    {
+      "id": "memory-custom-model-filters",
+      "claim": "In-memory custom model filters support native comparisons, ordered AND and OR connectors, membership, and case-insensitive text matching. A missing value does not match a case-sensitive contains query.",
+      "upstream": [
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:8603:8626:OptionalMemberExpression"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:8603:8633:OptionalCallExpression"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:9797:10006:ForOfStatement"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/query-builders.ts#export:127:312:insensitiveCompare"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/query-builders.ts#export:321:570:insensitiveIn"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/query-builders.ts#export:579:704:insensitiveNotIn"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/query-builders.ts#export:713:944:insensitiveContains"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/query-builders.ts#export:953:1188:insensitiveStartsWith"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/query-builders.ts#export:1197:1428:insensitiveEndsWith"
+        }
+      ],
+      "scenarios": [
+        "memory custom model filters retain case folding and native predicate semantics"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#boundary:9180:9201",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#boundary:9255:9277",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#boundary:9330:9351",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#boundary:9405:9427",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:1161:1219",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:299:345",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:459:488",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:771:829",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8161:8174",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8378:8391",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8523:8536",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8674:8687",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8967:8980",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:9044:9058",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:9458:9471",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:9534:9548",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:966:1024",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8826:8839"
+      ]
+    },
+    {
+      "id": "memory-custom-model-projection-and-pagination",
+      "claim": "Custom model reads apply projection before JavaScript ordering and signed pagination. Single reads return the first match and total counts ignore the page limit.",
+      "upstream": [
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:10046:10060:OptionalMemberExpression"
+        }
+      ],
+      "scenarios": [
+        "memory custom model projections precede sorting and pagination"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13284:13301",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13341:13357",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:6447:6454",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:6694:6726",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:6758:6772",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:6805:6819",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:6851:6907",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:6966:7014",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:7080:7136",
+        "wire:cd7e825bc8592d4bc4a1e63e",
+        "wire:a0b375f7e34fa5c693d4b747",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:10046:10081",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13490:13495"
+      ]
+    },
+    {
+      "id": "memory-custom-model-joins",
+      "claim": "Native in-memory joins preserve renamed table identities, retain required projected keys, and apply per-relation limits to distinct related IDs. They return null or an empty list for a missing relation and report a missing joined collection when a base record exists.",
+      "upstream": [
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:1272:2289:keeps model identity when a custom name matches another schema key"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:10432:12035:ForOfStatement"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:10594:10911:ForOfStatement"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:11005:12029:ForOfStatement"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:11749:12014:ForOfStatement"
+        }
+      ],
+      "scenarios": [
+        "memory joins preserve renamed models, projections, and relation limits"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#boundary:11809:11823",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:10307:10312",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:10524:10544",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:10705:10739",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:11163:11173",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:11508:11542",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:11809:11823",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:11844:11875",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:12560:12576",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:12894:12910",
+        "wire:bebdeb12ed6a3aea8e4b37f8",
+        "wire:f3b7951e5dcf61078fdec95f"
+      ]
+    },
+    {
+      "id": "i18n-client-localized-errors",
+      "claim": "The published i18n client exposes its plugin metadata and receives the code, localized message, and original message for French and German credential errors.",
+      "upstream": [
+        {
+          "id": "git:packages/i18n/src/client.ts#source-file"
+        },
+        {
+          "id": "git:packages/i18n/src/client.ts#export:603:767:i18nClient"
+        },
+        {
+          "id": "git:packages/i18n/src/version.ts#export:71:100:PACKAGE_VERSION"
+        },
+        {
+          "id": "npm:@better-auth/i18n/package.json#export:./client"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/client.mjs#export:632:642:i18nClient"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/version-D9boTMfY.mjs#export:61:81:t"
+        },
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:10590:11267:i18n plugin > built-in locales > should translate errors using built-in locales"
+        },
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:887:1418:i18n plugin > locale detection from Accept-Language header > should translate error to French when Accept-Language is fr"
+        },
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:1423:1887:i18n plugin > locale detection from Accept-Language header > should translate error to German when Accept-Language is de"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/client.d.mts#export:519:620:i18nClient"
+        }
+      ],
+      "scenarios": [
+        "the published i18n client receives localized credential errors"
+      ],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:3056:3077",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:3138:3167",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:3293:3305",
+        "wire:2b07c1d4a020b086ed8947b3",
+        "wire:8915e0f643ecbab1fdd9859c"
+      ]
+    },
+    {
+      "id": "cli-schema-working-directory",
+      "claim": "The CLI resolves empty and lexical working-directory paths. A missing directory, a file in place of a directory, or a file in the parent path produces the corresponding stderr diagnostic and exits with status 2.",
+      "upstream": [
+        {
+          "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:1154:1591:check > rejects a cwd that does not exist"
+        },
+        {
+          "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:1595:2003:check > rejects a cwd that is not a directory"
+        },
+        {
+          "id": "npm:auth/dist/index.mjs#unmeasured-control-flow:47153:47407:CatchClause"
+        }
+      ],
+      "scenarios": [
+        "the CLI checks SQLite schema and reports failures with distinct exit codes"
+      ],
+      "mutations": [
+        "npm:auth/dist/index.mjs#negate-condition:47201:47218",
+        "npm:auth/dist/index.mjs#negate-condition:47413:47435",
+        "npm:auth/dist/index.mjs#negate-condition:47340:47344"
+      ]
+    },
+    {
+      "id": "cli-check-live-schema",
+      "claim": "The check command and its schema subcommand inspect a live configured SQLite schema. A match exits successfully with a stdout receipt. Schema drift exits with status 1 and prints the structured diagnosis on stderr.",
+      "upstream": [
+        {
+          "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:2007:2543:check > passes when the configured adapter schema matches"
+        },
+        {
+          "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:2547:2983:check > checks the schema through the schema subcommand"
+        },
+        {
+          "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:2987:3459:check > checks explicitly even when runtime validation is disabled"
+        },
+        {
+          "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:3463:4039:check > fails on a schema mismatch"
+        }
+      ],
+      "scenarios": [
+        "the CLI checks SQLite schema and reports failures with distinct exit codes"
+      ],
+      "mutations": [
+        "npm:auth/dist/index.mjs#negate-condition:47997:48003",
+        "npm:auth/dist/index.mjs#negate-condition:48174:48186",
+        "npm:auth/dist/index.mjs#negate-condition:48359:48436"
+      ]
+    },
+    {
+      "id": "memory-user-membership-operands",
+      "claim": "Memory user listing accepts arrays for membership and nonmembership. A scalar in operand fails during query preparation. A scalar not_in operand fails when a stored row is evaluated.",
+      "upstream": [
+        {
+          "id": "npm:@better-auth/core/dist/db/adapter/factory.mjs#branch:115:0"
+        },
+        {
+          "id": "npm:@better-auth/core/dist/db/adapter/factory.mjs#branch:115:1"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:47:1"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:49:0"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:49:1"
+        }
+      ],
+      "scenarios": [
+        "memory user membership predicates validate scalar operands before listing"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8083:8104",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:8300:8321",
+        "npm:@better-auth/core/dist/db/adapter/factory.mjs#negate-condition:11043:11064"
+      ]
+    },
+    {
+      "id": "telemetry-project-id-discovery-and-cache",
+      "claim": "Project IDs hash the discovered package name and URL when available, hash the sole available input, and otherwise use a 32-character ID. Concurrent initial creations resolve independently, and subsequent publications reuse the settled identity.",
+      "upstream": [
+        {
+          "id": "git:packages/telemetry/src/project-id.ts#export:206:692:getProjectId"
+        },
+        {
+          "id": "git:packages/telemetry/src/project-id.ts#source-file"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:10395:10430:OptionalMemberExpression"
+        }
+      ],
+      "scenarios": [
+        "telemetry derives project IDs from the local manifest, URL, or random fallback"
+      ],
+      "mutations": [
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:9295:9311",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:9380:9384",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:13595:13610",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:13699:13710",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:13753:13760",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:13835:13842"
+      ]
+    },
+    {
+      "id": "i18n-regional-and-unavailable-language-header",
+      "claim": "Accept-Language resolves a regional tag to its primary language, applies the default quality to an unweighted entry, and falls back when no available language matches.",
+      "upstream": [
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:2885:3304:i18n plugin > locale detection from Accept-Language header > should extract base locale from full locale code"
+        },
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:1892:2386:i18n plugin > locale detection from Accept-Language header > should use default locale when Accept-Language is not available"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index.mjs#unmeasured-control-flow:1933:1949:OptionalMemberExpression"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index.mjs#unmeasured-control-flow:1933:1968:OptionalCallExpression"
+        }
+      ],
+      "scenarios": [
+        "i18n detects locales and preserves the original coded error"
+      ],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:391:398",
+        "npm:@better-auth/i18n/dist/index.mjs#boundary:666:688"
+      ]
+    },
+    {
+      "id": "i18n-success-response-preservation",
+      "claim": "The locale hook leaves the successful authenticated getSession response intact while translating coded API errors.",
+      "upstream": [
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:6471:7052:i18n plugin > non-error responses > should not modify successful responses"
+        }
+      ],
+      "scenarios": [
+        "i18n detects locales and preserves the original coded error"
+      ],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:3056:3077",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:3138:3167"
+      ]
+    },
+    {
+      "id": "i18n-untranslated-error-preservation",
+      "claim": "The locale hook preserves the original error payload when a dictionary lacks the error code or supplies an empty translation.",
+      "upstream": [
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:4096:4612:i18n plugin > fallback behavior > should keep original message when translation is missing"
+        }
+      ],
+      "scenarios": [
+        "i18n detects locales and preserves the original coded error"
+      ],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:3293:3305"
+      ]
+    },
+    {
+      "id": "memory-user-list-pagination",
+      "claim": "The memory adapter applies the configured default limit, sorts before paging, and slices the offset before the limit using JavaScript signed, fractional, and infinite index rules while keeping the unpaged count.",
+      "upstream": [
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:90:0"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:90:1"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#branch:91:0"
+        }
+      ],
+      "scenarios": [
+        "memory user listing applies JavaScript pagination after sorting"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13284:13301",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13341:13357"
+      ]
+    },
+    {
+      "id": "i18n-empty-dictionaries",
+      "claim": "Plugin construction rejects an empty translation map, including when a default locale is supplied.",
+      "upstream": [
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:9837:10035:i18n plugin > defaultLocale validation > should throw error when translations object is empty"
+        }
+      ],
+      "scenarios": [
+        "i18n validates dictionaries and selects the configured default locale"
+      ],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#boundary:1468:1495",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:1468:1495"
+      ]
+    },
+    {
+      "id": "i18n-default-locale",
+      "claim": "An omitted default selects English even when no English dictionary exists. An explicit locale is retained. Server dispatch translates the error only when the selected dictionary provides text.",
+      "upstream": [
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:7108:8206:i18n plugin > defaultLocale validation > should use default 'en' locale when defaultLocale not provided and 'en' not available on translations"
+        },
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:8211:8979:i18n plugin > defaultLocale validation > should use specified defaultLocale when it exists in translations"
+        },
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:8984:9832:i18n plugin > defaultLocale validation > should use 'en' as default when available but not specified"
+        },
+        {
+          "id": "git:packages/i18n/src/types.ts#option:1404:1448:I18nOptions.defaultLocale"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#option:1320:1364:I18nOptions.defaultLocale"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index.mjs#unmeasured-control-flow:3245:3283:OptionalMemberExpression"
+        }
+      ],
+      "scenarios": [
+        "i18n validates dictionaries and selects the configured default locale",
+        "i18n applies fallbacks and requestless callbacks during server dispatch",
+        "i18n detects locales and preserves the original coded error"
+      ],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:1344:1417",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:3293:3305"
+      ]
+    },
+    {
+      "id": "i18n-requestless-locale-callback",
+      "claim": "Direct server dispatch runs the configured locale callback with no physical request and preserves the original error code, message, and status alongside the localized text.",
+      "upstream": [
+        {
+          "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:5738:6420:i18n plugin > custom locale detection callback > should call getLocale callback even when request is undefined (auth.api)"
+        }
+      ],
+      "scenarios": [
+        "i18n applies fallbacks and requestless callbacks during server dispatch"
+      ],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2613:2627",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2695:2754"
+      ]
+    },
+    {
+      "id": "i18n-empty-locale-selection",
+      "claim": "Empty language entries cannot shadow a supported header locale. An empty locale cookie falls through to the next detector, and an empty callback result uses the configured fallback even when an empty key exists in the dictionaries.",
+      "upstream": [
+        {
+          "id": "git:packages/i18n/src/types.ts#option:1690:1724:I18nOptions.localeCookie"
+        },
+        {
+          "id": "git:packages/i18n/src/types.ts#option:2068:2201:I18nOptions.getLocale"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#option:1614:1648:I18nOptions.localeCookie"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#option:2003:2119:I18nOptions.getLocale"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index.mjs#unmeasured-control-flow:1794:2825:ForOfStatement"
+        }
+      ],
+      "scenarios": [
+        "i18n detects locales and preserves the original coded error"
+      ],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#boundary:666:688",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2229:2284",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2695:2754"
+      ]
+    },
+    {
+      "id": "memory-adapter-transaction-isolation",
+      "claim": "Pending transaction writes remain invisible to the live store. A commit merges the affected rows and preserves concurrent edits and inserts. A rollback discards its own changes and preserves a live concurrent write.",
+      "upstream": [
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:8405:9624:memory adapter transaction isolation > a failing transaction must not erase a write made by a concurrent in-flight operation"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:9628:10759:memory adapter transaction isolation > a committing transaction must not erase a write made by a concurrent in-flight operation"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:10763:11835:memory adapter transaction isolation > a committing transaction's update to one row does not clobber a concurrent update to a different row"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:11839:12564:memory adapter transaction isolation > a committing transaction's delete is applied while a concurrent insert survives"
+        },
+        {
+          "id": "git:packages/memory-adapter/src/memory-adapter.test.ts#upstream-test:12568:13774:memory adapter transaction isolation > uncommitted transaction writes are invisible to operations outside the transaction"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:3187:3519:ForOfStatement"
+        },
+        {
+          "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:3522:3638:ForOfStatement"
+        }
+      ],
+      "scenarios": [
+        "memory transactions keep concurrent writes through commit and rollback"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:3330:3371",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:3390:3442",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:3560:3614"
+      ]
+    },
+    {
+      "id": "openapi-email-otp-request-bodies",
+      "claim": "All nine email OTP POST endpoints publish request bodies. Sign-in requires email and OTP and permits extension fields. Password reset requires email, OTP and password with the plain object schema.",
+      "upstream": [
+        {
+          "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:25162:25816:open-api > should include request bodies for all email OTP POST endpoints"
+        },
+        {
+          "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:25820:26744:open-api > should merge object and record intersections for email OTP sign-in request bodies"
+        },
+        {
+          "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:28014:28660:open-api > should keep plain email OTP request bodies as object schemas"
+        }
+      ],
+      "scenarios": [
+        "OpenAPI documents email OTP request bodies and sign-in extensions"
+      ],
+      "mutations": [
+        "wire:94f7865f1eaf592db2f59410",
+        "wire:47beba32df5800454b6b9d09",
+        "wire:d46a24d00b3af0a31fade2f3",
+        "wire:0334278309104afeedfe1872"
+      ]
+    },
+    {
+      "id": "published-adapter-cleanup-retry",
+      "claim": "Adapter cleanup visits canonical array-index model names in ascending order, then other model names in insertion order. It preserves row order and carries failed and deferred rows into the next attempt.",
+      "upstream": [
+        { "id": "git:packages/test-utils/src/adapter/cleanup.test.ts#test-file" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/cleanup.mjs#unmeasured-control-flow:106:398:ForOfStatement" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/cleanup.mjs#unmeasured-control-flow:192:333:ForOfStatement" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/cleanup.mjs#unmeasured-control-flow:297:333:CatchClause" },
+        {
+          "source": "git:packages/test-utils/src/adapter/cleanup.ts",
+          "kind": "export",
+          "name": "cleanupRows"
+        },
+        {
+          "source": "git:packages/test-utils/src/adapter/cleanup.ts",
+          "kind": "export",
+          "name": "CleanupResult"
+        },
+        {
+          "source": "git:packages/test-utils/src/adapter/cleanup.ts",
+          "kind": "export",
+          "name": "RowsByModel"
+        },
+        {
+          "source": "git:packages/test-utils/src/adapter/cleanup.test.ts",
+          "kind": "upstream-test",
+          "name": "cleanupRows > does not retry rows that were deleted successfully"
+        },
+        {
+          "source": "git:packages/test-utils/src/adapter/cleanup.test.ts",
+          "kind": "upstream-test",
+          "name": "cleanupRows > retries only rows whose deletion failed"
+        },
+        {
+          "source": "git:packages/test-utils/src/adapter/cleanup.test.ts",
+          "kind": "upstream-test",
+          "name": "cleanupRows > retains rows explicitly marked for retry"
+        },
+        {
+          "source": "npm:@better-auth/test-utils/dist/adapter/cleanup.mjs",
+          "kind": "export",
+          "name": "cleanupRows"
+        }
+      ],
+      "scenarios": [
+        "adapter cleanup retries only failed and deferred rows in order"
+      ],
+      "mutations": [
+        "npm:@better-auth/test-utils/dist/adapter/cleanup.mjs#boundary:340:361",
+        "npm:@better-auth/test-utils/dist/adapter/cleanup.mjs#negate-condition:229:269",
+        "npm:@better-auth/test-utils/dist/adapter/cleanup.mjs#negate-condition:340:361",
+        "wire:5a9c582578461843baf370f8",
+        "wire:39342b7d78444401c533ec90"
+      ]
+    },
+    {
+      "id": "telemetry-opt-in-and-test-settings",
+      "claim": "A configured telemetry tracker receives enabled publications. Test suppression and its explicit bypass follow the process flags, and configured projects keep the first computed anonymous ID.",
+      "upstream": [
+        {
+          "source": "git:packages/core/src/types/init-options.ts",
+          "kind": "option",
+          "name": "BetterAuthOptions.telemetry.enabled"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/types/init-options.d.mts",
+          "kind": "option",
+          "name": "BetterAuthOptions.telemetry.enabled"
+        }
+      ],
+      "scenarios": [
+        "telemetry honors opt-in and test settings and shares a stable project ID"
+      ],
+      "mutations": [
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:15105:15148",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:15216:15236",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:15587:15624",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:15847:15854",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:15889:15924",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:15979:15990",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:16389:16397"
+      ]
+    },
+    {
+      "id": "telemetry-http-debug-delivery",
+      "claim": "The telemetry HTTP transport posts its JSON event envelope to the configured endpoint and debug mode bypasses that transport.",
+      "upstream": [
+        {
+          "source": "git:packages/core/src/types/init-options.ts",
+          "kind": "option",
+          "name": "BetterAuthOptions.telemetry.debug"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/types/init-options.d.mts",
+          "kind": "option",
+          "name": "BetterAuthOptions.telemetry.debug"
+        }
+      ],
+      "scenarios": [
+        "telemetry posts a JSON envelope and debug mode bypasses transport"
+      ],
+      "mutations": [
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:15303:15320",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:15331:15343"
+      ]
+    },
+    {
+      "id": "memory-adapter-serial-deletion",
+      "claim": "The in-memory adapter allocates serial IDs independently for users, credential accounts and sessions. A supplied user ID is replaced, and deleting a user retains the other rows and keeps the sequence increasing.",
+      "upstream": [
+        {
+          "source": "git:packages/memory-adapter/src/memory-adapter.test.ts",
+          "kind": "upstream-test",
+          "name": "memory adapter serial ids > does not reuse a stored serial id after a delete"
+        }
+      ],
+      "scenarios": [
+        "the memory adapter keeps separate monotonic serial IDs for core models",
+        "serial memory IDs replace forced IDs and survive row deletion"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:12144:12195",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13950:13968",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:4985:5027"
+      ]
+    },
+    {
+      "id": "client-ip-environment-opt-out",
+      "claim": "The development and test fixture environments fall back to loopback when no IP is resolved. An explicit IP-tracking opt-out leaves the persisted address empty in every mode.",
+      "upstream": [
+        {
+          "source": "git:packages/core/src/types/init-options.ts",
+          "kind": "option",
+          "name": "BetterAuthAdvancedOptions.ipAddress.disableIpTracking"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/types/init-options.d.mts",
+          "kind": "option",
+          "name": "BetterAuthAdvancedOptions.ipAddress.disableIpTracking"
+        }
+      ],
+      "scenarios": [
+        "client IP actual process environment fallback preserves tracking opt-out (dev)",
+        "client IP actual process environment fallback preserves tracking opt-out (development)",
+        "client IP actual process environment fallback preserves tracking opt-out (test)",
+        "client IP actual process environment fallback preserves tracking opt-out (test-flag)"
+      ],
+      "mutations": [
+        "npm:@better-auth/core/dist/utils/ip.mjs#negate-condition:7738:7784",
+        "npm:@better-auth/core/dist/utils/ip.mjs#negate-condition:8278:8305"
+      ]
+    },
+    {
+      "id": "organization-invitation-resend-persistence",
+      "claim": "Resending a pending invitation keeps its identity and renews its persisted expiration before delivery, including when a delivery hook fails.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/plugins/organization/organization.test.ts",
+          "kind": "upstream-test",
+          "name": "resend invitation should reuse existing > should reuse existing invitation when resend is true"
+        }
+      ],
+      "scenarios": [
+        "invitation lifecycle resend preserves identity record",
+        "invitation lifecycle resend preserves identity delivery-start-error",
+        "invitation lifecycle resend preserves identity delivery-end-internal"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/organization/routes/crud-invites.mjs#negate-condition:6502:6605",
+        "npm:better-auth/dist/plugins/organization/routes/crud-invites.mjs#negate-condition:6949:6986",
+        "npm:better-auth/dist/plugins/organization/routes/crud-invites.mjs#omit-effect:7319:7498"
+      ]
+    },
+    {
+      "id": "salesforce-endpoint-family-options",
+      "claim": "The Salesforce sandbox selects the sandbox endpoint family. A nonempty login URL overrides the host in the authorization, grant, profile and refresh flows. An empty login URL retains the environment default.",
+      "upstream": [
+        { "source": "git:packages/core/src/social-providers/salesforce.ts", "kind": "option", "name": "SalesforceOptions.environment" },
+        { "source": "git:packages/core/src/social-providers/salesforce.ts", "kind": "option", "name": "SalesforceOptions.loginUrl" },
+        { "source": "npm:@better-auth/core/dist/social-providers/salesforce.d.mts", "kind": "option", "name": "SalesforceOptions.environment" },
+        { "source": "npm:@better-auth/core/dist/social-providers/salesforce.d.mts", "kind": "option", "name": "SalesforceOptions.loginUrl" }
+      ],
+      "scenarios": ["Salesforce loginUrl and sandbox select the complete HTTPS endpoint family"],
+      "mutations": [
+        "npm:@better-auth/core/dist/social-providers/salesforce.mjs#negate-condition:565:581",
+        "npm:@better-auth/core/dist/social-providers/salesforce.mjs#negate-condition:642:651",
+        "npm:@better-auth/core/dist/social-providers/salesforce.mjs#negate-condition:793:809",
+        "npm:@better-auth/core/dist/social-providers/salesforce.mjs#negate-condition:866:875",
+        "npm:@better-auth/core/dist/social-providers/salesforce.mjs#negate-condition:1012:1028",
+        "npm:@better-auth/core/dist/social-providers/salesforce.mjs#negate-condition:1088:1097"
+      ]
+    },
+    {
+      "id": "oauth-registration-resource-persistence",
+      "claim": "Dynamic registration deduplicates default and requested resources into persisted client-resource links. Session-facing client creation uses server defaults, and a failed link write rolls back client creation.",
+      "upstream": [
+        { "id": "git:packages/oauth-provider/src/resource-discovery.test.ts#upstream-test:1463:2638:DCR — resources field (RFC 7591 §2 extension) > unions registration defaults with explicit resources and dedupes the final links" },
+        { "id": "git:packages/oauth-provider/src/resource-discovery.test.ts#upstream-test:3804:5124:DCR — resources field (RFC 7591 §2 extension) > registers a client with valid resources and creates link rows" },
+        { "id": "git:packages/oauth-provider/src/register.test.ts#upstream-test:11400:12191:oauth register > dedupes repeated DCR resources to a single client/resource link row" },
+        { "id": "git:packages/oauth-provider/src/resource-discovery.test.ts#upstream-test:11947:12837:managed client registration resources > ignores resources sent to the session-facing create endpoint" },
+        { "id": "git:packages/oauth-provider/src/resource-discovery.test.ts#upstream-test:12841:13771:managed client registration resources > links server-owned defaults during managed client creation" },
+        { "id": "git:packages/oauth-provider/src/resource-discovery.test.ts#upstream-test:13775:15213:managed client registration resources > rolls back the client when a resource link cannot be inserted" },
+        { "id": "npm:@better-auth/oauth-provider/dist/authorize-BNRNu0Vn.mjs#unmeasured-control-flow:227216:227752:ForOfStatement" }
+      ],
+      "scenarios": ["Registration resource capability policy persists genuine links and issued authority"],
+      "mutations": [
+        "npm:@better-auth/oauth-provider/dist/authorize-BNRNu0Vn.mjs#negate-condition:227261:227294",
+        "npm:@better-auth/oauth-provider/dist/authorize-BNRNu0Vn.mjs#omit-effect:227319:227456"
+      ]
+    },
+    {
+      "id": "cimd-metadata-fetch-policy",
+      "claim": "The application URL policy rejects a disallowed CIMD document before fetching. A declared length over 5,120 bytes rejects the document before persistence, and an equal or negative declaration still permits a valid small document.",
+      "upstream": [
+        {
+          "source": "git:packages/cimd/src/types.ts",
+          "kind": "option",
+          "name": "CimdOptions.isMetadataDocumentUrlAllowed"
+        },
+        {
+          "source": "npm:@better-auth/cimd/dist/index.d.mts",
+          "kind": "option",
+          "name": "CimdOptions.isMetadataDocumentUrlAllowed"
+        },
+        {
+          "source": "git:packages/cimd/src/flows.test.ts",
+          "kind": "upstream-test",
+          "name": "CIMD - metadata document URL policy > rejects a URL blocked by isMetadataDocumentUrlAllowed before the fetch runs"
+        },
+        {
+          "source": "git:packages/cimd/src/flows.test.ts",
+          "kind": "upstream-test",
+          "name": "CIMD - metadata document URL policy > allows a URL permitted by isMetadataDocumentUrlAllowed"
+        }
+      ],
+      "scenarios": [
+        "CIMD applies metadata fetch policy and the declared size limit"
+      ],
+      "mutations": [
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:13596:13636",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:15699:15712"
+      ]
+    },
     {
       "id": "password-reset-delivery",
       "claim": "A reset request delivers the real token, follows the callback and changes persisted credentials.",
-      "upstream": [{ "source": "git:packages/better-auth/src/api/routes/password.test.ts", "kind": "upstream-test", "name": "forgot password > should send a reset password email when enabled" }],
+      "upstream": [
+        { "id": "npm:better-auth/dist/api/index.d.mts#export:146317:146337:requestPasswordReset" },
+        { "id": "npm:better-auth/dist/api/routes/index.d.mts#export:1438:1458:requestPasswordReset" },
+        { "source": "git:packages/better-auth/src/api/routes/password.test.ts", "kind": "upstream-test", "name": "forgot password > should send a reset password email when enabled" },
+        { "source": "git:packages/better-auth/src/api/routes/password.test.ts", "kind": "upstream-test", "name": "forgot password > should sign-in with the new password" },
+        { "source": "git:packages/better-auth/src/api/routes/password.ts", "kind": "export", "name": "requestPasswordReset" },
+        { "source": "npm:better-auth/dist/api/routes/password.mjs", "kind": "export", "name": "requestPasswordReset" },
+        { "source": "npm:better-auth/dist/api/routes/password.d.mts", "kind": "export", "name": "requestPasswordReset" },
+        {"source": "npm:better-auth/dist/api/index.mjs", "kind": "export", "name": "requestPasswordReset"}
+      ],
       "scenarios": ["request password reset then reset password updates credentials"],
-      "mutations": ["npm:better-auth/dist/api/routes/password.mjs#omit-effect:3718:3844", "npm:better-auth/dist/api/routes/password.mjs#omit-effect:3350:3501"]
+      "mutations": ["npm:better-auth/dist/api/routes/password.mjs#omit-effect:3960:4086", "npm:better-auth/dist/api/routes/password.mjs#omit-effect:3369:3520"]
+    },
+    {
+      "id": "password-reset-callback-redirect",
+      "claim": "The password reset callback keeps the allowed callback query and adds the issued proof. An untrusted redirect is rejected before delivering or persisting a proof.",
+      "upstream": [
+        { "id": "npm:better-auth/dist/api/index.d.mts#export:146339:146367:requestPasswordResetCallback" },
+        { "id": "npm:better-auth/dist/api/routes/index.d.mts#export:1460:1488:requestPasswordResetCallback" },
+        { "source": "git:packages/better-auth/src/api/routes/password.test.ts", "kind": "upstream-test", "name": "forgot password > should allow callbackURL to have multiple query params" },
+        { "source": "git:packages/better-auth/src/api/routes/password.test.ts", "kind": "upstream-test", "name": "forgot password > should reject untrusted redirectTo" },
+        { "source": "git:packages/better-auth/src/api/routes/password.ts", "kind": "export", "name": "requestPasswordResetCallback" },
+        { "source": "npm:better-auth/dist/api/routes/password.mjs", "kind": "export", "name": "requestPasswordResetCallback" },
+        { "source": "npm:better-auth/dist/api/routes/password.d.mts", "kind": "export", "name": "requestPasswordResetCallback" },
+        {"source": "npm:better-auth/dist/api/index.mjs", "kind": "export", "name": "requestPasswordResetCallback"}
+      ],
+      "scenarios": [
+        "reset password callback redirects with token and preserves callbackURL query params",
+        "password reset validates foreign redirect before delivery or proof persistence"
+      ],
+      "mutations": ["npm:better-auth/dist/api/routes/password.mjs#omit-effect:3960:4086", "npm:better-auth/dist/api/routes/password.mjs#omit-effect:3369:3520"]
     },
     {
       "id": "password-reset-single-use",
       "claim": "A delivered reset token can change credentials once and is consumed in storage.",
-      "upstream": [{ "source": "git:packages/better-auth/src/api/routes/password.test.ts", "kind": "upstream-test", "name": "forgot password > shouldn't allow the token to be used twice" }],
+      "upstream": [
+        { "id": "npm:better-auth/dist/api/index.d.mts#export:146411:146424:resetPassword" },
+        { "id": "npm:better-auth/dist/api/routes/index.d.mts#export:1490:1503:resetPassword" },
+        { "source": "git:packages/better-auth/src/api/routes/password.test.ts", "kind": "upstream-test", "name": "forgot password > shouldn't allow the token to be used twice" },
+        { "source": "git:packages/better-auth/src/api/routes/password.ts", "kind": "export", "name": "resetPassword" },
+        { "source": "npm:better-auth/dist/api/routes/password.mjs", "kind": "export", "name": "resetPassword" },
+        { "source": "npm:better-auth/dist/api/routes/password.d.mts", "kind": "export", "name": "resetPassword" },
+        {"source": "npm:better-auth/dist/api/index.mjs", "kind": "export", "name": "resetPassword"}
+      ],
       "scenarios": ["reset password token cannot be reused"],
-      "mutations": ["npm:better-auth/dist/api/routes/password.mjs#omit-effect:6479:6541"]
+      "mutations": ["npm:better-auth/dist/api/routes/password.mjs#omit-effect:7263:7325"]
     },
     {
       "id": "delete-user-persistence",
       "claim": "Deleting an account removes its persisted user, credentials and sessions and prevents saved-cookie replay and password sign-in.",
-      "upstream": [{ "source": "git:packages/better-auth/src/api/routes/update-user.test.ts", "kind": "upstream-test", "name": "delete user > should delete the user with a fresh session" }],
-      "scenarios": ["delete user with a fresh session deletes the current account"],
-      "mutations": ["npm:better-auth/dist/api/routes/update-user.mjs#omit-effect:11199:11260"]
+      "upstream": [
+        { "id": "npm:better-auth/dist/api/index.d.mts#export:145838:145848:deleteUser" },
+        { "id": "npm:better-auth/dist/api/routes/index.d.mts#export:1185:1195:deleteUser" },
+        { "id": "npm:better-auth/dist/api/index.d.mts#export:145850:145868:deleteUserCallback" },
+        { "id": "npm:better-auth/dist/api/routes/index.d.mts#export:1197:1215:deleteUserCallback" },
+        { "source": "git:packages/better-auth/src/api/routes/update-user.test.ts", "kind": "upstream-test", "name": "delete user > should delete the user with a fresh session" },
+        { "source": "git:packages/better-auth/src/api/routes/update-user.ts", "kind": "export", "name": "deleteUser" },
+        { "source": "git:packages/better-auth/src/api/routes/update-user.ts", "kind": "export", "name": "deleteUserCallback" },
+        { "source": "npm:better-auth/dist/api/routes/update-user.mjs", "kind": "export", "name": "deleteUser" },
+        { "source": "npm:better-auth/dist/api/routes/update-user.mjs", "kind": "export", "name": "deleteUserCallback" },
+        { "source": "npm:better-auth/dist/api/routes/update-user.d.mts", "kind": "export", "name": "deleteUser" },
+        { "source": "npm:better-auth/dist/api/routes/update-user.d.mts", "kind": "export", "name": "deleteUserCallback" },
+        {"source": "npm:better-auth/dist/api/index.mjs", "kind": "export", "name": "deleteUser"},
+        {"source": "npm:better-auth/dist/api/index.mjs", "kind": "export", "name": "deleteUserCallback"}
+      ],
+      "scenarios": [
+        "delete user with a fresh session deletes the current account",
+        "delete user callback deletes the current account with a seeded token"
+      ],
+      "mutations": ["npm:better-auth/dist/api/routes/update-user.mjs#omit-effect:7800:7853"]
+    },
+    {
+      "id": "api-key-name-policy",
+      "claim": "The required-name policy rejects an absent name before writing a key. Optional-name configurations persist null and return it through the get and list endpoints. A supplied name persists and appears in the create response.",
+      "upstream": [
+        {
+          "id": "git:packages/api-key/src/types.ts#option:2864:2898:ApiKeyConfigurationOptions.requireName"
+        },
+        {
+          "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:7331:7365:ApiKeyConfigurationOptions.requireName"
+        },
+        {
+          "id": "git:packages/api-key/src/api-key.test.ts#upstream-test:5303:5881:api-key > should require name in API keys if configured"
+        },
+        {
+          "id": "git:packages/api-key/src/api-key.test.ts#upstream-test:6632:6890:api-key > should create the API key with the given name"
+        }
+      ],
+      "scenarios": [
+        "api-key required and optional name policies persist null names and project them through get and list"
+      ],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:29740:29756",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:29475:29479"
+      ]
+    },
+    {
+      "id": "localized-api-errors",
+      "claim": "The ordered locale detectors translate a coded API error and retain its original message.",
+      "upstream": [
+        { "source": "git:packages/i18n/src/i18n.test.ts", "kind": "upstream-test", "name": "i18n plugin > locale detection from Accept-Language header > should handle quality values in Accept-Language" },
+        { "source": "git:packages/i18n/src/i18n.test.ts", "kind": "upstream-test", "name": "i18n plugin > locale detection from cookie > should use locale from cookie" },
+        { "source": "git:packages/i18n/src/i18n.test.ts", "kind": "upstream-test", "name": "i18n plugin > custom locale detection callback > should use getLocale callback when callback strategy is enabled" },
+        { "id": "git:packages/i18n/src/i18n.test.ts#upstream-test:4617:4959:i18n plugin > fallback behavior > should use default locale when no header or cookie" },
+        { "id": "git:packages/i18n/src/types.ts#option:1251:1324:I18nOptions.translations" },
+        { "id": "git:packages/i18n/src/types.ts#option:1535:1585:I18nOptions.detection" },
+        { "id": "git:packages/i18n/src/types.ts#option:1842:1879:I18nOptions.userLocaleField" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#option:1166:1236:I18nOptions.translations" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#option:1455:1505:I18nOptions.detection" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#option:1770:1807:I18nOptions.userLocaleField" }
+      ],
+      "scenarios": ["i18n detects locales and preserves the original coded error"],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2229:2284",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2475:2546",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2613:2627",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2695:2754"
+      ]
+    },
+    {
+      "id": "i18n-built-in-dictionaries",
+      "claim": "The locale exports contain every published locale and its complete dictionary of error codes and messages.",
+      "upstream": [
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3804:3806:ar" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3808:3810:bn" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3812:3814:de" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3816:3818:en" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3820:3822:es" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3824:3826:fa" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3828:3830:fr" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3832:3834:hi" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3836:3838:id" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3840:3842:it" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3844:3846:ja" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3848:3850:ko" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3852:3854:nl" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3856:3858:pl" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3860:3862:pt" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3864:3866:ru" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3868:3870:sv" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3872:3874:th" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3876:3878:tr" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3880:3882:uk" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3884:3886:vi" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3888:3890:zh" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3905:3912:C" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3942:3949:S" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3981:3988:_" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3990:3997:a" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:3999:4006:b" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4008:4015:c" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4017:4024:d" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4026:4033:f" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4035:4042:g" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4044:4051:h" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4053:4060:i" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4062:4069:l" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4071:4078:m" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4080:4087:n" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4089:4096:o" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4098:4105:p" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4107:4114:r" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4116:4123:s" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4147:4154:u" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4156:4163:v" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4183:4190:x" },
+        { "id": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts#export:4192:4199:y" },
+        { "source": "git:packages/i18n/src/index.ts", "kind": "export", "name": "locales" },
+        { "source": "npm:@better-auth/i18n/dist/index.mjs", "kind": "export", "name": "locales" },
+        { "source": "git:packages/i18n/src/i18n.test.ts", "kind": "upstream-test", "name": "i18n plugin > built-in locales > should export all expected built-in locales" },
+        { "source": "git:packages/i18n/src/i18n.test.ts", "kind": "upstream-test", "name": "i18n plugin > built-in locales > should contain common error codes in every built-in locale" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "source-file", "name": "packages/i18n/src/locales/index.ts" },
+        { "source": "npm:@better-auth/i18n/dist/index.d.mts", "kind": "export", "name": "locales" },
+        { "source": "git:packages/i18n/src/locales/ar.ts", "kind": "source-file", "name": "packages/i18n/src/locales/ar.ts" },
+        { "source": "git:packages/i18n/src/locales/ar.ts", "kind": "export", "name": "ar" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "ar" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "ar" },
+        { "source": "git:packages/i18n/src/locales/bn.ts", "kind": "source-file", "name": "packages/i18n/src/locales/bn.ts" },
+        { "source": "git:packages/i18n/src/locales/bn.ts", "kind": "export", "name": "bn" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "bn" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "bn" },
+        { "source": "git:packages/i18n/src/locales/de.ts", "kind": "source-file", "name": "packages/i18n/src/locales/de.ts" },
+        { "source": "git:packages/i18n/src/locales/de.ts", "kind": "export", "name": "de" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "de" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "de" },
+        { "source": "git:packages/i18n/src/locales/en.ts", "kind": "source-file", "name": "packages/i18n/src/locales/en.ts" },
+        { "source": "git:packages/i18n/src/locales/en.ts", "kind": "export", "name": "en" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "en" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "en" },
+        { "source": "git:packages/i18n/src/locales/es.ts", "kind": "source-file", "name": "packages/i18n/src/locales/es.ts" },
+        { "source": "git:packages/i18n/src/locales/es.ts", "kind": "export", "name": "es" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "es" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "es" },
+        { "source": "git:packages/i18n/src/locales/fa.ts", "kind": "source-file", "name": "packages/i18n/src/locales/fa.ts" },
+        { "source": "git:packages/i18n/src/locales/fa.ts", "kind": "export", "name": "fa" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "fa" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "fa" },
+        { "source": "git:packages/i18n/src/locales/fr.ts", "kind": "source-file", "name": "packages/i18n/src/locales/fr.ts" },
+        { "source": "git:packages/i18n/src/locales/fr.ts", "kind": "export", "name": "fr" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "fr" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "fr" },
+        { "source": "git:packages/i18n/src/locales/hi.ts", "kind": "source-file", "name": "packages/i18n/src/locales/hi.ts" },
+        { "source": "git:packages/i18n/src/locales/hi.ts", "kind": "export", "name": "hi" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "hi" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "hi" },
+        { "source": "git:packages/i18n/src/locales/id.ts", "kind": "source-file", "name": "packages/i18n/src/locales/id.ts" },
+        { "source": "git:packages/i18n/src/locales/id.ts", "kind": "export", "name": "id" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "id" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "id" },
+        { "source": "git:packages/i18n/src/locales/it.ts", "kind": "source-file", "name": "packages/i18n/src/locales/it.ts" },
+        { "source": "git:packages/i18n/src/locales/it.ts", "kind": "export", "name": "it" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "it" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "it" },
+        { "source": "git:packages/i18n/src/locales/ja.ts", "kind": "source-file", "name": "packages/i18n/src/locales/ja.ts" },
+        { "source": "git:packages/i18n/src/locales/ja.ts", "kind": "export", "name": "ja" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "ja" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "ja" },
+        { "source": "git:packages/i18n/src/locales/ko.ts", "kind": "source-file", "name": "packages/i18n/src/locales/ko.ts" },
+        { "source": "git:packages/i18n/src/locales/ko.ts", "kind": "export", "name": "ko" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "ko" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "ko" },
+        { "source": "git:packages/i18n/src/locales/nl.ts", "kind": "source-file", "name": "packages/i18n/src/locales/nl.ts" },
+        { "source": "git:packages/i18n/src/locales/nl.ts", "kind": "export", "name": "nl" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "nl" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "nl" },
+        { "source": "git:packages/i18n/src/locales/pl.ts", "kind": "source-file", "name": "packages/i18n/src/locales/pl.ts" },
+        { "source": "git:packages/i18n/src/locales/pl.ts", "kind": "export", "name": "pl" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "pl" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "pl" },
+        { "source": "git:packages/i18n/src/locales/pt.ts", "kind": "source-file", "name": "packages/i18n/src/locales/pt.ts" },
+        { "source": "git:packages/i18n/src/locales/pt.ts", "kind": "export", "name": "pt" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "pt" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "pt" },
+        { "source": "git:packages/i18n/src/locales/ru.ts", "kind": "source-file", "name": "packages/i18n/src/locales/ru.ts" },
+        { "source": "git:packages/i18n/src/locales/ru.ts", "kind": "export", "name": "ru" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "ru" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "ru" },
+        { "source": "git:packages/i18n/src/locales/sv.ts", "kind": "source-file", "name": "packages/i18n/src/locales/sv.ts" },
+        { "source": "git:packages/i18n/src/locales/sv.ts", "kind": "export", "name": "sv" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "sv" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "sv" },
+        { "source": "git:packages/i18n/src/locales/th.ts", "kind": "source-file", "name": "packages/i18n/src/locales/th.ts" },
+        { "source": "git:packages/i18n/src/locales/th.ts", "kind": "export", "name": "th" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "th" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "th" },
+        { "source": "git:packages/i18n/src/locales/tr.ts", "kind": "source-file", "name": "packages/i18n/src/locales/tr.ts" },
+        { "source": "git:packages/i18n/src/locales/tr.ts", "kind": "export", "name": "tr" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "tr" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "tr" },
+        { "source": "git:packages/i18n/src/locales/uk.ts", "kind": "source-file", "name": "packages/i18n/src/locales/uk.ts" },
+        { "source": "git:packages/i18n/src/locales/uk.ts", "kind": "export", "name": "uk" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "uk" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "uk" },
+        { "source": "git:packages/i18n/src/locales/vi.ts", "kind": "source-file", "name": "packages/i18n/src/locales/vi.ts" },
+        { "source": "git:packages/i18n/src/locales/vi.ts", "kind": "export", "name": "vi" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "vi" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "vi" },
+        { "source": "git:packages/i18n/src/locales/zh.ts", "kind": "source-file", "name": "packages/i18n/src/locales/zh.ts" },
+        { "source": "git:packages/i18n/src/locales/zh.ts", "kind": "export", "name": "zh" },
+        { "source": "git:packages/i18n/src/locales/index.ts", "kind": "export", "name": "zh" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.mjs", "kind": "export", "name": "zh" },
+        { "source": "npm:@better-auth/i18n/package.json", "kind": "export", "name": "./locales" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "t" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "ar" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "C" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "bn" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "S" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "de" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "x" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "en" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "b" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "es" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "y" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "fa" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "v" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "fr" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "_" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "hi" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "g" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "id" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "h" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "it" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "m" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "ja" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "p" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "ko" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "f" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "nl" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "d" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "pl" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "u" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "pt" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "l" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "ru" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "c" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "sv" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "s" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "th" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "o" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "tr" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "a" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "uk" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "i" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "vi" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "r" },
+        { "source": "npm:@better-auth/i18n/dist/locales/index.d.mts", "kind": "export", "name": "zh" },
+        { "source": "npm:@better-auth/i18n/dist/locales-DDnlka3C.mjs", "kind": "export", "name": "n" }
+      ],
+      "scenarios": ["i18n ships the complete published built-in dictionaries"],
+      "mutations": ["wire:b2cf030d3b5020a5f55cbbdf", "wire:f25435caad1bf1af9f667a5b"]
+    },
+    {
+      "id": "direct-endpoint-instrumentation",
+      "claim": "Direct endpoint and logical hook spans inherit the active application span, use the Better Auth scope and operation attributes, and end after their async work. The per-instance switch suppresses auth spans while the application span still completes.",
+      "upstream": [
+        { "source": "git:packages/core/src/instrumentation/instrumentation.test.ts", "kind": "upstream-test", "name": "instrumentation > creates a span for async function" },
+        { "source": "git:packages/core/src/instrumentation/instrumentation.test.ts", "kind": "upstream-test", "name": "instrumentation > creates nested spans when withSpan is composed" },
+        { "source": "git:packages/core/src/instrumentation/instrumentation.test.ts", "kind": "upstream-test", "name": "instrumentation > uses better-auth instrumentation scope" }
+      ],
+      "scenarios": ["direct endpoints and logical hooks honor OpenTelemetry configuration"],
+      "mutations": [
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#negate-condition:1710:1766",
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#negate-condition:1333:1358"
+      ]
+    },
+    {
+      "id": "http-endpoint-instrumentation",
+      "claim": "HTTP dispatch names endpoint and handler spans using the resolved route and operation identifier. An application span owns the dispatch span, and instance opt-out suppresses completed authentication spans.",
+      "upstream": [
+        { "id": "npm:@better-auth/core/dist/instrumentation/index.d.mts#export:359:374:ATTR_HTTP_ROUTE" },
+        { "id": "npm:@better-auth/core/dist/instrumentation/pure.index.d.mts#export:584:599:ATTR_HTTP_ROUTE" },
+        { "id": "npm:@better-auth/core/dist/instrumentation/index.d.mts#export:376:393:ATTR_OPERATION_ID" },
+        { "id": "npm:@better-auth/core/dist/instrumentation/pure.index.d.mts#export:601:618:ATTR_OPERATION_ID" },
+        {"source": "git:packages/core/src/instrumentation/attributes.ts", "kind": "export", "name": "ATTR_HTTP_ROUTE"},
+        {"source": "git:packages/core/src/instrumentation/attributes.ts", "kind": "export", "name": "ATTR_OPERATION_ID"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.mjs", "kind": "export", "name": "ATTR_HTTP_ROUTE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.mjs", "kind": "export", "name": "ATTR_OPERATION_ID"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.d.mts", "kind": "export", "name": "ATTR_HTTP_ROUTE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.d.mts", "kind": "export", "name": "ATTR_OPERATION_ID"},
+        {"source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.experimental.instrumentation"},
+        {"source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.experimental.instrumentation.enabled"},
+        {"source": "npm:@better-auth/core/dist/types/init-options.d.mts", "kind": "option", "name": "BetterAuthOptions.experimental.instrumentation"},
+        {"source": "npm:@better-auth/core/dist/types/init-options.d.mts", "kind": "option", "name": "BetterAuthOptions.experimental.instrumentation.enabled"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/index.mjs", "kind": "export", "name": "ATTR_HTTP_ROUTE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/index.mjs", "kind": "export", "name": "ATTR_OPERATION_ID"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/pure.index.mjs", "kind": "export", "name": "ATTR_HTTP_ROUTE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/pure.index.mjs", "kind": "export", "name": "ATTR_OPERATION_ID"}
+      ],
+      "scenarios": ["http endpoints and logical hooks honor OpenTelemetry configuration"],
+      "mutations": [
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#negate-condition:1710:1766",
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#negate-condition:1333:1358"
+      ]
+    },
+    {
+      "id": "http-transport-hook-instrumentation",
+      "claim": "Registered HTTP request and response hooks emit spans outside the endpoint span. Each records the hook and plugin context, and the response hook records the HTTP status.",
+      "upstream": [
+        { "id": "npm:@better-auth/core/dist/instrumentation/index.d.mts#export:248:260:ATTR_CONTEXT" },
+        { "id": "npm:@better-auth/core/dist/instrumentation/pure.index.d.mts#export:473:485:ATTR_CONTEXT" },
+        { "id": "npm:@better-auth/core/dist/instrumentation/index.d.mts#export:311:325:ATTR_HOOK_TYPE" },
+        { "id": "npm:@better-auth/core/dist/instrumentation/pure.index.d.mts#export:536:550:ATTR_HOOK_TYPE" },
+        { "id": "npm:@better-auth/core/dist/instrumentation/index.d.mts#export:327:357:ATTR_HTTP_RESPONSE_STATUS_CODE" },
+        { "id": "npm:@better-auth/core/dist/instrumentation/pure.index.d.mts#export:552:582:ATTR_HTTP_RESPONSE_STATUS_CODE" },
+        {"source": "git:packages/core/src/instrumentation/attributes.ts", "kind": "export", "name": "ATTR_HOOK_TYPE"},
+        {"source": "git:packages/core/src/instrumentation/attributes.ts", "kind": "export", "name": "ATTR_CONTEXT"},
+        {"source": "git:packages/core/src/instrumentation/attributes.ts", "kind": "export", "name": "ATTR_HTTP_RESPONSE_STATUS_CODE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.mjs", "kind": "export", "name": "ATTR_HOOK_TYPE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.mjs", "kind": "export", "name": "ATTR_CONTEXT"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.mjs", "kind": "export", "name": "ATTR_HTTP_RESPONSE_STATUS_CODE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.d.mts", "kind": "export", "name": "ATTR_HOOK_TYPE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.d.mts", "kind": "export", "name": "ATTR_CONTEXT"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/attributes.d.mts", "kind": "export", "name": "ATTR_HTTP_RESPONSE_STATUS_CODE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/index.mjs", "kind": "export", "name": "ATTR_CONTEXT"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/index.mjs", "kind": "export", "name": "ATTR_HOOK_TYPE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/index.mjs", "kind": "export", "name": "ATTR_HTTP_RESPONSE_STATUS_CODE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/pure.index.mjs", "kind": "export", "name": "ATTR_CONTEXT"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/pure.index.mjs", "kind": "export", "name": "ATTR_HOOK_TYPE"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/pure.index.mjs", "kind": "export", "name": "ATTR_HTTP_RESPONSE_STATUS_CODE"}
+      ],
+      "scenarios": ["HTTP request and response hooks have OpenTelemetry spans outside endpoint dispatch"],
+      "mutations": [
+        "npm:better-auth/dist/api/index.mjs#negate-condition:7500:7516",
+        "npm:better-auth/dist/api/index.mjs#negate-condition:7986:8003"
+      ]
+    },
+    {
+      "id": "user-database-hook-instrumentation",
+      "claim": "Plugin user hooks emit create.before and update.before spans with the user collection and plugin ID. Disabling instrumentation suppresses both spans while keeping the hook results.",
+      "upstream": [
+        { "id": "npm:@better-auth/core/dist/instrumentation/index.d.mts#export:262:285:ATTR_DB_COLLECTION_NAME" },
+        { "id": "npm:@better-auth/core/dist/instrumentation/pure.index.d.mts#export:487:510:ATTR_DB_COLLECTION_NAME" },
+        { "source": "git:packages/core/src/instrumentation/attributes.ts", "kind": "export", "name": "ATTR_DB_COLLECTION_NAME" },
+        { "source": "npm:@better-auth/core/dist/instrumentation/attributes.d.mts", "kind": "export", "name": "ATTR_DB_COLLECTION_NAME" },
+        { "source": "npm:@better-auth/core/dist/instrumentation/attributes.mjs", "kind": "export", "name": "ATTR_DB_COLLECTION_NAME" },
+        { "id": "npm:better-auth/dist/db/with-hooks.mjs#unmeasured-control-flow:533:1023:ForOfStatement" },
+        { "id": "npm:better-auth/dist/db/with-hooks.mjs#unmeasured-control-flow:1837:2321:ForOfStatement" },
+        {"source": "npm:@better-auth/core/dist/instrumentation/index.mjs", "kind": "export", "name": "ATTR_DB_COLLECTION_NAME"},
+        {"source": "npm:@better-auth/core/dist/instrumentation/pure.index.mjs", "kind": "export", "name": "ATTR_DB_COLLECTION_NAME"}
+      ],
+      "scenarios": ["user create and update hooks export database spans under the owning plugin"],
+      "mutations": [
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#negate-condition:1710:1766",
+        "npm:better-auth/dist/db/with-hooks.mjs#negate-condition:635:640",
+        "npm:better-auth/dist/db/with-hooks.mjs#negate-condition:1939:1944"
+      ]
+    },
+    {
+      "id": "in-memory-user-operation-instrumentation",
+      "claim": "In-memory user creation, update, and lookup emit database operation and collection attributes under the application span. The instance switch suppresses the database spans while preserving the returned values.",
+      "upstream": [
+        { "source": "git:packages/core/src/instrumentation/attributes.ts", "kind": "export", "name": "ATTR_DB_OPERATION_NAME" },
+        { "source": "npm:@better-auth/core/dist/instrumentation/attributes.d.mts", "kind": "export", "name": "ATTR_DB_OPERATION_NAME" },
+        { "source": "npm:@better-auth/core/dist/instrumentation/attributes.mjs", "kind": "export", "name": "ATTR_DB_OPERATION_NAME" },
+        { "source": "npm:@better-auth/core/dist/instrumentation/index.d.mts", "kind": "export", "name": "ATTR_DB_OPERATION_NAME" },
+        { "source": "npm:@better-auth/core/dist/instrumentation/index.mjs", "kind": "export", "name": "ATTR_DB_OPERATION_NAME" },
+        { "source": "npm:@better-auth/core/dist/instrumentation/pure.index.d.mts", "kind": "export", "name": "ATTR_DB_OPERATION_NAME" },
+        { "source": "npm:@better-auth/core/dist/instrumentation/pure.index.mjs", "kind": "export", "name": "ATTR_DB_OPERATION_NAME" }
+      ],
+      "scenarios": ["user create and update hooks export database spans under the owning plugin"],
+      "mutations": [
+        "npm:@better-auth/core/dist/instrumentation/tracer.mjs#negate-condition:1710:1766",
+        "wire:dba7c72ed5e17b9d1832de96",
+        "wire:384567e7a8a709113c3c6a54"
+      ]
+    },
+    {
+      "id": "runtime-database-schema-validation",
+      "claim": "HTTP and direct API dispatch report missing database tables. A migration invalidates the cached check, a fresh check reports missing and unexpected required columns, and the runtime option bypasses validation.",
+      "upstream": [
+        { "id": "npm:@better-auth/core/dist/db/internal.d.mts#export:1111:1130:SchemaMismatchError" },
+        { "id": "git:packages/core/src/db/internal.ts#export:813:832:SchemaMismatchError" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthAdvancedOptions.database.validateSchema" },
+        { "source": "npm:@better-auth/core/dist/types/init-options.d.mts", "kind": "option", "name": "BetterAuthAdvancedOptions.database.validateSchema" },
+        { "source": "git:packages/core/src/db/schema-diff.ts", "kind": "export", "name": "SchemaMismatchError" },
+        { "source": "npm:@better-auth/core/dist/db/schema-diff.mjs", "kind": "export", "name": "SchemaMismatchError" },
+        { "source": "git:packages/core/src/db/schema-diff.test.ts", "kind": "upstream-test", "name": "diffSchema > reports a missing table" },
+        { "source": "git:packages/core/src/db/schema-diff.test.ts", "kind": "upstream-test", "name": "diffSchema > reports a required column Better Auth never writes" },
+        { "source": "git:packages/core/src/db/schema-diff.test.ts", "kind": "upstream-test", "name": "diffSchema > tolerates an extra column that is nullable or has a default" },
+        { "source": "git:packages/core/src/db/schema-diff.test.ts", "kind": "upstream-test", "name": "schema diagnostic output > groups missing tables with one migration command" },
+        {"source": "npm:@better-auth/core/dist/db/internal.mjs", "kind": "export", "name": "SchemaMismatchError"}
+      ],
+      "scenarios": ["database schema checks reject drift and refresh after migration"],
+      "mutations": [
+        "npm:@better-auth/core/dist/db/schema-check.mjs#negate-condition:1336:1344",
+        "npm:@better-auth/core/dist/db/schema-check.mjs#negate-condition:2072:2100",
+        "npm:@better-auth/core/dist/db/schema-diff.mjs#negate-condition:1716:1783",
+        "npm:@better-auth/core/dist/db/schema-diff.mjs#negate-condition:1918:1982"
+      ]
+    },
+    {
+      "id": "runtime-schema-validation-adapter-diagnostics",
+      "claim": "An adapter without a live schema check reports one startup diagnostic at debug level by default or warning level when explicitly enabled. Disabling checks or filtering diagnostics suppresses the message, and auth requests proceed.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/auth/schema-check.test.ts", "kind": "upstream-test", "name": "%s initialization schema validation > reports skipped validation: $validateSchema, logger disabled: $disabled" }
+      ],
+      "scenarios": ["database schema checks reject drift and refresh after migration"],
+      "mutations": [
+        "npm:better-auth/dist/auth/base.mjs#negate-condition:615:659",
+        "npm:better-auth/dist/auth/base.mjs#negate-condition:680:703"
+      ]
+    },
+    {
+      "id": "runtime-schema-migration-revision",
+      "claim": "Migrating a database invalidates checks in independently constructed adapters on the shared database, while a different database retains its cached verdict. The configured adapter still exposes its explicit check when runtime validation is disabled.",
+      "upstream": [
+        { "id": "npm:@better-auth/core/dist/db/internal.d.mts#export:1406:1428:invalidateSchemaChecks" },
+        { "id": "git:packages/core/src/db/internal.ts#export:523:545:invalidateSchemaChecks" },
+        { "source": "git:packages/core/src/db/schema-check.ts", "kind": "export", "name": "invalidateSchemaChecks" },
+        { "source": "npm:@better-auth/core/dist/db/schema-check.mjs", "kind": "export", "name": "invalidateSchemaChecks" },
+        { "source": "git:packages/core/src/db/schema-check.test.ts", "kind": "upstream-test", "name": "createSchemaCheck > invalidates only checks for the migrated database" },
+        { "source": "git:packages/core/src/db/schema-check.test.ts", "kind": "upstream-test", "name": "schema check registry > keeps an explicit check available when runtime validation is disabled" },
+        {"source": "npm:@better-auth/core/dist/db/internal.mjs", "kind": "export", "name": "invalidateSchemaChecks"}
+      ],
+      "scenarios": ["database schema checks reject drift and refresh after migration"],
+      "mutations": [
+        "npm:@better-auth/core/dist/db/schema-check.mjs#negate-condition:2072:2100",
+        "npm:@better-auth/core/dist/db/schema-check.mjs#negate-condition:3162:3170",
+        "npm:@better-auth/core/dist/db/schema-check.mjs#negate-condition:3228:3248"
+      ]
+    },
+    {
+      "id": "postgres-schema-qualified-writes",
+      "claim": "Configuring a PostgreSQL schema on the dialect creates that namespace during migration. User creation, updates and session operations stay within it even though the connection search path excludes it.",
+      "upstream": [
+        { "id": "git:packages/core/src/types/init-options.ts#option:19993:20013:BetterAuthOptions.database.schemaName" },
+        { "id": "npm:@better-auth/core/dist/types/init-options.d.mts#option:19813:19833:BetterAuthOptions.database.schemaName" }
+      ],
+      "scenarios": ["Postgres schemaName migrates and qualifies writes outside the connection search_path"],
+      "mutations": [
+        "npm:@better-auth/kysely-adapter/dist/index.mjs#negate-condition:11365:11403"
+      ]
+    },
+    {
+      "id": "postgres-schema-validation-metadata",
+      "claim": "PostgreSQL validation finds tables in the configured namespace outside the search path and disregards temporary table shadowing. A new explicit check detects missing and unexpected required columns after a cached check has passed.",
+      "upstream": [
+        { "source": "git:packages/kysely-adapter/src/index.ts", "kind": "export", "name": "introspectPostgresTables" },
+        { "source": "git:packages/kysely-adapter/src/schema-check.ts", "kind": "export", "name": "introspectPostgresTables" },
+        { "source": "npm:@better-auth/kysely-adapter/dist/index.d.mts", "kind": "export", "name": "introspectPostgresTables" },
+        { "source": "npm:@better-auth/kysely-adapter/dist/index.mjs", "kind": "export", "name": "introspectPostgresTables" }
+      ],
+      "scenarios": ["PostgreSQL checks configured schemas outside search_path and diagnoses drift"],
+      "mutations": [
+        "npm:@better-auth/kysely-adapter/dist/index.mjs#negate-condition:10034:10055",
+        "npm:@better-auth/core/dist/db/schema-diff.mjs#negate-condition:1716:1783",
+        "npm:@better-auth/core/dist/db/schema-diff.mjs#negate-condition:1918:1982"
+      ]
+    },
+    {
+      "id": "memory-adapter-session-persistence",
+      "claim": "In-memory auth instances retain each user's sessions, list only that user's records and revoke the session identified by its token.",
+      "upstream": [
+        { "source": "git:packages/memory-adapter/src/index.ts", "kind": "export", "name": "memoryAdapter" },
+        { "source": "git:packages/memory-adapter/src/memory-adapter.ts", "kind": "export", "name": "memoryAdapter" },
+        { "source": "npm:@better-auth/memory-adapter/dist/index.mjs", "kind": "export", "name": "memoryAdapter" }
+      ],
+      "scenarios": ["the memory adapter retains, lists, and revokes server-side sessions"],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:9692:9727",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:13950:13968"
+      ]
+    },
+    {
+      "id": "redis-secondary-storage-key-lifecycle",
+      "claim": "An application-supplied Redis client stores values under the configured prefix, consumes each value once, remembers when GETDEL is unavailable, surfaces unrelated Redis errors, rejects invalid counter TTLs before changing the key, maintains the initial counter deadline, and clears only its namespace.",
+      "upstream": [
+        { "source": "git:packages/redis-storage/src/index.ts", "kind": "export", "name": "redisStorage" },
+        { "source": "git:packages/redis-storage/src/index.ts", "kind": "export", "name": "RedisStorageConfig" },
+        { "source": "git:packages/redis-storage/src/index.ts", "kind": "source-file", "name": "packages/redis-storage/src/index.ts" },
+        { "source": "git:packages/redis-storage/src/redis-storage.ts", "kind": "export", "name": "redisStorage" },
+        { "source": "git:packages/redis-storage/src/redis-storage.ts", "kind": "export", "name": "RedisStorageConfig" },
+        { "source": "npm:@better-auth/redis-storage/dist/index.mjs", "kind": "export", "name": "redisStorage" },
+        { "source": "npm:@better-auth/redis-storage/dist/index.d.mts", "kind": "export", "name": "redisStorage" },
+        { "source": "npm:@better-auth/redis-storage/dist/index.d.mts", "kind": "export", "name": "RedisStorageConfig" },
+        { "source": "npm:@better-auth/redis-storage/package.json", "kind": "export", "name": "." },
+        { "source": "git:packages/redis-storage/src/redis-storage.ts", "kind": "option", "name": "RedisStorageConfig.client" },
+        { "source": "git:packages/redis-storage/src/redis-storage.ts", "kind": "option", "name": "RedisStorageConfig.keyPrefix" },
+        { "source": "npm:@better-auth/redis-storage/dist/index.d.mts", "kind": "option", "name": "RedisStorageConfig.client" },
+        { "source": "npm:@better-auth/redis-storage/dist/index.d.mts", "kind": "option", "name": "RedisStorageConfig.keyPrefix" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > uses GETDEL when it is supported" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > falls back to Lua when GETDEL is unavailable" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > rethrows GETDEL errors that are not unknown-command errors" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > increments atomically and sets the ttl only on creation" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > only sets the ttl on the call that creates the key" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > rejects invalid ttl %s before mutating Redis" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > escapes glob metacharacters in the prefix so SCAN matches it literally" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > does not call DEL when clearing an empty store" },
+        { "id": "npm:@better-auth/redis-storage/dist/index.mjs#unmeasured-control-flow:1714:1814:CatchClause" }
+      ],
+      "scenarios": [
+        "Redis preserves namespaced secondary storage behavior",
+        "Redis without GETDEL preserves namespaced secondary storage behavior"
+      ],
+      "mutations": [
+        "npm:@better-auth/redis-storage/dist/index.mjs#boundary:1426:1442",
+        "npm:@better-auth/redis-storage/dist/index.mjs#boundary:1942:1950",
+        "npm:@better-auth/redis-storage/dist/index.mjs#boundary:2233:2240",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:1426:1442",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:1634:1648",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:1738:1767",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:1916:1950",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:2215:2240"
+      ]
+    },
+    {
+      "id": "redis-secondary-storage-scan",
+      "claim": "Redis key listing strips the namespace and deduplicates keys seen on later SCAN pages. Clearing surfaces a later batch failure and preserves deletions completed in earlier batches.",
+      "upstream": [
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > lists keys via SCAN, stripping the prefix and deduping across pages" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > propagates a mid-iteration failure, leaving earlier pages deleted" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "upstream-test", "name": "redisStorage > clears every prefixed key by paging through SCAN" },
+        { "id": "npm:@better-auth/redis-storage/dist/index.mjs#unmeasured-control-flow:1281:1484:DoWhileStatement" },
+        { "id": "npm:@better-auth/redis-storage/dist/index.mjs#unmeasured-control-flow:2803:2907:ForOfStatement" },
+        { "id": "npm:@better-auth/redis-storage/dist/index.mjs#unmeasured-control-flow:2844:2907:ForOfStatement" },
+        { "id": "npm:@better-auth/redis-storage/dist/index.mjs#unmeasured-control-flow:4013:4081:ForOfStatement" }
+      ],
+      "scenarios": ["Redis scan deduplicates pages and retains completed deletions after failure"],
+      "mutations": [
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:1426:1442",
+        "wire:df4d6b031907b6524af9ae7c",
+        "wire:9a95cb95a9df8cda04eb6083"
+      ]
+    },
+    {
+      "id": "redis-secondary-storage-adapter",
+      "claim": "The published Redis companion and the Rust redis-cache feature cover prefixed reads, writes and deletion, atomic consumption and fallback, numeric expiration and counters, and paginated listing and clearing with partial failure. The upstream Vitest project uses default test settings for these behaviors.",
+      "upstream": [
+        { "id": "git:packages/redis-storage/package.json#package" },
+        { "id": "npm:@better-auth/redis-storage/package.json#package" },
+        { "source": "git:packages/redis-storage/src/redis-storage.ts", "kind": "source-file", "name": "packages/redis-storage/src/redis-storage.ts" },
+        { "source": "git:packages/redis-storage/test/redis-storage.test.ts", "kind": "test-file", "name": "packages/redis-storage/test/redis-storage.test.ts" },
+        { "id": "git:packages/redis-storage/vitest.config.ts#source-file" },
+        { "id": "git:packages/redis-storage/vitest.config.ts#export:48:93:default" }
+      ],
+      "scenarios": [
+        "Redis preserves namespaced secondary storage behavior",
+        "Redis without GETDEL preserves namespaced secondary storage behavior",
+        "Redis scan deduplicates pages and retains completed deletions after failure"
+      ],
+      "mutations": [
+        "npm:@better-auth/redis-storage/dist/index.mjs#boundary:1426:1442",
+        "npm:@better-auth/redis-storage/dist/index.mjs#boundary:1942:1950",
+        "npm:@better-auth/redis-storage/dist/index.mjs#boundary:2233:2240",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:1426:1442",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:1634:1648",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:1738:1767",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:1916:1950",
+        "npm:@better-auth/redis-storage/dist/index.mjs#negate-condition:2215:2240"
+      ]
+    },
+    {
+      "id": "mcp-protected-resource-discovery",
+      "claim": "The root and resource alias publish matching protected resource metadata and provide the corresponding HEAD and method rejection responses.",
+      "upstream": [
+        { "source": "git:packages/mcp/src/plugin.test.ts", "kind": "upstream-test", "name": "mcp plugin > protected resource metadata > returns RFC 9728 protected resource metadata" },
+        { "source": "git:packages/mcp/src/plugin.test.ts", "kind": "upstream-test", "name": "mcp plugin > protected resource metadata > advertises resource scopes without authorization-server-only scopes" },
+        { "source": "git:packages/mcp/src/plugin.test.ts", "kind": "upstream-test", "name": "mcp plugin > protected resource metadata > returns the configured identifier as resource when it ends in a slash" },
+        { "source": "git:packages/mcp/src/plugin.test.ts", "kind": "upstream-test", "name": "mcp plugin > protected resource metadata > answers HEAD with metadata headers and an empty body" },
+        { "source": "git:packages/mcp/src/plugin.test.ts", "kind": "upstream-test", "name": "mcp plugin > protected resource metadata > rejects non-GET/HEAD methods with 405" }
+      ],
+      "scenarios": ["MCP publishes protected resource metadata at the root and resource alias"],
+      "mutations": [
+        "npm:@better-auth/mcp/dist/index.mjs#negate-condition:5647:5676",
+        "npm:@better-auth/mcp/dist/index.mjs#negate-condition:5734:5755",
+        "npm:@better-auth/mcp/dist/index.mjs#negate-condition:8516:8649",
+        "npm:@better-auth/mcp/dist/index.mjs#negate-condition:8666:8719",
+        "npm:@better-auth/mcp/dist/index.mjs#negate-condition:8939:8964"
+      ]
+    },
+    {
+      "id": "mcp-request-admission",
+      "claim": "Verified access-token requests enforce required scopes and operation-specific scope challenges, and reject inactive introspection results.",
+      "upstream": [
+        { "source": "git:packages/mcp/src/require-mcp-auth.test.ts", "kind": "upstream-test", "name": "requireMcpAuth > answers a scope failure with a 403 insufficient_scope challenge" },
+        { "source": "git:packages/mcp/src/handler.test.ts", "kind": "upstream-test", "name": "createMcpProtectedRequestHandler > turns a typed handler insufficient-scope error into a 403 challenge" }
+      ],
+      "scenarios": ["MCP admits verified access tokens and challenges for missing authority"],
+      "mutations": [
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:10603:10621",
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:11660:11684",
+        "npm:@better-auth/mcp/dist/index.mjs#negate-condition:3554:3585"
+      ]
+    },
+    {
+      "id": "mcp-jwks-failure-recovery",
+      "claim": "Concurrent MCP requests share a failed signing-key fetch. After recovery the next request fetches fresh keys, and subsequent requests reuse them.",
+      "upstream": [
+        { "source": "git:packages/core/src/oauth2/verify.ts", "kind": "export", "name": "verifyBearerToken" }
+      ],
+      "scenarios": ["MCP shares an in-flight key service failure and retries after recovery"],
+      "mutations": [
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:2675:2716",
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:3048:3073"
+      ]
+    },
+    {
+      "id": "cimd-document-admission",
+      "claim": "CIMD rejects invalid client ID URLs and documents with mismatched IDs or forbidden credential fields.",
+      "upstream": [
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateClientIdUrl > rejects percent-encoded dot segments" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateClientIdUrl > rejects loopback IP 127.0.0.1 via https" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects when client_id != fetchUrl" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects when client_secret is present" }
+      ],
+      "scenarios": ["CIMD validates public client identifiers and metadata documents"],
+      "mutations": [
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:1726:1750",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:2734:2772",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:3892:3933",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:4380:4409"
+      ]
+    },
+    {
+      "id": "cimd-client-identifier-url",
+      "claim": "Client ID URL validation admits a public HTTPS authority with an explicit path. It rejects missing paths, implicit authorities, dot segments, fragments, credentials, non-HTTPS schemes, and private or reserved hosts.",
+      "upstream": [
+        { "source": "git:packages/cimd/src/index.ts", "kind": "export", "name": "validateClientIdUrl" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.ts", "kind": "export", "name": "validateClientIdUrl" },
+        { "source": "npm:@better-auth/cimd/dist/index.d.mts", "kind": "export", "name": "validateClientIdUrl" },
+        { "source": "npm:@better-auth/cimd/dist/index.mjs", "kind": "export", "name": "validateClientIdUrl" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateClientIdUrl > accepts valid https URL with path" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateClientIdUrl > rejects URL with fragment" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateClientIdUrl > rejects URL with credentials" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateClientIdUrl > rejects non-https non-loopback" }
+      ],
+      "scenarios": ["CIMD validates public client identifiers and metadata documents"],
+      "mutations": [
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:1811:1828",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:2117:2160",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:2481:2569",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:2640:2674"
+      ]
+    },
+    {
+      "id": "cimd-metadata-profiles",
+      "claim": "The MCP metadata profile requires a client name and redirect URIs. The generic profile accepts documents without those fields. Both reject prohibited metadata and validate redirect and key fields.",
+      "upstream": [
+        { "source": "git:packages/cimd/src/index.ts", "kind": "export", "name": "validateCimdMetadata" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.ts", "kind": "export", "name": "validateCimdMetadata" },
+        { "source": "npm:@better-auth/cimd/dist/index.d.mts", "kind": "export", "name": "validateCimdMetadata" },
+        { "source": "npm:@better-auth/cimd/dist/index.mjs", "kind": "export", "name": "validateCimdMetadata" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.ts", "kind": "option", "name": "CimdMetadataValidationOptions.metadataProfile" },
+        { "source": "npm:@better-auth/cimd/dist/index.d.mts", "kind": "option", "name": "CimdMetadataValidationOptions.metadataProfile" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > requires $name for the MCP 2026-07-28 metadata profile" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects symmetric auth method client_secret_jwt" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects private_key_jwt without jwks or jwks_uri" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > accepts token_endpoint_auth_method: \"private_key_jwt\" with jwks_uri" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects empty redirect_uris" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects non-object metadata" }
+      ],
+      "scenarios": ["CIMD validates public client identifiers and metadata documents"],
+      "mutations": [
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:4534:4606",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:4977:5027",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:5473:5555",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:6241:6307"
+      ]
+    },
+    {
+      "id": "cimd-document-origin-binding",
+      "claim": "CIMD allows a cross-origin redirect URI by default and rejects a cross-origin post-logout redirect. A custom field list can bind redirects instead or disable origin binding.",
+      "upstream": [
+        { "source": "git:packages/cimd/src/validate-metadata-document.ts", "kind": "option", "name": "CimdMetadataValidationOptions.originBoundFields" },
+        { "source": "npm:@better-auth/cimd/dist/index.d.mts", "kind": "option", "name": "CimdMetadataValidationOptions.originBoundFields" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > does not origin-bind redirect_uris by default" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > origin-binds post_logout_redirect_uris by default" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > respects custom originBoundFields parameter" },
+        { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > does not enforce origin on fields outside originBoundFields" }
+      ],
+      "scenarios": ["CIMD validates public client identifiers and metadata documents"],
+      "mutations": [
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:8726:8820",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:8975:9025"
+      ]
+    },
+    {
+      "id": "oauth-proxy-process-url-selection",
+      "claim": "The OAuth proxy uses the configured platform URL when it cannot use the request host. A matching production origin skips proxy wrapping, while a preview origin uses the auth base for the provider exchange.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/plugins/oauth-proxy/utils.ts#export:1392:2119:resolveCurrentURL" },
+        { "id": "git:packages/better-auth/src/plugins/oauth-proxy/utils.ts#export:2193:2970:checkSkipProxy" },
+        { "id": "npm:better-auth/dist/plugins/oauth-proxy/utils.mjs#export:2165:2182:resolveCurrentURL" },
+        { "id": "npm:better-auth/dist/plugins/oauth-proxy/utils.mjs#export:2149:2163:checkSkipProxy" }
+      ],
+      "scenarios": ["OAuth proxy remaining actual process vendor and production URL environment selection"],
+      "mutations": [
+        "npm:better-auth/dist/plugins/oauth-proxy/utils.mjs#negate-condition:422:436",
+        "npm:better-auth/dist/plugins/oauth-proxy/utils.mjs#negate-condition:1300:1316",
+        "npm:better-auth/dist/plugins/oauth-proxy/utils.mjs#negate-condition:1591:1632",
+        "npm:better-auth/dist/plugins/oauth-proxy/utils.mjs#negate-condition:1936:1950",
+        "npm:better-auth/dist/plugins/oauth-proxy/utils.mjs#negate-condition:2051:2062"
+      ]
+    },
+    {
+      "id": "managed-oauth-proxy-rotation",
+      "claim": "A production callback uses the configured origin and forwards a profile to the preview origin. The preview authenticates retained key versions, binds the profile to its issued state, persists the user and session once, and rejects replays.",
+      "upstream": [
+        { "id": "npm:better-auth/dist/plugins/index.d.mts#export:10008:10018:oAuthProxy" },
+        { "source": "git:packages/better-auth/src/plugins/oauth-proxy/index.ts", "kind": "export", "name": "oAuthProxy" },
+        { "source": "npm:better-auth/dist/plugins/oauth-proxy/index.d.mts", "kind": "export", "name": "oAuthProxy" },
+        { "source": "npm:better-auth/dist/plugins/oauth-proxy/index.mjs", "kind": "export", "name": "oAuthProxy" },
+        { "source": "git:packages/better-auth/src/plugins/oauth-proxy/index.ts", "kind": "option", "name": "OAuthProxyOptions.productionURL" },
+        { "source": "npm:better-auth/dist/plugins/oauth-proxy/index.d.mts", "kind": "option", "name": "OAuthProxyOptions.productionURL" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.secrets" },
+        { "source": "npm:@better-auth/core/dist/types/init-options.d.mts", "kind": "option", "name": "BetterAuthOptions.secrets" },
+        { "source": "git:packages/better-auth/src/plugins/oauth-proxy/oauth-proxy.test.ts", "kind": "upstream-test", "name": "oauth-proxy > passthrough mode > should include profile data in passthrough payload" },
+        { "source": "git:packages/better-auth/src/plugins/oauth-proxy/oauth-proxy.test.ts", "kind": "upstream-test", "name": "oauth-proxy > passthrough mode > should create user/session on preview from profile data" },
+        { "source": "git:packages/better-auth/src/plugins/oauth-proxy/oauth-proxy.test.ts", "kind": "upstream-test", "name": "oauth-proxy > passthrough mode > should reject a profile payload whose OAuth state was never issued" },
+        {"source": "npm:better-auth/dist/plugins/index.mjs", "kind": "export", "name": "oAuthProxy"}
+      ],
+      "scenarios": ["managed OAuth proxy decrypts only declared retained versions across real origins and binds completion to saved context"],
+      "mutations": [
+        "npm:better-auth/dist/plugins/oauth-proxy/index.mjs#negate-condition:3488:3505",
+        "npm:better-auth/dist/plugins/oauth-proxy/index.mjs#negate-condition:6253:6270",
+        "npm:better-auth/dist/plugins/oauth-proxy/index.mjs#negate-condition:8089:8102",
+        "npm:better-auth/dist/plugins/oauth-proxy/index.mjs#negate-condition:9210:9288",
+        "npm:better-auth/dist/plugins/oauth-proxy/index.mjs#negate-condition:10144:10222"
+      ]
+    },
+    {
+      "id": "expo-authorization-proxy",
+      "claim": "Expo rejects fragment-bearing and unknown provider URLs, signs a persisted OAuth state, and copies the Expo origin when configured.",
+      "upstream": [
+        { "source": "git:packages/expo/test/expo.test.ts", "kind": "upstream-test", "name": "expo authorization proxy > rejects an authorizationURL with a fragment" },
+        { "source": "git:packages/expo/test/expo.test.ts", "kind": "upstream-test", "name": "expo authorization proxy > rejects an unconfigured authorization origin without setting cookies" },
+        { "source": "git:packages/expo/test/expo.test.ts", "kind": "upstream-test", "name": "expo authorization proxy > sets the signed state cookie for a state the server issued" },
+        { "source": "git:packages/expo/test/expo.test.ts", "kind": "upstream-test", "name": "expo > should modify origin header to expo origin if origin is not set" }
+      ],
+      "scenarios": ["Expo proxies issued OAuth state and transfers cookies to trusted native redirects"],
+      "mutations": [
+        "npm:@better-auth/expo/dist/index.js#negate-condition:1812:1842",
+        "npm:@better-auth/expo/dist/index.js#negate-condition:2231:2277",
+        "npm:@better-auth/expo/dist/index.js#negate-condition:2877:2955",
+        "npm:@better-auth/expo/dist/index.js#negate-condition:3580:3643"
+      ]
+    },
+    {
+      "id": "stripe-active-subscription-list",
+      "claim": "The authorized reference receives active and trialing subscriptions with the corresponding monthly or yearly price and limits.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "listActiveSubscriptions" }
+      ],
+      "scenarios": ["Stripe lists active and trialing subscriptions for the authorized reference"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:56326:56347",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:56586:56616"
+      ]
+    },
+    {
+      "id": "stripe-subscription-management",
+      "claim": "An authorized subscriber can open the billing and cancellation portals, restore a pending cancellation once, and persist the completed checkout subscription.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "createBillingPortal" },
+        { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "cancelSubscription" },
+        { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "restoreSubscription" },
+        { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "subscriptionSuccess" }
+      ],
+      "scenarios": ["Stripe creates portals, restores cancellation, and reconciles completed checkout"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:63456:63467",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:49583:49645",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:52898:52936",
+        "npm:@better-auth/stripe/dist/index.mjs#omit-effect:60223:61281"
+      ]
+    },
+    {
+      "id": "stripe-webhook-delivery",
+      "claim": "The webhook authenticates the original body, requires Stripe signature and secret settings, and delivers verified events through the configured lifecycle callbacks.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "stripeWebhook" }
+      ],
+      "scenarios": [
+        "Stripe authenticates the original webhook body before dispatch",
+        "Stripe mutates subscription state before lifecycle webhook callbacks"
+      ],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:64474:64478",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:64622:64636"
+      ]
+    },
+    {
+      "id": "openapi-complete-document",
+      "claim": "The OpenAPI plugin serializes the configured core endpoints, plugin endpoints and model schemas into a complete document and embeds the document in the reference page.",
+      "upstream": [
+        { "id": "npm:better-auth/dist/plugins/index.d.mts#export:10060:10067:openAPI" },
+        { "source": "git:packages/better-auth/src/plugins/open-api/generator.ts", "kind": "export", "name": "generator" },
+        { "source": "git:packages/better-auth/src/plugins/open-api/generator.ts", "kind": "export", "name": "OpenAPISchema" },
+        { "source": "git:packages/better-auth/src/plugins/open-api/index.ts", "kind": "export", "name": "openAPI" },
+        { "source": "git:packages/better-auth/src/plugins/open-api/index.ts", "kind": "source-file", "name": "packages/better-auth/src/plugins/open-api/index.ts" },
+        { "source": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts", "kind": "upstream-test", "name": "open-api > should generate OpenAPI schema" },
+        { "source": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts", "kind": "upstream-test", "name": "open-api > should serialize the generated schema without circular response refs" },
+        { "source": "npm:better-auth/dist/plugins/open-api/generator.mjs", "kind": "export", "name": "generator" },
+        { "source": "npm:better-auth/dist/plugins/open-api/generator.d.mts", "kind": "export", "name": "generator" },
+        { "source": "npm:better-auth/dist/plugins/open-api/generator.d.mts", "kind": "export", "name": "OpenAPISchema" },
+        { "source": "npm:better-auth/dist/plugins/open-api/index.mjs", "kind": "export", "name": "openAPI" },
+        { "source": "npm:better-auth/dist/plugins/open-api/index.d.mts", "kind": "export", "name": "openAPI" },
+        { "source": "npm:better-auth/dist/plugins/open-api/index.d.mts", "kind": "export", "name": "generator" },
+        { "source": "npm:better-auth/dist/plugins/open-api/index.d.mts", "kind": "export", "name": "OpenAPISchema" },
+        {"source": "npm:better-auth/dist/plugins/index.mjs", "kind": "export", "name": "openAPI"}
+      ],
+      "scenarios": [
+        "OpenAPI openapi-default generates the complete configured document and reference frame",
+        "OpenAPI openapi-plugins generates the complete configured document and reference frame",
+        "OpenAPI openapi-custom-schema generates the complete configured document and reference frame"
+      ],
+      "mutations": ["npm:better-auth/dist/plugins/open-api/generator.mjs#negate-condition:14908:14928"]
+    },
+    {
+      "id": "openapi-reference-configuration",
+      "claim": "A configured path serves the OpenAPI reference frame with the selected theme and nonce. The default reference path is absent for this instance, and the HTML embeds the document served by the schema endpoint.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/plugins/open-api/index.ts", "kind": "option", "name": "OpenAPIOptions.path" },
+        { "source": "git:packages/better-auth/src/plugins/open-api/index.ts", "kind": "option", "name": "OpenAPIOptions.theme" },
+        { "source": "git:packages/better-auth/src/plugins/open-api/index.ts", "kind": "option", "name": "OpenAPIOptions.nonce" },
+        { "source": "npm:better-auth/dist/plugins/open-api/index.d.mts", "kind": "option", "name": "OpenAPIOptions.path" },
+        { "source": "npm:better-auth/dist/plugins/open-api/index.d.mts", "kind": "option", "name": "OpenAPIOptions.theme" },
+        { "source": "npm:better-auth/dist/plugins/open-api/index.d.mts", "kind": "option", "name": "OpenAPIOptions.nonce" }
+      ],
+      "scenarios": ["OpenAPI openapi-configured generates the complete configured document and reference frame"],
+      "mutations": [
+        "npm:better-auth/dist/plugins/open-api/index.mjs#negate-condition:406:411",
+        "wire:c416cbee90b2a98cd178483a"
+      ]
+    },
+    {
+      "id": "openapi-reference-disabled",
+      "claim": "Disabling the default OpenAPI reference returns an empty 404 for the reference page and preserves the public schema endpoint.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/plugins/open-api/index.ts", "kind": "option", "name": "OpenAPIOptions.disableDefaultReference" },
+        { "source": "npm:better-auth/dist/plugins/open-api/index.d.mts", "kind": "option", "name": "OpenAPIOptions.disableDefaultReference" }
+      ],
+      "scenarios": ["OpenAPI disabling the reference preserves the public schema endpoint"],
+      "mutations": ["wire:374ed309a64cfa13d746e4ca"]
+    },
+    {
+      "id": "openapi-unique-operation-identifiers",
+      "claim": "The complete default document uses distinct operation identifiers across methods. When multiple registered operations contend for the same identifier, the generator reserves occupied suffixes and produces stable identifiers across repeated calls.",
+      "upstream": [
+        {"source": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts", "kind": "upstream-test", "name": "open-api > should emit unique operationIds across multi-method endpoints"}
+      ],
+      "scenarios": ["OpenAPI openapi-default generates the complete configured document and reference frame", "OpenAPI repeated operation IDs skip occupied method suffixes and remain stable"],
+      "mutations": ["npm:better-auth/dist/plugins/open-api/generator.mjs#negate-condition:15070:15104"]
+    },
+    {
+      "id": "openapi-multi-method-path-parameters",
+      "claim": "Both callback methods document the route identifier as a required string path parameter.",
+      "upstream": [
+        {"source": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts", "kind": "upstream-test", "name": "open-api > should infer path parameters for routes with dynamic segments"}
+      ],
+      "scenarios": ["OpenAPI openapi-default generates the complete configured document and reference frame"],
+      "mutations": ["wire:8a88321a1ca52d6869471eaf", "wire:6f24fbf6ff34a198879935d1"]
+    },
+    {
+      "id": "openapi-model-required-identifiers",
+      "claim": "The User and Session models document identifier fields as required and read-only. User emailVerified has the declared false default and stays required, while runtime timestamp defaults are omitted.",
+      "upstream": [
+        {"source": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts", "kind": "upstream-test", "name": "open-api > should mark model id fields as required and read-only"},
+        {"source": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts", "kind": "upstream-test", "name": "open-api > should omit runtime-generated defaults from model schemas"}
+      ],
+      "scenarios": ["OpenAPI openapi-default generates the complete configured document and reference frame"],
+      "mutations": ["wire:15f1ee4ee3789f3f73beae3b", "wire:7af569c1330b71669806e5b0"]
+    },
+    {
+      "id": "openapi-username-body-fields",
+      "claim": "Installing the username plugin adds username and displayUsername as optional string properties on the sign-up and user update request bodies.",
+      "upstream": [
+        {"source": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts", "kind": "upstream-test", "name": "open-api > should include username plugin fields on sign-up and update-user request bodies"}
+      ],
+      "scenarios": ["OpenAPI openapi-username generates the complete configured document and reference frame"],
+      "mutations": ["npm:better-auth/dist/plugins/open-api/generator.mjs#negate-condition:8663:8679"]
+    },
+    {
+      "id": "openapi-session-nullable-response",
+      "claim": "The POST get-session response uses the OpenAPI 3.1 object-or-null type array.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:17773:18303:open-api > should use OpenAPI 3.1 nullable format for get-session response" }
+      ],
+      "scenarios": ["OpenAPI openapi-default generates the complete configured document and reference frame"],
+      "mutations": ["wire:2a5bec4767670a3798f25f0d"]
+    },
+    {
+      "id": "openapi-social-sign-in-request",
+      "claim": "The OpenAPI 3.1 social sign-in request documents the optional ID token as an object, with a required token and optional string access and refresh tokens. It omits legacy nullable markers.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:15517:16965:open-api > should properly handle nested objects in request body schema" },
+        { "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:16969:17769:open-api > should keep optional primitive types non-nullable" },
+        { "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:20686:21452:open-api > should keep optional object types non-nullable" },
+        { "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:21456:22377:open-api > should generate OpenAPI 3.1 compliant schemas from Zod types" }
+      ],
+      "scenarios": ["OpenAPI openapi-default generates the complete configured document and reference frame"],
+      "mutations": [
+        "wire:bfaec4ec7c4c9eb4ca3f0f97",
+        "wire:a6537a455f1b659efd701d6a",
+        "wire:57ea526d438d1021a4ac34d1",
+        "wire:c940b526f00c605746daea04"
+      ]
+    },
+    {
+      "id": "openapi-social-sign-in-response",
+      "claim": "The social sign-in response requires only redirect, documents it as a boolean without an enum, and documents token, user and URL as optional properties.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:22455:23279:open-api > should not require token/user in /sign-in/social response and allow redirect to be true or false" }
+      ],
+      "scenarios": ["OpenAPI openapi-default generates the complete configured document and reference frame"],
+      "mutations": ["wire:8cb7eef8795818c28193ce43", "wire:979053c8a3ca492ff81b3533"]
+    },
+    {
+      "id": "openapi-email-remember-me-schema",
+      "claim": "The email sign-in and sign-up request schemas retain the rememberMe boolean type and omit the sign-in field's runtime default.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:23283:25158:open-api > should correctly unwrap ZodDefault and infer inner type" }
+      ],
+      "scenarios": ["OpenAPI openapi-default generates the complete configured document and reference frame"],
+      "mutations": ["wire:6aeb5eba44fa0218c10a5b2e", "wire:2a018752e71fe7b7b9fde2f9"]
+    },
+    {
+      "id": "openapi-phone-request-bodies",
+      "claim": "The phone plugin documents sign-in, send OTP, password-reset request, password reset and verification request bodies. Verification requires phoneNumber and code, documents the two optional booleans and allows additional properties.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:26748:27127:open-api > emits a request body for %s" },
+        { "id": "git:packages/better-auth/src/plugins/open-api/open-api.test.ts#upstream-test:27205:28010:open-api > emits the phone-number verification request body" }
+      ],
+      "scenarios": ["OpenAPI openapi-plugins generates the complete configured document and reference frame"],
+      "mutations": [
+        "wire:783ab182296dbfd8f0b8112d", "wire:c019a0ed1898dd925649b370",
+        "wire:70d057a740f59eeac6f3573f", "wire:19455369ba9aaa524e972ab0",
+        "wire:f0eb22966ed73b664130a124", "wire:e1611eb0641189df501e63a2",
+        "wire:57fe9d705d310d26e1759b47", "wire:7f49ea7de58fe78fb460e57f",
+        "wire:ae46d81e29de67acd82f283f"
+      ]
+    },
+    {
+      "id": "stripe-openapi-schema-registration",
+      "claim": "Stripe conditionally registers subscription routes and the subscription model, and adds the customer ID to the organization model only when organization billing is enabled.",
+      "upstream": [
+        { "id": "npm:@better-auth/stripe/dist/index-CEnreyM7.d.mts#option:12226:12241:StripeOptions.subscription.enabled" },
+        { "id": "npm:@better-auth/stripe/dist/index-CEnreyM7.d.mts#option:12255:12269:StripeOptions.subscription.enabled" },
+        { "id": "npm:@better-auth/stripe/dist/index-CEnreyM7.d.mts#option:12510:12524:StripeOptions.organization.enabled" },
+        { "source": "git:packages/stripe/src/schema.ts", "kind": "export", "name": "subscriptions" },
+        { "source": "git:packages/stripe/src/schema.ts", "kind": "export", "name": "organization" },
+        { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "StripeOptions.organization.enabled" },
+        { "id": "git:packages/stripe/src/types.ts#option:10674:10689:StripeOptions.subscription.enabled" },
+        { "id": "git:packages/stripe/src/types.ts#option:10713:10727:StripeOptions.subscription.enabled" }
+      ],
+      "scenarios": [
+        "OpenAPI openapi-plugins-stripe-webhook generates the complete configured document and reference frame",
+        "OpenAPI openapi-plugins-stripe generates the complete configured document and reference frame",
+        "OpenAPI openapi-plugins-stripe-organization generates the complete configured document and reference frame"
+      ],
+      "mutations": [
+        "wire:246a08718f65412e396dbc56",
+        "wire:16078ef92456e2a0a26d0091",
+        "wire:fe2bd6474091d6634bc55a45"
+      ]
+    },
+    {
+      "id": "test-helper-sessions-factories-and-verifications",
+      "claim": "The test utils plugin creates user drafts, persists and deletes fixtures, uses the configured factory ID generation, creates independent test sessions and signed browser cookies, and captures and clears sign-in verification codes.",
+      "upstream": [
+        { "id": "npm:better-auth/dist/plugins/index.d.mts#export:10316:10325:testUtils" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/index.ts", "kind": "export", "name": "testUtils" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/index.mjs", "kind": "export", "name": "testUtils" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/index.d.mts", "kind": "export", "name": "testUtils" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/types.ts", "kind": "option", "name": "TestUtilsOptions.captureOTP" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/types.d.mts", "kind": "option", "name": "TestUtilsOptions.captureOTP" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/types.ts", "kind": "option", "name": "TestAuthOptions.userId" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/types.d.mts", "kind": "option", "name": "TestAuthOptions.userId" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/auth-helpers.ts", "kind": "export", "name": "createGetAuthHeaders" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/auth-helpers.ts", "kind": "export", "name": "createGetCookies" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/auth-helpers.ts", "kind": "export", "name": "createLogin" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/cookie-builder.ts", "kind": "export", "name": "createCookieHeaders" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/db-helpers.ts", "kind": "export", "name": "createSaveUser" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/db-helpers.ts", "kind": "export", "name": "createDeleteUser" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/factories.ts", "kind": "export", "name": "createUserFactory" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/otp-sink.ts", "kind": "export", "name": "createOTPStore" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/auth-helpers.mjs", "kind": "export", "name": "createGetAuthHeaders" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/auth-helpers.mjs", "kind": "export", "name": "createGetCookies" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/auth-helpers.mjs", "kind": "export", "name": "createLogin" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/cookie-builder.mjs", "kind": "export", "name": "createCookieHeaders" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/db-helpers.mjs", "kind": "export", "name": "createSaveUser" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/db-helpers.mjs", "kind": "export", "name": "createDeleteUser" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/factories.mjs", "kind": "export", "name": "createUserFactory" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/otp-sink.mjs", "kind": "export", "name": "createOTPStore" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > basic functionality > should expose test helpers on context" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > with organization plugin > should add member to organization" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > OTP capture > should expose getOTP helper when captureOTP is true" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > OTP capture > should capture OTP when verification value is created" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > integration test example > should work for authenticated request testing" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > user factories > should create user with overrides" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > database helpers > should save and delete user" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > auth helpers > should login and return session, user, headers, cookies, token" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > auth helpers > should get auth headers for a user" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > auth helpers > should get cookies array for browser testing" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > auth helpers > should allow custom domain for cookies" },
+        {"source": "npm:better-auth/dist/plugins/index.mjs", "kind": "export", "name": "testUtils"}
+      ],
+      "scenarios": [
+        "test helpers create signed sessions and capture verification codes"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/test-utils/factories.mjs#negate-condition:254:275",
+        "npm:better-auth/dist/plugins/test-utils/factories.mjs#negate-condition:894:915",
+        "npm:better-auth/dist/plugins/test-utils/index.mjs#negate-condition:2504:2522",
+        "npm:better-auth/dist/plugins/test-utils/index.mjs#negate-condition:3053:3082",
+        "npm:better-auth/dist/plugins/test-utils/db-helpers.mjs#omit-effect:297:341"
+      ]
+    },
+    {
+      "id": "test-helper-defaults",
+      "claim": "Test helpers require the organization plugin for organization fixtures and opt in to verification capture. Empty names retain the default organization slug prefix, and browser cookies derive secure attributes and omit NaN expiry.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > basic functionality > should NOT expose getOTP without captureOTP option" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > basic functionality > should NOT expose organization helpers without organization plugin" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/test-utils.test.ts", "kind": "upstream-test", "name": "testUtils plugin > with organization plugin > should expose organization helpers" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/factories.ts", "kind": "export", "name": "createOrganizationFactory" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/factories.mjs", "kind": "export", "name": "createOrganizationFactory" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/cookie-builder.ts", "kind": "export", "name": "createTestCookie" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/cookie-builder.mjs", "kind": "export", "name": "createTestCookie" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/cookie-builder.ts", "kind": "source-file", "name": "packages/better-auth/src/plugins/test-utils/cookie-builder.ts" }
+      ],
+      "scenarios": [
+        "test helpers create signed sessions and capture verification codes",
+        "test helper defaults preserve cookie attributes and opt-in verification captures"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/test-utils/index.mjs#negate-condition:2203:2215",
+        "npm:better-auth/dist/plugins/test-utils/index.mjs#negate-condition:2631:2649",
+        "npm:better-auth/dist/plugins/test-utils/index.mjs#negate-condition:2831:2838",
+        "npm:better-auth/dist/plugins/test-utils/cookie-builder.mjs#negate-condition:1627:1643",
+        "npm:better-auth/dist/plugins/test-utils/cookie-builder.mjs#negate-condition:880:898",
+        "wire:5dd0004738133dcd37ace27e",
+        "wire:ed76b31931a322d688b9e0c0",
+        "wire:52b3c099c20ffaa00883163a"
+      ]
+    },
+    {
+      "id": "test-helper-member-persistence",
+      "claim": "The member helper uses the application generator once, falls back to 24 random characters when it declines, and supplies the ID to storage. The organization deletion helper removes the persisted member and organization.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/plugins/test-utils/db-helpers.ts", "kind": "export", "name": "createAddMember" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/db-helpers.mjs", "kind": "export", "name": "createAddMember" },
+        { "source": "git:packages/better-auth/src/plugins/test-utils/db-helpers.ts", "kind": "export", "name": "createDeleteOrganization" },
+        { "source": "npm:better-auth/dist/plugins/test-utils/db-helpers.mjs", "kind": "export", "name": "createDeleteOrganization" }
+      ],
+      "scenarios": ["test helpers create signed sessions and capture verification codes"],
+      "mutations": [
+        "npm:better-auth/dist/plugins/test-utils/db-helpers.mjs#negate-condition:1093:1114",
+        "npm:better-auth/dist/plugins/test-utils/db-helpers.mjs#omit-effect:1187:1426",
+        "npm:better-auth/dist/plugins/test-utils/db-helpers.mjs#omit-effect:593:713",
+        "npm:better-auth/dist/plugins/test-utils/db-helpers.mjs#omit-effect:845:955"
+      ]
+    },
+    {
+      "id": "cli-secret-output",
+      "claim": "The secret command prints one 32-byte lowercase hexadecimal environment assignment on stdout, prints the setup hint on stderr, and generates a new value for each invocation.",
+      "upstream": [
+        { "source": "git:packages/cli/src/commands/secret.ts", "kind": "export", "name": "generateSecret" },
+        { "source": "git:packages/cli/src/commands/secret.ts", "kind": "source-file", "name": "packages/cli/src/commands/secret.ts" }
+      ],
+      "scenarios": [
+        "the CLI prints one new script-ready secret and writes its help to stderr"
+      ],
+      "mutations": [
+        "wire:90f22c195aabeda3b786137b",
+        "wire:ff6e216a02cebf9240e668eb",
+        "wire:d7bc1f35398d8b16987ff9a7",
+        "wire:6e97992f9c349b9984ae4a7f"
+      ]
+    },
+    {
+      "id": "stripe-subscription-upgrade",
+      "claim": "Stripe checkout applies plan pricing and trial history. Existing subscriptions branch between a deferred schedule, a billing portal, and prorated item updates.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "upgradeSubscription" }
+      ],
+      "scenarios": [
+        "Stripe creates checkout with protected metadata, pricing, and trial history",
+        "Stripe upgrades active subscriptions through a portal, a schedule, and prorated item changes"
+      ],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:29272:29320",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:38491:38519",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:41188:41231",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:45013:45095",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:46181:46190"
+      ]
+    },
+    {
+      "id": "telemetry-deployment-vendors",
+      "claim": "Deployment telemetry recognizes all thirteen supported vendors, uses the first matching indicator, prioritizes Cloudflare Workers, and returns null when no vendor is detected.",
+      "upstream": [
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#function:14"
+        }
+      ],
+      "scenarios": [
+        "telemetry detects deployment vendors and preserves precedence between markers"
+      ],
+      "mutations": [
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:11266:11332",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:11360:11404",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:11428:11460",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:11485:11564",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:11588:11663",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:11684:11772",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:11793:11894",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:11917:11960",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:11989:12041",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:12065:12121",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:12146:12179",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:12203:12260",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:12290:12346",
+        "wire:6e1e5f1954ba8af1749a2483",
+        "wire:c43a67221485edfe2a62357b"
+      ]
+    },
+    {
+      "id": "telemetry-container-detection",
+      "claim": "Docker detection accepts the filesystem marker or a Docker cgroup. WSL detection checks Linux release and version markers and suppresses WSL inside Docker or another marked container.",
+      "upstream": [
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#function:17"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#function:18"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#function:19"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#function:20"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#function:21"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#function:22"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:12487:12513:CatchClause"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:12635:12661:CatchClause"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:12945:12971:CatchClause"
+        },
+        {
+          "id": "npm:@better-auth/telemetry/dist/node.mjs#unmeasured-control-flow:13494:13520:CatchClause"
+        }
+      ],
+      "scenarios": [
+        "telemetry distinguishes Docker, other containers, and native WSL"
+      ],
+      "mutations": [
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:12697:12722",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:13017:13051",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:13197:13225",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:13247:13295",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:13306:13331",
+        "npm:@better-auth/telemetry/dist/node.mjs#negate-condition:13376:13452",
+        "wire:26582e5a40d60297e16e51ae",
+        "wire:0579a5d13d009e28ea2a7fcd"
+      ]
+    },
+    {
+      "id": "release-tooling-conventional-header",
+      "claim": "Conventional header parsing retains a recognized type, scope and subject, detects inline and footer breaking notes, and falls back to the original trimmed message. It handles CRLF, GPG lines, and parser metadata fields.",
+      "upstream": [
+        {
+          "id": "git:packages/release-tooling/src/conventional-header.ts#source-file"
+        },
+        {
+          "id": "git:packages/release-tooling/src/conventional-header.ts#export:224:319:ChangeHeader"
+        },
+        {
+          "id": "git:packages/release-tooling/src/conventional-header.ts#export:544:799:parseConventionalHeader"
+        },
+        {
+          "id": "git:packages/release-tooling/test/conventional-header.test.ts#test-file"
+        },
+        {
+          "id": "git:packages/release-tooling/test/conventional-header.test.ts#upstream-test:166:820:parseConventionalHeader > parses $header"
+        },
+        {
+          "id": "git:packages/release-tooling/test/conventional-header.test.ts#upstream-test:824:1066:parseConventionalHeader > preserves non-conventional headers as their subject"
+        }
+      ],
+      "scenarios": [
+        "release header parsing preserves conventional syntax and breaking notes"
+      ],
+      "mutations": [
+        "wire:a0ce5c57bcf6d623e096a3d4",
+        "wire:f70d8fcdb5afbc2476f5d5a8"
+      ]
+    },
+    {
+      "id": "api-key-custom-expiration-policy",
+      "claim": "Disabling custom expiration rejects caller-supplied lifetimes on create and update. The configured default is stored at creation and survives an unrelated update.",
+      "upstream": [
+        {
+          "id": "git:packages/api-key/src/types.ts#option:3567:3600:ApiKeyConfigurationOptions.keyExpiration.defaultExpiresIn"
+        },
+        {
+          "id": "git:packages/api-key/src/types.ts#option:3796:3831:ApiKeyConfigurationOptions.keyExpiration.disableCustomExpiresTime"
+        },
+        {
+          "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:8058:8091:ApiKeyConfigurationOptions.keyExpiration.defaultExpiresIn"
+        },
+        {
+          "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:8287:8322:ApiKeyConfigurationOptions.keyExpiration.disableCustomExpiresTime"
+        },
+        {
+          "id": "git:packages/api-key/src/api-key.test.ts#upstream-test:11526:12456:api-key > should fail to create a key with a custom expiresIn value when customExpiresTime is disabled"
+        },
+        {
+          "id": "git:packages/api-key/src/api-key.test.ts#upstream-test:32090:33210:api-key > should fail to update expiresIn value if `disableCustomExpiresTime` is enabled"
+        }
+      ],
+      "scenarios": [
+        "api-key disabled custom expiration rejects create and update overrides while preserving its default lifetime"
+      ],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:28606:28615",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:28626:28678",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:56273:56293",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:56304:56356"
+      ]
+    },
+    {
+      "id": "api-key-rate-limit-middleware",
+      "claim": "The session middleware admits the configured number of requests, returns HTTP 429 on exhaustion without increasing the count, and admits a new request with a reset count after the configured window elapses.",
+      "upstream": [
+        {
+          "id": "git:packages/api-key/src/types.ts#option:4619:4639:ApiKeyConfigurationOptions.rateLimit.timeWindow"
+        },
+        {
+          "id": "git:packages/api-key/src/types.ts#option:4927:4948:ApiKeyConfigurationOptions.rateLimit.maxRequests"
+        },
+        {
+          "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:9106:9126:ApiKeyConfigurationOptions.rateLimit.timeWindow"
+        },
+        {
+          "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:9414:9435:ApiKeyConfigurationOptions.rateLimit.maxRequests"
+        },
+        {
+          "id": "git:packages/api-key/src/api-key.test.ts#upstream-test:25904:26911:api-key > should return 429 when API key rate limit is exceeded via before hook"
+        }
+      ],
+      "scenarios": [
+        "api-key configured maximum allows two uses and refuses the third without consuming another request",
+        "api-key configured window expires its per-key throttle and resets request count"
+      ],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:60424:60459"
+      ]
     }
   ]
 }

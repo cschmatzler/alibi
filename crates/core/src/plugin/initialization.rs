@@ -1,9 +1,13 @@
 use crate::plugin::MetadataMap;
 use crate::{
-    AuthConfig, AuthContext, AuthResult, AuthSchema, AuthStore, ContextExtensions, EmailProvider,
-    VerificationEmailOverride, VerificationEmailOverrideHandle,
+    AuthConfig, AuthContext, AuthPlugin, AuthResult, AuthSchema, AuthStore, ContextExtensions,
+    EmailProvider, VerificationEmailOverride, VerificationEmailOverrideHandle,
 };
 use std::sync::Arc;
+
+#[derive(Clone, Default)]
+struct InitializingPlugin(Option<&'static str>);
+
 pub struct AuthInitParts {
     pub metadata: MetadataMap,
     pub email_provider: Option<Arc<dyn EmailProvider>>,
@@ -34,6 +38,16 @@ impl<S: AuthSchema> AuthInitContext<S> {
 
     pub fn set_metadata(&mut self, key: impl Into<String>, value: serde_json::Value) {
         _ = self.metadata.insert(key.into(), value);
+    }
+
+    #[doc(hidden)]
+    pub async fn initialize_plugin(&mut self, plugin: &dyn AuthPlugin<S>) -> AuthResult<()> {
+        let previous = self.extensions.cloned_or_default::<InitializingPlugin>();
+        self.extensions
+            .insert(InitializingPlugin(Some(plugin.name())));
+        let result = plugin.on_init(self).await;
+        self.extensions.insert(previous);
+        result
     }
 
     /// Decorate the instance's actual password hashing boundary. Later
@@ -77,9 +91,10 @@ impl<S: AuthSchema> AuthInitContext<S> {
         let mut transforms = self
             .extensions
             .cloned_or_default::<crate::store::UserTransforms<S>>();
-        transforms
-            .creates
-            .push(crate::store::UserCreateStep::Hook(hook));
+        transforms.creates.push(crate::store::UserCreateStep::Hook {
+            hook,
+            plugin: self.extensions.cloned_or_default::<InitializingPlugin>().0,
+        });
         self.extensions.insert(transforms);
     }
 
@@ -121,9 +136,10 @@ impl<S: AuthSchema> AuthInitContext<S> {
         let mut transforms = self
             .extensions
             .cloned_or_default::<crate::store::UserTransforms<S>>();
-        transforms
-            .updates
-            .push(crate::store::UserUpdateStep::Hook(hook));
+        transforms.updates.push(crate::store::UserUpdateStep::Hook {
+            hook,
+            plugin: self.extensions.cloned_or_default::<InitializingPlugin>().0,
+        });
         self.extensions.insert(transforms);
     }
 
@@ -153,6 +169,18 @@ impl<S: AuthSchema> AuthInitContext<S> {
             .cloned_or_default::<crate::store::AdapterCallbacks<S>>();
         callbacks.0.push(callback);
         self.extensions.insert(callbacks);
+    }
+
+    /// Observe newly created verification records with their stored identifiers and values.
+    pub fn register_verification_created_observer(
+        &mut self,
+        observer: impl Fn(&str, &str) + Send + Sync + 'static,
+    ) {
+        let mut observers = self
+            .extensions
+            .cloned_or_default::<crate::verification::VerificationCreatedObservers>();
+        observers.0.push(Arc::new(observer));
+        self.extensions.insert(observers);
     }
 
     /// Register instance-local dependant work around successful session deletion.

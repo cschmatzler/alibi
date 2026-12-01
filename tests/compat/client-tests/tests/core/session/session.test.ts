@@ -5,6 +5,105 @@ import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
 compatScenario(
+  "database-backed session and account lists honor the configured find-many limit",
+  async (ctx) => {
+    const profile = "bounded-account-session-lists";
+    const email = ctx.uniqueEmail("bounded-lists");
+    const password = "password123";
+    const first = ctx.actor("first", profile).client;
+    const second = ctx.actor("second", profile).client;
+    const third = ctx.actor("third", profile).client;
+    const signup = await first.signUp.email({ email, password, name: "List owner" });
+    const next = await second.signIn.email({ email, password });
+    const after = await third.signIn.email({ email, password });
+    expect(signup.error).toBeNull();
+    expect(next.error).toBeNull();
+    expect(after.error).toBeNull();
+    const userId = signup.data!.user.id;
+    await ctx.promoteAdmin({ email });
+    const linkedAccount = await ctx.seedOAuthAccount({
+      email,
+      providerId: "mock",
+      accountId: "linked-account",
+      accessToken: "bounded-list-access-token",
+    });
+    const expired = await ctx.rawRequest({
+      path: "/__test/expire-session",
+      method: "POST",
+      json: { token: signup.data!.token, expiresAt: "2000-01-01T00:00:00.000Z" },
+    });
+    expect(expired.status).toBe(200);
+
+    const before = await ctx.readUserState({ userId });
+    const sessions = await second.listSessions();
+    const adminSessions = await second.admin.listUserSessions({ userId });
+    const accounts = await second.listAccounts();
+    const access = await second.getAccessToken({ accountId: linkedAccount });
+    const unlink = await second.unlinkAccount({ accountId: linkedAccount });
+    const revoke = await second.revokeOtherSessions();
+    const remaining = await third.getSession();
+    expect(sessions.error).toBeNull();
+    expect(adminSessions.error).toBeNull();
+    expect(accounts.error).toBeNull();
+    expect(sessions.data?.map((session) => session.token)).toEqual([next.data!.token]);
+    expect(adminSessions.data?.sessions.map((session) => session.token)).toEqual([
+      signup.data!.token,
+    ]);
+    expect(accounts.data?.map((account) => account.providerId)).toEqual(["credential"]);
+    expect(access.error).toMatchObject({ status: 400, code: "ACCOUNT_NOT_FOUND" });
+    expect(unlink.error).toMatchObject({ status: 400, code: "FAILED_TO_UNLINK_LAST_ACCOUNT" });
+    expect(revoke.data).toEqual({ status: true });
+    expect(remaining.data?.session.token).toBe(after.data!.token);
+    expect(await ctx.readUserState({ userId })).toEqual(before);
+    return {
+      signup,
+      next,
+      after,
+      before,
+      sessions,
+      adminSessions,
+      accounts,
+      access,
+      unlink,
+      revoke,
+      remaining,
+    };
+  },
+);
+
+compatScenario(
+  "email sign-in applies the configured limit before selecting the credential account",
+  async (ctx) => {
+    const profile = "bounded-account-session-lists";
+    const email = ctx.uniqueEmail("bounded-credential");
+    const password = "replacement-password123";
+    const owner = ctx.actor("owner", profile).client;
+    const signup = await owner.signUp.email({
+      email,
+      name: "Credential owner",
+      password: "initial-password123",
+    });
+    expect(signup.error).toBeNull();
+    await ctx.removeCredentialAccount({ email });
+    await ctx.seedOAuthAccount({ email, providerId: "mock", accountId: "earlier-account" });
+    const token = ctx.uniqueToken("bounded-credential-reset");
+    await ctx.seedResetPasswordToken({ email, token, expiresAt: "2099-01-01T00:00:00.000Z" });
+    const reset = await owner.resetPassword({ token, newPassword: password });
+    expect(reset.error).toBeNull();
+
+    const control = await ctx.actor("control").client.signIn.email({ email, password });
+    expect(control.error).toBeNull();
+    const userId = signup.data!.user.id;
+    expect(control.data?.user.id).toBe(userId);
+    const state = await ctx.readUserState({ userId });
+    const signIn = await ctx.actor("limited", profile).client.signIn.email({ email, password });
+    expect(signIn.error).toMatchObject({ status: 401, code: "INVALID_EMAIL_OR_PASSWORD" });
+    expect(await ctx.readUserState({ userId })).toEqual(state);
+    return { signup, reset, control, state, signIn };
+  },
+);
+
+compatScenario(
   "POST accepts an empty request stream without a Content-Type",
   async (ctx) => {
     const profile = "session-deferred";

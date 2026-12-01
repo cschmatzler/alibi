@@ -211,6 +211,7 @@ export async function providerBatchFixture(base: BetterAuthOptions, database: Da
     return previousFetch(new Request(`${transport.url}${active}/${stage}${url.search}`, request));
   }) as typeof fetch;
   const profiles = new Map<string, ReturnType<typeof betterAuth>>();
+  const salesforceProfiles = new Map<string, BetterAuthOptions>();
   for (const provider of Object.keys(inputs)) {
     for (const mode of [
       ...providerBatchModes,
@@ -359,7 +360,8 @@ export async function providerBatchFixture(base: BetterAuthOptions, database: Da
         account: { ...base.account, encryptOAuthTokens: mode === "encrypted" },
         socialProviders: { [provider]: providerOptions } as BetterAuthOptions["socialProviders"],
       };
-      profiles.set(path, betterAuth(settings));
+      if (mode.startsWith("family-")) salesforceProfiles.set(path, settings);
+      else profiles.set(path, betterAuth(settings));
     }
   }
   return {
@@ -368,11 +370,24 @@ export async function providerBatchFixture(base: BetterAuthOptions, database: Da
       control = {};
       receipts.length = 0;
       callbacks.length = 0;
+      for (const path of salesforceProfiles.keys()) profiles.delete(path);
     },
     async handle(request: Request) {
       const transportResponse = await salesforce.handle(request);
       if (transportResponse) return transportResponse;
       const path = new URL(request.url).pathname;
+      if (path.startsWith("/__test/profiles/provider-batch-salesforce-family-")) {
+        for (const [basePath, settings] of salesforceProfiles) {
+          if (!path.startsWith(`${basePath}/`)) continue;
+          // Build the provider while the scenario is observing its option handling.
+          let profile = profiles.get(basePath);
+          if (!profile) {
+            profile = betterAuth(settings);
+            profiles.set(basePath, profile);
+          }
+          return profile.handler(request);
+        }
+      }
       if (path === "/__test/provider-batch/control" && request.method === "POST") {
         control = await request.json();
         return Response.json({ status: true });

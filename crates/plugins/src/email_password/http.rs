@@ -10,7 +10,7 @@ use super::{
 };
 use crate::authentication_helpers::parse_body;
 use alibi_core::error::codes;
-use alibi_core::{AuthContext, AuthRequest, AuthResponse, AuthResult, RequestMeta};
+use alibi_core::{AuthContext, AuthError, AuthRequest, AuthResponse, AuthResult, RequestMeta};
 use std::sync::Arc;
 impl EmailPasswordPlugin {
     pub(in crate::email_password) async fn handle_sign_up(
@@ -207,11 +207,11 @@ impl EmailPasswordPlugin {
         meta: &RequestMeta,
     ) -> AuthResult<AuthResponse> {
         if signin_req.username.is_empty() || signin_req.password.is_empty() {
-            return username_error_response(
-                401,
-                codes::INVALID_USERNAME_OR_PASSWORD,
-                MESSAGE_INVALID_USERNAME_OR_PASSWORD,
-            );
+            return Err(AuthError::Upstream {
+                status: 401,
+                code: codes::INVALID_USERNAME_OR_PASSWORD,
+                message: MESSAGE_INVALID_USERNAME_OR_PASSWORD,
+            });
         }
 
         let policy = &self.config.username;
@@ -221,9 +221,7 @@ impl EmailPasswordPlugin {
             } else {
                 signin_req.username.clone()
             };
-        if let Err(error) = policy.validate_value(&validation_input, 422).await {
-            return Ok(error.to_auth_response());
-        }
+        policy.validate_value(&validation_input, 422).await?;
         if signin_req.password.encode_utf16().count() > self.config.effective_max_length() {
             return Err(alibi_core::AuthError::bad_request("Password too long"));
         }
@@ -268,14 +266,16 @@ impl EmailPasswordPlugin {
                 response,
                 set_cookie_headers,
             }) => two_factor_redirect_response(&response, set_cookie_headers),
-            Err(SignInUsernameFailure::InvalidUsernameOrPassword) => username_error_response(
-                401,
-                codes::INVALID_USERNAME_OR_PASSWORD,
-                MESSAGE_INVALID_USERNAME_OR_PASSWORD,
-            ),
-            Err(SignInUsernameFailure::EmailNotVerified) => {
-                username_error_response(403, codes::EMAIL_NOT_VERIFIED, MESSAGE_EMAIL_NOT_VERIFIED)
-            }
+            Err(SignInUsernameFailure::InvalidUsernameOrPassword) => Err(AuthError::Upstream {
+                status: 401,
+                code: codes::INVALID_USERNAME_OR_PASSWORD,
+                message: MESSAGE_INVALID_USERNAME_OR_PASSWORD,
+            }),
+            Err(SignInUsernameFailure::EmailNotVerified) => Err(AuthError::Upstream {
+                status: 403,
+                code: codes::EMAIL_NOT_VERIFIED,
+                message: MESSAGE_EMAIL_NOT_VERIFIED,
+            }),
             Err(SignInUsernameFailure::Auth(error)) => Err(error),
         }
     }
@@ -299,7 +299,11 @@ impl EmailPasswordPlugin {
         body: IsUsernameAvailableRequest,
     ) -> AuthResult<AuthResponse> {
         if body.username.is_empty() {
-            return username_error_response(422, codes::INVALID_USERNAME, "Username is invalid");
+            return Err(AuthError::Upstream {
+                status: 422,
+                code: codes::INVALID_USERNAME,
+                message: "Username is invalid",
+            });
         }
 
         let policy = &self.config.username;
@@ -309,9 +313,7 @@ impl EmailPasswordPlugin {
             } else {
                 body.username.clone()
             };
-        if let Err(error) = policy.validate_value(&validation_input, 422).await {
-            return Ok(error.to_auth_response());
-        }
+        policy.validate_value(&validation_input, 422).await?;
         let normalized = policy.normalize(&body.username)?;
         let user = ctx.database.get_user_by_username(&normalized).await?;
         let available = user.is_none();

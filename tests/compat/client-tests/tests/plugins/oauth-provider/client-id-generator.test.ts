@@ -50,10 +50,14 @@ compatScenario(
         query: { client_id: expected },
         headers: { cookie },
       });
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(mode === "empty-id" ? 404 : 200);
       const read = (await response.json()) as any;
-      expect(read.client_id).toBe(expected);
-      expect(read).not.toHaveProperty("client_secret");
+      if (mode === "empty-id") {
+        expect(read).toMatchObject({ error: "not_found", error_description: "client not found" });
+      } else {
+        expect(read.client_id).toBe(expected);
+        expect(read).not.toHaveProperty("client_secret");
+      }
       let publicClient;
       if (mode === "generated-id") {
         const response = await control({

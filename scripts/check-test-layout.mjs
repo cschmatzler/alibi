@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const testName = /(?:^|[_.-])(?:tests?|spec)(?:[_.-]|$)/;
+// The published plugin exposes helpers that consumers use in their own test suites.
+const testUtilsPlugin = join("crates", "plugins", "src", "test_utils");
+const pluginsLib = join(dirname(testUtilsPlugin), "lib.rs");
 const moduleToken = /((?:^[\t ]*#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])|[{}]/gm;
 const violations = [];
 
@@ -42,14 +45,14 @@ function rustCode(source) {
 async function check(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
+    const name = relative(root, path);
     if (entry.isDirectory()) {
-      if (testName.test(entry.name)) {
-        violations.push(`${relative(root, path)}: standalone test directories are not allowed in source directories`);
+      if (testName.test(entry.name) && name !== testUtilsPlugin) {
+        violations.push(`${name}: standalone test directories are not allowed in source directories`);
       }
       await check(path);
     } else if (entry.isFile() && /\.(?:rs|[cm]?[jt]sx?)$/.test(entry.name)) {
-      const name = relative(root, path);
-      if (testName.test(entry.name)) {
+      if (testName.test(entry.name) && name !== `${testUtilsPlugin}.rs`) {
         violations.push(`${name}: standalone test files are not allowed in source directories`);
       }
       if (entry.name.endsWith(".rs")) {
@@ -60,7 +63,9 @@ async function check(directory) {
         const scopes = [false];
         for (const match of source.matchAll(moduleToken)) {
           if (match[2]) {
-            const testModule = scopes.at(-1) || testName.test(match[2]) || isTestConfiguration(match[1]);
+            const isTestUtilsPlugin = name === pluginsLib && match[2] === "test_utils" && scopes.length === 1;
+            const testModule =
+              scopes.at(-1) || (testName.test(match[2]) && !isTestUtilsPlugin) || isTestConfiguration(match[1]);
             if (match[3] === "{") {
               scopes.push(testModule);
             } else if (testModule) {

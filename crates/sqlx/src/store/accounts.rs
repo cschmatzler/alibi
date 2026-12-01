@@ -137,7 +137,11 @@ where
     }
 
     async fn get_user_accounts(&self, user_id: &str) -> AuthResult<Vec<S::Account>> {
-        Self::get_user_accounts_on(self.exec(), user_id).await
+        Self::get_user_accounts_on(self.exec(), user_id, None).await
+    }
+
+    async fn find_user_accounts(&self, user_id: &str, limit: usize) -> AuthResult<Vec<S::Account>> {
+        Self::get_user_accounts_on(self.exec(), user_id, Some(limit)).await
     }
 
     async fn update_account(&self, id: &str, update: UpdateAccount) -> AuthResult<S::Account> {
@@ -180,7 +184,11 @@ where
     S: AuthSchema,
     S::Account: crate::schema::SqlxAccountModel,
 {
-    async fn get_user_accounts_on(db: Exec<'_>, user_id: &str) -> AuthResult<Vec<S::Account>> {
+    async fn get_user_accounts_on(
+        db: Exec<'_>,
+        user_id: &str,
+        limit: Option<usize>,
+    ) -> AuthResult<Vec<S::Account>> {
         let user_id = <S::Account as SqlxAccountModel>::parse_user_id(user_id)?;
         let mut sql = model::select_model::<S::Account>(db);
         sql.push(" WHERE ");
@@ -190,6 +198,10 @@ where
             " = ",
             user_id,
         );
+        if let Some(limit) = limit {
+            sql.push(" LIMIT ");
+            sql.bind(i64::try_from(limit).unwrap_or(i64::MAX));
+        }
         db.fetch_all(sql).await
     }
 
@@ -199,7 +211,7 @@ where
         user_id: &str,
     ) -> AuthResult<Vec<S::Account>> {
         let db = Exec::tx(tx);
-        let accounts = Self::get_user_accounts_on(db, user_id).await?;
+        let accounts = Self::get_user_accounts_on(db, user_id, None).await?;
         let context = self.hook_context(Some(tx));
         for account in &accounts {
             for hook in self.hooks() {

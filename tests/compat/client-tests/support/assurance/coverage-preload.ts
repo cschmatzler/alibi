@@ -1,23 +1,29 @@
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import type { FileCoverageData } from "istanbul-lib-coverage";
 import { createInstrumenter } from "istanbul-lib-instrument";
 
-import { setRequestScope } from "../../../reference-server/http";
-import { serveFixture } from "../../../reference-server/http.ts";
-import { digest, packageRoots, readJSON, upstreamPin, writeJSON } from "./common";
-import { CoverageScope } from "./coverage-scope";
+import { collectCliExit, setCliRunner } from "../../../reference-server/fixtures/cli-runner.ts";
+import { serveFixture, setRequestScope } from "../../../reference-server/http.ts";
+import { digest, packageRoots, readJSON, upstreamPin, writeJSON } from "./common.ts";
+import { CoverageScope } from "./coverage-scope.ts";
+import { coverageSchema } from "./evidence.ts";
 import type { Inventory } from "./inventory";
 
 const runId = process.env.COMPAT_ASSURANCE_RUN_ID;
 const readyPath = process.env.COMPAT_ASSURANCE_BRIDGE_FILE;
 const inventoryPath = process.env.COMPAT_ASSURANCE_INVENTORY;
+const instrumentCache = process.env.COMPAT_ASSURANCE_INSTRUMENT_CACHE;
+const programReceipt = process.env.COMPAT_ASSURANCE_PROGRAM_COVERAGE;
+const programToken = process.env.COMPAT_ASSURANCE_PROGRAM_TOKEN;
 
-if (!runId || !readyPath || !inventoryPath) {
-  throw new Error("Coverage preload requires an owned run, inventory, and bridge path");
+if (!runId || !inventoryPath || (!readyPath && !(programReceipt && programToken))) {
+  throw new Error("Coverage preload requires an owned run, inventory, and receipt path");
 }
 
 const inventory = (await readJSON(inventoryPath)) as Inventory;
@@ -45,18 +51,16 @@ if (mutationId && !mutation) {
 
 const runtime = globalThis as typeof globalThis & {
   __compatCoverage?: Record<string, FileCoverageData>;
-  __compatMutationHits?: number;
 };
 
 const scope = new CoverageScope();
 let mutationHits = 0;
 
-Object.defineProperty(runtime, "__compatMutationHits", {
-  get: () => mutationHits,
-  set: (value) => {
-    if (scope.accepts()) {
-      mutationHits = value;
-    }
+Object.defineProperty(runtime, "__compatApplySourceMutation", {
+  value: () => {
+    if (!scope.accepts()) return false;
+    mutationHits++;
+    return true;
   },
 });
 
@@ -77,8 +81,33 @@ runtime.__compatCoverage = new Proxy<Record<string, FileCoverageData>>(
 );
 
 const sourceFilter = new RegExp(
-  `^(?:${roots.map((root) => root.root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})/.*\\.mjs$`,
+  `^(?:${roots.map((root) => root.root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})/dist/.*\\.[cm]?js$`,
 );
+
+function instrumentSource(text: string, id: string): string {
+  const compile = () =>
+    createInstrumenter({
+      esModules: true,
+      compact: true,
+      coverageVariable: "__compatCoverage",
+    }).instrumentSync(text, id);
+
+  if (!instrumentCache) return compile();
+  // Cache only the transform. Source integrity is checked before every use.
+  // Different mutation expressions find distinct entries.
+  const path = join(instrumentCache, `${digest(JSON.stringify([id, digest(text)]))}.txt`);
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+
+  const output = compile();
+  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+  writeFileSync(temporary, output, { mode: 0o600 });
+  renameSync(temporary, path);
+  return output;
+}
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -109,18 +138,15 @@ registerHooks({
       ) {
         throw new Error("Mutation source anchor changed");
       }
+      // Initialization and reset execute the original source. Only requests
+      // in the measured scenario can execute the mutation and record a hit.
       contents =
         text.slice(0, mutation.start) +
-        `(globalThis.__compatMutationHits++, (${mutation.replacement}))` +
+        `(globalThis.__compatApplySourceMutation() ? (${mutation.replacement}) : (${mutation.original}))` +
         text.slice(mutation.end);
     }
 
-    const instrumenter = createInstrumenter({
-      esModules: true,
-      compact: true,
-      coverageVariable: "__compatCoverage",
-    });
-    contents = instrumenter.instrumentSync(contents, id);
+    contents = instrumentSource(contents, id);
     loaded.add(id);
     return { ...result, source: contents };
   },
@@ -128,6 +154,7 @@ registerHooks({
 
 const token = crypto.randomUUID();
 let active: string | null = null;
+let programHits: Record<string, number> = Object.create(null);
 
 function clearCounters() {
   scope.reset(() => {
@@ -142,92 +169,159 @@ function clearCounters() {
         hits.fill(0);
       }
     }
-    runtime.__compatMutationHits = 0;
+    mutationHits = 0;
+    programHits = Object.create(null);
   });
 }
 
-const bridge = await serveFixture({
-  hostname: "127.0.0.1",
-  port: 0,
-  async fetch(request) {
-    if (request.headers.get("authorization") !== `Bearer ${token}`) {
-      return new Response(null, { status: 403 });
+function snapshot(scenario: string) {
+  const hits: Record<string, number> = { ...programHits };
+  const add = (id: string, count: number) => {
+    if (count > 0) hits[id] = (hits[id] ?? 0) + count;
+  };
+  for (const [source, coverage] of Object.entries(runtime.__compatCoverage ?? {})) {
+    for (const [id, arms] of Object.entries(coverage.b)) {
+      arms.forEach((count, arm) => add(`${source}#branch:${id}:${arm}`, count));
     }
-
-    if (request.method !== "POST") {
-      return new Response(null, { status: 405 });
+    for (const [id, count] of Object.entries(coverage.f)) {
+      add(`${source}#function:${id}`, count);
     }
+  }
+  return {
+    schemaVersion: 1,
+    runId,
+    version: upstreamPin.version,
+    inventoryDigest: inventory.digest,
+    scenario,
+    hits,
+    loaded: [...loaded].sort(),
+    mutation: mutation?.id ?? null,
+    mutationHits,
+  };
+}
 
-    const body: unknown = await request.json();
+if (programReceipt && programToken) {
+  scope.active = programToken;
+  Object.defineProperty(runtime, "__compatRunProgram", {
+    value: (work: () => Promise<unknown>) => scope.run(work),
+  });
+  process.once("exit", () => {
+    writeFileSync(programReceipt, JSON.stringify(snapshot(programToken)), {
+      flag: "wx",
+      mode: 0o600,
+    });
+  });
+} else if (readyPath) {
+  await startBridge(readyPath);
+}
 
+async function startBridge(path: string) {
+  const execute = promisify(execFile);
+  setCliRunner(async (args, options) => {
+    if (!scope.accepts()) return collectCliExit(execute(process.execPath, args, options));
+    const receiptToken = crypto.randomUUID();
+    const receiptPath = join(options.cwd, `coverage-${receiptToken}.json`);
+    const result = await collectCliExit(
+      execute(
+        process.execPath,
+        [
+          `--import=${fileURLToPath(import.meta.url)}`,
+          fileURLToPath(new URL("./cli-program.ts", import.meta.url)),
+          ...args,
+        ],
+        {
+          ...options,
+          timeout: 25_000,
+          env: {
+            ...options.env,
+            COMPAT_ASSURANCE_RUN_ID: runId,
+            COMPAT_ASSURANCE_INVENTORY: inventoryPath,
+            COMPAT_ASSURANCE_SOURCE_MUTATION: mutation?.id,
+            COMPAT_ASSURANCE_INSTRUMENT_CACHE: instrumentCache,
+            COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
+            COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
+          },
+        },
+      ),
+    );
+    const observation = coverageSchema.parse(await readJSON(receiptPath));
     if (
-      !body ||
-      typeof body !== "object" ||
-      !("scenario" in body) ||
-      typeof body.scenario !== "string"
+      observation.runId !== runId ||
+      observation.version !== upstreamPin.version ||
+      observation.inventoryDigest !== inventory.digest ||
+      observation.scenario !== receiptToken ||
+      observation.mutation !== (mutation?.id ?? null) ||
+      !observation.loaded.length ||
+      observation.loaded.some((id) => !expected.has(id))
     ) {
-      return new Response(null, { status: 400 });
+      throw new Error("CLI subprocess coverage has mismatched provenance");
     }
+    if (scope.accepts()) {
+      for (const source of observation.loaded) loaded.add(source);
+      for (const [id, count] of Object.entries(observation.hits)) {
+        programHits[id] = (programHits[id] ?? 0) + count;
+      }
+      mutationHits += observation.mutationHits;
+    }
+    return result;
+  });
 
-    const operation = new URL(request.url).pathname;
-
-    if (operation === "/begin") {
-      if (active !== null) {
-        return Response.json({ error: "overlapping scenario coverage" }, { status: 409 });
+  const bridge = await serveFixture({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (request.headers.get("authorization") !== `Bearer ${token}`) {
+        return new Response(null, { status: 403 });
       }
 
-      active = body.scenario;
-      scope.active = crypto.randomUUID();
-      clearCounters();
-      return Response.json({ runId, scenario: active });
-    }
-
-    if (operation !== "/end" || active !== body.scenario) {
-      return new Response(null, { status: 409 });
-    }
-
-    const hits: Record<string, number> = {};
-
-    for (const [source, coverage] of Object.entries(runtime.__compatCoverage ?? {})) {
-      for (const [id, arms] of Object.entries(coverage.b)) {
-        arms.forEach((count, arm) => {
-          if (count > 0) {
-            hits[`${source}#branch:${id}:${arm}`] = count;
-          }
-        });
+      if (request.method !== "POST") {
+        return new Response(null, { status: 405 });
       }
-      for (const [id, count] of Object.entries(coverage.f)) {
-        if (count > 0) {
-          hits[`${source}#function:${id}`] = count;
+
+      const body: unknown = await request.json();
+
+      if (
+        !body ||
+        typeof body !== "object" ||
+        !("scenario" in body) ||
+        typeof body.scenario !== "string"
+      ) {
+        return new Response(null, { status: 400 });
+      }
+
+      const operation = new URL(request.url).pathname;
+
+      if (operation === "/begin") {
+        if (active !== null) {
+          return Response.json({ error: "overlapping scenario coverage" }, { status: 409 });
         }
+
+        active = body.scenario;
+        scope.active = crypto.randomUUID();
+        clearCounters();
+        return Response.json({ runId, scenario: active });
       }
-    }
 
-    const response = {
-      schemaVersion: 1,
-      runId,
-      version: upstreamPin.version,
-      inventoryDigest: inventory.digest,
-      scenario: active,
-      hits,
-      loaded: [...loaded].sort(),
-      mutation: mutation?.id ?? null,
-      mutationHits: runtime.__compatMutationHits,
-    };
-    active = null;
-    scope.active = null;
-    return Response.json(response);
-  },
-});
+      if (operation !== "/end" || active !== body.scenario) {
+        return new Response(null, { status: 409 });
+      }
 
-// AsyncLocalStorage keeps the originating window on work that outlives its request.
-setRequestScope((handler) => scope.run(handler));
+      const response = snapshot(active);
+      active = null;
+      scope.active = null;
+      return Response.json(response);
+    },
+  });
 
-await writeJSON(readyPath, {
-  runId,
-  inventoryDigest: inventory.digest,
-  url: bridge.url.origin,
-  token,
-});
+  // AsyncLocalStorage keeps the originating window on work that outlives its request.
+  setRequestScope((handler) => scope.run(handler));
 
-process.on("exit", () => bridge.stop(true));
+  await writeJSON(path, {
+    runId,
+    inventoryDigest: inventory.digest,
+    url: bridge.url.origin,
+    token,
+  });
+
+  process.on("exit", () => bridge.stop(true));
+}

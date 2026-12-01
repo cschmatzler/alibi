@@ -107,6 +107,14 @@ CREATE INDEX idx_verifications_identifier ON verifications (identifier);
 
 The library's reference DDL lives in [`crates/sqlx/migrations`](https://github.com/cschmatzler/better-auth-rs/tree/main/crates/sqlx/migrations).
 
+## Runtime schema validation
+
+SQLx and SeaORM check the physical tables required by their core models before dispatching auth requests and direct server calls. An `AuthError::SchemaMismatch` lists missing tables, missing columns, and additional required columns that lack database defaults.
+
+The store caches its schema result. Its bundled migrator clears that result so the next call checks the updated schema. For application-owned migrations, construct a new store after changing a schema the old store already checked.
+
+Set `config.advanced.database.validate_schema = Some(false)` to disable runtime checks. `auth.check_schema().await` runs the check explicitly.
+
 :::tip
 Rate-limit storage in the database has its own table and ledger, separate from the auth schema. See [Rate limiting](/concepts/rate-limit/#share-quotas).
 :::

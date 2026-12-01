@@ -20,6 +20,8 @@ mod user {
         pub created_at: DateTimeUtc,
         #[sea_orm(column_name = "updatedAt")]
         pub updated_at: DateTimeUtc,
+        #[sea_orm(column_name = "stripeCustomerId")]
+        pub stripe_customer_id: Option<String>,
         #[sea_orm(column_name = "isAnonymous")]
         pub is_anonymous: Option<bool>,
         #[sea_orm(column_name = "phoneNumber")]
@@ -127,6 +129,47 @@ mod verification {
         pub created_at: DateTimeUtc,
         #[sea_orm(column_name = "updatedAt")]
         pub updated_at: DateTimeUtc,
+    }
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+    impl ActiveModelBehavior for ActiveModel {}
+}
+mod subscription {
+    use super::*;
+    #[derive(Clone, Debug, serde::Serialize, DeriveEntityModel)]
+    #[sea_orm(table_name = "subscription")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: String,
+        pub plan: String,
+        #[sea_orm(column_name = "referenceId")]
+        pub reference_id: String,
+        #[sea_orm(column_name = "stripeCustomerId")]
+        pub stripe_customer_id: Option<String>,
+        #[sea_orm(column_name = "stripeSubscriptionId")]
+        pub stripe_subscription_id: Option<String>,
+        pub status: String,
+        #[sea_orm(column_name = "periodStart")]
+        pub period_start: Option<DateTimeUtc>,
+        #[sea_orm(column_name = "periodEnd")]
+        pub period_end: Option<DateTimeUtc>,
+        #[sea_orm(column_name = "trialStart")]
+        pub trial_start: Option<DateTimeUtc>,
+        #[sea_orm(column_name = "trialEnd")]
+        pub trial_end: Option<DateTimeUtc>,
+        #[sea_orm(column_name = "cancelAtPeriodEnd")]
+        pub cancel_at_period_end: Option<bool>,
+        #[sea_orm(column_name = "cancelAt")]
+        pub cancel_at: Option<DateTimeUtc>,
+        #[sea_orm(column_name = "canceledAt")]
+        pub canceled_at: Option<DateTimeUtc>,
+        #[sea_orm(column_name = "endedAt")]
+        pub ended_at: Option<DateTimeUtc>,
+        pub seats: Option<alibi::seaorm::Number>,
+        #[sea_orm(column_name = "billingInterval")]
+        pub billing_interval: Option<String>,
+        #[sea_orm(column_name = "stripeScheduleId")]
+        pub stripe_schedule_id: Option<String>,
     }
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
     pub enum Relation {}
@@ -749,7 +792,7 @@ pub async fn run_app_migrations(
     let statements: &[&str] = match database.get_database_backend() {
         sea_orm::DbBackend::Sqlite => {
             &[
-                "CREATE TABLE IF NOT EXISTS \"user\" (\"id\" text not null primary key, \"name\" text not null, \"email\" text not null unique, \"emailVerified\" integer not null, \"image\" text, \"createdAt\" date not null, \"updatedAt\" date not null, \"role\" text, \"banned\" integer, \"banReason\" text, \"banExpires\" date, \"isAnonymous\" integer, \"phoneNumber\" text unique, \"phoneNumberVerified\" integer, \"lastLoginMethod\" text, \"username\" text unique, \"displayUsername\" text, \"twoFactorEnabled\" integer)",
+                "CREATE TABLE IF NOT EXISTS \"user\" (\"id\" text not null primary key, \"name\" text not null, \"email\" text not null unique, \"emailVerified\" integer not null, \"image\" text, \"createdAt\" date not null, \"updatedAt\" date not null, \"role\" text, \"banned\" integer, \"banReason\" text, \"banExpires\" date, \"isAnonymous\" integer, \"phoneNumber\" text unique, \"phoneNumberVerified\" integer, \"lastLoginMethod\" text, \"username\" text unique, \"displayUsername\" text, \"twoFactorEnabled\" integer, \"stripeCustomerId\" text)",
                 "CREATE TABLE IF NOT EXISTS \"session\" (\"id\" text not null primary key, \"expiresAt\" date not null, \"token\" text not null unique, \"createdAt\" date not null, \"updatedAt\" date not null, \"ipAddress\" text, \"userAgent\" text, \"userId\" text not null references \"user\" (\"id\") on delete cascade, \"impersonatedBy\" text, \"activeOrganizationId\" text, \"activeTeamId\" text)",
                 "create index IF NOT EXISTS \"session_userId_idx\" on \"session\" (\"userId\")",
                 "CREATE TABLE IF NOT EXISTS \"account\" (\"id\" text not null primary key, \"accountId\" text not null, \"providerId\" text not null, \"userId\" text not null references \"user\" (\"id\") on delete cascade, \"accessToken\" text, \"refreshToken\" text, \"idToken\" text, \"accessTokenExpiresAt\" date, \"refreshTokenExpiresAt\" date, \"scope\" text, \"password\" text, \"createdAt\" date not null, \"updatedAt\" date not null)",
@@ -809,13 +852,14 @@ pub async fn run_app_migrations(
                 "create index IF NOT EXISTS \"oauthConsent_clientId_idx\" on \"oauthConsent\" (\"clientId\")",
                 "create index IF NOT EXISTS \"oauthConsent_userId_idx\" on \"oauthConsent\" (\"userId\")",
                 "CREATE TABLE IF NOT EXISTS \"oauthClientAssertion\" (\"id\" text not null primary key, \"expiresAt\" date not null)",
+                "CREATE TABLE IF NOT EXISTS \"subscription\" (\"id\" text not null primary key, \"plan\" text not null, \"referenceId\" text not null, \"stripeCustomerId\" text, \"stripeSubscriptionId\" text, \"status\" text not null, \"periodStart\" date, \"periodEnd\" date, \"trialStart\" date, \"trialEnd\" date, \"cancelAtPeriodEnd\" integer, \"cancelAt\" date, \"canceledAt\" date, \"endedAt\" date, \"seats\" integer, \"billingInterval\" text, \"stripeScheduleId\" text)",
                 "CREATE TABLE IF NOT EXISTS \"ssoProvider\" (\"id\" text not null primary key, \"issuer\" text not null, \"oidcConfig\" text, \"samlConfig\" text, \"userId\" text not null references \"user\" (\"id\") on delete cascade, \"providerId\" text not null unique, \"organizationId\" text, \"domain\" text not null, \"domainVerified\" integer)",
                 "CREATE TABLE IF NOT EXISTS \"rateLimit\" (\"id\" text not null primary key, \"key\" text not null unique, \"count\" integer not null, \"lastRequest\" bigint not null)",
             ]
         }
         sea_orm::DbBackend::Postgres => {
             &[
-                "CREATE TABLE IF NOT EXISTS \"user\" (\"id\" text not null primary key, \"name\" text not null, \"email\" text not null unique, \"emailVerified\" boolean not null, \"image\" text, \"createdAt\" timestamptz default CURRENT_TIMESTAMP not null, \"updatedAt\" timestamptz default CURRENT_TIMESTAMP not null, \"role\" text, \"banned\" boolean, \"banReason\" text, \"banExpires\" timestamptz, \"isAnonymous\" boolean, \"phoneNumber\" text unique, \"phoneNumberVerified\" boolean, \"lastLoginMethod\" text, \"username\" text unique, \"displayUsername\" text, \"twoFactorEnabled\" boolean)",
+                "CREATE TABLE IF NOT EXISTS \"user\" (\"id\" text not null primary key, \"name\" text not null, \"email\" text not null unique, \"emailVerified\" boolean not null, \"image\" text, \"createdAt\" timestamptz default CURRENT_TIMESTAMP not null, \"updatedAt\" timestamptz default CURRENT_TIMESTAMP not null, \"role\" text, \"banned\" boolean, \"banReason\" text, \"banExpires\" timestamptz, \"isAnonymous\" boolean, \"phoneNumber\" text unique, \"phoneNumberVerified\" boolean, \"lastLoginMethod\" text, \"username\" text unique, \"displayUsername\" text, \"twoFactorEnabled\" boolean, \"stripeCustomerId\" text)",
                 "CREATE TABLE IF NOT EXISTS \"session\" (\"id\" text not null primary key, \"expiresAt\" timestamptz not null, \"token\" text not null unique, \"createdAt\" timestamptz default CURRENT_TIMESTAMP not null, \"updatedAt\" timestamptz not null, \"ipAddress\" text, \"userAgent\" text, \"userId\" text not null references \"user\" (\"id\") on delete cascade, \"impersonatedBy\" text, \"activeOrganizationId\" text, \"activeTeamId\" text)",
                 "create index IF NOT EXISTS \"session_userId_idx\" on \"session\" (\"userId\")",
                 "CREATE TABLE IF NOT EXISTS \"account\" (\"id\" text not null primary key, \"accountId\" text not null, \"providerId\" text not null, \"userId\" text not null references \"user\" (\"id\") on delete cascade, \"accessToken\" text, \"refreshToken\" text, \"idToken\" text, \"accessTokenExpiresAt\" timestamptz, \"refreshTokenExpiresAt\" timestamptz, \"scope\" text, \"password\" text, \"createdAt\" timestamptz default CURRENT_TIMESTAMP not null, \"updatedAt\" timestamptz not null)",
@@ -875,6 +919,7 @@ pub async fn run_app_migrations(
                 "create index IF NOT EXISTS \"oauthConsent_clientId_idx\" on \"oauthConsent\" (\"clientId\")",
                 "create index IF NOT EXISTS \"oauthConsent_userId_idx\" on \"oauthConsent\" (\"userId\")",
                 "CREATE TABLE IF NOT EXISTS \"oauthClientAssertion\" (\"id\" text not null primary key, \"expiresAt\" timestamptz not null)",
+                "CREATE TABLE IF NOT EXISTS \"subscription\" (\"id\" text not null primary key, \"plan\" text not null, \"referenceId\" text not null, \"stripeCustomerId\" text, \"stripeSubscriptionId\" text, \"status\" text not null, \"periodStart\" timestamptz, \"periodEnd\" timestamptz, \"trialStart\" timestamptz, \"trialEnd\" timestamptz, \"cancelAtPeriodEnd\" boolean, \"cancelAt\" timestamptz, \"canceledAt\" timestamptz, \"endedAt\" timestamptz, \"seats\" integer, \"billingInterval\" text, \"stripeScheduleId\" text)",
                 "CREATE TABLE IF NOT EXISTS \"ssoProvider\" (\"id\" text not null primary key, \"issuer\" text not null, \"oidcConfig\" text, \"samlConfig\" text, \"userId\" text not null references \"user\" (\"id\") on delete cascade, \"providerId\" text not null unique, \"organizationId\" text, \"domain\" text not null, \"domainVerified\" boolean)",
                 "CREATE TABLE IF NOT EXISTS \"rateLimit\" (\"id\" text not null primary key, \"key\" text not null unique, \"count\" integer not null, \"lastRequest\" bigint not null)",
             ]

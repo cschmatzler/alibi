@@ -1,5 +1,6 @@
-import { mkdir, open, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { constants } from "node:fs";
+import { copyFile, mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 import { z } from "zod";
@@ -10,6 +11,7 @@ import {
   activeChildren,
   CLIENT_ROOT,
   command,
+  COMPAT_ROOT,
   harnessDigest,
   localURL,
   REFERENCE_ROOT,
@@ -20,6 +22,9 @@ import {
 } from "./common";
 import { coverageSchema, type ScenarioOutcome } from "./evidence";
 import type { Inventory } from "./inventory";
+
+export const fixtureEnvironmentSchema = z.enum(["dev", "development", "test", "test-flag"]);
+export type FixtureEnvironment = z.infer<typeof fixtureEnvironmentSchema> | "oauth-proxy";
 
 export type ManagedFixture = {
   url: string;
@@ -37,7 +42,9 @@ async function freePort(): Promise<number> {
     if (assignedPorts.has(port)) continue;
     let server: Awaited<ReturnType<typeof serveFixture>>;
     try {
-      server = await serveFixture({ hostname: "127.0.0.1", port, fetch: () => new Response() });
+      // The Rust fixture binds all IPv4 interfaces. Testing only loopback can
+      // miss an existing listener on another address.
+      server = await serveFixture({ hostname: "0.0.0.0", port, fetch: () => new Response() });
     } catch (error) {
       if ((error as { code?: string }).code === "EADDRINUSE") continue;
       throw error;
@@ -68,14 +75,26 @@ export async function startFixture(options: {
   role: string;
   inventoryPath: string;
   instrument?: boolean;
+  instrumentCache?: string;
   mutation?: string;
   rustExecutable?: string;
+  rustBackend?: "sqlx" | "seaorm";
+  salesforceControl?: string;
+  fixtureEnvironment?: FixtureEnvironment;
 }): Promise<ManagedFixture> {
   await mkdir(options.directory, { recursive: true });
   const port = await freePort();
   const url = `http://localhost:${port}`;
+  const proxyEnvironment = options.fixtureEnvironment === "oauth-proxy";
+  const nodeEnvironment =
+    proxyEnvironment || options.fixtureEnvironment === "test-flag"
+      ? "production"
+      : (options.fixtureEnvironment ?? "production");
   const bridge = options.instrument
     ? join(options.directory, `${options.role}-bridge.json`)
+    : undefined;
+  const salesforceProxy = options.salesforceControl
+    ? await readSalesforceProxy(options.salesforceControl)
     : undefined;
 
   if (bridge) {
@@ -98,12 +117,27 @@ export async function startFixture(options: {
       env: {
         ...process.env,
         PORT: String(port),
+        NODE_ENV: nodeEnvironment,
+        ...(proxyEnvironment && {
+          VERCEL_URL: undefined,
+          NETLIFY_URL: url,
+          BETTER_AUTH_URL: `http://127.0.0.1:${port}`,
+        }),
+        TEST: options.fixtureEnvironment === "test-flag" ? "0" : "false",
         NO_PROXY: "localhost,127.0.0.1",
         no_proxy: "localhost,127.0.0.1",
+        ...(salesforceProxy
+          ? {
+              HTTPS_PROXY: salesforceProxy,
+              https_proxy: salesforceProxy,
+              SSL_CERT_FILE: join(COMPAT_ROOT, "fixtures/salesforce-transport/cert.pem"),
+            }
+          : {}),
         COMPAT_ASSURANCE_RUN_ID: options.runId,
         COMPAT_ASSURANCE_INVENTORY: options.inventoryPath,
         COMPAT_ASSURANCE_BRIDGE_FILE: bridge,
         COMPAT_ASSURANCE_SOURCE_MUTATION: options.mutation,
+        COMPAT_ASSURANCE_INSTRUMENT_CACHE: options.instrumentCache,
       },
       stdout: log.fd,
       stderr: log.fd,
@@ -135,15 +169,22 @@ export async function startFixture(options: {
   try {
     await waitUntil(
       async () => {
+        let response: Response;
         try {
-          return (
-            await fetch(`${url}/__health`, {
-              signal: AbortSignal.timeout(1000),
-            })
-          ).ok;
+          response = await fetch(`${url}/__health`, { signal: AbortSignal.timeout(1000) });
         } catch {
           return false;
         }
+        if (!response.ok) return false;
+        if (options.rustBackend) {
+          const health = (await response.json()) as { backend?: unknown; assuranceRunId?: unknown };
+          if (health.backend !== options.rustBackend || health.assuranceRunId !== options.runId) {
+            throw new Error(
+              `Expected the run-owned ${options.rustBackend} fixture: ${options.rustExecutable}`,
+            );
+          }
+        }
+        return true;
       },
       () => child.exitCode !== null,
       options.role,
@@ -169,9 +210,24 @@ export async function startFixture(options: {
   }
 }
 
-export async function rustExecutable(): Promise<string> {
-  if (process.env.COMPAT_RUST_EXECUTABLE) {
-    return process.env.COMPAT_RUST_EXECUTABLE;
+async function readSalesforceProxy(baseURL: string) {
+  const response = await fetch(new URL("/__test/salesforce-transport/config", localURL(baseURL)), {
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) {
+    throw new Error(`Salesforce transport fixture responded with ${response.status}`);
+  }
+  const { proxyURL } = z.object({ proxyURL: z.string() }).parse(await response.json());
+  return localURL(proxyURL).origin;
+}
+
+export async function buildRustExecutable(directory: string): Promise<{
+  executable: string;
+  backend: "sqlx" | "seaorm";
+}> {
+  const backend = process.env.BETTER_AUTH_COMPAT_BACKEND ?? "sqlx";
+  if (backend !== "sqlx" && backend !== "seaorm") {
+    throw new Error(`Unknown Rust fixture backend: ${backend}`);
   }
 
   const build = await command(
@@ -182,6 +238,7 @@ export async function rustExecutable(): Promise<string> {
       "--manifest-path",
       "tests/compat/rust-server/Cargo.toml",
       "--message-format=json-render-diagnostics",
+      ...(backend === "seaorm" ? ["--features", "seaorm"] : []),
     ],
     { cwd: REPO_ROOT, timeoutMs: 1_800_000 },
   );
@@ -191,13 +248,19 @@ export async function rustExecutable(): Promise<string> {
   }
 
   for (const line of build.stdout.split("\n")) {
+    let message: { target?: { name?: string }; executable?: string | null };
     try {
-      const message = JSON.parse(line);
-      if (message.target?.name === "compat-rust-server" && typeof message.executable === "string") {
-        return message.executable;
-      }
+      message = JSON.parse(line);
     } catch {
       /* Cargo diagnostic text is not an artifact. */
+      continue;
+    }
+    if (message.target?.name === "compat-rust-server" && typeof message.executable === "string") {
+      // Cargo may replace its output when another backend is built. Keep the
+      // binary that belongs to this run available for later report verification.
+      const executable = join(directory, "compat-rust-server");
+      await copyFile(message.executable, executable, constants.COPYFILE_FICLONE);
+      return { executable, backend };
     }
   }
 
@@ -216,6 +279,7 @@ export type SuiteResult = {
   outcomes: ScenarioOutcome[];
   wireCandidates: unknown[];
   wireReceipts: unknown[];
+  exactJsonPairs?: unknown[];
   errors: string[];
 };
 
@@ -259,6 +323,7 @@ export const suiteSchema = z
     ),
     wireCandidates: z.array(z.unknown()),
     wireReceipts: z.array(z.unknown()),
+    exactJsonPairs: z.array(z.unknown()).optional(),
     errors: z.array(z.string()),
   })
   .strict();
@@ -277,23 +342,35 @@ export async function runSuite(options: {
   const eventsPath = join(options.directory, "events.jsonl");
   const before = await harnessDigest();
   await writeArtifact(eventsPath, "");
-  const output = await command(["nub", "exec", "vitest", "run", ...options.paths], {
-    timeoutMs: options.timeoutMs ?? 1_800_000,
-    env: {
-      COMPAT_ASSURANCE_WIRE_MUTATION: undefined,
-      COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
-      COMPAT_ASSURANCE_REPLAY: undefined,
-      ...options.env,
-      AUTH_BASE_URL_TS: localURL(options.left.url).origin,
-      AUTH_BASE_URL_RUST: localURL(options.right.url).origin,
-      COMPAT_COVERAGE: "0",
-      BETTER_AUTH_UPDATE_CAPABILITIES: undefined,
-      COMPAT_ASSURANCE_RUN_ID: options.runId,
-      COMPAT_ASSURANCE_EVENTS: eventsPath,
-      COMPAT_ASSURANCE_LEFT_BRIDGE: options.left.bridge,
-      COMPAT_ASSURANCE_RIGHT_BRIDGE: options.right.bridge,
+  // Each scenario resets the shared fixture database and starts its own
+  // coverage window. Concurrent files would cross both boundaries.
+  const filters = await Promise.all(
+    options.paths.map(async (path) => {
+      const absolute = resolve(CLIENT_ROOT, path);
+      return (await stat(absolute)).isDirectory() ? `${absolute}${sep}` : absolute;
+    }),
+  );
+  const output = await command(
+    ["nub", "exec", "vitest", "run", "--no-file-parallelism", ...filters],
+    {
+      timeoutMs: options.timeoutMs ?? 1_800_000,
+      env: {
+        COMPAT_ASSURANCE_WIRE_MUTATION: undefined,
+        COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
+        COMPAT_ASSURANCE_REPLAY: undefined,
+        COMPAT_ASSURANCE_SCENARIOS: undefined,
+        ...options.env,
+        AUTH_BASE_URL_TS: localURL(options.left.url).origin,
+        AUTH_BASE_URL_RUST: localURL(options.right.url).origin,
+        COMPAT_COVERAGE: "0",
+        BETTER_AUTH_UPDATE_CAPABILITIES: undefined,
+        COMPAT_ASSURANCE_RUN_ID: options.runId,
+        COMPAT_ASSURANCE_EVENTS: eventsPath,
+        COMPAT_ASSURANCE_LEFT_BRIDGE: options.left.bridge,
+        COMPAT_ASSURANCE_RIGHT_BRIDGE: options.right.bridge,
+      },
     },
-  });
+  );
   await writeArtifact(join(options.directory, "suite.log"), output.stdout + "\n" + output.stderr);
   const events = (await readFile(eventsPath, "utf8"))
     .split("\n")
@@ -311,6 +388,14 @@ export async function runSuite(options: {
 
   if (!registered.length) {
     errors.push("No compatibility scenarios were registered");
+  }
+  if (options.env?.COMPAT_ASSURANCE_SCENARIOS) {
+    const requested = z.array(z.string()).parse(JSON.parse(options.env.COMPAT_ASSURANCE_SCENARIOS));
+    const actual = new Set(registered);
+    const missing = requested.filter((name) => !actual.has(name));
+    if (missing.length || actual.size !== requested.length) {
+      errors.push(`Scenario selection did not match the registered suite: ${missing.join(", ")}`);
+    }
   }
 
   if (new Set(registered).size !== registered.length) {
@@ -400,6 +485,7 @@ export async function runSuite(options: {
       .filter((event) => event.event === "wire-candidate")
       .map((event) => event.candidate),
     wireReceipts: events.filter((event) => event.event === "wire-receipt"),
+    exactJsonPairs: events.filter((event) => event.event === "wire-exact-json"),
     errors,
   };
 

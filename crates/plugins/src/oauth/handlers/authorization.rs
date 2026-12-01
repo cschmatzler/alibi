@@ -59,7 +59,7 @@ pub(in crate::oauth::handlers) fn generate_pkce() -> (String, String) {
     clippy::too_many_arguments,
     reason = "Mirror the published createAuthorizationURL inputs"
 )]
-pub(in crate::oauth::handlers) fn build_authorization_url(
+pub(crate) fn build_authorization_url(
     provider: &OAuthProvider,
     callback_url: &str,
     scopes: Option<&[String]>,

@@ -593,7 +593,11 @@ async fn resolve_anonymous_session<S: AuthSchema>(
     }
     let session = ctx
         .database
-        .get_user_sessions(&context.0.anonymous_user_id)
+        .list_user_sessions_record(
+            &context.0.anonymous_user_id,
+            true,
+            ctx.config.advanced.database.default_find_many_limit,
+        )
         .await?
         .into_iter()
         .find(|session| session.expires_at() > chrono::Utc::now());

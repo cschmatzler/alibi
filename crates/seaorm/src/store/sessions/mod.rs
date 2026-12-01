@@ -270,16 +270,30 @@ where
         user_id: &str,
         now: DateTime<Utc>,
     ) -> AuthResult<Vec<S::Session>> {
+        Self::find_user_sessions_on(
+            connection,
+            user_id,
+            Some(now),
+            self.config().advanced.database.default_find_many_limit,
+        )
+        .await
+    }
+
+    async fn find_user_sessions_on(
+        connection: &impl ConnectionTrait,
+        user_id: &str,
+        expires_after: Option<DateTime<Utc>>,
+        limit: usize,
+    ) -> AuthResult<Vec<S::Session>> {
         let user_id = S::Session::parse_user_id(user_id)?;
-        <S::Session as SeaOrmSessionModel>::Entity::find()
-            .filter(S::Session::user_id_column().eq(user_id))
-            .filter(
-                S::Session::expires_at_column().gt(crate::schema::timestamp_value(
-                    S::Session::expires_at_column(),
-                    now,
-                )),
-            )
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
+        let mut query = <S::Session as SeaOrmSessionModel>::Entity::find()
+            .filter(S::Session::user_id_column().eq(user_id));
+        if let Some(at) = expires_after {
+            let column = S::Session::expires_at_column();
+            query = query.filter(column.gt(crate::schema::timestamp_value(column, at)));
+        }
+        query
+            .limit(limit as u64)
             .all(connection)
             .await
             .map_err(map_db_err)
@@ -588,7 +602,7 @@ where
             .filter(
                 <S::Session as SeaOrmSessionModel>::token_column().is_in(tokens.iter().cloned()),
             )
-            .limit(self.config().advanced.database.default_find_many_limit as u64)
+            .limit(tokens.len() as u64)
             .all(self.scoped_connection())
             .await
             .map_err(map_db_err)
@@ -602,6 +616,15 @@ where
             .all(self.scoped_connection())
             .await
             .map_err(map_db_err)
+    }
+
+    async fn find_user_sessions(
+        &self,
+        user_id: &str,
+        expires_after: Option<DateTime<Utc>>,
+        limit: usize,
+    ) -> AuthResult<Vec<S::Session>> {
+        Self::find_user_sessions_on(self.scoped_connection(), user_id, expires_after, limit).await
     }
 
     async fn update_session_fields(

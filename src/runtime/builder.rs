@@ -102,6 +102,9 @@ impl<S: AuthSchema> AuthBuilder<S> {
         normalize_session_cookie_name(&mut self.config);
         self.install_core_plugins();
         for plugin in &self.plugins {
+            self.config
+                .trusted_origins
+                .extend(plugin.trusted_origins().into_iter().map(str::to_owned));
             for path in plugin.origin_check_skip_paths() {
                 if !self
                     .config
@@ -137,7 +140,7 @@ impl<S: AuthSchema> AuthBuilder<S> {
 
         let mut init_context = AuthInitContext::new(Arc::clone(&config), Arc::clone(&store));
         for plugin in &self.plugins {
-            plugin.on_init(&mut init_context).await?;
+            init_context.initialize_plugin(plugin.as_ref()).await?;
         }
         register_field_policies(&mut init_context, &config, &self.plugins);
         register_openapi(&mut init_context, &config, &self.plugins);
@@ -147,6 +150,19 @@ impl<S: AuthSchema> AuthBuilder<S> {
             .ok_or_else(|| AuthError::internal("OpenAPI registry initialization failed"))?;
 
         let store = init_context.database_with_registered_transforms();
+        if !store.supports_schema_check() {
+            let adapter = store.schema_adapter_id();
+            let message = || {
+                format!(
+                    "Schema validation is not available for adapter \"{adapter}\". Skipping schema validation. Database operations will proceed normally."
+                )
+            };
+            match config.advanced.database.validate_schema {
+                Some(true) => tracing::warn!("{}", message()),
+                None => tracing::debug!("{}", message()),
+                Some(false) => {}
+            }
+        }
         let init_parts = init_context.into_parts();
         let session_manager = SessionManager::new(Arc::clone(&config), Arc::clone(&store));
         let mut context = AuthContext::with_metadata(
@@ -194,6 +210,11 @@ impl<S: AuthSchema> AuthBuilder<S> {
         Ok(Alibi {
             telemetry: self.telemetry,
             config,
+            schema_tables: self
+                .plugins
+                .iter()
+                .flat_map(|plugin| plugin.schema_tables())
+                .collect(),
             plugins: self.plugins,
             transport_middlewares,
             middlewares: self.custom_middlewares,
@@ -387,6 +408,17 @@ impl<S: AuthSchema> Alibi<S> {
 }
 
 impl AuthBuilder<crate::store::StatelessSchema> {
+    /// Build with an in-memory adapter and ordinary server-side sessions.
+    #[must_use]
+    pub fn in_memory(config: AuthConfig) -> Self {
+        let store = crate::store::StatelessStore::with_in_memory_sessions(
+            config.advanced.database.default_find_many_limit,
+        )
+        .with_database_id_policy(config.advanced.database.clone())
+        .with_database_instrumentation(config.experimental.instrumentation.enabled);
+        Self::new(config).store(store)
+    }
+
     /// Build with ephemeral user/account provisioning and cookie-only sessions.
     /// User credentials are local to this instance and lost on restart. Session
     /// cookies remain independently valid until expiry/version/key invalidation.

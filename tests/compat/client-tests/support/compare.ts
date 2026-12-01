@@ -50,6 +50,8 @@ export type ComparisonContext = {
   readonly oauthProxyProfileManagedKeys?: {
     readonly keys: Readonly<Record<number, string>>;
   };
+  /** Configured lifetime for the invitation lifecycle fixture's issued responses. */
+  readonly organizationInvitationLifetimeMs?: number;
   readonly leftBaseURL: string;
   readonly rightBaseURL: string;
   readonly leftOAuthURL?: string | undefined;
@@ -599,7 +601,7 @@ export function compareValues(
           left.verificationInput.profile === "bearer-composition" &&
           right.verificationInput.profile === "bearer-composition";
         const issuancePath =
-          /^(\/(?:api\/auth|__test\/profiles\/[^/]+\/api\/auth))\/sign-(?:in\/(?:email|username)|up\/email)$/.exec(
+          /^(\/(?:api\/auth|__test\/profiles\/[^/]+\/api\/auth))\/(?:sign-(?:in\/(?:email|username)|up\/email)|change-password)$/.exec(
             trace.path,
           ) ?? (sdkIssuance ? [trace.path, "/__test/profiles/bearer-composition/api/auth"] : null);
         const a = trace.responseBody;
@@ -890,6 +892,133 @@ export function compareValues(
           return [{ a, b, left, right, path: a.path.split("?")[0]! }];
         })
       : [];
+
+  // Salesforce creates the session during the callback and issues a new
+  // provider token during refresh. Both requests have their own clocks.
+  const salesforceCallbacks = new Map<string, (typeof tracePairs)[number]>();
+  const verifiedSalesforceCallbacks = new Set<(typeof tracePairs)[number]>();
+  for (const pair of tracePairs) {
+    const route =
+      /^(\/__test\/profiles\/provider-batch-salesforce-family-(?:default|sandbox|custom|custom-sandbox|empty|empty-sandbox)\/api\/auth)\/(callback\/salesforce|get-session|refresh-token)$/.exec(
+        pair.path,
+      );
+    if (!route || !context.sessionCookieSecret) continue;
+    const authPath = route[1]!;
+    const operation = route[2]!;
+    if (operation === "callback/salesforce") {
+      if (
+        pair.a.method === "GET" &&
+        pair.a.responseStatus === 302 &&
+        pair.b.responseStatus === 302
+      ) {
+        salesforceCallbacks.set(authPath, pair);
+      }
+      continue;
+    }
+
+    const source = salesforceCallbacks.get(authPath);
+    const a = pair.a.responseBody;
+    const b = pair.b.responseBody;
+    if (
+      !source ||
+      !source.left.issuedSessionCookie ||
+      !source.right.issuedSessionCookie ||
+      pair.left.sessionCookie !== source.left.issuedSessionCookie ||
+      pair.right.sessionCookie !== source.right.issuedSessionCookie ||
+      pair.left.startedAt < source.left.finishedAt ||
+      pair.right.startedAt < source.right.finishedAt ||
+      pair.a.responseStatus !== 200 ||
+      pair.b.responseStatus !== 200 ||
+      !record(a) ||
+      !record(b)
+    )
+      continue;
+
+    if (
+      operation === "get-session" &&
+      pair.a.method === "GET" &&
+      record(a.session) &&
+      record(b.session) &&
+      record(a.user) &&
+      record(b.user) &&
+      a.user.id === a.session.userId &&
+      b.user.id === b.session.userId &&
+      typeof a.session.token === "string" &&
+      typeof b.session.token === "string" &&
+      issuedCookie(source.left.issuedSessionCookie, a.session.token, authPath) &&
+      issuedCookie(source.right.issuedSessionCookie, b.session.token, authPath)
+    ) {
+      verifiedSalesforceCallbacks.add(source);
+      collectResponseDates(a, b, source.left, source.right);
+    }
+
+    const field = "accessTokenExpiresAt";
+    if (
+      operation === "refresh-token" &&
+      verifiedSalesforceCallbacks.has(source) &&
+      pair.a.method === "POST" &&
+      a.accessToken === "family-refreshed-access" &&
+      b.accessToken === "family-refreshed-access" &&
+      isDate(a[field]) &&
+      isDate(b[field])
+    ) {
+      const owners = [physicalOwner(a, b)];
+      const av = a[field];
+      const bv = b[field];
+      if (
+        inWindows(Date.parse(av) - 3_600_000, Date.parse(bv) - 3_600_000, pair.left, pair.right)
+      ) {
+        approveDate(owners, field, av, bv);
+      } else {
+        invalidPhysicalDates.add(dateKey(owners[0]!, field, av, bv));
+      }
+    }
+  }
+
+  const invitationLifetime = context.organizationInvitationLifetimeMs;
+  if (invitationLifetime !== undefined) {
+    for (const { a, b, path, left, right } of tracePairs) {
+      if (
+        path !== "/__test/profiles/org-invite-life/api/auth/organization/invite-member" ||
+        a.method !== "POST" ||
+        a.responseStatus !== 200 ||
+        b.responseStatus !== 200 ||
+        !record(a.responseBody) ||
+        !record(b.responseBody)
+      )
+        continue;
+      const issued = a.responseBody;
+      const matched = b.responseBody;
+      if (
+        typeof issued.id !== "string" ||
+        typeof matched.id !== "string" ||
+        typeof issued.organizationId !== "string" ||
+        typeof matched.organizationId !== "string" ||
+        typeof issued.email !== "string" ||
+        typeof matched.email !== "string" ||
+        !isDate(issued.expiresAt) ||
+        !isDate(matched.expiresAt)
+      )
+        continue;
+      const owners = dateOwners(issued, matched);
+      if (
+        inWindows(
+          Date.parse(issued.expiresAt) - invitationLifetime,
+          Date.parse(matched.expiresAt) - invitationLifetime,
+          left,
+          right,
+        )
+      ) {
+        approveDate(owners, "expiresAt", issued.expiresAt, matched.expiresAt);
+      } else {
+        for (const owner of owners) {
+          invalidPhysicalDates.add(
+            dateKey(owner, "expiresAt", issued.expiresAt, matched.expiresAt),
+          );
+        }
+      }
+    }
+  }
 
   // Accepted empty server token inputs are literals, not issued credentials.
   // Admit only its original hook-frame copies from an intact transport receipt.
@@ -1392,15 +1521,124 @@ export function compareValues(
       : undefined;
   }
 
-  // This external keyring publishes freshly generated RSA keys through the real
-  // JWKS route. Its creation clock follows asynchronous key generation, not the
-  // scenario start. Bind each complete copy to immutable application SQL/event
-  // receipts, the public key and a genuine signature before admitting its dates.
+  function keyringOverrideToken(window: RequestWindow, profile: string): string | undefined {
+    const input = window.jwtKeyringInput;
+    if (
+      input?.profile !== profile ||
+      input.operation !== "api-sign-overrides" ||
+      input.absentRequest !== true
+    ) {
+      return undefined;
+    }
+    const response = controlBody(window, "jwt-keyring");
+    return typeof response?.token === "string" ? response.token : undefined;
+  }
+
+  function verifyKeyringToken(token: string, key: Record<string, unknown>, algorithm: string) {
+    const decoded = jwt(token);
+    if (
+      decoded?.header.kid !== key.kid ||
+      decoded?.header.alg !== algorithm ||
+      key.d !== undefined
+    ) {
+      return undefined;
+    }
+    try {
+      const input = token.slice(0, token.lastIndexOf("."));
+      if (
+        verify(
+          algorithm === "RS256" ? "RSA-SHA256" : null,
+          Buffer.from(input),
+          createPublicKey({ key: key as JsonWebKey, format: "jwk" }),
+          decoded.signature,
+        )
+      ) {
+        return decoded.payload;
+      }
+    } catch {
+      return undefined;
+    }
+  }
+
+  // Match generated claims against the actual signing request and published key.
+  const keyringClaimReceipts: { left: string; right: string }[] = [];
+  const claimProfile = "jwt-keyring-claims";
+  for (const signing of tracePairs) {
+    if (
+      signing.path !== "/__test/jwt-keyring" ||
+      signing.a.method !== "POST" ||
+      signing.a.responseStatus !== 200 ||
+      signing.b.responseStatus !== 200
+    ) {
+      continue;
+    }
+    const claims = (window: RequestWindow, side: "a" | "b") => {
+      const token = keyringOverrideToken(window, claimProfile);
+      const input = window.jwtKeyringInput;
+      if (
+        !token ||
+        !input ||
+        !record(input.payload) ||
+        Object.hasOwn(input.payload, "exp") ||
+        Object.hasOwn(input.payload, "iat")
+      ) {
+        return undefined;
+      }
+      const override = input.overrideOptions;
+      const duration =
+        override === undefined
+          ? 10800
+          : record(override) && record(override.jwt)
+            ? override.jwt.expirationTime === "2h"
+              ? 7200
+              : !Object.hasOwn(override.jwt, "expirationTime")
+                ? 900
+                : undefined
+            : undefined;
+      if (duration === undefined) return undefined;
+      for (const publication of tracePairs) {
+        const response = publication[side];
+        if (
+          publication.path !== `/__test/profiles/${claimProfile}/api/auth/jwks` ||
+          response.method !== "GET" ||
+          response.responseStatus !== 200 ||
+          !record(response.responseBody) ||
+          !Array.isArray(response.responseBody.keys)
+        ) {
+          continue;
+        }
+        for (const key of response.responseBody.keys) {
+          if (!record(key) || key.kty !== "OKP" || key.crv !== "Ed25519") continue;
+          const payload = verifyKeyringToken(token, key, "EdDSA");
+          if (
+            !payload ||
+            Object.hasOwn(payload, "iat") ||
+            typeof payload.exp !== "number" ||
+            !Number.isInteger(payload.exp) ||
+            payload.exp - duration < Math.floor(window.startedAt / 1000) ||
+            payload.exp - duration > Math.floor(window.finishedAt / 1000) ||
+            !Object.entries(input.payload).every(
+              ([name, value]) => stableJSON(payload[name]) === stableJSON(value),
+            )
+          ) {
+            continue;
+          }
+          return stableJSON(payload);
+        }
+      }
+    };
+    const left = claims(signing.left, "a");
+    const right = claims(signing.right, "b");
+    if (left !== undefined && right !== undefined) keyringClaimReceipts.push({ left, right });
+  }
+
+  // Bind generated key dates to adapter receipts, a public key and a signature.
   for (const keyringProfile of [
     "jwt-keyring-plain",
     "jwt-keyring-standard",
     "jwt-keyring-empty-subject",
     "jwt-keyring-null-subject",
+    claimProfile,
   ]) {
     const keyringPath = `/__test/profiles/${keyringProfile}/api/auth`;
     const plain = keyringProfile === "jwt-keyring-plain";
@@ -1610,12 +1848,6 @@ export function compareValues(
             !record(b.publicKey) ||
             !isDate(a.createdAt) ||
             !isDate(b.createdAt) ||
-            !inWindows(
-              Date.parse(a.createdAt),
-              Date.parse(b.createdAt),
-              producer.left,
-              producer.right,
-            ) ||
             ![a, b].every((row) => {
               if (!plain) return row.expiresAt === null;
               if (!isDate(row.expiresAt)) return false;
@@ -1626,7 +1858,7 @@ export function compareValues(
             return;
           }
           const published = (response: Record<string, unknown>, row: Record<string, unknown>) =>
-            (response.keys as unknown[]).some(
+            (response.keys as unknown[]).find(
               (key) =>
                 record(key) &&
                 key.kid === row.id &&
@@ -1637,29 +1869,71 @@ export function compareValues(
                   : key.kty === "OKP" && key.crv === "Ed25519" && key.x === row.publicKey.x) &&
                 key.d === undefined,
             );
-          const created = (state: Record<string, unknown>, row: Record<string, unknown>) =>
+          const created = (
+            state: Record<string, unknown>,
+            row: Record<string, unknown>,
+            serverOnly: boolean,
+          ) =>
             (state.events as unknown[]).some(
               (event) =>
                 record(event) &&
                 event.operation === "create" &&
                 event.profile === keyringProfile &&
                 record(event.context) &&
-                event.context.path === "/jwks" &&
-                event.context.method === "GET" &&
+                (serverOnly
+                  ? event.context.path === "virtual:" &&
+                    event.context.method === null &&
+                    event.context.marker === null
+                  : event.context.path === "/jwks" && event.context.method === "GET") &&
                 record(event.key) &&
                 event.key.alg === algorithm &&
                 event.key.createdAt === row.createdAt &&
                 event.key.expiresAt === row.expiresAt &&
                 sameKeyringValue(event.key.publicKey, row.publicKey),
             );
-          if (
-            published(producer.a.responseBody as Record<string, unknown>, a) &&
-            published(producer.b.responseBody as Record<string, unknown>, b) &&
-            created(body.left, a) &&
-            created(body.right, b) &&
+          const leftKey = published(producer.a.responseBody as Record<string, unknown>, a);
+          const rightKey = published(producer.b.responseBody as Record<string, unknown>, b);
+          if (!record(leftKey) || !record(rightKey)) return;
+          const fromJwks =
+            inWindows(
+              Date.parse(a.createdAt),
+              Date.parse(b.createdAt),
+              producer.left,
+              producer.right,
+            ) &&
+            created(body.left, a, false) &&
+            created(body.right, b, false) &&
             keyringSignature(a, "a", context.leftBaseURL) &&
-            keyringSignature(b, "b", context.rightBaseURL)
-          ) {
+            keyringSignature(b, "b", context.rightBaseURL);
+          const closedSigning =
+            (plain || keyringProfile === claimProfile) &&
+            created(body.left, a, true) &&
+            created(body.right, b, true) &&
+            tracePairs.some((signing) => {
+              if (
+                signing.path !== "/__test/jwt-keyring" ||
+                signing.a.method !== "POST" ||
+                signing.a.responseStatus !== 200 ||
+                signing.b.responseStatus !== 200 ||
+                !inWindows(
+                  Date.parse(a.createdAt as string),
+                  Date.parse(b.createdAt as string),
+                  signing.left,
+                  signing.right,
+                )
+              ) {
+                return false;
+              }
+              const leftToken = keyringOverrideToken(signing.left, keyringProfile);
+              const rightToken = keyringOverrideToken(signing.right, keyringProfile);
+              return (
+                !!leftToken &&
+                !!rightToken &&
+                !!verifyKeyringToken(leftToken, leftKey, algorithm) &&
+                !!verifyKeyringToken(rightToken, rightKey, algorithm)
+              );
+            });
+          if (fromJwks || closedSigning) {
             keyringReceipts.push({ left: a, right: b });
           }
         });
@@ -5158,8 +5432,16 @@ export function compareValues(
         const errorPath = path.replace(".responseErrorBody.", ".responseBody.");
         const leftPath = traceEndpoint(normalizedLeft, errorPath);
         const rightPath = traceEndpoint(normalizedRight, errorPath);
-        const leftOwner = /^unable to provide scopes to (\S+)$/.exec(a)?.[1];
-        const rightOwner = /^unable to provide scopes to (\S+)$/.exec(b)?.[1];
+        const missingLink = /^client (\S+) is not linked to resource\(s\) (.+)$/;
+        const leftLink = missingLink.exec(a);
+        const rightLink = missingLink.exec(b);
+        const sameResource = leftLink && rightLink && leftLink[2] === rightLink[2];
+        const leftOwner =
+          /^unable to provide scopes to (\S+)$/.exec(a)?.[1] ??
+          (sameResource ? leftLink[1] : undefined);
+        const rightOwner =
+          /^unable to provide scopes to (\S+)$/.exec(b)?.[1] ??
+          (sameResource ? rightLink[1] : undefined);
         if (
           leftPath === "/__test/server-api/oauth-provider-clients" &&
           rightPath === leftPath &&
@@ -5990,6 +6272,12 @@ export function compareValues(
       const remoteDefaultExpiry =
         remoteJwtDefaultCopy(a, leftRemoteJwt, path) &&
         remoteJwtDefaultCopy(b, rightRemoteJwt, path);
+      const keyringDefaultExpiry =
+        jwtClaims &&
+        path.startsWith("observation.") &&
+        keyringClaimReceipts.some(
+          (receipt) => receipt.left === stableJSON(a) && receipt.right === stableJSON(b),
+        );
 
       if (
         jwtClaims &&
@@ -6087,9 +6375,7 @@ export function compareValues(
           (leftEntities.has(a.sub) || rightEntities.has(b.sub))
         ) {
           identity(a.sub, b.sub, childPath, "entity");
-        } else if (remoteDefaultExpiry && childKey === "exp") {
-          // Both complete claims are authenticated against their actual issuing
-          // request, including the exact 900-second default and unchanged iat.
+        } else if ((remoteDefaultExpiry || keyringDefaultExpiry) && childKey === "exp") {
           continue;
         } else if (
           runtimeDates &&

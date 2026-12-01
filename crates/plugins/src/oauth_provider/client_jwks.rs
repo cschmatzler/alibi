@@ -16,6 +16,16 @@ pub struct OAuthClientMetadataAbortSignal {
     receiver: watch::Receiver<bool>,
     _keepalive: watch::Sender<bool>,
 }
+pub(super) fn metadata_fetch_abort_signal() -> (OAuthClientMetadataAbortSignal, watch::Sender<bool>)
+{
+    let (sender, receiver) = watch::channel(false);
+    let signal = OAuthClientMetadataAbortSignal {
+        receiver,
+        _keepalive: sender.clone(),
+    };
+    (signal, sender)
+}
+
 impl OAuthClientMetadataAbortSignal {
     #[must_use]
     pub fn aborted(&self) -> bool {
@@ -68,7 +78,7 @@ struct Entry {
     failure: Option<(i64, FetchFailure)>,
 }
 #[derive(Clone, Copy, Debug)]
-enum FetchFailure {
+pub(super) enum FetchFailure {
     Invalid,
     Rejected,
     Transient,
@@ -88,7 +98,9 @@ struct CacheState {
 pub(super) struct Cache(Mutex<CacheState>);
 impl Cache {
     fn state(&self) -> AuthResult<std::sync::MutexGuard<'_, CacheState>> {
-        self.0.lock().map_err(|_| AuthError::internal("JWKS cache unavailable"))
+        self.0
+            .lock()
+            .map_err(|_| AuthError::internal("JWKS cache unavailable"))
     }
 
     pub(super) fn sequence(&self) -> AuthResult<u64> {
@@ -128,11 +140,19 @@ impl Cache {
                         tokio::time::timeout(
                             std::time::Duration::from_secs(6),
                             fetch(&uri, fetcher),
-                        ).await.unwrap_or(Err(FetchFailure::Transport))
-                    }.boxed().shared();
+                        )
+                        .await
+                        .unwrap_or(Err(FetchFailure::Transport))
+                    }
+                    .boxed()
+                    .shared();
                     let started = chrono::Utc::now().timestamp_millis();
-                    state.pending.retain(|_, (_, started_at, _)| started.saturating_sub(*started_at) < 6_000);
-                    _ = state.pending.insert(key.to_owned(), (sequence, started, pending.clone()));
+                    state.pending.retain(|_, (_, started_at, _)| {
+                        started.saturating_sub(*started_at) < 6_000
+                    });
+                    _ = state
+                        .pending
+                        .insert(key.to_owned(), (sequence, started, pending.clone()));
                     (sequence, started, pending, false)
                 }
             };
@@ -143,14 +163,24 @@ impl Cache {
             {
                 return Ok(Ok(current.jwks.clone()));
             }
-            if state.pending.get(key).is_some_and(|(current, _, _)| *current == sequence) {
+            if state
+                .pending
+                .get(key)
+                .is_some_and(|(current, _, _)| *current == sequence)
+            {
                 _ = state.pending.remove(key);
                 match &result {
                     Ok(jwks) => {
                         _ = state.entries.shift_remove(key);
-                        _ = state.entries.insert(key.to_owned(), Entry {
-                            jwks: jwks.clone(), fetched_at: started, sequence, failure: None,
-                        });
+                        _ = state.entries.insert(
+                            key.to_owned(),
+                            Entry {
+                                jwks: jwks.clone(),
+                                fetched_at: started,
+                                sequence,
+                                failure: None,
+                            },
+                        );
                         if state.entries.len() > 500 {
                             _ = state.entries.shift_remove_index(0);
                         }
@@ -159,8 +189,13 @@ impl Cache {
                     Err(failure) => {
                         if let Some(entry) = state.entries.get_mut(key)
                             && entry.sequence <= sequence
-                            && (!matches!(entry.failure, Some((_, FetchFailure::Invalid | FetchFailure::Rejected)))
-                                || matches!(failure, FetchFailure::Invalid | FetchFailure::Rejected))
+                            && (!matches!(
+                                entry.failure,
+                                Some((_, FetchFailure::Invalid | FetchFailure::Rejected))
+                            ) || matches!(
+                                failure,
+                                FetchFailure::Invalid | FetchFailure::Rejected
+                            ))
                         {
                             entry.failure = Some((chrono::Utc::now().timestamp_millis(), *failure));
                         }
@@ -223,16 +258,20 @@ pub(super) async fn get<S: AuthSchema>(
     let discovery = owner(client).and_then(|id| provider.client_discovery(id));
     let fetcher = discovery.and_then(super::OAuthClientDiscovery::metadata_resource_fetch);
     if owner(client).is_some() && fetcher.is_none() {
-        return Ok(Err("client discovery does not provide a metadata resource transport"));
+        return Ok(Err(
+            "client discovery does not provide a metadata resource transport",
+        ));
     }
     if let Some(error) = super::clients::remote_key_uri_error(uri) {
         return Ok(Err(error));
     }
     if !ctx.config.is_redirect_target_trusted(uri) {
         let trusted = match owner(client) {
-            Some(id) => provider.allows_discovered_jwks_origin(
-                ctx, request, id, &client.client_id, uri,
-            ).await,
+            Some(id) => {
+                provider
+                    .allows_discovered_jwks_origin(ctx, request, id, &client.client_id, uri)
+                    .await
+            }
             None => false,
         };
         if !trusted {
@@ -250,8 +289,10 @@ pub(super) async fn get<S: AuthSchema>(
         .map_or(0.0, |seconds| seconds.min(86_400.0) * 1000.0);
     if let Some(entry) = &cached {
         let age = now.saturating_sub(entry.fetched_at);
-        if age < FRESH_MS || (age >= DEFAULT_STALE_MS && age as f64 <= stale_ms
-            && matches!(entry.failure, Some((failed_at, FetchFailure::Transient))
+        if age < FRESH_MS
+            || (age >= DEFAULT_STALE_MS
+                && age as f64 <= stale_ms
+                && matches!(entry.failure, Some((failed_at, FetchFailure::Transient))
                 if now.saturating_sub(failed_at) < 60_000))
         {
             return Ok(Ok(entry.jwks.clone()));
@@ -288,13 +329,17 @@ pub(super) async fn refetch(
     let Some(uri) = uri(client) else {
         return Ok(None);
     };
-    let fetcher = owner(client).and_then(|id| provider.client_discovery(id))
+    let fetcher = owner(client)
+        .and_then(|id| provider.client_discovery(id))
         .and_then(super::OAuthClientDiscovery::metadata_resource_fetch);
     if owner(client).is_some() && fetcher.is_none() {
         return Ok(None);
     }
-    Ok(provider.client_jwks.load(&cache_key(client, uri), uri, fetcher, min_sequence)
-        .await?.ok())
+    Ok(provider
+        .client_jwks
+        .load(&cache_key(client, uri), uri, fetcher, min_sequence)
+        .await?
+        .ok())
 }
 struct AbortTimer(tokio::task::JoinHandle<()>);
 impl Drop for AbortTimer {
@@ -306,11 +351,7 @@ async fn fetch(
     uri: &str,
     transport: Option<Arc<dyn OAuthClientMetadataResourceFetch>>,
 ) -> FetchResult {
-    let (sender, receiver) = watch::channel(false);
-    let signal = OAuthClientMetadataAbortSignal {
-        receiver,
-        _keepalive: sender.clone(),
-    };
+    let (signal, sender) = metadata_fetch_abort_signal();
     let _timer = AbortTimer(tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         _ = sender.send(true);
@@ -369,7 +410,12 @@ async fn fetch(
         return Err(FetchFailure::Rejected);
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.response.chunk().await.map_err(|error| transport_failure(&error, signal.aborted()))? {
+    while let Some(chunk) = response
+        .response
+        .chunk()
+        .await
+        .map_err(|error| transport_failure(&error, signal.aborted()))?
+    {
         if bytes.len().saturating_add(chunk.len()) > MAX_BYTES {
             return Err(FetchFailure::Rejected);
         }
@@ -389,28 +435,47 @@ async fn fetch(
         && super::clients::public_jwks_error(&parsed).is_none();
     valid.then_some(parsed).ok_or(FetchFailure::Invalid)
 }
-fn transport_failure(
+pub(super) fn transport_failure(
     error: &(dyn std::error::Error + 'static),
     aborted: bool,
 ) -> FetchFailure {
     let mut current = Some(error);
     while let Some(error) = current {
-        if error.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_timeout)
+        if error
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_timeout)
             || error.downcast_ref::<std::io::Error>().is_some_and(|error| {
                 use std::io::ErrorKind;
-                matches!(error.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionRefused
-                    | ErrorKind::TimedOut | ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable
-                    | ErrorKind::BrokenPipe)
+                matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionRefused
+                        | ErrorKind::TimedOut
+                        | ErrorKind::HostUnreachable
+                        | ErrorKind::NetworkUnreachable
+                        | ErrorKind::BrokenPipe
+                )
             })
         {
             return FetchFailure::Transient;
         }
-        if let Some(AuthError::Api { code: Some(code), .. }) = error.downcast_ref::<AuthError>()
-            && (matches!(code.as_str(), "EAI_AGAIN" | "ECONNRESET" | "ECONNREFUSED"
-                | "ETIMEDOUT" | "EHOSTUNREACH" | "ENETUNREACH" | "EPIPE"
-                | "UND_ERR_CONNECT_TIMEOUT" | "UND_ERR_HEADERS_TIMEOUT"
-                | "UND_ERR_BODY_TIMEOUT" | "UND_ERR_SOCKET")
-                || (aborted && code == "ERR_CIMD_REQUEST_ABORTED"))
+        if let Some(AuthError::Api {
+            code: Some(code), ..
+        }) = error.downcast_ref::<AuthError>()
+            && (matches!(
+                code.as_str(),
+                "EAI_AGAIN"
+                    | "ECONNRESET"
+                    | "ECONNREFUSED"
+                    | "ETIMEDOUT"
+                    | "EHOSTUNREACH"
+                    | "ENETUNREACH"
+                    | "EPIPE"
+                    | "UND_ERR_CONNECT_TIMEOUT"
+                    | "UND_ERR_HEADERS_TIMEOUT"
+                    | "UND_ERR_BODY_TIMEOUT"
+                    | "UND_ERR_SOCKET"
+            ) || (aborted && code == "ERR_CIMD_REQUEST_ABORTED"))
         {
             return FetchFailure::Transient;
         }

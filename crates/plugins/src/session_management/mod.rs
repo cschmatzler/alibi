@@ -914,7 +914,11 @@ pub(crate) async fn list_sessions_core(
 ) -> AuthResult<Vec<SessionView>> {
     let sessions = ctx
         .database
-        .get_active_user_sessions_record(user_id.as_ref())
+        .list_user_sessions_record(
+            user_id.as_ref(),
+            true,
+            ctx.config.advanced.database.default_find_many_limit,
+        )
         .await?;
     let now = chrono::Utc::now();
     let mut sessions: Vec<_> = sessions
@@ -968,10 +972,18 @@ pub(crate) async fn revoke_other_sessions_core(
     current_session: &impl AuthSession,
     ctx: &AuthContext<impl alibi_core::AuthSchema>,
 ) -> AuthResult<StatusResponse> {
-    let all_sessions = ctx.session_manager().list_user_sessions(user_id).await?;
+    let all_sessions = ctx
+        .database
+        .list_user_sessions_record(
+            user_id.as_ref(),
+            false,
+            ctx.config.advanced.database.default_find_many_limit,
+        )
+        .await?;
+    let now = chrono::Utc::now();
     let tokens: Vec<String> = all_sessions
         .into_iter()
-        .filter(|session| session.token() != current_session.token())
+        .filter(|session| session.expires_at() > now && session.token() != current_session.token())
         .map(|session| session.token().to_owned())
         .collect();
     let count = tokens.len();

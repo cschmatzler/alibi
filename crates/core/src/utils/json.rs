@@ -1250,7 +1250,10 @@ fn ordinary_entries(map: JsObject) -> Result<Vec<(String, JsValue)>, serde_json:
         .collect()
 }
 
-fn array_index(name: &str) -> Option<u32> {
+/// Return the array index for a canonical JavaScript property name.
+#[doc(hidden)]
+#[must_use]
+pub fn array_index(name: &str) -> Option<u32> {
     let index = name.parse::<u32>().ok()?;
     (index != u32::MAX && index.to_string() == name).then_some(index)
 }

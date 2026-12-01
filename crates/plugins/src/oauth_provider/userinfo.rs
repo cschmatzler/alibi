@@ -310,7 +310,7 @@ impl OAuthProviderPlugin {
 /// Fit a runtime message into RFC 6750 §3's `error_description` character set:
 /// `"` becomes `'`, other excluded characters become spaces, and an empty
 /// result is omitted.
-fn challenge_description(description: &str) -> Option<String> {
+pub(super) fn challenge_description(description: &str) -> Option<String> {
     let replaced = description
         .chars()
         .map(|c| match c {

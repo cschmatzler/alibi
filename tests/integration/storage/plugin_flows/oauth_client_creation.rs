@@ -339,12 +339,14 @@ async fn oauth_client_id_generator_controls_persisted_ids_and_preserves_empty_ou
                     .with_query(&json!({"client_id":expected}))?,
                 options(),
             )
-            .await?
-            .into_response()?;
-        assert_eq!(read.status, 200);
-        assert_eq!(body(&read)["client_id"], expected);
-        assert!(body(&read).get("client_secret").is_none());
-        if !empty {
+            .await;
+        if empty {
+            assert_eq!(read.unwrap_err().error.status_code(), 404);
+        } else {
+            let read = read?.into_response()?;
+            assert_eq!(read.status, 200);
+            assert_eq!(body(&read)["client_id"], expected);
+            assert!(body(&read).get("client_secret").is_none());
             let public=auth.dispatch_endpoint(ServerEndpoint::<Value>::new("oauth-provider","createOAuthClient").with_body(&json!({"redirect_uris":["https://app.fixture.test/callback"],"token_endpoint_auth_method":"none"}))?,options()).await?.into_response()?;
             assert_eq!(public.status, 201);
             assert_eq!(body(&public)["client_id"], "operator-client-2");

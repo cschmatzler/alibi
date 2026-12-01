@@ -151,7 +151,10 @@ pub(super) async fn provider_verification_output<M: SeaOrmUserModel, C: Connecti
     .transpose()
 }
 
-fn user_json_column<M: SeaOrmUserModel>(config: &alibi_core::AuthConfig, column: M::Column) -> bool {
+fn user_json_column<M: SeaOrmUserModel>(
+    config: &alibi_core::AuthConfig,
+    column: M::Column,
+) -> bool {
     use sea_orm::Iden;
 
     let physical = column.to_string();
@@ -219,11 +222,10 @@ async fn save_provider_user<M: SeaOrmUserModel, C: ConnectionTrait>(
                 column.def().get_column_type(),
                 sea_orm::sea_query::ColumnType::Json | sea_orm::sea_query::ColumnType::JsonBinary
             )
-            && !(db.get_database_backend() == sea_orm::DbBackend::Postgres
-                && matches!(
-                    column.def().get_column_type(),
-                    sea_orm::sea_query::ColumnType::Text
-                ))
+            && !crate::additional_fields::uses_postgres_text_parameter(
+                db.get_database_backend(),
+                &column,
+            )
         {
             return Err(AuthError::internal("Unsupported native user SQL parameter"));
         }
@@ -232,9 +234,10 @@ async fn save_provider_user<M: SeaOrmUserModel, C: ConnectionTrait>(
                 column.def().get_column_type(),
                 sea_orm::sea_query::ColumnType::Json | sea_orm::sea_query::ColumnType::JsonBinary
             );
-        let json_text = db.get_database_backend() == sea_orm::DbBackend::Postgres
-            && matches!(column.def().get_column_type(), sea_orm::sea_query::ColumnType::Text)
-            && json_column(column);
+        let json_text = crate::additional_fields::uses_postgres_text_parameter(
+            db.get_database_backend(),
+            &column,
+        ) && json_column(column);
         let parameter = if json_parameter || json_text {
             Some(sea_orm::Value::String(
                 alibi_core::store::postgres_parameter::json_write_parameter(&raw)?
@@ -442,11 +445,6 @@ async fn stage_provider_text<M: SeaOrmUserModel, C: ConnectionTrait>(
         let Some(raw) = raw.filter(|value| !value.is_undefined()) else {
             continue;
         };
-        if raw.is_array() || raw.is_object() {
-            return Err(AuthError::internal(
-                "Unsupported provider text SQL parameter",
-            ));
-        }
         let column = if field == "name" {
             Some(M::name_column())
         } else {
@@ -455,6 +453,16 @@ async fn stage_provider_text<M: SeaOrmUserModel, C: ConnectionTrait>(
         .ok_or_else(|| {
             AuthError::internal("The user model does not expose its provider text column")
         })?;
+        if (raw.is_array() || raw.is_object())
+            && !crate::additional_fields::uses_postgres_text_parameter(
+                db.get_database_backend(),
+                &column,
+            )
+        {
+            return Err(AuthError::internal(
+                "Unsupported provider text SQL parameter",
+            ));
+        }
         let value =
             crate::additional_fields::raw_value(&alibi_core::utils::json::JsValue::from(raw))?;
         let value = crate::additional_fields::prepare_value(db, &column, value).await?;
@@ -599,7 +607,10 @@ where
                 continue;
             }
             let value = if backend == sea_orm::DbBackend::Postgres
-                && matches!(column.def().get_column_type(), sea_orm::sea_query::ColumnType::Text)
+                && matches!(
+                    column.def().get_column_type(),
+                    sea_orm::sea_query::ColumnType::Text
+                )
                 && user_json_column::<S::User>(self.config(), column)
             {
                 sea_orm::Value::String(
@@ -647,7 +658,10 @@ where
         let field = user_filter::field(filter_field);
         let column = S::User::list_users_column(field)
             .ok_or_else(|| AuthError::bad_request("User filter field has no configured column"))?;
-        if matches!(value, UserFilterValue::Native(alibi_core::utils::json::JsValue::Null)) {
+        if matches!(
+            value,
+            UserFilterValue::Native(alibi_core::utils::json::JsValue::Null)
+        ) {
             match operator {
                 "eq" => return Ok(Expr::col(column).is_null()),
                 "ne" => return Ok(Expr::col(column).is_not_null()),

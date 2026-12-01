@@ -99,7 +99,10 @@ impl OAuthAccountSelection {
         let account = match self {
             Self::Id(account_id) => ctx
                 .database
-                .get_user_accounts_record(user_id)
+                .list_user_accounts_record(
+                    user_id,
+                    ctx.config.advanced.database.default_find_many_limit,
+                )
                 .await?
                 .iter()
                 .find(|account| account.id().as_ref() == account_id.as_str())

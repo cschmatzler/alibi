@@ -81,7 +81,7 @@ impl JwtPlugin {
         )?)
     }
 
-    pub(in crate::jwt) async fn jwks_value(
+    pub(crate) async fn jwks_value(
         &self,
         request: Option<&AuthRequest>,
         ctx: &AuthContext<impl AuthSchema>,

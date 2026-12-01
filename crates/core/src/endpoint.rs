@@ -639,7 +639,8 @@ impl EndpointResponse {
                 )?;
                 if self.error_body_absent {
                     response.body.clear();
-                } else if let Some(body) = &self.error_body {
+                } else if let Some(body) = self.error_body.as_ref().or_else(|| error.api_document())
+                {
                     response.body = crate::utils::json::stringify(body)?.unwrap_or_default();
                 }
                 response
@@ -763,9 +764,12 @@ impl EndpointResponse {
                 output: PhantomData,
             }),
             Err(error) => Err(EndpointError {
+                body: self
+                    .error_body
+                    .or_else(|| error.api_document().cloned())
+                    .map(Box::new),
                 error,
                 headers: Some(self.headers),
-                body: self.error_body.map(Box::new),
                 body_absent: self.error_body_absent,
             }),
         }
@@ -775,6 +779,12 @@ impl EndpointResponse {
 /// Installed application middleware for logical endpoint calls.
 #[async_trait::async_trait]
 pub trait EndpointHook<S: AuthSchema>: Send + Sync {
+    /// Emit a separate hook span. Core endpoint implementation details can
+    /// opt out while remaining part of the parent endpoint's trace.
+    fn trace_as_endpoint_hook(&self) -> bool {
+        true
+    }
+
     /// Matchers observe raw logical context, before middleware normalization.
     /// # Errors
     /// Returns an application matcher error, which dispatch logs and masks.
@@ -946,9 +956,9 @@ pub struct EndpointError {
 impl From<AuthError> for EndpointError {
     fn from(error: AuthError) -> Self {
         Self {
+            body: error.api_document().cloned().map(Box::new),
             error,
             headers: None,
-            body: None,
             body_absent: false,
         }
     }
@@ -969,7 +979,10 @@ impl std::error::Error for EndpointError {
 /// Intentional endpoint/API errors continue through after hooks; ordinary failures propagate.
 #[must_use]
 pub fn is_endpoint_api_error(error: &AuthError) -> bool {
-    matches!(error, AuthError::Api { .. } | AuthError::Upstream { .. }) || error.status_code() < 500
+    matches!(
+        error,
+        AuthError::Api { .. } | AuthError::ApiDocument { .. } | AuthError::Upstream { .. }
+    ) || error.status_code() < 500
 }
 
 tokio::task_local! { static ENDPOINT_CALL_CONTEXT: Option<EndpointCall>; }

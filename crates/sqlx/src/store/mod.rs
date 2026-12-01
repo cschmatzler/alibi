@@ -578,6 +578,7 @@ mod oauth_clients;
 mod organization_roles;
 mod organizations;
 mod passkeys;
+pub(crate) mod schema_check;
 mod sessions;
 mod teams;
 mod two_factor;
@@ -1290,6 +1291,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct SqlxStore<S: AuthSchema> {
     config: Arc<AuthConfig>,
+    schema_validation: Arc<alibi_core::store::schema_validation::SchemaValidation>,
     pool: SqlxPool,
     hooks: Vec<Arc<dyn DatabaseHooks<S, SqlxBackend>>>,
     organization_models: OrganizationModels,
@@ -1305,9 +1307,11 @@ impl<S: AuthSchema> std::fmt::Debug for SqlxStore<S> {
 impl<S: AuthSchema> SqlxStore<S> {
     #[must_use]
     pub fn new(config: impl Into<Arc<AuthConfig>>, pool: impl Into<SqlxPool>) -> Self {
+        let pool = pool.into();
         Self {
             config: config.into(),
-            pool: pool.into(),
+            schema_validation: Arc::new(schema_check::validation(&pool)),
+            pool,
             hooks: Vec::new(),
             organization_models: crate::OrganizationModels::default(),
             _schema: PhantomData,
@@ -1416,70 +1420,79 @@ impl<S: AuthSchema> SqlxStore<S> {
 /// the `SeaORM` adapter also records.
 #[async_trait]
 impl<S: AuthSchema> SchemaMigrator for SqlxStore<S> {
+    async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
+        SqlxStore::migrate_stripe(self, organizations).await
+    }
+
     async fn migrate(&self) -> AuthResult<()> {
-        migrator::run_migrations_scoped(&self.pool, &self.config).await?;
-        if self.config.advanced.database.serial_ids() {
-            let [ddl, _] = alibi_core::config::serial_id_statements("", "", false);
-            let exec = self.exec();
-            _ = exec.execute(Sql::with(exec.engine(), &ddl)).await?;
-        }
-        if let Some(mapping) = &self.config.advanced.database.two_factor {
-            let commands = mapping.migration_statements()?;
-            self.in_transaction(false, async move |tx| {
-                let exec = Exec::tx(tx);
-                if migrator::has_table(exec, "twoFactor").await? {
-                    for command in commands {
-                        _ = exec.execute(Sql::with(exec.engine(), &command)).await?;
+        let result = async {
+            migrator::run_migrations_scoped(&self.pool, &self.config).await?;
+            if self.config.advanced.database.serial_ids() {
+                let [ddl, _] = alibi_core::config::serial_id_statements("", "", false);
+                let exec = self.exec();
+                _ = exec.execute(Sql::with(exec.engine(), &ddl)).await?;
+            }
+            if let Some(mapping) = &self.config.advanced.database.two_factor {
+                let commands = mapping.migration_statements()?;
+                self.in_transaction(false, async move |tx| {
+                    let exec = Exec::tx(tx);
+                    if migrator::has_table(exec, "twoFactor").await? {
+                        for command in commands {
+                            _ = exec.execute(Sql::with(exec.engine(), &command)).await?;
+                        }
                     }
-                }
-                Ok(())
-            })
-            .await?;
-        }
-        if let Some(mapping) = &self.config.advanced.database.sso_provider {
-            let commands = mapping.migration_statements()?;
-            self.in_transaction(false, async move |tx| {
-                let exec = Exec::tx(tx);
-                if migrator::has_table(exec, "ssoProvider").await? {
-                    for command in commands {
-                        _ = exec.execute(Sql::with(exec.engine(), &command)).await?;
+                    Ok(())
+                })
+                .await?;
+            }
+            if let Some(mapping) = &self.config.advanced.database.sso_provider {
+                let commands = mapping.migration_statements()?;
+                self.in_transaction(false, async move |tx| {
+                    let exec = Exec::tx(tx);
+                    if migrator::has_table(exec, "ssoProvider").await? {
+                        for command in commands {
+                            _ = exec.execute(Sql::with(exec.engine(), &command)).await?;
+                        }
                     }
-                }
-                Ok(())
-            })
-            .await?;
-        }
+                    Ok(())
+                })
+                .await?;
+            }
 
-        let storage = &self.config.advanced.database;
-        alibi_core::store::validate_sso_fields(storage)?;
-        if !storage.sso_provider_fields.0.is_empty() {
-            let table = storage
-                .sso_provider
-                .as_ref()
-                .map_or("ssoProvider", |mapping| mapping.table_name.as_str());
-            self.in_transaction(false, async move |tx| {
-                let exec = Exec::tx(tx);
-                for (name, field) in &storage.sso_provider_fields.0 {
-                    let column = alibi_core::store::sso_field_column(name, field);
-                    if !migrator::has_column(exec, table, column).await? {
-                        let definition = alibi_core::store::sso_field_definition(
-                            name,
-                            field,
-                            exec.engine() == crate::pool::Engine::Postgres,
-                        )?;
-                        let mut ddl = Sql::with(exec.engine(), "ALTER TABLE ");
-                        ddl.ident(table);
-                        ddl.push(" ADD COLUMN ");
-                        ddl.push(&definition);
-                        _ = exec.execute(ddl).await?;
+            let storage = &self.config.advanced.database;
+            alibi_core::store::validate_sso_fields(storage)?;
+            if !storage.sso_provider_fields.0.is_empty() {
+                let table = storage
+                    .sso_provider
+                    .as_ref()
+                    .map_or("ssoProvider", |mapping| mapping.table_name.as_str());
+                self.in_transaction(false, async move |tx| {
+                    let exec = Exec::tx(tx);
+                    for (name, field) in &storage.sso_provider_fields.0 {
+                        let column = alibi_core::store::sso_field_column(name, field);
+                        if !migrator::has_column(exec, table, column).await? {
+                            let definition = alibi_core::store::sso_field_definition(
+                                name,
+                                field,
+                                exec.engine() == crate::pool::Engine::Postgres,
+                            )?;
+                            let mut ddl = Sql::with(exec.engine(), "ALTER TABLE ");
+                            ddl.ident(table);
+                            ddl.push(" ADD COLUMN ");
+                            ddl.push(&definition);
+                            _ = exec.execute(ddl).await?;
+                        }
                     }
-                }
-                Ok(())
-            })
-            .await?;
-        }
+                    Ok(())
+                })
+                .await?;
+            }
 
-        Ok(())
+            Ok(())
+        }
+        .await;
+        self.schema_validation.invalidate();
+        result
     }
 }
 
@@ -1766,8 +1779,31 @@ where
         alibi_core::store::ScimGroupRecord,
         Vec<alibi_core::store::ScimProjectionPreparedUser>,
     )> {
+        self.patch_scim_group_recording_claims(id, connection, domain, patch, roles, &mut None)
+            .await
+    }
+    async fn patch_scim_group_recording_claims(
+        &self,
+        id: &str,
+        connection: &str,
+        domain: &str,
+        patch: alibi_core::store::ScimGroupPatch,
+        roles: bool,
+        claims: &mut Option<alibi_core::store::ScimGroupKeyClaims>,
+    ) -> AuthResult<(
+        alibi_core::store::ScimGroupRecord,
+        Vec<alibi_core::store::ScimProjectionPreparedUser>,
+    )> {
         self.store
-            .patch_scim_group_with_exec(Exec::tx(self.tx), id, connection, domain, patch, roles)
+            .patch_scim_group_with_exec(
+                Exec::tx(self.tx),
+                id,
+                connection,
+                domain,
+                patch,
+                roles,
+                claims,
+            )
             .await
     }
     async fn replace_scim_group(
@@ -2187,6 +2223,31 @@ where
     S::Session: SqlxSessionModel,
     S::Verification: SqlxVerificationModel,
 {
+    fn schema_adapter_id(&self) -> &'static str {
+        "sqlx"
+    }
+
+    fn supports_schema_check(&self) -> bool {
+        true
+    }
+
+    async fn check_schema(&self) -> AuthResult<()> {
+        self.check_schema_tables(&[]).await
+    }
+
+    async fn check_schema_tables(
+        &self,
+        tables: &[alibi_core::store::schema_validation::ExpectedTable],
+    ) -> AuthResult<()> {
+        self.schema_validation
+            .check(tables, || schema_check::inspect(self, tables))
+            .await
+    }
+
+    fn stripe_subscriptions(&self) -> Option<&dyn alibi_core::store::StripeSubscriptionStore> {
+        Some(self)
+    }
+
     async fn transaction_boxed(
         &self,
         work: Box<TransactionWork<S>>,
@@ -2289,6 +2350,7 @@ pub(crate) fn bind_page(sql: &mut crate::sql::Sql, limit: Option<f64>, offset: O
 }
 
 mod sso;
+mod stripe;
 
 mod scim;
 mod scim_decommission;

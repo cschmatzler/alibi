@@ -1,6 +1,10 @@
 import { expect } from "vitest";
 import { z } from "zod";
 
+import {
+  assertExactJsonResponses,
+  openApiReferenceScript,
+} from "../../../support/assurance/exact-json";
 import type { FixtureProfile } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
@@ -23,6 +27,22 @@ const documentSchema = z
   })
   .passthrough();
 
+type FixtureFetch = (input: string) => Promise<Response>;
+
+async function assertPublishedSchema(
+  fetch: FixtureFetch,
+  baseURL: string,
+  reference: "server-api" | "html",
+) {
+  const raw = await fetch(`${baseURL}/api/auth/open-api/generate-schema`);
+  expect(raw.status).toBe(200);
+  const control = await fetch(
+    `${baseURL}/api/auth${reference === "html" ? "/reference" : "/__test/server-api/schema"}`,
+  );
+  expect(control.status).toBe(200);
+  return assertExactJsonResponses(raw, control, reference === "html" ? "openapi-html" : "json");
+}
+
 for (const profile of [
   "openapi-minimal",
   "openapi-last-login",
@@ -35,6 +55,9 @@ for (const profile of [
   "openapi-plugins",
   "openapi-plugins-teams",
   "openapi-plugins-configured",
+  "openapi-plugins-stripe-webhook",
+  "openapi-plugins-stripe",
+  "openapi-plugins-stripe-organization",
 ] as const) {
   compatScenario(
     `OpenAPI ${profile} generates the complete configured document and reference frame`,
@@ -43,7 +66,7 @@ for (const profile of [
       const response = await actor.fetch(`${ctx.baseURL}/api/auth/__test/server-api/schema`);
       expect(response.status).toBe(200);
       expect(response.headers.get("set-cookie")).toBeNull();
-      const schema = documentSchema.parse(await response.json());
+      const schema = documentSchema.parse(await response.clone().json());
 
       if (!profile.startsWith("openapi-plugins") && profile !== "openapi-custom-schema") {
         expect(Object.keys(schema.paths).sort()).toEqual(
@@ -88,9 +111,15 @@ for (const profile of [
       expect(schema.servers).toEqual([
         { url: `${ctx.baseURL}/__test/profiles/${profile}/api/auth` },
       ]);
-      expect(schema.paths["/get-session"]).toHaveProperty("get.operationId", "getSession");
-      expect(schema.paths["/get-session"]).toHaveProperty("post.operationId", "getSessionPost");
-      expect(schema.paths["/update-session"]).toHaveProperty("post.operationId", "updateSession");
+      expect(schema.paths).toHaveProperty(["/get-session", "get", "operationId"], "getSession");
+      expect(schema.paths).toHaveProperty(
+        ["/get-session", "post", "operationId"],
+        "getSessionPost",
+      );
+      expect(schema.paths).toHaveProperty(
+        ["/update-session", "post", "operationId"],
+        "updateSession",
+      );
       expect(schema.paths).not.toHaveProperty("/reference");
       expect(schema.paths).not.toHaveProperty("/open-api/generate-schema");
 
@@ -118,6 +147,53 @@ for (const profile of [
         expect(schema.paths).toHaveProperty("/multi-session/list-device-sessions");
         expect(schema.paths).toHaveProperty("/phone-number/verify");
         expect(schema.paths).toHaveProperty("/siwe/nonce");
+        if (profile.startsWith("openapi-plugins-stripe")) {
+          expect(schema.paths).toHaveProperty(
+            ["/stripe/webhook", "post", "operationId"],
+            "handleStripeWebhook",
+          );
+          expect(schema.components.schemas.User).toHaveProperty("properties.stripeCustomerId", {
+            type: "string",
+            readOnly: true,
+          });
+          if (profile === "openapi-plugins-stripe-webhook") {
+            expect(schema.paths).not.toHaveProperty("/subscription/upgrade");
+            expect(schema.components.schemas).not.toHaveProperty("Subscription");
+          } else {
+            expect(schema.paths["/subscription/upgrade"]).toHaveProperty("post.requestBody");
+            expect(schema.paths["/subscription/success"]).toHaveProperty(
+              "get.parameters.length",
+              2,
+            );
+            expect(schema.components.schemas).toHaveProperty(
+              ["Subscription", "required"],
+              ["id", "plan", "referenceId"],
+            );
+          }
+          if (profile === "openapi-plugins-stripe-organization") {
+            expect(schema.components.schemas.Organization).toHaveProperty(
+              "properties.stripeCustomerId",
+              { type: "string", readOnly: true },
+            );
+          } else {
+            expect(schema.components.schemas.Organization).not.toHaveProperty(
+              "properties.stripeCustomerId",
+            );
+          }
+        }
+        expect(schema.paths["/electron/token"]).toHaveProperty("post.operationId", "electronToken");
+        expect(schema.paths["/electron/init-oauth-proxy"]).toHaveProperty(
+          "get.parameters.length",
+          3,
+        );
+        expect(schema.paths["/electron/transfer-user"]).toHaveProperty(
+          "post.requestBody.required",
+          true,
+        );
+        expect(schema.paths["/expo-authorization-proxy"]).toHaveProperty(
+          "get.parameters.length",
+          2,
+        );
         expect(schema.components.schemas).toHaveProperty("WalletAddress");
         expect(schema.components.schemas.User).toHaveProperty("properties.phoneNumberVerified", {
           type: "boolean",
@@ -200,18 +276,71 @@ for (const profile of [
         );
       }
 
+      if (profile === "openapi-default") {
+        const ids = new Set<string>();
+        for (const path of Object.values(schema.paths)) {
+          for (const method of ["get", "post", "put", "patch", "delete"]) {
+            const id = (path[method] as { operationId?: string } | undefined)?.operationId;
+            if (!id) continue;
+            expect(ids.has(id)).toBe(false);
+            ids.add(id);
+          }
+        }
+        for (const model of ["User", "Session"]) {
+          expect(schema.components.schemas[model]).toHaveProperty("properties.id", {
+            type: "string",
+            readOnly: true,
+          });
+          expect(schema.components.schemas[model]).toHaveProperty(
+            "required",
+            expect.arrayContaining(["id"]),
+          );
+          expect(schema.components.schemas[model]).not.toHaveProperty(
+            "properties.createdAt.default",
+          );
+        }
+        expect(schema.components.schemas.User).toHaveProperty(
+          "required",
+          expect.arrayContaining(["emailVerified"]),
+        );
+        expect(schema.components.schemas.User).not.toHaveProperty("properties.updatedAt.default");
+        for (const method of ["get", "post"]) {
+          expect(schema.paths["/callback/{id}"]).toHaveProperty(
+            [method, "parameters"],
+            expect.arrayContaining([
+              { name: "id", in: "path", required: true, schema: { type: "string" } },
+            ]),
+          );
+        }
+      }
+
       if (profile === "openapi-username") {
         expect(schema.components.schemas.User).toHaveProperty("properties.username", {
           type: "string",
         });
-        expect(schema.paths["/sign-up/email"]).toHaveProperty(
-          "post.requestBody.content.application/json.schema.properties.username",
-          { type: "string" },
+        for (const path of ["/sign-up/email", "/update-user"]) {
+          for (const field of ["username", "displayUsername"]) {
+            expect(schema.paths[path]).toHaveProperty(
+              ["post", "requestBody", "content", "application/json", "schema", "properties", field],
+              { type: "string" },
+            );
+          }
+        }
+        const signup = schema.paths["/sign-up/email"];
+        const required = [
+          "post",
+          "requestBody",
+          "content",
+          "application/json",
+          "schema",
+          "required",
+        ];
+        expect(signup).toHaveProperty(
+          required,
+          expect.arrayContaining(["name", "email", "password"]),
         );
-        expect(schema.paths["/update-user"]).toHaveProperty(
-          "post.requestBody.content.application/json.schema.properties.displayUsername",
-          { type: "string" },
-        );
+        expect(signup).not.toHaveProperty(required, expect.arrayContaining(["username"]));
+        expect(signup).not.toHaveProperty(required, expect.arrayContaining(["displayUsername"]));
       }
 
       expect(schema.components.schemas.Session).not.toHaveProperty("properties.active");
@@ -219,7 +348,8 @@ for (const profile of [
       const raw = await actor.fetch(`${ctx.baseURL}/api/auth/open-api/generate-schema`);
       expect(raw.status).toBe(200);
       expect(raw.headers.get("content-type")?.split(";")[0]).toBe("application/json");
-      expect(await raw.json()).toEqual(schema);
+      const publicSchema = await assertExactJsonResponses(raw, response);
+      expect(publicSchema).toEqual(schema);
 
       const path = profile === "openapi-configured" ? "/docs" : "/reference";
       const html = await actor.fetch(`${ctx.baseURL}/api/auth/__test/server-api/reference`);
@@ -231,16 +361,8 @@ for (const profile of [
       expect(routed.status).toBe(200);
       expect(await routed.text()).toBe(page);
       expect(html.headers.get("set-cookie")).toBeNull();
-      const embedded =
-        /<script\s+id="api-reference"\s+type="application\/json">\s*([^]*?)\s*<\/script>/.exec(
-          page,
-        );
-
-      if (!embedded?.[1]) {
-        throw new Error("reference must include a complete schema JSON script");
-      }
-
-      expect(JSON.parse(embedded[1])).toEqual(schema);
+      const embedded = openApiReferenceScript(page);
+      expect(JSON.parse(embedded)).toEqual(schema);
       expect(page.match(/nonce="fixture-reference-nonce"/g)?.length ?? 0).toBe(
         profile === "openapi-configured" ? 2 : 0,
       );
@@ -248,7 +370,7 @@ for (const profile of [
 
       // Compare the entire HTML frame verbatim, with the complete embedded document
       // compared structurally above and in the returned observation.
-      const frame = page.replace(embedded[1], "<document>");
+      const frame = page.replace(embedded, "<document>");
       const wrongPath = await actor.fetch(
         `${ctx.baseURL}/api/auth${profile === "openapi-configured" ? "/reference" : "/docs"}`,
       );
@@ -386,6 +508,72 @@ for (const profile of [
 }
 
 compatScenario(
+  "OpenAPI documents email OTP request bodies and sign-in extensions",
+  async (ctx) => {
+    const actor = ctx.actor("docs", "openapi-email-otp");
+    const document = documentSchema.parse(
+      await assertPublishedSchema(actor.fetch, ctx.baseURL, "html"),
+    );
+    for (const path of [
+      "/email-otp/send-verification-otp",
+      "/email-otp/check-verification-otp",
+      "/email-otp/verify-email",
+      "/sign-in/email-otp",
+      "/email-otp/request-password-reset",
+      "/forget-password/email-otp",
+      "/email-otp/reset-password",
+      "/email-otp/request-email-change",
+      "/email-otp/change-email",
+    ]) {
+      expect(document.paths[path]?.post).toHaveProperty("requestBody");
+    }
+    const signIn = document.paths["/sign-in/email-otp"]?.post;
+    expect(signIn).toMatchObject({
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["email", "otp"],
+              properties: {
+                email: { type: "string" },
+                otp: { type: "string" },
+                name: { type: "string" },
+                image: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    });
+    const propertiesPath = [
+      "requestBody",
+      "content",
+      "application/json",
+      "schema",
+      "additionalProperties",
+    ];
+    expect(signIn).toHaveProperty(propertiesPath, {});
+
+    const reset = document.paths["/email-otp/reset-password"]?.post;
+    expect(reset).toMatchObject({
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: { type: "object", required: ["email", "otp", "password"] },
+          },
+        },
+      },
+    });
+    expect(reset).not.toHaveProperty(propertiesPath);
+    return ctx.snapshot(document);
+  },
+  ["GET /open-api/generate-schema"],
+);
+
+compatScenario(
   "OpenAPI disabling the reference preserves the public schema endpoint",
   async (ctx) => {
     const profile: FixtureProfile = "openapi-disabled";
@@ -394,6 +582,7 @@ compatScenario(
     expect(schema.error).toBeNull();
 
     const document = documentSchema.parse(schema.data);
+    expect(await assertPublishedSchema(actor.fetch, ctx.baseURL, "server-api")).toEqual(document);
     const page = await actor.fetch(`${ctx.baseURL}/api/auth/__test/server-api/reference`);
     expect(page.status).toBe(404);
     expect(await page.text()).toBe("");
@@ -437,12 +626,13 @@ for (const profile of ["session-fields", "session-fields-plugins"] as const) {
       // The configured required/returned flags override plugin table metadata here,
       // while the plugin's distinct output policy returns this field in session SDK tests.
       expect(model.required).not.toContain("activeOrganizationId");
-      expect(schema.paths["/update-session"]).toHaveProperty("post.operationId", "updateSession");
+      expect(schema.paths).toHaveProperty(
+        ["/update-session", "post", "operationId"],
+        "updateSession",
+      );
       expect(schema.paths).not.toHaveProperty("/open-api/generate-schema");
 
-      const raw = await actor.fetch(`${ctx.baseURL}/api/auth/open-api/generate-schema`);
-      expect(raw.status).toBe(200);
-      expect(await raw.json()).toEqual(schema);
+      expect(await assertPublishedSchema(actor.fetch, ctx.baseURL, "html")).toEqual(schema);
 
       return ctx.snapshot({ schema });
     },
@@ -467,7 +657,10 @@ for (const mode of ["explicit", "empty"] as const) {
       const generated = await actor.client.$fetch("/open-api/generate-schema", { method: "GET" });
       expect(generated.error).toBeNull();
       const schema = documentSchema.parse(generated.data);
-      const operation: any = schema.paths[`/parameters-${mode}/{id}`]!.get;
+      expect(await assertPublishedSchema(actor.fetch, ctx.baseURL, "html")).toEqual(schema);
+      const route = `/parameters-${mode}/{id}`;
+      expect(schema.paths).toHaveProperty([route, "get", "parameters"]);
+      const operation: any = schema.paths[route]!.get;
       expect(operation.operationId).toBe(`parameters${mode}`);
       expect(operation.parameters).toEqual(
         mode === "empty"
@@ -519,8 +712,12 @@ compatScenario(
     const generated = await actor.client.$fetch("/open-api/generate-schema", { method: "GET" });
     expect(generated.error).toBeNull();
     const schema = documentSchema.parse(generated.data);
+    expect(await assertPublishedSchema(actor.fetch, ctx.baseURL, "html")).toEqual(schema);
     for (const [route, operationId] of Object.entries(expected)) {
-      expect(schema.paths[`/collisions/${route}`]).toHaveProperty("get.operationId", operationId);
+      expect(schema.paths).toHaveProperty(
+        [`/collisions/${route}`, "get", "operationId"],
+        operationId,
+      );
     }
     const identifiers = Object.keys(expected).map(
       (route) => (schema.paths[`/collisions/${route}`]!.get as any).operationId,

@@ -5,6 +5,14 @@ pub(crate) fn list_plugins() -> Vec<&'static str> {
     registry::plugin_schemas().iter().map(|p| p.name).collect()
 }
 
+pub(crate) fn expand_all(plugins: Vec<String>) -> Vec<String> {
+    if plugins.iter().any(|name| name == "all") {
+        list_plugins().into_iter().map(String::from).collect()
+    } else {
+        plugins
+    }
+}
+
 /// Core and selected plugin fields of every generated entity.
 pub(crate) struct Selection {
     pub(crate) user: Vec<FieldDef>,

@@ -24,18 +24,20 @@ enum SqlDialect {
 
 /// Filter the compiled TypeScript DDL to the selected plugin columns and indexes.
 fn migration_statements(table: &str, fields: &[&FieldDef], dialect: SqlDialect) -> Vec<String> {
-    let (auth, oauth, rate, sso) = match dialect {
+    let (auth, oauth, rate, sso, stripe) = match dialect {
         SqlDialect::Sqlite => (
             alibi_schema_registry::SQLITE_AUTH_SCHEMA,
             alibi_schema_registry::SQLITE_OAUTH_SCHEMA,
             alibi_schema_registry::SQLITE_RATE_LIMIT_SCHEMA,
             alibi_schema_registry::SQLITE_SSO_SCHEMA,
+            alibi_schema_registry::SQLITE_STRIPE_SCHEMA,
         ),
         SqlDialect::Postgres => (
             alibi_schema_registry::POSTGRES_AUTH_SCHEMA,
             alibi_schema_registry::POSTGRES_OAUTH_SCHEMA,
             alibi_schema_registry::POSTGRES_RATE_LIMIT_SCHEMA,
             alibi_schema_registry::POSTGRES_SSO_SCHEMA,
+            alibi_schema_registry::POSTGRES_STRIPE_SCHEMA,
         ),
     };
     let selected: std::collections::HashSet<_> = fields
@@ -49,6 +51,7 @@ fn migration_statements(table: &str, fields: &[&FieldDef], dialect: SqlDialect) 
         .chain(oauth.split(';'))
         .chain(rate.split(';'))
         .chain(sso.split(';'))
+        .chain(stripe.split(';'))
     {
         let statement = statement.trim();
         if let Some(start) = statement.find(&prefix) {
@@ -56,7 +59,7 @@ fn migration_statements(table: &str, fields: &[&FieldDef], dialect: SqlDialect) 
                 .get(start + prefix.len()..)
                 .unwrap_or_default()
                 .trim_end_matches(')');
-            let columns: Vec<_> = columns
+            let mut columns: Vec<_> = columns
                 .split(", ")
                 .filter(|column| {
                     column
@@ -65,6 +68,9 @@ fn migration_statements(table: &str, fields: &[&FieldDef], dialect: SqlDialect) 
                         .is_some_and(|name| selected.contains(name))
                 })
                 .collect();
+            if table == "user" && selected.contains("stripeCustomerId") {
+                columns.push(r#""stripeCustomerId" text"#);
+            }
             statements.push(format!(
                 "CREATE TABLE IF NOT EXISTS \"{table}\" ({})",
                 columns.join(", ")

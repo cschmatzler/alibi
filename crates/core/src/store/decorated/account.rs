@@ -59,6 +59,18 @@ impl<S: AuthSchema> AccountStore<S> for PluginStore<S> {
         Ok(records)
     }
 
+    async fn list_user_accounts_record(
+        &self,
+        user_id: &str,
+        limit: usize,
+    ) -> AuthResult<Vec<AdapterRecord<S::Account>>> {
+        let mut records = Vec::new();
+        for model in self.inner.find_user_accounts(user_id, limit).await? {
+            records.push(self.account_record(model).await?);
+        }
+        Ok(records)
+    }
+
     async fn update_account_record(
         &self,
         id: &str,

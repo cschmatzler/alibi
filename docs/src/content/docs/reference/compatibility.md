@@ -1,11 +1,11 @@
 ---
 title: "Compatibility"
-description: "Which Better Auth version this implementation tracks, how parity is verified, what is native to Rust, and what is out of scope."
+description: "The Better Auth version Alibi targets, the compatibility tests, and the remaining gaps."
 ---
 
 ## The contract
 
-HTTP behavior targets **better-auth@1.7.29**: the same endpoints, request and response shapes, status codes, error codes, redirects and cookie attributes. The official TypeScript client therefore works against an Alibi server without changes, and so do existing database rows and password hashes (scrypt in the TypeScript format).
+HTTP behavior targets **better-auth@1.7.29**. The compatibility suite exercises the official TypeScript client against Alibi and compares requests, responses, redirects, cookies, and persisted records. Selected storage tests also exercise existing database rows and TypeScript-format scrypt hashes. [Parity audit](https://github.com/cschmatzler/alibi/blob/main/tests/compat/PARITY-BACKLOG.md)
 
 Newer upstream documentation may describe behavior added after 1.7.29; it is outside the target until the pin moves.
 
@@ -13,14 +13,14 @@ Rust releases use independent Semantic Versioning and record the exact upstream 
 
 ## How parity is verified
 
-Parity is established by **one mechanism**: a differential suite that runs the *official client* against **both** the pinned TypeScript runtime and this implementation, then compares everything they return and store.
+The differential suite runs the official client against the pinned TypeScript runtime and Alibi. Its scenarios specify the behavior they compare and the physical records they inspect.
 
 - Scenarios run sequentially against fresh state on each server. Values, response shapes, status codes, redirects and cookies are compared; cookie security attributes are compared without exceptions.
 - Generated identifiers and opaque tokens are compared through a bijection (repeated references and token rotation must agree). Dates must be valid and lifetimes agree within a small execution tolerance.
 - Password scenarios import real hashes produced by each runtime into both stores and exercise sign-in, Unicode normalization and credential replacement.
 - A software authenticator produces genuine WebAuthn signatures for the passkey scenarios; encrypted account and session cookies are authenticated with the published decoders; Chromium checks real browser cookie behavior.
 - Negative controls prove the comparator catches drift.
-- The route inventory test fails when the router's routes differ from `capabilities.json`, which lists every upstream route together with the scenarios proving it. All 151 inventoried routes are implemented.
+- The route inventory compares 143 core and bundled routes and 71 companion routes with the selected upstream profiles. `capabilities.json` names the evidence required for the core and bundled routes.
 
 Unit and integration tests check the Rust implementation on its own terms and do not claim parity. The full contract and how to run it are in the [compatibility guide](https://github.com/cschmatzler/better-auth-rs/blob/main/tests/compat/README.md).
 
@@ -44,30 +44,27 @@ Where Rust needs a different shape, behavior stays observably the same on the wi
 ## Implemented
 
 - All core routes: sign-up/sign-in, sessions, user and account management, password reset, email verification, OAuth and token endpoints.
-- All bundled plugins: admin, anonymous, bearer, CAPTCHA, custom session, device authorization, email OTP, Have I Been Pwned, JWT, last login method, magic link, multi-session, OAuth popup, OAuth proxy, One Tap, one-time token, OpenAPI, organization (teams, dynamic roles), passkey, phone number, SIWE, two-factor, username — plus the API-key and passkey packages.
+- Bundled plugins include admin, anonymous, bearer, CAPTCHA, custom session, device authorization, email OTP, Have I Been Pwned, JWT, last login method, magic link, multi-session, OAuth popup, OAuth proxy, One Tap, one-time token, OpenAPI, organization (teams, dynamic roles), phone number, SIWE, two-factor, and username. Alibi also provides API-key, passkey, and i18n plugins.
 - All 36 built-in social providers and generic OAuth/OIDC with discovery.
 - Cross-cutting behavior: managed secrets, dynamic base URL and trusted origins, cookie caches (compact, JWT, JWE), stateless sessions, secondary storage, rate limiting with shared backends, background tasks, database and endpoint hooks, additional fields.
-- Separately published packages: `@better-auth/oauth-provider` (acting as an OAuth 2.1/OIDC authorization server, including client ID metadata documents from `@better-auth/cimd`), `@better-auth/sso` (OIDC and SAML provider management) and `@better-auth/scim` (SCIM 2.0 provisioning). Their differential scenarios live under `tests/compat/client-tests/tests/plugins/`; their routes are outside the core route inventory above.
+- Separately published packages: `@better-auth/oauth-provider` (an OAuth 2.1/OIDC authorization server), `@better-auth/sso` (OIDC and SAML provider management) and `@better-auth/scim` (SCIM 2.0 provisioning). Their differential scenarios live under `tests/compat/client-tests/tests/plugins/`. A companion inventory compares their route declarations.
 
-## Out of scope
-
-These upstream packages are explicitly **not** implemented and have no planned work:
+## Remaining integrations
 
 | Package | What it is |
 | --- | --- |
-| `@better-auth/mcp` | MCP resource-server helpers on top of the OAuth provider |
-| `@better-auth/stripe` | Stripe subscriptions |
-| `@better-auth/i18n` | Translated error messages |
-| `@better-auth/expo`, `@better-auth/electron` | Mobile and desktop client integrations |
+| `@better-auth/mcp` | `McpRequestHandler` and `McpAuthHandler` protect resource requests. JWKS caching and remaining JOSE option combinations are under differential verification. |
+| `@better-auth/stripe` | `StripePlugin` verifies webhook signatures, updates subscription state, and delivers events to application callbacks. Subscription routes use a Stripe API client and either the auth database or an application-provided `StripeSubscriptionStore`. SQLx and SeaORM provide `migrate_stripe` for the default Stripe schema. |
+| `@better-auth/expo` | `ExpoPlugin` supports the authorization proxy and native cookie transfer. The compatibility suite exercises the published Expo client with mocked native APIs. |
+| `@better-auth/electron` | `ElectronPlugin` handles the OAuth proxy, session transfer, and single-use PKCE token exchange. The published desktop client passes sign-in, cookie storage, and private image loading scenarios with mocked Electron APIs. Native OS integration remains unverified. |
 
 Alibi both consumes OAuth/OIDC providers (including enterprise IdPs through [Generic OAuth](/authentication/generic-oauth/) and SSO) and, with the OAuth provider plugin, acts as one. Redis storage and native framework integrations are covered separately from the upstream profiles.
 
 ## Known boundaries
 
 - **Token encoding.** Only current-format ciphertext is supported. Earlier Rust encodings and plaintext imports are rejected; no conversion API is provided.
+- **Client ID Metadata Documents.** Add `oauth_provider::cimd::create_cimd_client_discovery` to `OAuthProviderConfig::client_discoveries` to enable discovery, revalidation, and persistence. `DnsPinnedCimdTransport` validates the resolved addresses and connects using that DNS result.
 - **Concurrent device decisions** and a few other races retain the behavior measured on 1.7.6, unchanged through 1.7.12, including its edge cases.
-- The TypeScript generic-OAuth client helper `signIn.oauth2` is not served; use `signIn.social` ([Generic OAuth](/authentication/generic-oauth/#frontend)).
-- **Change-password session replacement.** With `revokeOtherSessions`, revocation and the password write commit in one transaction as upstream's do, but the replacement session is created after that commit rather than inside it.
 
 ## Upgrading from 1.7.18
 

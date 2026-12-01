@@ -203,5 +203,10 @@ pub(crate) async fn add_member_with_session<S: AuthSchema>(
             })
             .await?;
     }
+    Box::pin(crate::stripe::organization::organization_members_changed(
+        ctx,
+        organization_id,
+    ))
+    .await;
     Ok(BasicMemberResponse::from_member(&member))
 }

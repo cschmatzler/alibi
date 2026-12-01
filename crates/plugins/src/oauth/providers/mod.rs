@@ -91,6 +91,7 @@ pub struct OAuthEndSessionConfig {
 #[derive(Clone, Default)]
 pub struct OAuthConfig {
     pub providers: HashMap<String, OAuthProvider>,
+    pub(crate) generic_provider_ids: std::collections::HashSet<String>,
     /// Generic providers whose startup discovery left them unusable. Shared by
     /// every clone, so a provider recovered by one request serves all later ones.
     pub(crate) deferred: Arc<HashMap<String, generic::DeferredDiscovery>>,

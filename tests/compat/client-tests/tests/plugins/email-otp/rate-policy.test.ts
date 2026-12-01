@@ -23,8 +23,8 @@ compatScenario(
     const otp = await readOtp(ctx, email, "sign-in");
     const identifier = `sign-in-otp-${email}`;
     const before = (await ctx.readVerificationState({ identifier })) as any[];
-    expect(before).toHaveLength(2);
-    expect(before.some((row) => row.value === `${otp}:0`)).toBe(true);
+    expect(before).toHaveLength(1);
+    expect(before[0]!.value).toBe(`${otp}:0`);
     const denied = await send();
     expect(denied.error).toMatchObject({
       status: 429,
@@ -37,8 +37,8 @@ compatScenario(
     expect(reset.error).toBeNull();
     const latest = await readOtp(ctx, email, "sign-in");
     const after = (await ctx.readVerificationState({ identifier })) as any[];
-    expect(after).toHaveLength(3);
-    expect(after.some((row) => row.value === `${latest}:0`)).toBe(true);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ id: before[0]!.id, value: `${latest}:0` });
     const project = (rows: unknown[]) =>
       rows.map((row: any) => ({
         ...row,

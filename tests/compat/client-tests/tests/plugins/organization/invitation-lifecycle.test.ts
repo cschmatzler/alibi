@@ -273,7 +273,9 @@ for (const mode of [
     await configure(ctx, mode);
     const before = await state(ctx);
     const denials = await denied(ctx, s, before);
+    const createStartedAt = Date.now();
     const created = await s.owner.client.organization.inviteMember(invitationBody(s));
+    const createFinishedAt = Date.now();
     const hookFailure = mode.startsWith("before-") || mode.startsWith("after-");
     expect(created.error?.status ?? 200).toBe(
       hookFailure ? (mode.endsWith("internal") ? 500 : 403) : 200,
@@ -297,19 +299,50 @@ for (const mode of [
       untouched(before, { ...after, snapshot: receipt.snapshot });
     }
     await configure(ctx, "record");
+    const retryStartedAt = Date.now();
     const retry = await s.owner.client.organization.inviteMember(invitationBody(s));
+    const retryFinishedAt = Date.now();
     expect(retry.error?.status ?? 200).toBe(persisted ? 400 : 200);
     if (persisted) expect(retry.error?.code).toBe("USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION");
-    return ctx.snapshot({
-      denials,
-      before,
-      created,
-      after,
-      retry,
-      final: await state(ctx),
-      observations: await observed(s),
-      wire: wire(s.owner.wire),
-    });
+    const final = await state(ctx);
+    const invitation = final.snapshot.invitations[0]!;
+    const start = persisted ? createStartedAt : retryStartedAt;
+    const end = persisted ? createFinishedAt : retryFinishedAt;
+    const lifetime = 7_200_000;
+    for (const timestamp of [date(invitation.createdAt), date(invitation.expiresAt) - lifetime]) {
+      expect(timestamp).toBeGreaterThanOrEqual(start);
+      expect(timestamp).toBeLessThanOrEqual(end);
+    }
+    const projectDates = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(projectDates);
+      if (!value || typeof value !== "object") return value;
+      const entry = value as Record<string, unknown>;
+      const projected = Object.fromEntries(
+        Object.entries(entry).map(([key, child]) => [key, projectDates(child)]),
+      );
+      if (entry.id === invitation.id) {
+        for (const key of ["createdAt", "expiresAt"]) {
+          if (!Object.hasOwn(entry, key)) continue;
+          expect(date(entry[key])).toBe(date(invitation[key]));
+          delete projected[key];
+          projected[key === "createdAt" ? "createdDuringInvite" : "invitationLifetimeMs"] =
+            key === "createdAt" ? true : lifetime;
+        }
+      }
+      return projected;
+    };
+    return projectDates(
+      ctx.snapshot({
+        denials,
+        before,
+        created,
+        after,
+        retry,
+        final,
+        observations: await observed(s),
+        wire: wire(s.owner.wire),
+      }),
+    );
   });
 }
 
@@ -380,57 +413,63 @@ for (const action of ["reject", "cancel"] as const) {
 }
 
 for (const mode of ["record", "delivery-start-error", "delivery-end-internal"] as const) {
-  compatScenario(`invitation lifecycle resend preserves identity ${mode}`, async (ctx) => {
-    const s = await setup(ctx);
-    const created = await s.owner.client.organization.inviteMember(invitationBody(s));
-    expect(created.error).toBeNull();
-    const invitation = row.parse(created.data);
-    await configure(ctx, mode);
-    const before = await state(ctx);
-    // Preserve actual time passage: renewed expiry must differ from the original.
-    await setTimeout(20);
-    const resent = await s.owner.client.organization.inviteMember({
-      ...invitationBody(s),
-      role: "admin",
-      teamId: s.foreignTeam.id,
-      resend: true,
-    });
-    expect(resent.error).toBeNull();
-    const after = await state(ctx);
-    untouched(before, after);
-    expect(after.snapshot.invitations).toHaveLength(1);
-    const updated = after.snapshot.invitations[0]!;
-    const original = before.snapshot.invitations[0]!;
-    expect(updated).toEqual({ ...original, expiresAt: updated.expiresAt });
-    expect(date(updated.expiresAt)).toBeGreaterThan(date(original.expiresAt));
-    expect(row.parse(resent.data).id).toBe(invitation.id);
-    expect(row.parse(resent.data).role).toBe("member");
-    expect(after.receipts.map((r) => r.phase)).toEqual(
-      mode === "delivery-start-error" ? ["delivery-start"] : ["delivery-start", "delivery-end"],
-    );
-    expect(after.receipts[0]!.snapshot.invitations).toEqual(after.snapshot.invitations);
-    expect(after.receipts[0]!.context).toMatchObject({
-      id: invitation.id,
-      role: "member",
-      email: s.target.email,
-      invitation: { id: invitation.id, role: "member", teamId: s.team.id },
-    });
-    await configure(ctx, "record");
-    const retry = await s.owner.client.organization.inviteMember({
-      ...invitationBody(s),
-      resend: true,
-    });
-    expect(retry.error).toBeNull();
-    return ctx.snapshot({
-      before,
-      resent,
-      after,
-      retry,
-      final: await state(ctx),
-      observations: await observed(s),
-      wire: wire(s.owner.wire),
-    });
-  });
+  compatScenario(
+    `invitation lifecycle resend preserves identity ${mode}`,
+    async (ctx) => {
+      const s = await setup(ctx);
+      const created = await s.owner.client.organization.inviteMember(invitationBody(s));
+      expect(created.error).toBeNull();
+      const invitation = row.parse(created.data);
+      await configure(ctx, mode);
+      const before = await state(ctx);
+      // Preserve actual time passage: renewed expiry must differ from the original.
+      await setTimeout(20);
+      const resent = await s.owner.client.organization.inviteMember({
+        ...invitationBody(s),
+        role: "admin",
+        teamId: s.foreignTeam.id,
+        resend: true,
+      });
+      expect(resent.error).toBeNull();
+      const after = await state(ctx);
+      untouched(before, after);
+      expect(after.snapshot.invitations).toHaveLength(1);
+      const updated = after.snapshot.invitations[0]!;
+      const original = before.snapshot.invitations[0]!;
+      expect(updated).toEqual({ ...original, expiresAt: updated.expiresAt });
+      expect(date(updated.expiresAt)).toBeGreaterThan(date(original.expiresAt));
+      expect(row.parse(resent.data).id).toBe(invitation.id);
+      expect(row.parse(resent.data).role).toBe("member");
+      expect(after.receipts.map((r) => r.phase)).toEqual(
+        mode === "delivery-start-error" ? ["delivery-start"] : ["delivery-start", "delivery-end"],
+      );
+      expect(after.receipts[0]!.snapshot.invitations).toEqual(after.snapshot.invitations);
+      expect(after.receipts[0]!.context).toMatchObject({
+        id: invitation.id,
+        role: "member",
+        email: s.target.email,
+        invitation: { id: invitation.id, role: "member", teamId: s.team.id },
+      });
+      await configure(ctx, "record");
+      const retry = await s.owner.client.organization.inviteMember({
+        ...invitationBody(s),
+        resend: true,
+      });
+      expect(retry.error).toBeNull();
+      return ctx.snapshot({
+        before,
+        resent,
+        after,
+        retry,
+        final: await state(ctx),
+        observations: await observed(s),
+        wire: wire(s.owner.wire),
+      });
+    },
+    [],
+    30_000,
+    { organizationInvitationLifetimeMs: 7_200_000 },
+  );
 }
 
 for (const mode of [

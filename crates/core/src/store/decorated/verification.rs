@@ -1,7 +1,25 @@
 use crate::store::{PluginStore, VerificationStore};
-use crate::verification::{VerificationCreation, VerificationPublication, VerificationSnapshot};
-use crate::{AuthResult, AuthSchema, CreateVerification};
+use crate::verification::{
+    VerificationCreatedObservers, VerificationCreation, VerificationPublication,
+    VerificationSnapshot,
+};
+use crate::{AuthResult, AuthSchema, AuthVerification, CreateVerification};
 use async_trait::async_trait;
+
+impl<S: AuthSchema> PluginStore<S> {
+    fn observe_verification_creation(&self, identifier: &str, value: &str) {
+        if let Some(observers) = self
+            .projection_context
+            .extensions
+            .get::<VerificationCreatedObservers>()
+        {
+            for observer in &observers.0 {
+                observer(identifier, value);
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl<S: AuthSchema> VerificationStore<S> for PluginStore<S> {
     async fn create_verification_record(
@@ -9,9 +27,24 @@ impl<S: AuthSchema> VerificationStore<S> for PluginStore<S> {
         data: VerificationCreation,
         publication: VerificationPublication,
     ) -> AuthResult<Option<VerificationSnapshot>> {
-        self.inner
+        let created = self
+            .inner
             .create_verification_record(data, publication)
-            .await
+            .await?;
+        if let Some(snapshot) = &created {
+            let snapshot = snapshot.data();
+            if let (Some(identifier), Some(value)) = (
+                snapshot
+                    .get("identifier")
+                    .and_then(crate::utils::json::JsValue::as_str),
+                snapshot
+                    .get("value")
+                    .and_then(crate::utils::json::JsValue::as_str),
+            ) {
+                self.observe_verification_creation(identifier, value);
+            }
+        }
+        Ok(created)
     }
     async fn consume_verification_snapshot(
         &self,
@@ -43,15 +76,22 @@ impl<S: AuthSchema> VerificationStore<S> for PluginStore<S> {
         logical_identifier: &str,
         data: CreateVerification,
     ) -> AuthResult<Option<S::Verification>> {
-        self.inner
+        let created = self
+            .inner
             .reserve_verification_record(logical_identifier, data)
-            .await
+            .await?;
+        if let Some(record) = &created {
+            self.observe_verification_creation(record.identifier(), record.value());
+        }
+        Ok(created)
     }
     async fn create_verification(
         &self,
         verification: CreateVerification,
     ) -> AuthResult<S::Verification> {
-        self.inner.create_verification(verification).await
+        let record = self.inner.create_verification(verification).await?;
+        self.observe_verification_creation(record.identifier(), record.value());
+        Ok(record)
     }
     async fn get_verification(
         &self,

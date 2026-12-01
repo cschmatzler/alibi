@@ -1,0 +1,142 @@
+import { expect } from "vitest";
+
+import { assertExactJsonModel } from "../../../support/assurance/exact-json";
+import { compatScenario } from "../../../support/scenario";
+
+for (const transport of ["direct", "http", "http-hooks"] as const) {
+  const physical = transport === "http-hooks";
+  const name = physical
+    ? "HTTP request and response hooks have OpenTelemetry spans outside endpoint dispatch"
+    : `${transport} endpoints and logical hooks honor OpenTelemetry configuration`;
+  compatScenario(name, async (ctx) => {
+    const app = {
+      name: "app request",
+      scope: "application",
+      version: null,
+      parent: null,
+      attributes: {},
+    };
+    const route = {
+      "http.route": "/get-session",
+      "better_auth.operation_id": "getSession",
+    };
+    function authSpan(
+      name: string,
+      parent: string,
+      attributes: Record<string, string | number> = route,
+    ) {
+      return { name, scope: "better-auth", version: "1.7.29", parent, attributes };
+    }
+    const expected = [
+      {
+        result: null,
+        completed: [
+          ...(physical ? ["onRequest trace-fixture"] : []),
+          "hook before /get-session user",
+          "handler /get-session",
+          "hook after /get-session plugin:trace-fixture",
+          "GET /get-session",
+          ...(physical ? ["onResponse trace-fixture"] : []),
+          "app request",
+        ],
+        spans: [
+          app,
+          authSpan("GET /get-session", "app request"),
+          authSpan("handler /get-session", "GET /get-session"),
+          authSpan("hook after /get-session plugin:trace-fixture", "GET /get-session", {
+            ...route,
+            "better_auth.hook.type": "after",
+            "better_auth.context": "plugin:trace-fixture",
+          }),
+          authSpan("hook before /get-session user", "GET /get-session", {
+            ...route,
+            "better_auth.hook.type": "before",
+            "better_auth.context": "user",
+          }),
+          ...(physical
+            ? [
+                authSpan("onRequest trace-fixture", "app request", {
+                  "better_auth.hook.type": "onRequest",
+                  "better_auth.context": "plugin:trace-fixture",
+                }),
+                authSpan("onResponse trace-fixture", "app request", {
+                  "better_auth.hook.type": "onResponse",
+                  "better_auth.context": "plugin:trace-fixture",
+                  "http.response.status_code": 200,
+                }),
+              ]
+            : []),
+        ],
+      },
+      { result: null, completed: ["app request"], spans: [app] },
+    ];
+    return assertExactJsonModel(expected, async () => {
+      const response = await ctx
+        .actor()
+        .fetch(`${ctx.baseURL}/api/auth/__test/instrumentation?transport=${transport}`);
+      expect(response.status).toBe(200);
+      return response;
+    });
+  });
+}
+
+compatScenario(
+  "user create and update hooks export database spans under the owning plugin",
+  async (ctx) => {
+    const result = { created: "From hook", updated: "Updated", stored: "Updated" };
+    const app = {
+      name: "app request",
+      scope: "application",
+      version: null,
+      parent: null,
+      attributes: {},
+    };
+    const hookSpan = (phase: string) => ({
+      name: `db ${phase} user`,
+      scope: "better-auth",
+      version: "1.7.29",
+      parent: "app request",
+      attributes: {
+        "db.collection.name": "user",
+        "better_auth.hook.type": phase,
+        "better_auth.context": "plugin:trace-fixture",
+      },
+    });
+    const operationSpan = (operation: string) => ({
+      name: `db ${operation} user`,
+      scope: "better-auth",
+      version: "1.7.29",
+      parent: "app request",
+      attributes: { "db.collection.name": "user", "db.operation.name": operation },
+    });
+    const expected = [
+      {
+        result,
+        completed: [
+          "db create.before user",
+          "db create user",
+          "db update.before user",
+          "db update user",
+          "db findOne user",
+          app.name,
+        ],
+        spans: [
+          app,
+          operationSpan("create"),
+          hookSpan("create.before"),
+          operationSpan("findOne"),
+          operationSpan("update"),
+          hookSpan("update.before"),
+        ],
+      },
+      { result, completed: [app.name], spans: [app] },
+    ];
+    return assertExactJsonModel(expected, async () => {
+      const response = await ctx
+        .actor()
+        .fetch(`${ctx.baseURL}/api/auth/__test/instrumentation?transport=database-hooks`);
+      expect(response.status).toBe(200);
+      return response;
+    });
+  },
+);

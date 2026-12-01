@@ -1,12 +1,82 @@
+use crate::instrumentation::AuthSpan;
 use crate::store::UserStore;
-use crate::store::stateless::{StatelessSchema, StatelessStore, members};
+use crate::store::memory_user_id::MemoryUserId;
+use crate::store::stateless::{StatelessSchema, StatelessStore};
+use crate::utils::javascript::slice_index;
 use crate::{AuthResult, CreateUser, ListUsersParams, UpdateUser, UserView};
 use async_trait::async_trait;
 use chrono::Utc;
 
+impl StatelessStore {
+    fn user_key(&self, id: &str) -> MemoryUserId {
+        if self.uses_serial_ids() {
+            MemoryUserId::serial(id)
+        } else {
+            MemoryUserId::string(id)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn serial_ids_remain_reserved_across_overlapping_transactions_and_rollback() {
+        let store = StatelessStore::with_in_memory_sessions(100);
+        store
+            .create_user(CreateUser {
+                id: Some("18".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        store.lock().unwrap().users[0].0 = MemoryUserId::serial("18");
+        let store = std::sync::Arc::new(store.with_database_id_policy(
+            crate::config::AdvancedDatabaseConfig {
+                generate_id: Some(crate::config::DatabaseIdStrategy::Serial),
+                ..Default::default()
+            },
+        ));
+        let (staged, entered) = tokio::sync::oneshot::channel();
+        let (release, blocked) = tokio::sync::oneshot::channel();
+        let transaction_store = store.clone();
+        let first = tokio::spawn(async move {
+            crate::store::transaction::<StatelessSchema, (), _>(transaction_store.as_ref(), |tx| {
+                Box::pin(async move {
+                    let user = tx.create_user(CreateUser::default()).await?;
+                    staged.send(user.id).unwrap();
+                    blocked.await.unwrap();
+                    Err(crate::AuthError::internal("intentional rollback"))
+                })
+            })
+            .await
+        });
+        assert_eq!(entered.await.unwrap(), "19");
+        assert!(store.get_user_by_id("19").await.unwrap().is_none());
+        let second =
+            crate::store::transaction::<StatelessSchema, UserView, _>(store.as_ref(), |tx| {
+                Box::pin(async move {
+                    tx.create_user(CreateUser {
+                        id: Some("90".into()),
+                        ..Default::default()
+                    })
+                    .await
+                })
+            })
+            .await
+            .unwrap();
+        assert_eq!(second.id, "20");
+        release.send(()).unwrap();
+        assert!(first.await.unwrap().is_err());
+        assert!(store.get_user_by_id("19").await.unwrap().is_none());
+        assert!(store.get_user_by_id("20").await.unwrap().is_some());
+        store.delete_user("20").await.unwrap();
+        assert_eq!(
+            store.create_user(CreateUser::default()).await.unwrap().id,
+            "21"
+        );
+    }
 
     #[tokio::test]
     async fn utf16_email_queries_do_not_match_absent_emails() {
@@ -155,15 +225,20 @@ impl UserStore<StatelessSchema> for StatelessStore {
             .apply_adapter_transforms_async()
             .await?;
         let now = Utc::now();
-        let supplied_id = crate::store::memory_user_id::MemoryUserId::supplied(
-            create_user.adapter_native_fields.get("id"),
-        )?;
-        let (physical_id, id) = supplied_id.unwrap_or_else(|| {
-            let id = create_user
-                .id
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            (crate::store::memory_user_id::MemoryUserId::string(&id), id)
-        });
+        let (physical_id, id) = if self.uses_serial_ids() {
+            let id = self.generate_model_id("user")?;
+            (MemoryUserId::serial(&id), id)
+        } else if let Some(identity) =
+            MemoryUserId::supplied(create_user.adapter_native_fields.get("id"))?
+        {
+            identity
+        } else {
+            let id = match create_user.id {
+                Some(id) => id,
+                None => self.generate_model_id("user")?,
+            };
+            (MemoryUserId::string(&id), id)
+        };
         let mut omitted_fields = std::collections::BTreeSet::new();
         for (name, absent) in [
             ("name", create_user.name.is_none()),
@@ -209,35 +284,51 @@ impl UserStore<StatelessSchema> for StatelessStore {
                 .collect(),
         };
         user.retain_native_user_fields(native_fields);
-        let mut state = self.lock()?;
-        state.users.push((physical_id, user.clone()));
-        Ok(user)
+        AuthSpan::database_operation(self.instrument_database, "create", "user")
+            .run_result(async {
+                self.lock()?.users.push((physical_id, user.clone()));
+                Ok(user)
+            })
+            .await
     }
 
     async fn native_user_output_for(
         &self,
         user: &UserView,
     ) -> AuthResult<std::collections::BTreeMap<String, crate::utils::json::JsValue>> {
-        Ok(user.native_user_fields())
+        let mut fields = user.native_user_fields();
+        if self.retain_sessions {
+            for name in &user.omitted_fields {
+                _ = fields
+                    .entry(name.clone())
+                    .or_insert(crate::utils::json::JsValue::Undefined);
+            }
+        }
+        Ok(fields)
     }
 
     async fn native_user_output(
         &self,
         id: &str,
     ) -> AuthResult<std::collections::BTreeMap<String, crate::utils::json::JsValue>> {
-        Ok(self
-            .get_user_by_id(id)
-            .await?
-            .map_or_else(Default::default, |user| user.native_user_fields()))
+        let Some(user) = self.get_user_by_id(id).await? else {
+            return Ok(Default::default());
+        };
+        self.native_user_output_for(&user).await
     }
 
     async fn get_user_by_id(&self, id: &str) -> AuthResult<Option<UserView>> {
-        Ok(self
-            .lock()?
-            .users
-            .iter()
-            .find(|(key, _)| *key == crate::store::memory_user_id::MemoryUserId::string(id))
-            .map(|(_, user)| user.clone()))
+        AuthSpan::database_operation(self.instrument_database, "findOne", "user")
+            .run_result(async {
+                let expected = self.user_key(id);
+                Ok(self
+                    .lock()?
+                    .users
+                    .iter()
+                    .find(|(key, _)| *key == expected)
+                    .map(|(_, user)| user.clone()))
+            })
+            .await
     }
 
     async fn list_users_by_ids(&self, ids: &[String]) -> AuthResult<Vec<UserView>> {
@@ -245,10 +336,7 @@ impl UserStore<StatelessSchema> for StatelessStore {
         Ok(state
             .users
             .iter()
-            .filter(|(key, _)| {
-                ids.iter()
-                    .any(|id| *key == crate::store::memory_user_id::MemoryUserId::string(id))
-            })
+            .filter(|(key, _)| ids.iter().any(|id| *key == self.user_key(id)))
             .map(|(_, user)| user.clone())
             .collect())
     }
@@ -262,13 +350,10 @@ impl UserStore<StatelessSchema> for StatelessStore {
             .lock()?
             .users
             .iter()
-            .filter(|(key, _)| {
-                ids.iter()
-                    .any(|id| *key == crate::store::memory_user_id::MemoryUserId::string(id))
-            })
+            .filter(|(key, _)| ids.iter().any(|id| *key == self.user_key(id)))
             .map(|(_, user)| user.clone())
             .collect();
-        users.truncate(members::slice_index(limit, users.len()));
+        users.truncate(slice_index(limit, users.len()));
         Ok(users)
     }
 
@@ -346,14 +431,22 @@ impl UserStore<StatelessSchema> for StatelessStore {
         mut update: crate::store::PreparedUserUpdate,
     ) -> AuthResult<UserView> {
         update.apply_adapter_transforms().await?;
-        let mut state = self.lock()?;
         let data = update
             .data
             .iter()
             .filter(|(key, _)| key.as_str().is_some_and(|key| update.declares(key)))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        crate::store::memory_user_id::MemoryUserId::update_rows(&mut state.users, id, data)
+        AuthSpan::database_operation(self.instrument_database, "update", "user")
+            .run_result(async {
+                MemoryUserId::update_rows(
+                    &mut self.lock()?.users,
+                    self.user_key(id),
+                    self.uses_serial_ids(),
+                    data,
+                )
+            })
+            .await
     }
 
     fn supports_transactional_user_deletion(&self) -> bool {
@@ -363,15 +456,16 @@ impl UserStore<StatelessSchema> for StatelessStore {
     async fn delete_user(&self, id: &str) -> AuthResult<()> {
         self.lock()?
             .users
-            .retain(|(key, _)| *key != crate::store::memory_user_id::MemoryUserId::string(id));
+            .retain(|(key, _)| *key != self.user_key(id));
         Ok(())
     }
 
-    async fn list_users(&self, _params: ListUsersParams) -> AuthResult<(Vec<UserView>, usize)> {
+    async fn list_users(&self, params: ListUsersParams) -> AuthResult<(Vec<UserView>, usize)> {
         let state = self.lock()?;
         crate::store::memory_user_id::MemoryUserId::apply_list(
             state.users.iter().map(|(id, user)| (id, user)),
-            &_params,
+            &params,
+            self.find_many_limit,
         )
     }
 }

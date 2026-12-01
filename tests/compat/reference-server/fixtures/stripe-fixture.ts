@@ -1,0 +1,420 @@
+import { memoryAdapter } from "@better-auth/memory-adapter";
+import { stripe } from "@better-auth/stripe";
+import { betterAuth, type BetterAuthOptions } from "better-auth";
+import Stripe from "stripe";
+
+export function stripeFixture(options: BetterAuthOptions) {
+  const path = "/__test/profiles/stripe/api/auth";
+  const noSecretPath = "/__test/profiles/stripe-no-secret/api/auth";
+  const subscriptionsPath = "/__test/profiles/stripe-subscriptions/api/auth";
+  const stripeClient = new Stripe("sk_test_compat_fixture");
+  const server = (basePath: string, stripeWebhookSecret: string) =>
+    betterAuth({
+      ...options,
+      basePath,
+      database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
+      plugins: [
+        stripe({
+          stripeClient,
+          stripeWebhookSecret,
+          onEvent: async (event) => {
+            if (String(event.type) === "fixture.reject") throw new Error("fixture rejected event");
+          },
+        }),
+      ],
+    });
+  const active = server(path, "whsec_compat_fixture");
+  const noSecret = server(noSecretPath, "");
+  const data = {
+    user: [] as { id: string; stripeCustomerId?: string }[],
+    session: [],
+    account: [],
+    verification: [],
+    subscription: [] as {
+      id: string;
+      referenceId: string;
+      plan: string;
+      status: string;
+      billingInterval: string;
+      stripeCustomerId?: string;
+      stripeSubscriptionId?: string;
+      cancelAtPeriodEnd?: boolean;
+      seats?: number;
+      trialEnd?: Date;
+    }[],
+  };
+  const requireFixture = (condition: unknown, message: string) => {
+    if (!condition) throw new Error(message);
+  };
+  const hookCalls: string[] = [];
+  const subscriptionHook = (
+    name: string,
+    subscription: { stripeSubscriptionId?: string },
+    stripeId?: string,
+  ) => {
+    requireFixture(
+      subscription.stripeSubscriptionId &&
+        (stripeId === undefined || subscription.stripeSubscriptionId === stripeId),
+      "Subscription callback did not receive the saved row",
+    );
+    hookCalls.push(name);
+  };
+  const upgradeItems = [
+    { id: "si_base", price: { id: "price_monthly" }, quantity: 1 },
+    { id: "si_shared", price: { id: "price_shared" }, quantity: 2 },
+  ];
+  const remoteClient = {
+    webhooks: stripeClient.webhooks,
+    customers: {
+      search: async () => ({ data: [] }),
+      create: async (params: Stripe.CustomerCreateParams) => {
+        requireFixture(
+          params.metadata?.customerType === "user" && params.metadata.userId !== "spoof",
+          "Invalid Stripe customer metadata",
+        );
+        return { id: "cus_upgrade_new" };
+      },
+    },
+    prices: {
+      retrieve: async (id: string) => ({
+        id,
+        recurring: { usage_type: id === "price_metered" ? "metered" : "licensed" },
+      }),
+    },
+    billingPortal: {
+      sessions: {
+        create: async (params: Stripe.BillingPortal.SessionCreateParams) => {
+          if (params.customer === "cus_upgrade_active") {
+            const flow = params.flow_data;
+            requireFixture(
+              flow?.subscription_update_confirm?.subscription === "sub_upgrade_active" &&
+                flow.subscription_update_confirm.items?.[0]?.id === "si_base" &&
+                flow.subscription_update_confirm.items?.[0]?.price === "price_yearly" &&
+                flow.after_completion?.redirect?.return_url === params.return_url,
+              "Unexpected billing portal upgrade",
+            );
+            return { url: "https://billing.fixture.test/change" };
+          }
+          if (params.customer !== "cus_fixture") throw new Error("Unexpected fixture customer");
+          return {
+            url: `https://billing.fixture.test/${params.flow_data?.type === "subscription_cancel" ? "cancel" : "portal"}`,
+          };
+        },
+      },
+    },
+    checkout: {
+      sessions: {
+        create: async (params: Stripe.Checkout.SessionCreateParams) => {
+          requireFixture(
+            params.mode === "subscription" &&
+              params.customer === "cus_upgrade_new" &&
+              params.customer_update?.name === "auto" &&
+              params.success_url?.includes(
+                "/subscription/success?callbackURL=%2Fconfirmation%3Fx%3D1&checkoutSessionId={CHECKOUT_SESSION_ID}",
+              ) &&
+              params.cancel_url?.endsWith("/billing") &&
+              params.metadata?.userId !== "spoof" &&
+              params.metadata?.referenceId === params.client_reference_id &&
+              params.metadata?.subscriptionId &&
+              params.metadata.subscriptionId !== "spoof" &&
+              params.metadata.subscriptionId ===
+                params.subscription_data?.metadata?.subscriptionId &&
+              params.metadata.label === "checkout" &&
+              params.subscription_data.metadata?.label === "subscription" &&
+              params.locale === "en",
+            "Unexpected checkout parameters",
+          );
+          return {
+            id: "cs_upgrade",
+            url: "https://billing.fixture.test/checkout",
+            price: params.line_items?.[0]?.price ?? null,
+            quantity: params.line_items?.[0]?.quantity ?? null,
+            trial: params.subscription_data?.trial_period_days ?? null,
+          };
+        },
+        retrieve: async (id: string) => {
+          if (id !== "cs_fixture") throw new Error("Unknown fixture checkout");
+          return {
+            metadata: { subscriptionId: "pending" },
+            subscription: { id: "sub_checkout" },
+            payment_status: "paid",
+          };
+        },
+      },
+    },
+    subscriptions: {
+      list: async (params: Stripe.SubscriptionListParams) => ({
+        data:
+          params.customer === "cus_upgrade_active"
+            ? [
+                {
+                  id: "sub_upgrade_active",
+                  status: "active",
+                  schedule: "sched_previous",
+                  items: { data: upgradeItems },
+                },
+              ]
+            : [],
+      }),
+      retrieve: async (id: string) => {
+        if (id === "sub_fixture") return { id, status: "active", cancel_at_period_end: true };
+        if (id === "sub_webhook_trial") {
+          return {
+            id,
+            status: "trialing",
+            cancel_at_period_end: false,
+            trial_start: 1735689600,
+            trial_end: 1738368000,
+            items: {
+              data: [
+                {
+                  price: { id: "price_yearly", recurring: { interval: "year" } },
+                  current_period_start: 1735689600,
+                  current_period_end: 1767225600,
+                  quantity: 2,
+                },
+              ],
+            },
+          };
+        }
+        if (id === "sub_checkout") {
+          return {
+            id,
+            status: "active",
+            cancel_at_period_end: false,
+            trial_start: 1735689600,
+            trial_end: 1738368000,
+            items: {
+              data: [
+                {
+                  price: { id: "price_yearly", recurring: { interval: "year" } },
+                  current_period_start: 1735689600,
+                  current_period_end: 1767225600,
+                  quantity: 2,
+                },
+              ],
+            },
+          };
+        }
+        throw new Error("Unknown fixture subscription");
+      },
+      update: async (id: string, params: Stripe.SubscriptionUpdateParams) => {
+        if (id === "sub_upgrade_active") {
+          requireFixture(
+            params.items?.[0]?.id === "si_base" &&
+              params.items[0].price === "price_metered" &&
+              params.items[0].quantity === undefined &&
+              params.items[1]?.id === "si_shared" &&
+              params.items[1].deleted === true &&
+              params.items[2]?.price === "price_extra" &&
+              params.proration_behavior === "always_invoice",
+            "Unexpected direct subscription upgrade",
+          );
+          return {};
+        }
+        if (id !== "sub_fixture" || params.cancel_at_period_end !== false) {
+          throw new Error("Unexpected fixture update");
+        }
+        return { id, status: "active", cancel_at_period_end: false };
+      },
+    },
+    subscriptionSchedules: {
+      list: async () => ({
+        data: [
+          {
+            id: "sched_previous",
+            status: "active",
+            subscription: { id: "sub_upgrade_active" },
+            metadata: { source: "@better-auth/stripe" },
+          },
+        ],
+      }),
+      release: async (id: string) =>
+        requireFixture(id === "sched_previous", "Unexpected schedule release"),
+      create: async (params: Stripe.SubscriptionScheduleCreateParams) => {
+        requireFixture(
+          params.from_subscription === "sub_upgrade_active",
+          "Unexpected schedule subscription",
+        );
+        return {
+          id: "sched_next",
+          phases: [
+            {
+              start_date: 1000,
+              end_date: 2000,
+              items: [
+                { price: { id: "price_monthly" }, quantity: 1 },
+                { price: "price_shared", quantity: 2 },
+              ],
+            },
+          ],
+        };
+      },
+      update: async (id: string, params: Stripe.SubscriptionScheduleUpdateParams) => {
+        requireFixture(
+          id === "sched_next" &&
+            params.metadata?.source === "@better-auth/stripe" &&
+            params.phases?.[0]?.start_date === 1000 &&
+            params.phases[1]?.start_date === 2000 &&
+            params.phases[1].items[0]?.price === "price_metered" &&
+            params.phases[1].items[0].quantity === undefined &&
+            params.phases[1].items[1]?.price === "price_extra",
+          "Unexpected subscription schedule",
+        );
+      },
+    },
+  } as unknown as Stripe;
+  const subscriptions = betterAuth({
+    ...options,
+    basePath: subscriptionsPath,
+    database: memoryAdapter(data),
+    databaseHooks: {
+      user: {
+        create: {
+          after: async (user) => {
+            if (user.name === "Stripe Webhook Lifecycle") {
+              data.subscription.push({
+                id: "webhook-pending",
+                plan: "standard",
+                status: "incomplete",
+                billingInterval: "month",
+                referenceId: user.id,
+                stripeCustomerId: "cus_webhook_fixture",
+              });
+            }
+            if (user.name === "Stripe Upgrade Active") {
+              data.subscription.push({
+                id: "upgrade-active",
+                referenceId: user.id,
+                plan: "standard",
+                status: "active",
+                billingInterval: "month",
+                seats: 1,
+                stripeCustomerId: "cus_upgrade_active",
+                stripeSubscriptionId: "sub_upgrade_active",
+              });
+            }
+            if (user.name === "Stripe Trial History") {
+              data.subscription.push({
+                id: "previous-trial",
+                referenceId: user.id,
+                plan: "standard",
+                status: "canceled",
+                billingInterval: "month",
+                trialEnd: new Date("2026-01-01T00:00:00.000Z"),
+              });
+            }
+            if (user.name === "Stripe Lifecycle") {
+              data.subscription.push(
+                {
+                  id: "lifecycle",
+                  referenceId: user.id,
+                  plan: "Standard",
+                  status: "active",
+                  billingInterval: "month",
+                  stripeCustomerId: "cus_fixture",
+                  stripeSubscriptionId: "sub_fixture",
+                  cancelAtPeriodEnd: true,
+                },
+                {
+                  id: "pending",
+                  referenceId: user.id,
+                  plan: "Standard",
+                  status: "incomplete",
+                  billingInterval: "month",
+                },
+              );
+            }
+            if (user.name !== "Stripe Subscriber") return;
+            for (const [id, plan, status, billingInterval] of [
+              ["annual", "sTANDArd", "active", "year"],
+              ["old", "Standard", "canceled", "month"],
+              ["trial", "Standard", "trialing", "month"],
+              ["unknown", "Unlisted", "active", "year"],
+            ] as const) {
+              data.subscription.push({ id, plan, status, billingInterval, referenceId: user.id });
+            }
+          },
+        },
+      },
+    },
+    plugins: [
+      stripe({
+        stripeClient: remoteClient,
+        stripeWebhookSecret: "whsec_compat_fixture",
+        onEvent: async (event) => {
+          const expected = (event as Stripe.Event & { expectedHooks?: string[] }).expectedHooks;
+          const actual = hookCalls.splice(0);
+          if (expected) {
+            requireFixture(
+              JSON.stringify(actual) === JSON.stringify(expected),
+              `Unexpected subscription callbacks ${actual}`,
+            );
+          }
+        },
+        subscription: {
+          enabled: true,
+          plans: [
+            {
+              name: "Standard",
+              priceId: "price_monthly",
+              annualDiscountPriceId: "price_yearly",
+              limits: { seats: 3 },
+              lineItems: [{ price: "price_shared" }],
+              freeTrial: {
+                days: 7,
+                onTrialStart: async (subscription) =>
+                  subscriptionHook("TrialStarted", subscription),
+                onTrialEnd: async ({ subscription }) =>
+                  subscriptionHook("TrialEnded", subscription),
+              },
+            },
+            {
+              name: "Metered",
+              priceId: "price_metered",
+              lineItems: [{ price: "price_extra" }],
+              prorationBehavior: "always_invoice",
+            },
+          ],
+          getCheckoutSessionParams: () => ({
+            params: {
+              mode: "payment",
+              locale: "en",
+              metadata: { label: "checkout", referenceId: "spoof" },
+              subscription_data: { metadata: { label: "subscription", subscriptionId: "spoof" } },
+            },
+          }),
+          onSubscriptionComplete: async ({ subscription, stripeSubscription }) => {
+            subscriptionHook("CheckoutCompleted", subscription, stripeSubscription.id);
+            const stored = data.user.find((record) => record.id === subscription.referenceId);
+            if (stored) stored.stripeCustomerId = subscription.stripeCustomerId;
+          },
+          onSubscriptionCreated: async ({ subscription, stripeSubscription }) =>
+            subscriptionHook("DashboardCreated", subscription, stripeSubscription.id),
+          onSubscriptionCancel: async ({ subscription, stripeSubscription }) =>
+            subscriptionHook("CancellationScheduled", subscription, stripeSubscription.id),
+          onSubscriptionUpdate: async ({ event, subscription, stripeSubscription }) => {
+            subscriptionHook("Updated", subscription, stripeSubscription.id);
+            if ((event as Stripe.Event & { throwFromHook?: boolean }).throwFromHook) {
+              throw new Error("fixture subscription hook failed");
+            }
+          },
+          onSubscriptionDeleted: async ({ subscription, stripeSubscription }) =>
+            subscriptionHook("Deleted", subscription, stripeSubscription.id),
+        },
+      }),
+    ],
+  });
+  const handle = (request: Request, pathname: string) => {
+    if (pathname.startsWith(`${path}/`)) return active.handler(request);
+    if (pathname.startsWith(`${noSecretPath}/`)) return noSecret.handler(request);
+    if (pathname.startsWith(`${subscriptionsPath}/`)) return subscriptions.handler(request);
+    return undefined;
+  };
+  return Object.assign(handle, {
+    reset() {
+      for (const rows of Object.values(data)) rows.length = 0;
+      hookCalls.length = 0;
+    },
+  });
+}

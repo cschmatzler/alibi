@@ -276,12 +276,14 @@ compatScenario(
     });
     const noAcId = data(noAcCreated).id;
 
+    const createdAt = "2020-01-01T00:00:00.000Z";
     const seed = await serverOperation(
       ctx,
       {
         operation: "seed-role",
         organizationId: noAcId,
         role: "legacy",
+        createdAt,
         permission: { team: ["create"] },
       },
       "org-roles-no-ac",
@@ -292,6 +294,7 @@ compatScenario(
 
     const read = await noAc.client.organization.getRole({ query: { roleId: legacy.roleId } });
     expect(data(read).permission).toEqual({ team: ["create"] });
+    expect(new Date(data(read).createdAt).toISOString()).toBe(createdAt);
 
     const update = await noAc.client.organization.updateRole({
       roleId: legacy.roleId,

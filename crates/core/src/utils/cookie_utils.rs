@@ -1,4 +1,4 @@
-//! Shared cookie utilities for building `Set-Cookie` headers.
+//! Shared utilities for Cookie and `Set-Cookie` headers.
 
 use crate::config::{AuthConfig, CookieAttributes, SameSite};
 use crate::utils::javascript::{URI_COMPONENT, number_from_i64};
@@ -7,6 +7,42 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use std::fmt::Write as _;
+
+/// Parse a Better Auth Cookie header, keeping the last valid value per name.
+#[must_use]
+pub fn parse_cookie_header(header: &str) -> indexmap::IndexMap<String, String> {
+    let mut cookies = indexmap::IndexMap::new();
+    for pair in header.split(';') {
+        let Some((name, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let name = name.trim_matches([' ', '\t']);
+        let value = value.trim_matches([' ', '\t']);
+        let value = value
+            .strip_prefix('"')
+            .and_then(|inner| inner.strip_suffix('"'))
+            .unwrap_or(value);
+        if name.is_empty() || !name.bytes().all(|byte|
+            matches!(byte, b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'0'..=b'9' | b'A'..=b'Z' | b'^' | b'_' | b'`' | b'a'..=b'z' | b'|' | b'~'))
+            || !value.bytes().all(|byte| matches!(byte, 0x20..=0x21 | 0x23..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e)) {
+            continue;
+        }
+        let decoded = if value.match_indices('%').all(|(offset, _)| {
+            value
+                .as_bytes()
+                .get(offset + 1..offset + 3)
+                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
+        }) {
+            percent_encoding::percent_decode_str(value)
+                .decode_utf8()
+                .unwrap_or(std::borrow::Cow::Borrowed(value))
+        } else {
+            std::borrow::Cow::Borrowed(value)
+        };
+        _ = cookies.insert(name.to_owned(), decoded.into_owned());
+    }
+    cookies
+}
 
 /// Build a `Set-Cookie` header value for an arbitrary cookie using the auth
 /// config's session cookie attributes for consistency.
@@ -53,6 +89,23 @@ pub fn create_session_cookie(token: &str, config: &AuthConfig) -> AuthResult<Str
         Some(config.session.expires_in.num_seconds()),
         config,
     )
+}
+
+/// Serialize a browser-readable transfer cookie with the session token's attributes.
+///
+/// # Errors
+/// Returns an error if the resolved cookie attributes exceed the serializer limits.
+pub fn create_session_transfer_cookie(
+    name: &str,
+    value: &str,
+    max_age_seconds: i64,
+    config: &AuthConfig,
+) -> AuthResult<String> {
+    let mut attributes = cookie_attributes(&related_cookie_name(config, "session_token"), config);
+    attributes.max_age = Some(number_from_i64(max_age_seconds));
+    attributes.http_only = Some(false);
+    let encoded = percent_encoding::utf8_percent_encode(value, URI_COMPONENT).to_string();
+    render_encoded_cookie(name, &encoded, &attributes)
 }
 
 /// Build a `Set-Cookie` header value for a session token using the session
@@ -220,6 +273,20 @@ fn secure_cookie_policy(config: &AuthConfig) -> bool {
             config.base_url.starts_with("https://")
         }
     })
+}
+
+/// Initial attributes of the session token cookie before request-specific issuance.
+#[must_use]
+pub fn session_token_cookie_attributes(config: &AuthConfig) -> CookieAttributes {
+    let name = related_cookie_name(config, "session_token");
+    let mut attributes = cookie_attributes(&name, config);
+    attributes.max_age = config
+        .advanced
+        .cookies
+        .get("session_token")
+        .and_then(|entry| entry.attributes.max_age)
+        .or_else(|| Some(number_from_i64(config.session.expires_in.num_seconds())));
+    attributes
 }
 
 fn cookie_attributes(name: &str, config: &AuthConfig) -> CookieAttributes {

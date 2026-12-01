@@ -1,11 +1,19 @@
-//! Explicit application-owned telemetry. No endpoint, environment discovery or
-//! process fingerprinting is enabled by the library. Install a sink on the auth
-//! builder to opt in; the application owns its transport and retention policy.
+//! Application-owned telemetry and the Better Auth event format.
+
+mod better_auth;
+mod project;
+mod system;
 
 use async_trait::async_trait;
+pub use better_auth::{
+    BetterAuthTelemetry, BetterAuthTelemetryEvent, BetterAuthTelemetryOptions,
+    BetterAuthTelemetryTracker,
+};
+pub use project::{ProjectTelemetry, TelemetryComponent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
+pub use system::{ContainerTelemetry, deployment_vendor, deployment_vendor_with};
 
 /// An initialization or application-defined event delivered to the installed sink.
 /// Application payloads are supplied by trusted host code, never HTTP requests.

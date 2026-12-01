@@ -147,12 +147,18 @@ dependencies = [
 name = "alibi-cli"
 version = "0.13.1"
 dependencies = [
+ "alibi-core",
  "alibi-schema-registry",
+ "alibi-sqlx",
  "clap",
  "prettyplease",
  "proc-macro2",
  "quote",
+ "rand 0.10.3",
+ "regex",
+ "serde_json",
  "syn 3.0.6",
+ "tokio",
 ]
 
 [[package]]
@@ -176,6 +182,7 @@ dependencies = [
  "icu_collator",
  "indexmap 2.14.2",
  "jsonwebtoken",
+ "opentelemetry",
  "percent-encoding",
  "rand 0.10.3",
  "redis",
@@ -3868,6 +3875,19 @@ dependencies = [
  "libc",
  "pkg-config",
  "vcpkg",
+]
+
+[[package]]
+name = "opentelemetry"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c1f1a6ac9c875a4941e4c7c085b61e8f4daa326de03b4701768c3491a6ad9ee"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+ "js-sys",
+ "pin-project-lite",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

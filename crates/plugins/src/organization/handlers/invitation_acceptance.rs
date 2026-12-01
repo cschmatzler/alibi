@@ -324,6 +324,11 @@ pub(in crate::organization) async fn accept<S: AuthSchema>(
             })
             .await?;
     }
+    Box::pin(crate::stripe::organization::organization_members_changed(
+        ctx,
+        &accepted.organization_id,
+    ))
+    .await;
     Ok(AcceptInvitationResponse {
         invitation: view,
         member: BasicMemberResponse::from_member(&member),

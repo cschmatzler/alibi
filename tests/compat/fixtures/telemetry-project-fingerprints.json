@@ -1,0 +1,36 @@
+[
+  {
+    "label": "manifest",
+    "manifest": {
+      "name": "telemetry-parity-app",
+      "dependencies": { "pg": "8.0.0", "expo": "55.0.0", "next": "16.0.0" },
+      "devDependencies": { "pg": "8.1.0", "next": "16.1.0" },
+      "peerDependencies": { "pg": "8.2.0", "next": "16.2.0" }
+    },
+    "installed": { "pg": "9.0.0", "hono": "5.0.0" },
+    "env": { "NODE_ENV": "production", "CI": "true", "TEST": "1", "npm_config_user_agent": "pnpm/11.0.0 npm/? node/v24" }
+  },
+  {
+    "label": "installed",
+    "installed": { "pg": "", "@prisma/client": "5.0.0", "expo": "55.0.0", "@sveltejs/kit": "2.0.0" },
+    "env": { "NODE_ENV": "test", "CI": "false", "BUILD_ID": "preserved", "npm_config_user_agent": "npminstall/6.1.0 npm/? node/v24" }
+  },
+  {
+    "label": "emptyManifest",
+    "manifest": {},
+    "installed": { "pg": "9.0.0", "hono": "5.0.0" },
+    "env": { "NODE_ENV": "test", "BUILD_NUMBER": "", "npm_config_user_agent": "custom" }
+  },
+  {
+    "label": "fallbackDependencies",
+    "manifest": {
+      "dependencies": { "mysql": "", "hono": false },
+      "devDependencies": { "mysql": "3.0.0", "hono": "" },
+      "peerDependencies": { "mysql": "4.0.0", "hono": "4.0.0" }
+    },
+    "env": { "CI": "false", "BUILD_ID": "preserved", "TEST": "false", "npm_config_user_agent": " npm/11" }
+  },
+  { "label": "bareProduction", "env": { "NODE_ENV": "production", "TEST": "0", "CI": "true" } },
+  { "label": "testFlag", "env": { "TEST": "FALSE" } },
+  { "label": "defaultDevelopment", "env": {} }
+]

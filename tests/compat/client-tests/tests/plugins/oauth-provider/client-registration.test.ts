@@ -16,6 +16,29 @@ compatScenario(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ mode: "resource-seed", ...input }),
       });
+    const registerWithClock = async (call: (input: object) => Promise<Response>, input: object) => {
+      const startedAt = Date.now();
+      const response = await call(input);
+      return { response, startedAt, finishedAt: Date.now() };
+    };
+    const observeLinks = (
+      links: { clientId: string; createdAt: string }[],
+      clientId: string,
+      window: { startedAt: number; finishedAt: number },
+    ) => {
+      const timestamps = new Set<number>();
+      const result = links.map(({ createdAt, ...link }) => {
+        expect(link.clientId).toBe(clientId);
+        expect(createdAt).toBeTypeOf("string");
+        const time = Date.parse(createdAt);
+        expect(time).toBeGreaterThanOrEqual(window.startedAt - 5);
+        expect(time).toBeLessThanOrEqual(window.finishedAt);
+        timestamps.add(time);
+        return { ...link, createdDuringRegistration: true };
+      });
+      expect(timestamps.size).toBe(links.length ? 1 : 0);
+      return result;
+    };
     const a = "https://api.fixture.test/registration/a";
     const b = "https://api.fixture.test/registration/b";
     const c = "https://api.fixture.test/registration/c";
@@ -94,7 +117,7 @@ compatScenario(
             ? `requested resource ${invalid} ${invalid === disabled ? "is disabled" : "does not exist"}`
             : undefined;
         const before = (await (await call({ action: "registration-state" })).json()) as any;
-        const response = await call({
+        const registration = await registerWithClock(call, {
           action: "register",
           body: {
             redirect_uris: ["https://app.fixture.test/callback"],
@@ -103,6 +126,7 @@ compatScenario(
             ...(requested === undefined ? {} : { resources: requested }),
           },
         });
+        const { response } = registration;
         const value = (await response.json()) as any;
         if (description) {
           expect(response.status, `${ctx.baseURL}:${mode}:${JSON.stringify(requested)}`).toBe(400);
@@ -126,11 +150,8 @@ compatScenario(
           await call({ action: "resource-links", clientId: value.client_id })
         ).json()) as any[];
         expect(links.map((row) => row.resourceId).sort()).toEqual([...expected].sort());
-        for (const link of links) {
-          expect(link.clientId).toBe(value.client_id);
-          expect(link.metadata).toBeNull();
-          expect(link.createdAt).toBeTypeOf("string");
-        }
+        for (const link of links) expect(link.metadata).toBeNull();
+        const observedLinks = observeLinks(links, value.client_id, registration);
         expect(
           await (await call({ action: "consent-row", clientId: value.client_id })).json(),
         ).toEqual([]);
@@ -227,13 +248,13 @@ compatScenario(
           mode,
           requested: requested ?? null,
           value: ctx.snapshot(value),
-          links: ctx.snapshot(links),
+          links: ctx.snapshot(observedLinks),
           uses,
         });
       }
       if (mode === "union") {
         for (const action of [undefined, "admin-create"]) {
-          const response = await call({
+          const registration = await registerWithClock(call, {
             ...(action ? { action } : {}),
             body: {
               redirect_uris: ["https://app.fixture.test/callback"],
@@ -242,6 +263,7 @@ compatScenario(
               token_endpoint_auth_method: "none",
             },
           });
+          const { response } = registration;
           expect(response.status).toBe(201);
           const value = (await response.json()) as any;
           const expectedResources = action === "admin-create" ? [a, b, c] : [a];
@@ -254,7 +276,7 @@ compatScenario(
             mode,
             action: action ?? "managed",
             value: ctx.snapshot(value),
-            links: ctx.snapshot(links),
+            links: ctx.snapshot(observeLinks(links, value.client_id, registration)),
           });
         }
       }
@@ -293,7 +315,8 @@ compatScenario(
       expect(
         await (await call({ action: "registration-storage-fault", enabled: false })).json(),
       ).toEqual({ enabled: false });
-      const created = await call(input);
+      const registration = await registerWithClock(call, input);
+      const { response: created } = registration;
       expect(created.status).toBe(201);
       expect(created.headers.get("cache-control")).toBe("no-store");
       expect(created.headers.get("pragma")).toBe("no-cache");
@@ -315,7 +338,7 @@ compatScenario(
       atomicCreations.push({
         action: action ?? "managed",
         value: ctx.snapshot(value),
-        links: ctx.snapshot(links),
+        links: ctx.snapshot(observeLinks(links, value.client_id, registration)),
       });
     }
     const configurations = [];

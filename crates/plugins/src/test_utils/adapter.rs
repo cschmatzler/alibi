@@ -1,0 +1,41 @@
+//! Adapter conformance cleanup helpers for application-owned fixture data.
+
+use alibi_core::utils::json::array_index;
+use indexmap::IndexMap;
+use std::future::Future;
+
+pub type RowsByModel<Row> = IndexMap<String, Vec<Row>>;
+
+/// Whether a cleanup callback removed a row or deferred it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CleanupResult {
+    Complete,
+    Retry,
+}
+
+/// Attempt tracked models in JavaScript property order and rows in insertion order.
+///
+/// Return only deferred rows and rows whose cleanup failed, preserving their
+/// order for the next cleanup call.
+pub async fn cleanup_rows<Row, E, Fut>(
+    mut tracked: RowsByModel<Row>,
+    mut cleanup_row: impl FnMut(&str, &Row) -> Fut,
+) -> RowsByModel<Row>
+where
+    Fut: Future<Output = Result<CleanupResult, E>>,
+{
+    tracked.sort_by_cached_key(|model, _| array_index(model).unwrap_or(u32::MAX));
+    let mut retry = RowsByModel::new();
+    for (model, rows) in tracked {
+        let mut failed = Vec::new();
+        for row in rows {
+            if !matches!(cleanup_row(&model, &row).await, Ok(CleanupResult::Complete)) {
+                failed.push(row);
+            }
+        }
+        if !failed.is_empty() {
+            _ = retry.insert(model, failed);
+        }
+    }
+    retry
+}

@@ -1,4 +1,6 @@
 //! One-time discovery from trusted application configuration, matching genericOAuth.
+mod presets;
+
 use super::OAuthTokenEndpointAuth::{
     ClientSecretBasic, ClientSecretPost, None as Public, PrivateKeyJwt,
 };
@@ -462,10 +464,12 @@ impl OAuthUserInfoHandler for GenericUserInfo {
             })
             .flatten();
         if let Some(custom) = &self.custom {
-            let mut response = custom
-                .get_user_info(request)
-                .await
-                .map_err(super::remaining_profile::profile_exception)?;
+            let mut response = match custom.get_user_info(request).await {
+                Err(error) if custom.errors_are_exceptions() => {
+                    return Err(super::remaining_profile::profile_exception(error));
+                }
+                result => result?,
+            };
             if let Some(expected) = expected_sub
                 && response
                     .data
@@ -519,14 +523,16 @@ impl OAuthUserInfoHandler for GenericUserInfo {
                 return Err("Generic OAuth user info unavailable".into());
             }
             let access_token = super::remaining_profile::bearer_access_token(&request)?;
-            let profile: Value = reqwest::Client::new()
+            let response = reqwest::Client::new()
                 .get(url)
                 .bearer_auth(access_token)
                 .send()
                 .await
-                .map_err(|_| "Generic OAuth user info unavailable")?
-                .error_for_status()
-                .map_err(|_| "Generic OAuth user info unavailable")?
+                .map_err(|_| "Generic OAuth user info unavailable")?;
+            if !response.status().is_success() {
+                return Err("Generic OAuth user info unavailable".into());
+            }
+            let profile: Value = response
                 .profile_json()
                 .await
                 .map_err(|_| "Generic OAuth user info unavailable")?;
@@ -1131,7 +1137,7 @@ mod tests {
     }
 
     /// Serves `route` and records each request head.
-    async fn recording_server(
+    pub(super) async fn recording_server(
         route: impl Fn(&str, &str) -> (u16, Option<String>, String) + Send + Sync + 'static,
     ) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
         use tokio::io::AsyncWriteExt as _;

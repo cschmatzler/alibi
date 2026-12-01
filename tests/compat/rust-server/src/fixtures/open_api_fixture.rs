@@ -4,10 +4,11 @@ use alibi::integrations::axum::AxumIntegration;
 use alibi::middleware::RateLimitConfig;
 use alibi::plugins::jwt::JwtPlugin;
 use alibi::plugins::{
-    AccountManagementPlugin, AdminPlugin, ApiKeyPlugin, DeviceAuthorizationPlugin,
-    EmailPasswordPlugin, EmailVerificationPlugin, MultiSessionPlugin, OAuthPlugin, OpenApiConfig,
-    OpenApiPlugin, OrganizationPlugin, PasskeyPlugin, PasswordManagementPlugin, PhoneNumberPlugin,
-    SessionManagementPlugin, TwoFactorPlugin, UserManagementPlugin,
+    AccountManagementPlugin, AdminPlugin, ApiKeyPlugin, DeviceAuthorizationPlugin, ElectronPlugin,
+    EmailOtpPlugin, EmailPasswordPlugin, EmailVerificationPlugin, ExpoPlugin, MultiSessionPlugin,
+    OAuthPlugin, OpenApiConfig, OpenApiPlugin, OrganizationPlugin, PasskeyPlugin,
+    PasswordManagementPlugin, PhoneNumberPlugin, SessionManagementPlugin, TwoFactorPlugin,
+    UserManagementPlugin,
 };
 use alibi::seaorm::sea_orm::DatabaseConnection;
 use alibi::{AuthBuilder, AuthConfig, AuthResult, AuthSchema};
@@ -75,10 +76,14 @@ pub(crate) async fn router(
         "openapi-disabled",
         "openapi-jwt",
         "openapi-username",
+        "openapi-email-otp",
         "openapi-custom-schema",
         "openapi-plugins",
         "openapi-plugins-teams",
         "openapi-plugins-configured",
+        "openapi-plugins-stripe-webhook",
+        "openapi-plugins-stripe",
+        "openapi-plugins-stripe-organization",
     ] {
         let path = format!("/__test/profiles/{name}/api/auth");
         let mut config = config.clone().base_path(&path);
@@ -151,6 +156,9 @@ where
     if name == "openapi-custom-schema" {
         builder = builder.plugin(DocumentationPlugin);
     }
+    if name == "openapi-email-otp" {
+        builder = builder.plugin(EmailOtpPlugin::new(Default::default()));
+    }
     if name.starts_with("openapi-last-login") {
         builder = builder.plugin(alibi::plugins::LastLoginMethodPlugin::with_config(
             alibi::plugins::LastLoginMethodConfig {
@@ -203,10 +211,25 @@ where
                     Arc::new(alibi::plugins::siwe::RandomSiweNonce),
                     Arc::new(alibi::plugins::siwe::Eip191Verifier),
                 ),
-            ));
+            ))
+            .plugin(ElectronPlugin::new())
+            .plugin(ExpoPlugin::new());
     }
     if name == "openapi-jwt" {
         builder = builder.plugin(JwtPlugin::new());
+    }
+    if name.starts_with("openapi-plugins-stripe") {
+        use alibi::plugins::{StripeHttpClient, StripePlugin, StripeSubscriptions};
+        let mut stripe = StripePlugin::new("whsec_compat_fixture");
+        if name != "openapi-plugins-stripe-webhook" {
+            stripe = stripe
+                .subscriptions(
+                    StripeSubscriptions::using_auth_store(Vec::new())
+                        .organizations(name == "openapi-plugins-stripe-organization"),
+                )
+                .api(StripeHttpClient::new("sk_test_compat_fixture")?);
+        }
+        builder = builder.plugin(stripe);
     }
     let auth = Arc::new(
         builder

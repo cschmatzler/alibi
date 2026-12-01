@@ -66,6 +66,12 @@ async fn oauth(keycloak: GenericOAuthConfig) -> Result<OAuthPlugin, GenericOAuth
 
 Concurrent requests share one retry, and each retry waits at most 10 seconds for the discovery document. Until discovery succeeds, sign-in and account linking answer `PROVIDER_NOT_FOUND` and callbacks redirect with `error=oauth_provider_not_found`. Configuration errors that discovery cannot fix are still returned at startup.
 
+### Use a provider preset
+
+`GenericOAuthConfig` provides `auth0`, `gumroad`, `hubspot`, `keycloak`, `line`, `microsoft_entra_id`, `okta`, `patreon`, `slack`, and `yandex` constructors. They supply the corresponding Better Auth generic OAuth defaults, including provider-specific profile mapping. Pass an Auth0 domain, a Keycloak or Okta issuer, or a concrete Microsoft Entra tenant GUID where required. Register the preset with `add_generic_provider` and pass the provider ID your client uses. LINE channel registrations can each have a distinct provider ID.
+
+The presets leave PKCE disabled by default to match their upstream helpers. Set `pkce` in the `provider.authorization` policy to enable it.
+
 ## Configuration reference
 
 | `GenericOAuthConfig` field | Purpose |
@@ -164,4 +170,4 @@ Register one provider id per IdP: `add_provider("acme-sso", …)`, `add_provider
 
 ## Frontend
 
-The official client talks to the same `/sign-in/social` endpoint. For the typed `signIn.oauth2` helper of the TypeScript generic-oauth plugin, call `signIn.social({ provider: "<id>" })` instead; the server has no separate `/sign-in/oauth2` route. See the official [Generic OAuth guide](https://www.better-auth.com/docs/plugins/generic-oauth) for client-side usage.
+Call `signIn.social({ provider: "<id>" })` with the official Better Auth client. To link a generic OAuth provider to an existing account, call `linkSocial({ provider: "<id>" })`. Both methods use the standard social-auth routes in Better Auth 1.7.29. [Generic OAuth guide](https://www.better-auth.com/docs/plugins/generic-oauth)

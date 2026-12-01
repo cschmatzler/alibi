@@ -23,6 +23,10 @@ struct StatelessTransaction {
 
 #[async_trait]
 impl TransactionStore<StatelessSchema> for StatelessStore {
+    fn schema_adapter_id(&self) -> &'static str {
+        "memory"
+    }
+
     async fn transaction_boxed(
         &self,
         work: Box<TransactionWork<StatelessSchema>>,
@@ -37,6 +41,10 @@ impl TransactionStore<StatelessSchema> for StatelessStore {
                 state: std::sync::Mutex::new(base.clone()),
                 organizations: std::sync::Mutex::new(organizations.clone()),
                 find_many_limit: self.find_many_limit,
+                retain_sessions: self.retain_sessions,
+                instrument_database: self.instrument_database,
+                database_ids: self.database_ids.clone(),
+                serial_ids: self.serial_ids.clone(),
             },
             revocations: tokio::sync::Mutex::new(Vec::new()),
         };
@@ -77,6 +85,7 @@ impl StatelessStore {
             changed.users.iter().map(|(id, row)| (id, row)),
         )?;
         merge_indexed(&mut merged.accounts, &base.accounts, &changed.accounts)?;
+        merge_indexed(&mut merged.sessions, &base.sessions, &changed.sessions)?;
         merge_indexed(
             &mut merged.verifications,
             &base.verifications,
@@ -181,7 +190,7 @@ impl AuthTransaction<StatelessSchema> for StatelessTransaction {
         &self,
         user: &crate::UserView,
     ) -> AuthResult<std::collections::BTreeMap<String, crate::utils::json::JsValue>> {
-        Ok(user.native_user_fields())
+        UserStore::<StatelessSchema>::native_user_output_for(&self.snapshot, user).await
     }
 
     async fn get_team(&self, org: &str, id: &str) -> AuthResult<Option<Team>> {
@@ -283,6 +292,26 @@ impl AuthTransaction<StatelessSchema> for StatelessTransaction {
     }
     async fn delete_user_sessions(&self, user_id: &str) -> AuthResult<()> {
         SessionStore::<StatelessSchema>::delete_user_sessions(&self.snapshot, user_id).await
+    }
+    async fn get_user_sessions(&self, user_id: &str) -> AuthResult<Vec<SessionView>> {
+        if !self.snapshot.retain_sessions {
+            return Err(AuthError::not_implemented(
+                "Transactional session reads are unsupported",
+            ));
+        }
+        SessionStore::<StatelessSchema>::get_user_sessions(&self.snapshot, user_id).await
+    }
+    async fn end_user_sessions_preserving(
+        &self,
+        user_id: &str,
+        at: DateTime<Utc>,
+    ) -> AuthResult<bool> {
+        if !self.snapshot.retain_sessions {
+            return Err(AuthError::not_implemented(
+                "Transactional session audit retention is unsupported",
+            ));
+        }
+        self.snapshot.end_memory_user_sessions(user_id, at)
     }
     async fn update_account(&self, id: &str, update: UpdateAccount) -> AuthResult<AccountView> {
         AccountStore::<StatelessSchema>::update_account(&self.snapshot, id, update).await

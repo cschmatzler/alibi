@@ -364,7 +364,7 @@ export function createTracingFetch(
         | { body?: { organizationId?: unknown; userId?: unknown } }
         | undefined;
       const keyringInput = verificationInput as
-        | { profile?: unknown; operation?: unknown }
+        | Partial<RequestWindow["jwtKeyringInput"] & { profile: unknown; operation: unknown }>
         | undefined;
       const entry: TraceEntry = {
         [requestWindow]: {
@@ -393,6 +393,9 @@ export function createTracingFetch(
                 jwtKeyringInput: {
                   profile: keyringInput.profile,
                   operation: keyringInput.operation,
+                  absentRequest: keyringInput.absentRequest,
+                  payload: keyringInput.payload,
+                  overrideOptions: keyringInput.overrideOptions,
                 },
               }
             : {}),

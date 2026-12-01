@@ -118,8 +118,32 @@ compatScenario(
     });
     expect(other.error).toBeNull();
 
+    // Read each issued session through its authenticated HTTP route before
+    // resetting the keyring. The trace binds callback and JWT copies of the
+    // same row to the signup request that set its timestamps.
+    const ownerSession = await owner.getSession();
+    const foreignSession = await foreign.getSession();
+    expect(ownerSession.error).toBeNull();
+    expect(foreignSession.error).toBeNull();
     const ownerBefore = await ctx.readUserState({ userId: signup.data!.user.id });
     const foreignBefore = await ctx.readUserState({ userId: other.data!.user.id });
+    for (const [live, issued, stored] of [
+      [ownerSession, signup, ownerBefore],
+      [foreignSession, other, foreignBefore],
+    ] as const) {
+      const session = live.data!.session;
+      expect(session.userId).toBe(issued.data!.user.id);
+      expect(session.token).toBe(issued.data!.token);
+      expect(stored).toMatchObject({
+        sessions: [
+          {
+            id: session.id,
+            token: session.token,
+            expiresAt: new Date(session.expiresAt).toISOString(),
+          },
+        ],
+      });
+    }
     const failures = [];
 
     for (const operation of ["read", "create"]) {
@@ -1602,10 +1626,12 @@ compatScenario(
       expect((await state(ctx, mode)).keys).toEqual(firstState.keys);
       observations.push({ variant, issued: ctx.snapshot(issued.result), checked });
     }
-    const repeated = await issue(ordinary);
+    // Keep two independent signing requests identifiable across clock boundaries.
+    const repeatedClaims = { ...ordinary, attempt: "after-overrides" };
+    const repeated = await issue(repeatedClaims);
     const restored = await check(repeated.token, "configured-issuer", "configured-audience");
     expiration(restored.payload, 10800);
-    expect(restored.payload).toMatchObject(ordinary);
+    expect(restored.payload).toMatchObject(repeatedClaims);
     const finalState = await state(ctx, mode);
     expect(finalState.keys).toEqual(firstState.keys);
     expect(

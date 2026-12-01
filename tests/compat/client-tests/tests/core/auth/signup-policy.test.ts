@@ -471,7 +471,11 @@ compatScenario(
     expect(results[0]!.error).toBeNull();
     expect(results[1]!.error).toMatchObject({ status: 400, code: "INVALID_TOKEN" });
 
-    const after = await read(ctx, profile);
+    const stateTraces: TraceEntry[] = [];
+    const transport = createTracingFetch(ctx.baseURL, "primary", stateTraces);
+    const state = await transport(`${ctx.baseURL}/__test/signup-policy/state?profile=${profile}`);
+    expect(state.status).toBe(200);
+    const after: State = await state.json();
     expect(after.users).toEqual(reset.state.users);
     expect(
       after.verifications.filter((row) => row.identifier === `reset-password:${reset.token}`),
@@ -498,6 +502,16 @@ compatScenario(
       ),
       ...resets,
     ];
+    // The losing hash can finish before or after the winning reset callback.
+    // Keep the raw response shape in the same semantic order as the verified receipts.
+    const trace = stateTraces[0]!;
+    const shape = trace.responseBodyShape as { events: unknown[] };
+    expect(shape.events).toHaveLength(orderedEvents.length);
+    trace.responseBodyShape = {
+      ...shape,
+      events: orderedEvents.map((event) => shape.events[after.events.indexOf(event)]),
+    };
+    ctx.recordTransport(stateTraces);
     await control(ctx, { operation: "mode", mode: "normal" });
 
     const login = await ctx.actor("new-password", profile).client.signIn.email({ email, password });

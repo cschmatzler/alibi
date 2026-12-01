@@ -1,8 +1,15 @@
+import { copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { writeJSON } from "./common";
 import type { Inventory, SourceMutation } from "./inventory";
-import { type ManagedFixture, runSuite, type SuiteResult, startFixture } from "./processes";
+import {
+  type FixtureEnvironment,
+  type ManagedFixture,
+  runSuite,
+  type SuiteResult,
+  startFixture,
+} from "./processes";
 import { type WireMutation, wireMutationSchema } from "./wire";
 
 export type Mutation = (SourceMutation & { kind: "source" }) | WireMutation;
@@ -24,6 +31,7 @@ export type Campaign = {
   confirmation?: SuiteResult;
   universe: string[];
   selected: string[];
+  scenarioOwners?: Record<string, string[]>;
   results: Verdict[];
   notRun: string[];
   errors: string[];
@@ -59,11 +67,65 @@ export function matchingSuites(left: SuiteResult, right: SuiteResult): boolean {
   );
 }
 
+/** A shortlist is only a way to find an observable failure sooner. */
+export function planMutationScenarios(
+  inventory: Inventory,
+  baseline: SuiteResult,
+  selected: readonly Mutation[],
+  owners: ReadonlyMap<string, readonly string[]> = new Map(),
+): ReadonlyMap<string, string[]> {
+  if (baseline.registered.length < 2) return new Map();
+  const locations = Map.groupBy(
+    selected.filter((item) => item.kind === "source"),
+    ({ source, line }) => `${source}:${line}`,
+  );
+  const sourceIds = new Map(
+    inventory.surfaces
+      .filter(({ kind }) => kind === "branch" || kind === "function")
+      .flatMap(({ id, source, line }) => {
+        const mutations = locations.get(`${source}:${line}`);
+        return mutations ? [[id, mutations] as const] : [];
+      }),
+  );
+  const plans = new Map<string, Set<string>>();
+  const registered = new Set(baseline.registered);
+  for (const { id } of selected) {
+    const required = owners.get(id)?.filter((name) => registered.has(name));
+    if (required?.length) plans.set(id, new Set(required));
+  }
+  const add = (id: string, name: string) => {
+    let names = plans.get(id);
+    if (!names) {
+      names = new Set();
+      plans.set(id, names);
+    }
+    if (names.size < 3) names.add(name);
+  };
+  for (const { name, coverage } of baseline.outcomes) {
+    for (const [anchor, hits] of Object.entries(coverage.TS?.hits ?? {})) {
+      if (hits > 0) {
+        for (const mutation of sourceIds.get(anchor) ?? []) add(mutation.id, name);
+      }
+    }
+  }
+  for (const mutation of selected) {
+    if (mutation.kind === "wire" && registered.has(mutation.scenario)) {
+      add(mutation.id, mutation.scenario);
+    }
+  }
+  return new Map(
+    [...plans]
+      .filter(([, scenarios]) => scenarios.size < baseline.registered.length)
+      .map(([id, scenarios]) => [id, [...scenarios]]),
+  );
+}
+
 /** Execution failure, a changed input, and a caught regression are different evidence. */
 export function classifyMutation(
   mutation: Mutation,
   baseline: SuiteResult,
   candidate: SuiteResult,
+  focusedScenarios?: string[],
 ): Verdict {
   const verdict: Verdict = {
     id: mutation.id,
@@ -72,7 +134,12 @@ export function classifyMutation(
     killingScenarios: [],
   };
 
-  if (!cleanSuite(baseline) || !validSuite(candidate) || !matchingSuites(baseline, candidate)) {
+  const full = matchingSuites(baseline, candidate);
+  const focused =
+    focusedScenarios?.length &&
+    focusedScenarios.every((name) => baseline.registered.includes(name)) &&
+    matchingSuites({ ...baseline, registered: focusedScenarios }, candidate);
+  if (!cleanSuite(baseline) || !validSuite(candidate) || (!full && !focused)) {
     return {
       ...verdict,
       reason: "Baseline, execution, or scenario-set integrity failed",
@@ -136,6 +203,10 @@ export function classifyMutation(
     };
   }
 
+  if (!full) {
+    return { ...verdict, reason: "Focused replay did not detect the mutation" };
+  }
+
   if (candidate.code !== 0) {
     return {
       ...verdict,
@@ -156,16 +227,22 @@ export async function mutationCampaign(options: {
   inventoryPath: string;
   paths: string[];
   budget: number;
+  jobs?: number;
   priority: string[];
+  owners: ReadonlyMap<string, readonly string[]>;
   only?: string[];
+  fixtureEnvironment?: FixtureEnvironment;
   env?: Record<string, string | undefined>;
 }): Promise<Campaign> {
   const owned: ManagedFixture[] = [];
+  const instrumentCache = join(options.directory, "instrumented");
+  await mkdir(instrumentCache, { recursive: true, mode: 0o700 });
   const start = async (role: string, mutation?: string) => {
     const fixture = await startFixture({
       ...options,
       role,
       instrument: true,
+      instrumentCache,
       mutation,
     });
     owned.push(fixture);
@@ -190,7 +267,7 @@ export async function mutationCampaign(options: {
     ];
     const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
     const wanted = options.only ?? [
-      ...options.priority,
+      ...options.priority.filter((id) => byId.has(id)),
       ...candidates
         .filter((candidate) => candidate.kind === "wire")
         .map((candidate) => candidate.id),
@@ -205,6 +282,14 @@ export async function mutationCampaign(options: {
     }
 
     const selected = [...new Set(wanted)].slice(0, options.budget);
+    const selectedIds = new Set(selected);
+    const registered = new Set(baseline.registered);
+    const scenarioOwners = new Map(
+      selected.flatMap((id) => {
+        const names = [...new Set(options.owners.get(id)?.filter((name) => registered.has(name)))];
+        return names.length ? [[id, names] as const] : [];
+      }),
+    );
     const campaign: Campaign = {
       schemaVersion: 1,
       runId: options.runId,
@@ -212,8 +297,9 @@ export async function mutationCampaign(options: {
       baseline,
       universe: [...byId.keys()],
       selected,
+      scenarioOwners: Object.fromEntries(scenarioOwners),
       results: [],
-      notRun: [...byId.keys()].filter((id) => !selected.includes(id)),
+      notRun: [...byId.keys()].filter((id) => !selectedIds.has(id)),
       errors: [],
     };
 
@@ -223,39 +309,76 @@ export async function mutationCampaign(options: {
       );
       campaign.notRun = campaign.universe;
     } else {
-      for (const [index, id] of selected.entries()) {
+      const replayPlan = planMutationScenarios(
+        options.inventory,
+        baseline,
+        selected.map((id) => byId.get(id)!),
+        scenarioOwners,
+      );
+      const runMutation = async (index: number, id: string): Promise<Verdict> => {
         const mutation = byId.get(id)!;
         const directory = join(options.directory, `mutation-${index}`);
         console.log(`Mutation ${index + 1}/${selected.length}: ${id}`);
-        let right: ManagedFixture | undefined;
 
         try {
           const wirePath = join(directory, "wire.json");
-
           if (mutation.kind === "wire") {
             await writeJSON(wirePath, mutation);
           }
 
-          right =
-            mutation.kind === "source"
-              ? await startFixture({
-                  ...options,
-                  directory,
-                  role: "mutant",
-                  instrument: true,
-                  mutation: id,
-                })
-              : pristine;
-          const suite = await runSuite({
-            ...options,
-            directory,
-            left,
-            right,
-            env: {
-              ...options.env,
-              COMPAT_ASSURANCE_WIRE_MUTATION: mutation.kind === "wire" ? wirePath : undefined,
-            },
-          });
+          const execute = async (output: string, focused?: string[]) => {
+            // Both sides start cold for each attempt, including a full replay
+            // after a focused attempt changes process-wide state.
+            const fixtureOptions = {
+              ...options,
+              directory: output,
+              instrument: true,
+              instrumentCache,
+            };
+            const [oracle, candidate] = await Promise.allSettled([
+              startFixture({ ...fixtureOptions, role: "oracle" }),
+              startFixture({
+                ...fixtureOptions,
+                role: mutation.kind === "source" ? "mutant" : "baseline",
+                mutation: mutation.kind === "source" ? id : undefined,
+              }),
+            ]);
+            try {
+              if (oracle.status === "rejected") throw oracle.reason;
+              if (candidate.status === "rejected") throw candidate.reason;
+              return await runSuite({
+                ...options,
+                directory: output,
+                left: oracle.value,
+                right: candidate.value,
+                env: {
+                  ...options.env,
+                  ...(focused ? { COMPAT_ASSURANCE_SCENARIOS: JSON.stringify(focused) } : {}),
+                  COMPAT_ASSURANCE_WIRE_MUTATION: mutation.kind === "wire" ? wirePath : undefined,
+                  COMPAT_ASSURANCE_EXACT_JSON: undefined,
+                },
+              });
+            } finally {
+              await Promise.all(
+                [oracle, candidate].flatMap((fixture) =>
+                  fixture.status === "fulfilled" ? [fixture.value.stop()] : [],
+                ),
+              );
+            }
+          };
+          const focusedScenarios = replayPlan.get(id);
+          const focusDirectory = join(directory, "focused");
+          let suite = focusedScenarios
+            ? await execute(focusDirectory, focusedScenarios)
+            : undefined;
+          if (
+            suite &&
+            classifyMutation(mutation, baseline, suite, focusedScenarios).status === "killed"
+          ) {
+            await copyFile(join(focusDirectory, "suite.json"), join(directory, "suite.json"));
+          } else {
+            suite = await execute(directory);
+          }
           // Preserve the classification inputs. Branch hit maps remain in each suite.json;
           // the aggregate keeps only the mutation reach counters and failure evidence.
           const execution = {
@@ -271,32 +394,62 @@ export async function mutationCampaign(options: {
               ),
             })),
           };
-          campaign.results.push({
-            ...classifyMutation(mutation, baseline, suite),
-            execution,
-          });
+          return { ...classifyMutation(mutation, baseline, suite, focusedScenarios), execution };
         } catch (error) {
-          campaign.results.push({
+          return {
             id,
             kind: mutation.kind,
             status: "inconclusive",
             killingScenarios: [],
             reason: error instanceof Error ? error.message : String(error),
-          });
-        } finally {
-          if (right && right !== pristine) {
-            await right.stop();
-          }
+          };
         }
+      };
 
-        await writeJSON(join(options.directory, "mutations.json"), campaign);
+      await Promise.all([left.stop(), pristine.stop()]);
+      const count = Math.min(options.jobs ?? 1, selected.length);
+      const completed = new Map<number, Verdict>();
+      const worker = async (slot: number) => {
+        for (let index = slot; index < selected.length; index += count) {
+          const result = await runMutation(index, selected[index]!);
+          completed.set(index, result);
+          const { execution, ...verdict } = result;
+          // suite.json already holds the execution. Keep incremental verdicts
+          // small even when baseline discovery finds hundreds of thousands of mutations.
+          await writeJSON(join(options.directory, `mutation-${index}`, "verdict.json"), {
+            ...verdict,
+            ...(execution ? { suite: "suite.json" } : {}),
+          });
+        }
+      };
+      const workers = await Promise.allSettled(
+        Array.from({ length: count }, (_value, slot) => worker(slot)),
+      );
+      for (const [slot, result] of workers.entries()) {
+        if (result.status === "rejected") {
+          campaign.errors.push(`Mutation worker ${slot + 1} failed: ${String(result.reason)}`);
+        }
       }
-      // A clean rerun brackets the campaign; failure invalidates apparent kills.
+      campaign.results = selected.map(
+        (id, index) =>
+          completed.get(index) ?? {
+            id,
+            kind: byId.get(id)!.kind,
+            status: "inconclusive",
+            killingScenarios: [],
+            reason: "The worker did not finish this mutation",
+          },
+      );
+
+      // Confirm on fresh processes because scenarios can change module-level
+      // state that resetting fixture records cannot clear.
+      const confirmationLeft = await start("confirmation-oracle");
+      const confirmationRight = await start("confirmation-baseline");
       campaign.confirmation = await runSuite({
         ...options,
         directory: join(options.directory, "confirmation"),
-        left,
-        right: pristine,
+        left: confirmationLeft,
+        right: confirmationRight,
         env: options.env,
       });
       if (!cleanSuite(campaign.confirmation) || !matchingSuites(baseline, campaign.confirmation)) {

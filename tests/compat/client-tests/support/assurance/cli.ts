@@ -1,12 +1,15 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+
+import type { z } from "zod";
 
 import {
   ARTIFACT_ROOT,
   activeChildren,
   CLIENT_ROOT,
   COMPAT_ROOT,
+  REPO_ROOT,
   candidateSourceDigest,
   command,
   fileDigest,
@@ -23,8 +26,20 @@ import {
   mutationCampaign,
   validSuite,
 } from "./mutations";
-import { type ManagedFixture, runSuite, rustExecutable, startFixture } from "./processes";
-import { assuranceReport, executionSchema, policySchema } from "./report";
+import {
+  buildRustExecutable,
+  fixtureEnvironmentSchema,
+  type ManagedFixture,
+  runSuite,
+  startFixture,
+} from "./processes";
+import {
+  assuranceReport,
+  assuranceReportForRuns,
+  executionSchema,
+  missingRoutesSchema,
+  policySchema,
+} from "./report";
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
@@ -42,16 +57,21 @@ const { positionals, values } = parseArgs({
   strict: true,
   options: {
     tests: { type: "string", multiple: true },
+    scenario: { type: "string", multiple: true },
+    "fixture-env": { type: "string" },
     budget: { type: "string", default: "12" },
+    jobs: { type: "string" },
     mutation: { type: "string", multiple: true },
     "reference-only": { type: "boolean", default: false },
     "report-only": { type: "boolean", default: false },
     "skip-mutations": { type: "boolean", default: false },
+    "verify-exact-json": { type: "boolean", default: false },
     replay: { type: "string" },
     seed: { type: "string" },
     steps: { type: "string" },
     profile: { type: "string" },
     directory: { type: "string" },
+    "include-run": { type: "string", multiple: true },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -60,15 +80,20 @@ const verb = positionals[0] ?? "run";
 
 if (values.help) {
   console.log(`Usage: nub run assurance [run|inventory|mutate|generate|replay|shrink|report] [options]
-  --tests tests/PATH       Repeat to select scenario files/directories (default: tests)
+  --tests PATH             Repeat to select paths within tests, environment or process-proofs
+  --fixture-env MODE       Environment suite mode: dev, development, test or test-flag (default)
+  --scenario NAME         With --tests, repeat to run exact scenario names
   --budget N              Mutation/reduction budget; untested work stays unresolved
+  --jobs N                Independent mutation workers (default: 1)
   --mutation ID           Repeat to select exact mutation IDs from inventory/baseline
   --reference-only        Two upstream fixtures for harness validation; never Rust evidence
   --report-only           Allow coverage gaps; execution errors still fail
   --skip-mutations        Produce a gap report with mutation evidence missing
+  --verify-exact-json     Replay JSON field mutations for complete response assertions
   --seed N --steps N --profile NAME   Generated lifecycle parameters
   --replay FILE           Exact generated case for replay/reduction
   --directory DIRECTORY   Existing assurance run for report (other commands own a new directory)
+  --include-run DIRECTORY Include evidence from another run with the same build inputs and backend
 
 Every run writes its inventory, scenario journal, logs, reproduction files and report.
 The default strict exit is nonzero until all in-scope obligations have evidence.`);
@@ -82,14 +107,37 @@ if (
   throw new Error("Unknown assurance command; use --help");
 }
 
+if (values.scenario && (!values.tests || !["run", "mutate"].includes(verb))) {
+  throw new Error("--scenario requires run or mutate with explicit test paths");
+}
+if (values.scenario?.some((name) => !name.trim())) {
+  throw new Error("Scenario names must be nonempty");
+}
+
 const budget = Number(values.budget);
+const jobs = Number(values.jobs ?? "1");
+if (!Number.isInteger(jobs) || jobs < 1 || jobs > 32) {
+  throw new Error("Jobs must be an integer from 1 to 32");
+}
+if (values.jobs && (!["run", "mutate"].includes(verb) || values["skip-mutations"])) {
+  throw new Error("--jobs requires a mutation campaign");
+}
 
 if (!Number.isInteger(budget) || budget < 1 || budget > 100_000) {
   throw new Error("Budget must be an integer from 1 to 100000");
 }
 
-if (values.directory && verb !== "report") {
-  throw new Error("Only report accepts --directory; execution always owns a fresh run");
+if ((values.directory || values["include-run"]) && verb !== "report") {
+  throw new Error(
+    "Only report accepts --directory or --include-run; execution always owns a fresh run",
+  );
+}
+
+if (
+  values["verify-exact-json"] &&
+  (!["run", "mutate"].includes(verb) || values["skip-mutations"])
+) {
+  throw new Error("--verify-exact-json requires a mutation campaign");
 }
 
 const runId = crypto.randomUUID();
@@ -102,6 +150,9 @@ await mkdir(directory, { recursive: true });
 console.log(`Assurance artifacts: ${directory}`);
 
 const policy = policySchema.parse(await readJSON(join(COMPAT_ROOT, "assurance-contracts.json")));
+const routeGaps = missingRoutesSchema.parse(
+  await readJSON(join(COMPAT_ROOT, "missing-companion-routes.json")),
+);
 
 const inventoryPath = join(
   directory,
@@ -137,32 +188,54 @@ if (verb === "generate") {
       throw new Error("report requires --directory from an existing run");
     }
 
-    const execution = executionSchema.parse(await readJSON(join(directory, "execution.json")));
-
-    if (execution.suite.harnessDigest !== (await harnessDigest())) {
-      throw new Error("Harness changed since execution; collect new evidence");
-    }
-
-    if (
-      execution.mode === "parity" &&
-      (!execution.candidate ||
-        (await fileDigest(execution.candidate.executable)) !== execution.candidate.sha256 ||
-        (await candidateSourceDigest()) !== execution.candidate.sourceDigest)
-    ) {
-      throw new Error(
-        "Rust build inputs or tested executable changed; collect new parity evidence",
-      );
-    }
-
-    const report = assuranceReport(
-      inventory,
-      policy,
-      execution.suite,
-      execution.campaign,
-      execution.mode,
-      execution.controls,
+    const directories = [directory, ...(values["include-run"] ?? []).map((path) => resolve(path))];
+    const [primary, ...included] = await Promise.all(
+      directories.map(async (path) =>
+        executionSchema.parse(await readJSON(join(path, "execution.json"))),
+      ),
     );
-    await writeJSON(join(directory, "report.json"), report);
+    const executions = [primary!, ...included] as const;
+    const [harness, source] = await Promise.all([
+      harnessDigest(),
+      executions.some((run) => run.mode === "parity") ? candidateSourceDigest() : undefined,
+    ]);
+    const evidence = await Promise.all(
+      executions.map(async (run, index) => {
+        const path = directories[index];
+        if (run.suite.harnessDigest !== harness) {
+          throw new Error(`Harness changed since execution in ${path}; collect new evidence`);
+        }
+        if (
+          run.mode === "parity" &&
+          (!run.candidate ||
+            run.candidate.sourceDigest !== source ||
+            (await fileDigest(run.candidate.executable)) !== run.candidate.sha256)
+        ) {
+          throw new Error(
+            `Rust build inputs or tested executable changed in ${path}; collect new parity evidence`,
+          );
+        }
+        if (
+          included.length > 0 &&
+          (run.mode !== "parity" ||
+            !run.candidate?.builtByRun ||
+            !run.candidate.backend ||
+            run.candidate.backend !== primary?.candidate?.backend)
+        ) {
+          throw new Error(
+            `Combined reports require managed parity runs using the same Rust backend: ${path}`,
+          );
+        }
+        return { ...run, candidateBuiltByRun: run.candidate?.builtByRun ?? false };
+      }),
+    );
+    const [first, ...rest] = evidence;
+    const report = assuranceReportForRuns(inventory, policy, [first!, ...rest], routeGaps);
+    await writeJSON(join(directory, included.length ? "combined-report.json" : "report.json"), {
+      ...report,
+      candidate: primary?.candidate,
+      ...(included.length ? { candidates: executions.map((run) => run.candidate) } : {}),
+    });
     console.log(JSON.stringify(report.summary, null, 2));
     process.exitCode = report.status === "complete-within-declared-scope" ? 0 : 1;
   } else {
@@ -170,18 +243,42 @@ if (verb === "generate") {
       values.tests ??
       (verb === "replay" || verb === "shrink" ? ["tests/generated/lifecycle.test.ts"] : ["tests"]);
 
-    for (const path of paths) {
-      if (
-        relative(join(CLIENT_ROOT, "tests"), resolve(CLIENT_ROOT, path)).startsWith("..") ||
-        path.startsWith("-")
-      ) {
-        throw new Error("Scenario paths must be inside client-tests/tests");
-      }
+    const roots = new Set(
+      paths.map((path) => {
+        const root = relative(CLIENT_ROOT, resolve(CLIENT_ROOT, path)).split(sep)[0];
+        if (path.startsWith("-") || !["tests", "environment", "process-proofs"].includes(root!)) {
+          throw new Error("Scenario paths must be inside tests, environment or process-proofs");
+        }
+        return root;
+      }),
+    );
+    const environmentSuite = roots.has("environment");
+    const processProofSuite = roots.has("process-proofs");
+    if (
+      (environmentSuite || processProofSuite) &&
+      (roots.size > 1 || !["run", "mutate"].includes(verb))
+    ) {
+      throw new Error(
+        "Fixture environment and process proofs need a separate run or mutate campaign",
+      );
     }
+    if (values["fixture-env"] && !environmentSuite) {
+      throw new Error("--fixture-env requires paths under client-tests/environment");
+    }
+    const fixtureEnvironment = processProofSuite
+      ? "oauth-proxy"
+      : environmentSuite
+        ? fixtureEnvironmentSchema.parse(values["fixture-env"] ?? "test-flag")
+        : undefined;
 
     const owned: ManagedFixture[] = [];
     const mode = values["reference-only"] || verb === "mutate" ? "reference-only" : "parity";
-    const env: Record<string, string | undefined> = {};
+    const env: Record<string, string | undefined> = {
+      COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT: fixtureEnvironment,
+    };
+    if (values.scenario) {
+      env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)]);
+    }
 
     if (values.seed) {
       env.COMPAT_ASSURANCE_SEEDS = values.seed;
@@ -208,10 +305,10 @@ if (verb === "generate") {
     try {
       const controlDigest = await harnessDigest();
       console.log("Checking the harness negative controls...");
-      const checked = await command(["nub", "exec", "vitest", "run", "harness"], {
-        cwd: CLIENT_ROOT,
-        timeoutMs: 120_000,
-      });
+      const checked = await command(
+        ["nub", "exec", "vitest", "run", "harness", "--maxWorkers", "3"],
+        { cwd: CLIENT_ROOT, timeoutMs: 240_000 },
+      );
       await writeFile(join(directory, "harness-controls.log"), checked.stdout + checked.stderr, {
         mode: 0o600,
       });
@@ -233,23 +330,52 @@ if (verb === "generate") {
         inventoryPath,
         role: "oracle",
         instrument: true,
+        fixtureEnvironment,
       });
       owned.push(left);
-      const executable = mode === "parity" ? await rustExecutable() : undefined;
-      const candidate = executable
-        ? {
-            executable,
-            sha256: await fileDigest(executable),
-            sourceDigest: await candidateSourceDigest(),
+      let candidate: z.infer<typeof executionSchema>["candidate"];
+      if (mode === "parity") {
+        const sourceDigest = await candidateSourceDigest();
+        const externalExecutable = process.env.COMPAT_RUST_EXECUTABLE;
+        const includesCli = paths.some((path) => {
+          const [root, group] = relative(CLIENT_ROOT, resolve(CLIENT_ROOT, path)).split(sep);
+          return root === "tests" && (group === undefined || group === "cli");
+        });
+        if (includesCli && !externalExecutable) {
+          console.log("Building the Alibi CLI for subprocess scenarios...");
+          const cliBuild = await command(["cargo", "build", "--locked", "--package", "alibi-cli"], {
+            cwd: REPO_ROOT,
+            timeoutMs: 1_800_000,
+          });
+          if (cliBuild.code !== 0 || cliBuild.timedOut) {
+            throw new Error(`Alibi CLI build failed:
+${cliBuild.stderr}`);
           }
-        : undefined;
+        }
+        const { executable, backend } = externalExecutable
+          ? { executable: externalExecutable, backend: undefined }
+          : await buildRustExecutable(directory);
+        if ((await candidateSourceDigest()) !== sourceDigest) {
+          throw new Error("Rust build inputs changed while preparing the fixture");
+        }
+        candidate = {
+          executable,
+          sha256: await fileDigest(executable),
+          sourceDigest,
+          builtByRun: backend !== undefined,
+          backend,
+        };
+      }
       const right = await startFixture({
         directory,
         runId,
         inventoryPath,
         role: "candidate",
         instrument: mode === "reference-only",
-        rustExecutable: executable,
+        rustExecutable: candidate?.executable,
+        rustBackend: candidate?.backend,
+        salesforceControl: candidate ? left.url : undefined,
+        fixtureEnvironment,
       });
       owned.push(right);
       const suite = await runSuite({
@@ -325,6 +451,19 @@ if (verb === "generate") {
         let campaign: Campaign | undefined;
 
         if ((verb === "run" || verb === "mutate") && !values["skip-mutations"]) {
+          const owners = new Map(
+            [
+              ...Map.groupBy(
+                policy.contracts.flatMap((contract) =>
+                  contract.mutations.map((id) => ({
+                    id,
+                    scenarios: contract.scenarios,
+                  })),
+                ),
+                ({ id }) => id,
+              ),
+            ].map(([id, contracts]) => [id, contracts.flatMap(({ scenarios }) => scenarios)]),
+          );
           campaign = await mutationCampaign({
             directory: join(directory, "campaign"),
             runId,
@@ -332,13 +471,23 @@ if (verb === "generate") {
             inventoryPath,
             paths,
             budget,
+            jobs,
             priority: policy.contracts.flatMap((contract) => contract.mutations),
+            owners,
             only: values.mutation,
-            env,
+            fixtureEnvironment,
+            env: {
+              ...env,
+              COMPAT_ASSURANCE_EXACT_JSON: values["verify-exact-json"] ? "1" : undefined,
+            },
           });
         }
 
-        const report = assuranceReport(inventory, policy, suite, campaign, mode, controls);
+        const report = assuranceReport(inventory, policy, suite, campaign, mode, {
+          controls,
+          routeGaps,
+          candidateBuiltByRun: candidate?.builtByRun ?? false,
+        });
 
         if (
           candidate &&

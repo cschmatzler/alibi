@@ -91,6 +91,26 @@ impl<S: AuthSchema> AuthPlugin<S> for JwtPlugin {
     fn name(&self) -> &'static str {
         "jwt"
     }
+
+    fn schema_tables(&self) -> Vec<alibi_core::store::schema_validation::ExpectedTable> {
+        alibi_schema_registry::plugin_schemas()
+            .iter()
+            .find(|plugin| plugin.name == "jwt")
+            .into_iter()
+            .flat_map(|plugin| plugin.extra_entities)
+            .map(
+                |entity| alibi_core::store::schema_validation::ExpectedTable {
+                    name: entity.table_name.to_owned(),
+                    columns: entity
+                        .fields
+                        .iter()
+                        .map(|field| field.column_name.unwrap_or(field.name).to_owned())
+                        .collect(),
+                },
+            )
+            .collect()
+    }
+
     fn routes(&self) -> Vec<AuthRoute> {
         vec![
             AuthRoute::get(&self.config.jwks_path, "get_jwks"),

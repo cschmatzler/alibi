@@ -1,6 +1,6 @@
 use crate::store::stateless::StatelessStore;
 use crate::store::{ListOrganizationMembersParams, MemberPageQuery, MemberStore};
-use crate::utils::javascript::number_from_usize;
+use crate::utils::javascript::{number_from_usize, slice_index};
 use crate::{AuthError, AuthResult, CreateMember, Member};
 use async_trait::async_trait;
 use chrono::Utc;
@@ -44,30 +44,15 @@ fn matches(row: &Member, query: &MemberPageQuery) -> bool {
         }
     })
 }
-// Array.slice applies ToIntegerOrInfinity, supports negative indices, and treats NaN as zero.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "The value is clamped to 0..=length before the conversion"
-)]
-pub(super) fn slice_index(value: f64, length: usize) -> usize {
-    if value.is_nan() {
-        return 0;
-    }
-    let value = value.trunc();
-    let length = number_from_usize(length);
-    if value < 0.0 {
-        (length + value).max(0.0) as usize
-    } else {
-        value.min(length) as usize
-    }
-}
-
 #[async_trait]
 impl MemberStore for StatelessStore {
     async fn create_member(&self, data: CreateMember) -> AuthResult<Member> {
+        self.create_member_with_id(data, uuid::Uuid::new_v4().to_string())
+            .await
+    }
+    async fn create_member_with_id(&self, data: CreateMember, id: String) -> AuthResult<Member> {
         let row = Member {
-            id: uuid::Uuid::new_v4().to_string(),
+            id,
             organization_id: data.organization_id,
             user_id: data.user_id,
             role: data.role,

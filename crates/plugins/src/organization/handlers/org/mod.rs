@@ -137,6 +137,11 @@ pub(crate) async fn create_organization_core(
     if let Some(hooks) = &config.creation_hooks {
         hooks.after_add_member(&created_context).await?;
     }
+    Box::pin(crate::stripe::organization::organization_members_changed(
+        ctx,
+        &organization.id,
+    ))
+    .await;
     let member_response = BasicMemberResponse::from_member(&member);
     let default_team_id = if config.teams.enabled && config.teams.create_default_team {
         let mut data = alibi_core::types::CreateTeam {
@@ -295,10 +300,11 @@ pub(crate) async fn update_organization_core(
         if let Some(patch) = hooks.before_update(&original).await? {
             patch.apply(&mut update_data)?;
         }
-        let organization = ctx
+        let updated = ctx
             .database
             .update_organization_if_present(&org_id, update_data)
-            .await?
+            .await?;
+        let organization = updated
             .as_ref()
             .map(CreatedOrganizationResponse::from_organization);
         hooks
@@ -308,12 +314,22 @@ pub(crate) async fn update_organization_core(
                 member: original.member,
             })
             .await?;
+        Box::pin(crate::stripe::organization::organization_renamed(
+            ctx,
+            updated.as_ref(),
+        ))
+        .await;
         return Ok(organization);
     }
     let updated = ctx
         .database
         .patch_organization_if_present(&org_id, update_data)
         .await?;
+    Box::pin(crate::stripe::organization::organization_renamed(
+        ctx,
+        updated.as_ref(),
+    ))
+    .await;
 
     Ok(updated
         .as_ref()
@@ -393,6 +409,11 @@ pub(crate) async fn delete_organization_core(
     if let Some(hooks) = &config.deletion_hooks {
         hooks.before_delete(&callback).await?;
     }
+    Box::pin(crate::stripe::organization::before_organization_delete(
+        ctx,
+        &organization,
+    ))
+    .await?;
     ctx.database
         .delete_organization(&body.organization_id)
         .await?;

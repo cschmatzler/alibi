@@ -123,7 +123,7 @@ compatScenario(
           .array(z.object({ identifier: z.string(), value: z.string() }).passthrough())
           .parse(await ctx.readVerificationState({ identifier }));
         expect(proof).toHaveLength(1);
-        expect(proof[0]!.value).toBe(endpoint === "unverified-signin" ? issued : `${issued}:0`);
+        expect(proof[0]!.value).toBe(`${issued}:0`);
         expect(await readPhoneState(ctx, profile, signup.data!.user.id)).toEqual(before);
         if (mode === "awaited") expect(settled).toBe(false);
         else {

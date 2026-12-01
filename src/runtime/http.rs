@@ -6,6 +6,12 @@ use super::{
     Middleware, RequestHookContext, core_paths, middleware, parse_dispatch_body,
     with_request_hook_context_value,
 };
+use alibi_core::instrumentation::{AuthSpan, http_method_name};
+struct HttpEndpointTrace {
+    span: Arc<AuthSpan>,
+    operation_id: String,
+}
+
 impl<S: AuthSchema> Alibi<S> {
     /// Handle an authentication request.
     ///
@@ -55,15 +61,19 @@ impl<S: AuthSchema> Alibi<S> {
                 let mut ordinary_handler_error = false;
                 // Keep the public request future bounded while scoped context
                 // and route-specific authentication retain their actual state.
-                let mut response = match Box::pin(self.handle_request_inner(
-                    &mut req,
-                    &mut run_after_hooks,
-                    &context,
-                ))
-                .await
-                {
+                let dispatch =
+                    Box::pin(self.handle_request_inner(&mut req, &mut run_after_hooks, &context))
+                        .await;
+                let trace = req.extensions().get::<HttpEndpointTrace>();
+                let mut response = match dispatch {
                     Ok(response) => response,
                     Err(err) => {
+                        if let Some(trace) = &trace
+                            && !alibi_core::endpoint::is_endpoint_api_error(&err)
+                        {
+                            trace.span.record_error(&err);
+                            trace.span.end();
+                        }
                         if context.config.throw_api_errors
                             && !alibi_core::endpoint::is_endpoint_api_error(&err)
                         {
@@ -129,12 +139,24 @@ impl<S: AuthSchema> Alibi<S> {
                     }
                 }
                 if run_after_hooks {
-                    response = match self
-                        .after_http_endpoint(&hook_request, &context, response)
-                        .await
-                    {
+                    let completed = self.after_http_endpoint(
+                        &hook_request,
+                        &context,
+                        response,
+                        trace.as_ref().map(|trace| trace.operation_id.as_str()),
+                    );
+                    let completed = if let Some(trace) = &trace {
+                        trace.span.run(Box::pin(completed)).await
+                    } else {
+                        Box::pin(completed).await
+                    };
+                    response = match completed {
                         Ok(response) => response,
                         Err(error) => {
+                            if let Some(trace) = &trace {
+                                trace.span.record_error(&error);
+                                trace.span.end();
+                            }
                             if context.config.throw_api_errors
                                 && !alibi_core::endpoint::is_endpoint_api_error(&error)
                             {
@@ -177,10 +199,20 @@ impl<S: AuthSchema> Alibi<S> {
                     };
                     response.headers.merge(req.take_response_headers());
                 }
+                if let Some(trace) = trace {
+                    trace.span.end();
+                }
                 let mut response = middleware::run_after(&self.middlewares, &req, response).await?;
                 for plugin in &self.plugins {
-                    if let Some(replacement) =
-                        plugin.on_http_response(&req, &context, &response).await?
+                    let span = AuthSpan::http_hook(
+                        context.config.experimental.instrumentation.enabled
+                            && plugin.instruments_http_response(),
+                        plugin.name(),
+                        Some(response.status),
+                    );
+                    if let Some(replacement) = span
+                        .run_result(plugin.on_http_response(&req, &context, &response))
+                        .await?
                     {
                         response = replacement;
                         break;
@@ -212,12 +244,22 @@ impl<S: AuthSchema> Alibi<S> {
             return Ok(Some(response));
         }
 
+        self.check_runtime_schema().await?;
         if let Some(response) = middleware::run_before(&self.transport_middlewares, req).await? {
             return Ok(Some(response));
         }
 
         for plugin in &self.plugins {
-            if let Some(action) = plugin.on_http_request_action(req, context).await? {
+            let span = AuthSpan::http_hook(
+                context.config.experimental.instrumentation.enabled
+                    && plugin.instruments_http_request(),
+                plugin.name(),
+                None,
+            );
+            if let Some(action) = span
+                .run_result(plugin.on_http_request_action(req, context))
+                .await?
+            {
                 match action {
                     HttpRequestAction::Respond(response) => return Ok(Some(response)),
                     HttpRequestAction::ReplaceRequest(replacement) => {
@@ -303,10 +345,9 @@ impl<S: AuthSchema> Alibi<S> {
             // Content-Type, an empty stream is no body, not a media type error.
             if !allowed_media_types.is_empty()
                 && internal_req.body.as_ref().is_some_and(Vec::is_empty)
-                && !internal_req
-                    .headers
-                    .iter()
-                    .any(|(key, value)| key.eq_ignore_ascii_case("content-type") && !value.is_empty())
+                && !internal_req.headers.iter().any(|(key, value)| {
+                    key.eq_ignore_ascii_case("content-type") && !value.is_empty()
+                })
             {
                 internal_req.body = None;
             }
@@ -357,131 +398,175 @@ impl<S: AuthSchema> Alibi<S> {
             },
             |(_, route)| route.clone(),
         );
-        if let Some(response) = self
-            .before_http_endpoint(&mut internal_req, &global_route, context)
-            .await?
-        {
-            return Ok(response);
+        let route = global_route
+            .context_path
+            .as_deref()
+            .unwrap_or(&global_route.path);
+        let owner = plugin_route
+            .as_ref()
+            .map_or("core", |(plugin, _)| plugin.name());
+        let operation_id = self
+            .openapi
+            .operation_id_for(owner, &global_route.method, route)
+            .unwrap_or(&global_route.operation_id);
+        let span = Arc::new(AuthSpan::endpoint(
+            context.config.experimental.instrumentation.enabled,
+            || format!("{} {route}", http_method_name(&global_route.method)),
+            route,
+            operation_id,
+        ));
+        if context.config.experimental.instrumentation.enabled {
+            req.extensions().insert(HttpEndpointTrace {
+                span: Arc::clone(&span),
+                operation_id: operation_id.to_owned(),
+            });
         }
-        if let Some(frame) = internal_req
-            .extensions()
-            .get::<super::http_hooks::HttpEndpointFrame>()
-        {
-            req.extensions().insert((*frame).clone());
-        }
+        span.run(Box::pin(async {
+            if let Some(response) = self
+                .before_http_endpoint(&mut internal_req, &global_route, context, operation_id)
+                .await?
+            {
+                return Ok(response);
+            }
+            if let Some(frame) = internal_req
+                .extensions()
+                .get::<super::http_hooks::HttpEndpointFrame>()
+            {
+                req.extensions().insert((*frame).clone());
+            }
 
-        for plugin in &self.plugins {
-            if let Some(action) = plugin.before_request(&internal_req, context).await? {
-                match action {
-                    BeforeRequestAction::Respond(response) => {
-                        return Ok(response);
-                    }
-                    BeforeRequestAction::InjectSession { session } => {
-                        // Completed-response hooks must retain the authenticated
-                        // context established by before hooks.
-                        req.set_virtual_session(session.clone());
-                        internal_req.set_virtual_session(session);
-                    }
-                    BeforeRequestAction::ReplaceHeaders { headers } => {
-                        if let Some(frame) = internal_req
-                            .extensions()
-                            .get::<super::http_hooks::HttpEndpointFrame>()
-                        {
-                            let mut frame = (*frame).clone();
-                            frame.legacy_headers = Some(headers.clone());
-                            internal_req.extensions().insert(frame);
+            for plugin in &self.plugins {
+                if let Some(action) = plugin.before_request(&internal_req, context).await? {
+                    match action {
+                        BeforeRequestAction::Respond(response) => {
+                            return Ok(response);
                         }
-                        req.headers.clone_from(&headers);
-                        internal_req.headers = headers;
+                        BeforeRequestAction::InjectSession { session } => {
+                            // Completed-response hooks must retain the authenticated
+                            // context established by before hooks.
+                            req.set_virtual_session(session.clone());
+                            internal_req.set_virtual_session(session);
+                        }
+                        BeforeRequestAction::ReplaceHeaders { headers } => {
+                            if let Some(frame) = internal_req
+                                .extensions()
+                                .get::<super::http_hooks::HttpEndpointFrame>()
+                            {
+                                let mut frame = (*frame).clone();
+                                frame.legacy_headers = Some(headers.clone());
+                                internal_req.extensions().insert(frame);
+                            }
+                            req.headers.clone_from(&headers);
+                            internal_req.headers = headers;
+                        }
                     }
                 }
             }
-        }
 
-        // Source accumulates returned context patches until all before hooks finish.
-        apply_http_endpoint_input(&mut internal_req)?;
-        req.headers.clone_from(&internal_req.headers);
-        req.body.clone_from(&internal_req.body);
-        req.set_query_pairs(internal_req.query.keys().flat_map(|name| {
-            internal_req
-                .query_values(name)
-                .into_iter()
-                .flatten()
-                .map(|value| (name.clone(), value.clone()))
-        }));
+            // Source accumulates returned context patches until all before hooks finish.
+            apply_http_endpoint_input(&mut internal_req)?;
+            req.headers.clone_from(&internal_req.headers);
+            req.body.clone_from(&internal_req.body);
+            req.set_query_pairs(internal_req.query.keys().flat_map(|name| {
+                internal_req
+                    .query_values(name)
+                    .into_iter()
+                    .flatten()
+                    .map(|value| (name.clone(), value.clone()))
+            }));
 
-        // A before-hook response or rejection returns immediately upstream.
-        // Only endpoint dispatch reaches the completed-response hook pipeline.
-        *run_after_hooks = true;
+            // A before-hook response or rejection returns immediately upstream.
+            // Only endpoint dispatch reaches the completed-response hook pipeline.
+            *run_after_hooks = true;
 
-        let handler = async {
-            if let Some(response) = self.handle_core_request(&internal_req, context).await? {
-                return Ok(response);
-            }
-            if let Some((plugin, _route)) = plugin_route
-                && let Some(response) = plugin
-                    .on_http_endpoint(&internal_req, context)
-                    .await
-                    .map_err(|error| {
-                        if alibi_core::endpoint::is_endpoint_api_error(&error)
-                            || matches!(
-                                error,
-                                AuthError::CallbackFailure(_) | AuthError::Encryption(_)
-                            )
-                        {
-                            error
-                        } else {
-                            AuthError::CallbackFailure(Box::new(error))
-                        }
-                    })?
-            {
-                return match response {
-                    HttpEndpointResponse::Value(response) => Ok(response),
-                    HttpEndpointResponse::Raw(response) => {
-                        *run_after_hooks = false;
-                        // A raw endpoint response bypasses the dispatch accumulator.
-                        _ = internal_req.take_response_headers();
-                        _ = alibi_core::session::cookie_cache::runtime::take_issuance(
-                            internal_req.extensions(),
-                        );
-                        if let Some(frame) = internal_req
-                            .extensions()
-                            .get::<super::http_hooks::HttpEndpointFrame>()
-                        {
+            let handler_span = AuthSpan::endpoint(
+                context.config.experimental.instrumentation.enabled,
+                || format!("handler {route}"),
+                route,
+                operation_id,
+            );
+            let handler = async {
+                if let Some(response) = self.handle_core_request(&internal_req, context).await? {
+                    return Ok(response);
+                }
+                if let Some((plugin, _route)) = plugin_route
+                    && let Some(response) = plugin
+                        .on_http_endpoint(&internal_req, context)
+                        .await
+                        .map_err(|error| {
+                            if alibi_core::endpoint::is_endpoint_api_error(&error)
+                                || matches!(
+                                    error,
+                                    AuthError::CallbackFailure(_) | AuthError::Encryption(_)
+                                )
+                            {
+                                error
+                            } else {
+                                AuthError::CallbackFailure(Box::new(error))
+                            }
+                        })?
+                {
+                    return match response {
+                        HttpEndpointResponse::Value(response) => Ok(response),
+                        HttpEndpointResponse::Raw(response) => {
+                            *run_after_hooks = false;
+                            // A raw endpoint response bypasses the dispatch accumulator.
+                            _ = internal_req.take_response_headers();
                             _ = alibi_core::session::cookie_cache::runtime::take_issuance(
-                                frame.call.extensions(),
+                                internal_req.extensions(),
                             );
+                            if let Some(frame) = internal_req
+                                .extensions()
+                                .get::<super::http_hooks::HttpEndpointFrame>()
+                            {
+                                _ = alibi_core::session::cookie_cache::runtime::take_issuance(
+                                    frame.call.extensions(),
+                                );
+                            }
+                            Ok(response)
                         }
-                        Ok(response)
-                    }
-                };
-            }
-            Err(AuthError::not_found("No handler found for this request"))
-        };
-        if let Some(frame) = internal_req
-            .extensions()
-            .get::<super::http_hooks::HttpEndpointFrame>()
-        {
-            let result =
-                with_http_endpoint_call_context(frame.call.clone(), Box::pin(handler)).await;
-            if let Err(error) = &result
-                && alibi_core::endpoint::is_endpoint_api_error(error)
+                    };
+                }
+                Err(AuthError::not_found("No handler found for this request"))
+            };
+            let response = if let Some(frame) = internal_req
+                .extensions()
+                .get::<super::http_hooks::HttpEndpointFrame>()
             {
-                *frame
-                    .error
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                    Some(error.error_payload());
+                let result = handler_span
+                    .run(with_http_endpoint_call_context(
+                        frame.call.clone(),
+                        Box::pin(handler),
+                    ))
+                    .await;
+                if let Err(error) = &result
+                    && alibi_core::endpoint::is_endpoint_api_error(error)
+                {
+                    *frame
+                        .error
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(error.error_payload());
+                }
+                result
+            } else {
+                // Store/plugin callbacks still have a genuine endpoint when no
+                // application hook required an accumulated HTTP frame.
+                let call = alibi_core::endpoint::EndpointCall::from_http_request(
+                    &internal_req,
+                    &global_route,
+                );
+                call.extensions().insert((*context.config).clone());
+                handler_span
+                    .run(with_http_endpoint_call_context(call, Box::pin(handler)))
+                    .await
+            };
+            if let Err(error) = &response {
+                handler_span.record_error(error);
             }
-            result
-        } else {
-            // Store/plugin callbacks still have a genuine endpoint when no
-            // application hook required an accumulated HTTP frame.
-            let call =
-                alibi_core::endpoint::EndpointCall::from_http_request(&internal_req, &global_route);
-            call.extensions().insert((*context.config).clone());
-            with_http_endpoint_call_context(call, Box::pin(handler)).await
-        }
+            response
+        }))
+        .await
     }
 }
 

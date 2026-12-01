@@ -254,7 +254,11 @@ where
     }
 
     async fn get_user_accounts(&self, user_id: &str) -> AuthResult<Vec<S::Account>> {
-        Self::get_user_accounts_on(self.scoped_connection(), user_id).await
+        Self::get_user_accounts_on(self.scoped_connection(), user_id, None).await
+    }
+
+    async fn find_user_accounts(&self, user_id: &str, limit: usize) -> AuthResult<Vec<S::Account>> {
+        Self::get_user_accounts_on(self.scoped_connection(), user_id, Some(limit)).await
     }
 
     async fn update_account(&self, id: &str, update: UpdateAccount) -> AuthResult<S::Account> {
@@ -304,10 +308,12 @@ where
     async fn get_user_accounts_on(
         db: &impl ConnectionTrait,
         user_id: &str,
+        limit: Option<usize>,
     ) -> AuthResult<Vec<S::Account>> {
         let user_id = <S::Account as SeaOrmAccountModel>::parse_user_id(user_id)?;
         <S::Account as SeaOrmAccountModel>::Entity::find()
             .filter(<S::Account as SeaOrmAccountModel>::user_id_column().eq(user_id))
+            .limit(limit.map(|limit| limit as u64))
             .all(db)
             .await
             .map_err(map_db_err)
@@ -319,7 +325,7 @@ where
         user_id: &str,
     ) -> AuthResult<Vec<S::Account>> {
         let db = tx;
-        let accounts = Self::get_user_accounts_on(db, user_id).await?;
+        let accounts = Self::get_user_accounts_on(db, user_id, None).await?;
         let context = self.hook_context(Some(tx));
         for account in &accounts {
             for hook in self.hooks() {

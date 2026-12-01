@@ -17,14 +17,10 @@ if (packageJson.version !== snapshot.version) {
   throw new Error(`Expected Better Auth ${snapshot.version}, got ${packageJson.version}`);
 }
 
-function probe(dialect, inspect = false) {
+function probe(dialect, mode) {
   const result = spawnSync(
     "nub",
-    [
-      new URL("./compile-schema.mjs", import.meta.url).pathname,
-      dialect,
-      ...(inspect ? ["inspect"] : []),
-    ],
+    [new URL("./compile-schema.mjs", import.meta.url).pathname, dialect, ...(mode ? [mode] : [])],
     { env: process.env },
   );
   if (result.status !== 0) throw new Error(result.stderr.toString());
@@ -68,7 +64,16 @@ for (const dialect of ["sqlite", "postgres"]) {
       `-- Generated from Better Auth ${snapshot.version} by the schema parity probe.\n\n${groups[group].join("\n\n")}\n`,
     );
   }
-  const oracle = JSON.parse(probe(dialect, true));
+  const stripe = probe(dialect, "stripe")
+    .split(";")
+    .map((statement) => statement.trim())
+    .find((statement) => statement.startsWith('create table "subscription"'));
+  if (!stripe) throw new Error(`Missing ${dialect} Stripe subscription schema`);
+  await writeArtifact(
+    new URL(`crates/schema-registry/schema/${dialect}_stripe.sql`, root),
+    `-- Generated from Better Auth ${snapshot.version} with Stripe subscriptions enabled.\n\n${stripe};\n`,
+  );
+  const oracle = JSON.parse(probe(dialect, "inspect"));
   if (oracle.length !== 25) throw new Error(`Expected 25 ${dialect} tables`);
   await writeArtifact(
     new URL(`tests/fixtures/schema/${dialect}-${snapshot.version}.json`, root),

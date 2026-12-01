@@ -1,13 +1,36 @@
+use super::Alibi;
 use alibi_core::endpoint::{
     BeforeEndpointAction, EndpointCall, EndpointContextPatch, EndpointHook, EndpointResponse,
     is_endpoint_api_error, with_endpoint_call_context,
 };
+use alibi_core::instrumentation::AuthSpan;
 use alibi_core::{AuthContext, AuthError, AuthResult, AuthSchema, Headers};
 
 #[derive(Clone, Copy)]
 pub(super) enum HookTransport {
     Direct,
     Http,
+}
+
+pub(super) type RegisteredHook<'a, S> = (Option<&'static str>, &'a dyn EndpointHook<S>);
+
+impl<S: AuthSchema> Alibi<S> {
+    pub(super) fn logical_endpoint_hooks(
+        &self,
+        transport: HookTransport,
+    ) -> Vec<RegisteredHook<'_, S>> {
+        self.endpoint_hooks
+            .iter()
+            .map(|hook| (None, hook.as_ref()))
+            .chain(self.plugins.iter().flat_map(|plugin| {
+                let hooks = match transport {
+                    HookTransport::Direct => plugin.endpoint_hooks(),
+                    HookTransport::Http => plugin.http_endpoint_hooks(),
+                };
+                hooks.into_iter().map(|hook| (Some(plugin.name()), hook))
+            }))
+            .collect()
+    }
 }
 
 impl HookTransport {
@@ -55,14 +78,15 @@ pub(super) struct BeforeHookFailure {
 }
 
 pub(super) async fn run_before<S: AuthSchema>(
-    hooks: &[&dyn EndpointHook<S>],
+    hooks: &[RegisteredHook<'_, S>],
     call: &EndpointCall,
     context: &AuthContext<S>,
     transport: HookTransport,
+    operation_id: &str,
 ) -> Result<BeforeHooks, BeforeHookFailure> {
     let mut patch = EndpointContextPatch::default();
     let mut headers = Headers::new();
-    for hook in hooks {
+    for (plugin, hook) in hooks {
         let matched = transport
             .scope(call.clone(), async { hook.matches_before(call, context) })
             .await
@@ -81,9 +105,20 @@ pub(super) async fn run_before<S: AuthSchema>(
             continue;
         }
         let middleware = call.middleware_context();
-        let action = transport
-            .scope(call.clone(), hook.before(&middleware, context))
+        let span = AuthSpan::endpoint_hook(
+            hook.trace_as_endpoint_hook() && context.config.experimental.instrumentation.enabled,
+            "before",
+            *plugin,
+            call.path().unwrap_or("/:virtual"),
+            operation_id,
+        );
+        let action = span
+            .run(transport.scope(call.clone(), hook.before(&middleware, context)))
             .await;
+        if let Err(error) = &action {
+            span.record_error(error);
+        }
+        drop(span);
         let emitted = call.take_response_headers();
         match action {
             Ok(Some(BeforeEndpointAction::Patch(changes))) => patch.merge(*changes),
@@ -122,14 +157,15 @@ pub(super) fn update_outer_headers(outer: &mut EndpointCall, call: &EndpointCall
 }
 
 pub(super) async fn run_after<S: AuthSchema>(
-    hooks: &[&dyn EndpointHook<S>],
+    hooks: &[RegisteredHook<'_, S>],
     call: &EndpointCall,
     outer: &EndpointCall,
     context: &AuthContext<S>,
     mut response: EndpointResponse,
     transport: HookTransport,
+    operation_id: &str,
 ) -> AuthResult<EndpointResponse> {
-    for hook in hooks {
+    for (plugin, hook) in hooks {
         if !transport
             .scope(outer.clone(), async {
                 hook.matches_after(call, context, &response)
@@ -141,10 +177,21 @@ pub(super) async fn run_after<S: AuthSchema>(
         let middleware = call.middleware_context();
         let previous_headers = response.headers().clone();
         let previous_status = response.status();
-        response = match transport
-            .scope(outer.clone(), hook.after(&middleware, context, response))
-            .await
-        {
+        let span = AuthSpan::endpoint_hook(
+            hook.trace_as_endpoint_hook() && context.config.experimental.instrumentation.enabled,
+            "after",
+            *plugin,
+            outer.path().unwrap_or("/:virtual"),
+            operation_id,
+        );
+        let result = span
+            .run(transport.scope(outer.clone(), hook.after(&middleware, context, response)))
+            .await;
+        if let Err(error) = &result {
+            span.record_error(error);
+        }
+        drop(span);
+        response = match result {
             Ok(response) => response,
             Err(error) if is_endpoint_api_error(&error) => {
                 let mut response = EndpointResponse::error(error);

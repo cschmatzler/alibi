@@ -213,6 +213,20 @@ pub struct ReplaceScimGroup {
     pub external_id_key: Option<String>,
     pub member_ids: Vec<String>,
 }
+/// The unique keys a Group write attempted to claim inside its transaction.
+#[derive(Clone)]
+pub struct ScimGroupKeyClaims {
+    pub display_name_key: String,
+    pub external_id_key: Option<String>,
+}
+impl From<&ReplaceScimGroup> for ScimGroupKeyClaims {
+    fn from(group: &ReplaceScimGroup) -> Self {
+        Self {
+            display_name_key: group.display_name_key.clone(),
+            external_id_key: group.external_id_key.clone(),
+        }
+    }
+}
 /// Canonical connection-owned group metadata.
 pub struct ScimGroupRecord {
     pub id: String,
@@ -298,6 +312,11 @@ pub trait ScimManagedStore: Send + Sync {
         Err(AuthError::config(
             "SCIM resource persistence is not supported by this store",
         ))
+    }
+
+    /// Identify the committed SCIM source that currently manages this user's profile.
+    async fn scim_profile_source(&self, _user_id: &str) -> AuthResult<Option<String>> {
+        Ok(None)
     }
 
     async fn find_scim_managed_credential(

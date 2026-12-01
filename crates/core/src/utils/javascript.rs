@@ -18,6 +18,25 @@ pub(crate) const fn number_from_usize(value: usize) -> f64 {
     value as f64
 }
 
+// Array.slice applies ToIntegerOrInfinity, supports negative indices, and treats NaN as zero.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "The value is clamped to 0..=length before the conversion"
+)]
+pub(crate) fn slice_index(value: f64, length: usize) -> usize {
+    if value.is_nan() {
+        return 0;
+    }
+    let value = value.trunc();
+    let length = number_from_usize(length);
+    if value < 0.0 {
+        (length + value).max(0.0) as usize
+    } else {
+        value.min(length) as usize
+    }
+}
+
 /// The characters JavaScript's `encodeURIComponent` leaves unescaped.
 pub(crate) const URI_COMPONENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
     .remove(b'-')

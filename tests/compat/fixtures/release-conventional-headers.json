@@ -1,0 +1,194 @@
+[
+  {
+    "message": "feat(api): add token introspection",
+    "expected": {
+      "type": "feat",
+      "scope": "api",
+      "subject": "add token introspection",
+      "breaking": false
+    }
+  },
+  {
+    "message": "feat!: remove the legacy endpoint",
+    "expected": {
+      "type": "feat",
+      "scope": "",
+      "subject": "remove the legacy endpoint",
+      "breaking": true
+    }
+  },
+  {
+    "message": "fix(session)!: require signed cookies",
+    "expected": {
+      "type": "fix",
+      "scope": "session",
+      "subject": "require signed cookies",
+      "breaking": true
+    }
+  },
+  {
+    "message": "Update release documentation",
+    "expected": {
+      "type": "",
+      "scope": "",
+      "subject": "Update release documentation",
+      "breaking": false
+    }
+  },
+  {
+    "message": "CHORE(): keep parser scopes",
+    "expected": {
+      "type": "CHORE",
+      "scope": "",
+      "subject": "keep parser scopes",
+      "breaking": false
+    }
+  },
+  {
+    "message": "feat(  nested(scope)  ):  keep spacing  ",
+    "expected": {
+      "type": "feat",
+      "scope": "  nested(scope)  ",
+      "subject": " keep spacing  ",
+      "breaking": false
+    }
+  },
+  {
+    "message": "feat(scope): ",
+    "expected": {
+      "type": "feat",
+      "scope": "scope",
+      "subject": "feat(scope):",
+      "breaking": false
+    }
+  },
+  {
+    "message": "fix(日本語): support locale",
+    "expected": {
+      "type": "fix",
+      "scope": "日本語",
+      "subject": "support locale",
+      "breaking": false
+    }
+  },
+  {
+    "message": "nonstandard-type(api): keep original",
+    "expected": {
+      "type": "",
+      "scope": "",
+      "subject": "nonstandard-type(api): keep original",
+      "breaking": false
+    }
+  },
+  {
+    "message": "\r\nfeat: use CRLF\r\n\r\nBREAKING-CHANGE: new output\r\n",
+    "expected": {
+      "type": "feat",
+      "scope": "",
+      "subject": "use CRLF",
+      "breaking": true
+    }
+  },
+  {
+    "message": "chore: update docs\n\n* breaking change:",
+    "expected": {
+      "type": "chore",
+      "scope": "",
+      "subject": "update docs",
+      "breaking": true
+    }
+  },
+  {
+    "message": "ordinary release note\n\nBreaking Change: mock breaking note",
+    "expected": {
+      "type": "",
+      "scope": "",
+      "subject": "ordinary release note\n\nBreaking Change: mock breaking note",
+      "breaking": true
+    }
+  },
+  {
+    "message": "docs: no marker\n\n  BREAKING CHANGE: indented body",
+    "expected": {
+      "type": "docs",
+      "scope": "",
+      "subject": "no marker",
+      "breaking": false
+    }
+  },
+  {
+    "message": "gpg: signed\nfix: remove signature noise",
+    "expected": {
+      "type": "fix",
+      "scope": "",
+      "subject": "remove signature noise",
+      "breaking": false
+    }
+  },
+  {
+    "message": "  fix: a leading indent  ",
+    "expected": {
+      "type": "",
+      "scope": "",
+      "subject": "fix: a leading indent",
+      "breaking": false
+    }
+  },
+  {
+    "message": " : bare separator",
+    "expected": {
+      "type": "",
+      "scope": "",
+      "subject": ": bare separator",
+      "breaking": false
+    }
+  },
+  {
+    "message": ": subject without type",
+    "expected": {
+      "type": "",
+      "scope": "",
+      "subject": "subject without type",
+      "breaking": false
+    }
+  },
+  {
+    "message": "feat: subject suffix",
+    "expected": {
+      "type": "",
+      "scope": "",
+      "subject": "feat: subject suffix",
+      "breaking": false
+    }
+  },
+  {
+    "message": "feat!: subject\n-type-\nfix\n-scope-\ncli\n-subject-\nextra",
+    "expected": {
+      "type": "feat\nfix",
+      "scope": "cli",
+      "subject": "subject\nextra",
+      "breaking": true
+    }
+  },
+  {
+    "message": "fix!: a\n-header-\nb",
+    "expected": {
+      "type": "fix",
+      "scope": "",
+      "subject": "a",
+      "breaking": false
+    }
+  },
+  {
+    "message": "fix: no note\n-notes-\nignored",
+    "expected": {
+      "error": "commit.notes.forEach is not a function"
+    }
+  },
+  {
+    "message": " \t\r\n ",
+    "expected": {
+      "error": "Expected a raw commit"
+    }
+  }
+]

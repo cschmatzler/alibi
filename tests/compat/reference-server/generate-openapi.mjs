@@ -58,21 +58,6 @@ const requiredPlugin = (name, ...factoryArgs) => {
   return factory(...factoryArgs);
 };
 
-const optionalPlugin = (name, ...factoryArgs) => {
-  const factory = plugins[name];
-  if (typeof factory !== "function") {
-    console.warn(`[warn] plugin '${name}' is unavailable on this ref, skipped`);
-    return null;
-  }
-  return factory(...factoryArgs);
-};
-
-const pushIf = (target, plugin) => {
-  if (plugin) {
-    target.push(plugin);
-  }
-};
-
 const noopAsync = async () => {};
 
 const profiles = {
@@ -88,108 +73,63 @@ const profiles = {
     requiredPlugin("jwt"),
     passkey(),
   ],
-  "all-in": () => {
-    const selected = [requiredPlugin("openAPI")];
-
-    pushIf(selected, optionalPlugin("admin"));
-    pushIf(selected, optionalPlugin("anonymous"));
-    pushIf(selected, optionalPlugin("apiKey", { enableSessionForAPIKeys: true }));
-    pushIf(selected, optionalPlugin("bearer"));
-    pushIf(
-      selected,
-      optionalPlugin("captcha", {
-        provider: "cloudflare-turnstile",
-        secretKey: "dummy-captcha-secret",
-      }),
-    );
-    pushIf(
-      selected,
-      optionalPlugin("customSession", async ({ user, session }) => ({ user, session })),
-    );
-    pushIf(selected, optionalPlugin("deviceAuthorization"));
-    pushIf(
-      selected,
-      optionalPlugin("emailOTP", {
-        sendVerificationOTP: noopAsync,
-      }),
-    );
-    pushIf(
-      selected,
-      optionalPlugin("genericOAuth", {
-        config: [
-          {
-            providerId: "dummy-oauth",
-            clientId: "dummy-client-id",
-            clientSecret: "dummy-client-secret",
-            authorizationUrl: "https://example.com/oauth/authorize",
-            tokenUrl: "https://example.com/oauth/token",
-            userInfoUrl: "https://example.com/oauth/userinfo",
-            scopes: ["openid", "profile", "email"],
-          },
-        ],
-      }),
-    );
-    pushIf(selected, optionalPlugin("haveIBeenPwned"));
-    pushIf(selected, optionalPlugin("jwt"));
-    pushIf(selected, optionalPlugin("lastLoginMethod"));
-    pushIf(
-      selected,
-      optionalPlugin("magicLink", {
-        sendMagicLink: noopAsync,
-      }),
-    );
-    pushIf(selected, optionalPlugin("multiSession"));
-    pushIf(selected, optionalPlugin("oAuthProxy"));
-    const oidcProviderPlugin = optionalPlugin("oidcProvider", {
-      loginPage: "/login",
-    });
-
-    if (oidcProviderPlugin) {
-      pushIf(selected, oidcProviderPlugin);
-    } else {
-      pushIf(
-        selected,
-        optionalPlugin("mcp", {
-          loginPage: "/login",
-        }),
-      );
-    }
-
-    pushIf(
-      selected,
-      optionalPlugin("oneTap", {
-        clientId: "dummy-client-id",
-      }),
-    );
-    pushIf(selected, optionalPlugin("oneTimeToken"));
-    pushIf(
-      selected,
-      optionalPlugin("organization", {
-        teams: { enabled: true },
-        dynamicAccessControl: { enabled: true },
-      }),
-    );
-    pushIf(selected, optionalPlugin("phoneNumber"));
-    pushIf(
-      selected,
-      optionalPlugin("siwe", {
-        domain: "localhost",
-        getNonce: async () => "dummy-nonce",
-        verifyMessage: async () => true,
-      }),
-    );
-    pushIf(selected, optionalPlugin("twoFactor"));
-    pushIf(selected, optionalPlugin("username"));
-    selected.push(passkey());
-
-    return selected;
-  },
+  "all-in": () => [
+    requiredPlugin("openAPI"),
+    requiredPlugin("admin"),
+    requiredPlugin("anonymous"),
+    requiredPlugin("apiKey", { enableSessionForAPIKeys: true }),
+    requiredPlugin("bearer"),
+    requiredPlugin("captcha", {
+      provider: "cloudflare-turnstile",
+      secretKey: "dummy-captcha-secret",
+    }),
+    requiredPlugin("customSession", async ({ user, session }) => ({ user, session })),
+    requiredPlugin("deviceAuthorization"),
+    requiredPlugin("emailOTP", { sendVerificationOTP: noopAsync }),
+    requiredPlugin("genericOAuth", {
+      config: [
+        {
+          providerId: "dummy-oauth",
+          clientId: "dummy-client-id",
+          clientSecret: "dummy-client-secret",
+          authorizationUrl: "https://example.com/oauth/authorize",
+          tokenUrl: "https://example.com/oauth/token",
+          userInfoUrl: "https://example.com/oauth/userinfo",
+          scopes: ["openid", "profile", "email"],
+        },
+      ],
+    }),
+    requiredPlugin("haveIBeenPwned"),
+    requiredPlugin("jwt"),
+    requiredPlugin("lastLoginMethod"),
+    requiredPlugin("magicLink", { sendMagicLink: noopAsync }),
+    requiredPlugin("multiSession"),
+    requiredPlugin("oAuthProxy"),
+    requiredPlugin("oneTap", { clientId: "dummy-client-id" }),
+    requiredPlugin("oneTimeToken"),
+    requiredPlugin("organization", {
+      teams: { enabled: true },
+      dynamicAccessControl: { enabled: true },
+    }),
+    requiredPlugin("phoneNumber"),
+    requiredPlugin("siwe", {
+      domain: "localhost",
+      getNonce: async () => "dummy-nonce",
+      verifyMessage: async () => true,
+    }),
+    requiredPlugin("testUtils"),
+    requiredPlugin("twoFactor"),
+    requiredPlugin("username"),
+    passkey(),
+  ],
 };
 
 const buildPlugins = profiles[profile];
 
-if (typeof buildPlugins !== "function") {
-  throw new Error(`Unsupported profile '${profile}'. Allowed: ${Object.keys(profiles).join(", ")}`);
+if (profile !== "companions" && typeof buildPlugins !== "function") {
+  throw new Error(
+    `Unsupported profile '${profile}'. Allowed: ${Object.keys(profiles).join(", ")}, companions`,
+  );
 }
 
 const makeAuth = (selectPlugins) =>
@@ -204,6 +144,69 @@ const makeAuth = (selectPlugins) =>
     plugins: selectPlugins(),
   });
 
+function runtimeRoutes(instances) {
+  return [
+    ...new Set(
+      instances.flatMap((instance) =>
+        Object.values(instance.api).flatMap((endpoint) => {
+          if (!endpoint.path || endpoint.options?.metadata?.SERVER_ONLY) return [];
+          return [endpoint.options?.method ?? "GET"]
+            .flat()
+            .map((method) => `${method} ${endpoint.path.replace(/:[^/]+|\{[^}]+\}/g, "{}")}`);
+        }),
+      ),
+    ),
+  ].sort();
+}
+
+if (profile === "companions") {
+  if (args.format !== "routes") throw new Error("Profile companions requires --format routes");
+  const [{ oauthProvider }, { sso }, { scim }, { expo }, { electron }, { stripe }] =
+    await Promise.all([
+      import("@better-auth/oauth-provider"),
+      import("@better-auth/sso"),
+      import("@better-auth/scim"),
+      import("@better-auth/expo"),
+      import("@better-auth/electron"),
+      import("@better-auth/stripe"),
+    ]);
+  const jwtPlugin = requiredPlugin("jwt");
+  const baseline = makeAuth(() => [jwtPlugin]);
+  await baseline.$context;
+  const core = new Set(runtimeRoutes([baseline]));
+  const companions = {
+    electron: [electron()],
+    expo: [expo()],
+    "oauth-popup": [requiredPlugin("oauthPopup")],
+    "oauth-provider": [jwtPlugin, oauthProvider({ loginPage: "/login", consentPage: "/consent" })],
+    sso: [sso({ domainVerification: { enabled: true }, saml: { enableSingleLogout: true } })],
+    scim: [
+      scim({
+        connections: [],
+        managedConnections: {
+          credentialHashSecret: "route-inventory-secret-at-least-32-characters",
+        },
+      }),
+    ],
+    stripe: [
+      stripe({
+        stripeClient: {},
+        stripeWebhookSecret: "route-inventory-fixture",
+        subscription: { enabled: true, plans: [] },
+      }),
+    ],
+  };
+  const routes = {};
+  for (const [name, selected] of Object.entries(companions)) {
+    const auth = makeAuth(() => selected);
+    await auth.$context;
+    routes[name] = runtimeRoutes([auth]).filter((route) => !core.has(route));
+  }
+  await writeFile(outputPath, JSON.stringify(routes, null, 2), "utf8");
+  console.log(`[ok] ${profile} -> ${outputPath}`);
+  process.exit(0);
+}
+
 const auth = makeAuth(buildPlugins);
 
 if (!auth.api || typeof auth.api.generateOpenAPISchema !== "function") {
@@ -214,26 +217,12 @@ const schema =
   args.format === "routes"
     ? // Plugins can replace endpoint metadata (for example customSession narrows
       // get-session to GET). Union profiles so overrides cannot hide core methods.
-      [
-        ...new Set(
-          [
-            auth,
-            ...(profile === "all-in"
-              ? [makeAuth(profiles.core), makeAuth(profiles["aligned-rs"])]
-              : []),
-          ].flatMap((instance) =>
-            Object.values(instance.api).flatMap((endpoint) => {
-              if (!endpoint.path || endpoint.options?.metadata?.SERVER_ONLY) {
-                return [];
-              }
-              const methods = endpoint.options?.method ?? "GET";
-              return (Array.isArray(methods) ? methods : [methods]).map(
-                (method) => `${method} ${endpoint.path.replace(/:[^/]+|\{[^}]+\}/g, "{}")}`,
-              );
-            }),
-          ),
-        ),
-      ].sort()
+      runtimeRoutes([
+        auth,
+        ...(profile === "all-in"
+          ? [makeAuth(profiles.core), makeAuth(profiles["aligned-rs"])]
+          : []),
+      ])
     : await auth.api.generateOpenAPISchema();
 
 await writeFile(outputPath, JSON.stringify(schema, null, 2), "utf8");

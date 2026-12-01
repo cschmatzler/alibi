@@ -1,5 +1,16 @@
 {
   "version": "1.7.29",
   "commit": "1e479e3ef6690fac21e8e17b81eef2794c808d60",
-  "archiveSha256": "afb8ac85483e693d571be2783f460d69163b83d0234d8bd974bb4a11fdf06bf9"
+  "archiveSha256": "afb8ac85483e693d571be2783f460d69163b83d0234d8bd974bb4a11fdf06bf9",
+  "additionalPublishedIntegrities": {
+    "@better-auth/drizzle-adapter": "sha512-CiIWG+ahxEhVAKgOVHoclzPFrDEGJhTOPk/CvHRCnFS/06bVdk/bTXFd4U5NUfjeXnaA5W2A4A2+zOMCR9walg==",
+    "@better-auth/kysely-adapter": "sha512-jPYkt84dAvsVTyBSEQ8o7hyYnpXxhvsa53AP8sRzvxC1M9BrBWFr+2YQposy+4SgfcPVJCbwlLhTl8YN8pAGqg==",
+    "@better-auth/memory-adapter": "sha512-uMqyezB5wNuB+E0MjDQwh8XxnJgrYB3kw4eDIWCeFDhxwEI/Vxop8Qz8MIu31BN21ivP01FAwuuTvegmRVRjuQ==",
+    "@better-auth/mongo-adapter": "sha512-oTxEGVpqkGT1maS49+5l66+w1Ly9Qxe0rR1hZxM+j6csgBR/9jhhB4L+9MTUp7HensdFsFrahs8YJZ0AF4DSjw==",
+    "@better-auth/prisma-adapter": "sha512-0hslQE28c8CF3p1hIf1D/vVBQOm8DO40JLPV4uGLXSZlB1wqmuLOBOZ7wbPiw2NHggJm8WBRbO1WJ9JYL7ROYQ==",
+    "@better-auth/redis-storage": "sha512-KDZmEVLC1ZwQejl+7DiuLx23pjgupgknPB/jbOkBuetQAA+VngOK2fB2DM2HiVHIyZ+nv4HUrkMEFDMDEoOySw==",
+    "@better-auth/telemetry": "sha512-0XVUsU6Gr+v0QaF6VK9Lu+EOn/fMLCWR/YvCXSZvoqimn7+8WDXNdJcfREXCIaLTnDDmS8a+lFNNzBVQt+3r2w==",
+    "@better-auth/test-utils": "sha512-QSZ22PxGZ39wgtKgwRFOeVI3S/Aa5iq81cNr0hhDpmT/vmaN61JQ/417QmiEdjxTNwZMuLlgaGBWNrjorSqbXA==",
+    "auth": "sha512-FzQt4u5lcv9TNEWjcT+UpICV2R45/aJKlxye6b2FnBHx/TBK0GOE3FM5GAIat+Ma/wQsqzRivmWmDxiKx1dvFg=="
+  }
 }

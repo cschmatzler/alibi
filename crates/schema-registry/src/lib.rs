@@ -151,6 +151,43 @@ static VERIFICATION_CORE: &[FieldDef] = &[
 
 static PLUGINS: &[PluginSchema] = &[
     PluginSchema {
+        name: "stripe",
+        user_fields: &[f_col!(
+            "stripe_customer_id",
+            "Option<String>",
+            "stripeCustomerId"
+        )],
+        session_fields: &[],
+        extra_entities: &[ExtraEntitySchema {
+            mod_name: "subscription",
+            table_name: "subscription",
+            role: None,
+            fields: &[
+                pk!("id", "String"),
+                f!("plan", "String"),
+                f_col!("reference_id", "String", "referenceId"),
+                f_col!("stripe_customer_id", "Option<String>", "stripeCustomerId"),
+                f_col!(
+                    "stripe_subscription_id",
+                    "Option<String>",
+                    "stripeSubscriptionId"
+                ),
+                f!("status", "String"),
+                f_col!("period_start", "Option<DateTimeUtc>", "periodStart"),
+                f_col!("period_end", "Option<DateTimeUtc>", "periodEnd"),
+                f_col!("trial_start", "Option<DateTimeUtc>", "trialStart"),
+                f_col!("trial_end", "Option<DateTimeUtc>", "trialEnd"),
+                f_col!("cancel_at_period_end", "Option<bool>", "cancelAtPeriodEnd"),
+                f_col!("cancel_at", "Option<DateTimeUtc>", "cancelAt"),
+                f_col!("canceled_at", "Option<DateTimeUtc>", "canceledAt"),
+                f_col!("ended_at", "Option<DateTimeUtc>", "endedAt"),
+                f!("seats", "Option<f64>"),
+                f_col!("billing_interval", "Option<String>", "billingInterval"),
+                f_col!("stripe_schedule_id", "Option<String>", "stripeScheduleId"),
+            ],
+        }],
+    },
+    PluginSchema {
         name: "siwe",
         user_fields: &[],
         session_fields: &[],
@@ -812,6 +849,10 @@ pub const MYSQL_RATE_LIMIT_SCHEMA: &str = include_str!("../schema/mysql_rate_lim
 pub const SQLITE_SSO_SCHEMA: &str = include_str!("../schema/sqlite_sso.sql");
 pub const POSTGRES_SSO_SCHEMA: &str = include_str!("../schema/postgres_sso.sql");
 pub const MYSQL_SSO_SCHEMA: &str = include_str!("../schema/mysql_sso.sql");
+
+pub const SQLITE_STRIPE_SCHEMA: &str = include_str!("../schema/sqlite_stripe.sql");
+pub const POSTGRES_STRIPE_SCHEMA: &str = include_str!("../schema/postgres_stripe.sql");
+pub const MYSQL_STRIPE_SCHEMA: &str = include_str!("../schema/mysql_stripe.sql");
 
 pub const SQLITE_SCIM_MANAGED_SCHEMA: &str = include_str!("../schema/sqlite_scim_managed.sql");
 pub const POSTGRES_SCIM_MANAGED_SCHEMA: &str = include_str!("../schema/postgres_scim_managed.sql");

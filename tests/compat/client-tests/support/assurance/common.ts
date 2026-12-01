@@ -19,7 +19,16 @@ export const ORACLE_PACKAGES = [
   "better-auth",
   "@better-auth/core",
   "@better-auth/api-key",
+  "@better-auth/cimd",
+  "@better-auth/electron",
+  "@better-auth/expo",
+  "@better-auth/i18n",
+  "@better-auth/mcp",
+  "@better-auth/oauth-provider",
   "@better-auth/passkey",
+  "@better-auth/scim",
+  "@better-auth/sso",
+  "@better-auth/stripe",
 ] as const;
 
 export const pinSchema = z
@@ -27,6 +36,10 @@ export const pinSchema = z
     version: z.string(),
     commit: z.string().regex(/^[0-9a-f]{40}$/),
     archiveSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    additionalPublishedIntegrities: z.record(
+      z.string().regex(/^(?:@better-auth\/[a-z-]+|auth)$/),
+      z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/),
+    ),
   })
   .strict();
 
@@ -88,9 +101,25 @@ export async function filesUnder(directory: string, ignore = new Set<string>()):
 }
 
 export async function packageRoots() {
-  return Promise.all(
-    ORACLE_PACKAGES.map(async (name) => {
-      const root = await realpath(join(REFERENCE_ROOT, "node_modules", name));
+  const required = new Set<string>(ORACLE_PACKAGES);
+  const optional = Object.keys(upstreamPin.additionalPublishedIntegrities);
+  const roots = await Promise.all(
+    [...new Set([...required, ...optional])].map(async (name) => {
+      let root: string;
+      try {
+        root = await realpath(join(REFERENCE_ROOT, "node_modules", name));
+      } catch (error) {
+        if (
+          !required.has(name) &&
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          error.code === "ENOENT"
+        ) {
+          return undefined;
+        }
+        throw error;
+      }
       const metadata = z
         .object({ name: z.string(), version: z.string(), exports: z.unknown() })
         .parse(await readJSON(join(root, "package.json")));
@@ -102,6 +131,7 @@ export async function packageRoots() {
       return { name, root, metadata };
     }),
   );
+  return roots.filter((root) => root !== undefined);
 }
 
 /** Run argv directly. Neither artifact names nor user filters are shell programs. */
@@ -206,12 +236,16 @@ export async function harnessDigest() {
   const paths = [
     join(CLIENT_ROOT, "package.json"),
     join(CLIENT_ROOT, "nub.lock"),
+    join(CLIENT_ROOT, "vitest.config.ts"),
+    join(COMPAT_ROOT, "missing-companion-routes.json"),
     ...(await filesUnder(join(CLIENT_ROOT, "support"))),
     ...(await filesUnder(join(CLIENT_ROOT, "tests"))),
+    ...(await filesUnder(join(CLIENT_ROOT, "environment"))),
+    ...(await filesUnder(join(CLIENT_ROOT, "process-proofs"))),
     ...(await filesUnder(join(CLIENT_ROOT, "harness"))),
     ...(await filesUnder(join(COMPAT_ROOT, "rust-server/src"))),
     ...(await filesUnder(REFERENCE_ROOT, new Set(["node_modules", ".cache"])).then((paths) =>
-      paths.filter((path) => /\.(?:ts|json|lock)$/.test(path)),
+      paths.filter((path) => /\.(?:[cm]?[jt]s|json|lock)$/.test(path)),
     )),
   ];
   return digest(
@@ -225,7 +259,7 @@ export async function harnessDigest() {
   );
 }
 
-/** Fingerprint build inputs without reading or judging implementation semantics. */
+/** Fingerprint build inputs. The report reads and fingerprints its policy separately. */
 export async function candidateSourceDigest() {
   const listing = await command(
     ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
@@ -241,7 +275,11 @@ export async function candidateSourceDigest() {
     .filter(
       (path) =>
         path &&
+        path !== "tests/compat/assurance-contracts.json" &&
         (path.endsWith(".rs") ||
+          /^(?:crates\/|src\/|tests\/(?:compat|fixtures)\/).+\.(?:der|html|js|json|pem|sql)$/.test(
+            path,
+          ) ||
           /(?:^|\/)(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?)$/.test(path)),
     )
     .sort();

@@ -57,12 +57,15 @@ pub mod bearer;
 pub mod captcha;
 pub mod custom_session;
 pub mod device_authorization;
+pub mod electron;
 pub mod email_otp;
 pub mod email_password;
 pub mod email_verification;
 mod endpoint;
+pub mod expo;
 pub mod haveibeenpwned;
 pub mod helpers;
+pub mod i18n;
 pub mod jwt;
 pub mod last_login_method;
 pub mod magic_link;
@@ -86,6 +89,8 @@ pub mod scim;
 pub mod session_management;
 pub mod siwe;
 pub mod sso;
+pub mod stripe;
+pub mod test_utils;
 pub(crate) mod token_crypto;
 pub mod two_factor;
 pub mod user_management;
@@ -410,11 +415,13 @@ pub use bearer::{BearerConfig, BearerPlugin};
 pub use captcha::{CaptchaConfig, CaptchaPlugin, CaptchaProvider};
 pub use custom_session::{CustomSessionPlugin, SessionTransform, SessionTransformContext};
 pub use device_authorization::DeviceAuthorizationPlugin;
+pub use electron::ElectronPlugin;
 pub use email_otp::{EmailOtpConfig, EmailOtpPlugin, SendEmailOtp};
 pub use email_password::{EmailPasswordConfig, EmailPasswordPlugin};
 pub use email_verification::{
     EmailVerificationConfig, EmailVerificationHook, EmailVerificationPlugin, SendVerificationEmail,
 };
+pub use expo::ExpoPlugin;
 pub use haveibeenpwned::{HaveIBeenPwnedConfig, HaveIBeenPwnedPlugin, PwnedPasswordClient};
 pub use last_login_method::{
     BeforeStoreLastLoginMethodCookie, LastLoginMethodConfig, LastLoginMethodContext,
@@ -435,16 +442,16 @@ pub use oauth_provider::{
     OAuthEndpointRateLimit, OAuthExtensionClaims, OAuthExtensionClientAuthentication,
     OAuthExtensionGrantHandler, OAuthExtensionGrantInput, OAuthInitialAccessTokenAuthorization,
     OAuthInitialAccessTokenError, OAuthInitialAccessTokenInput, OAuthInitialAccessTokenValidator,
-    OAuthInsecureRedirectUriPolicy, OAuthInteractionContext, OAuthMetadataContributor, OAuthMetadataExtensionInput,
-    OAuthMetadataType, OAuthPostLoginConfig, OAuthPostLoginContext, OAuthPostLoginPolicy,
-    OAuthProviderApi, OAuthProviderConfig, OAuthProviderExtension, OAuthProviderPlugin,
-    OAuthProviderRateLimits, OAuthRedirectUriValidator, OAuthRefreshTokenEncryption,
-    OAuthRefreshTokenFormatter, OAuthRequestUriInput, OAuthRequestUriResolver,
-    OAuthResourceIdentifierValidator, OAuthResourcePrivilegeContext, OAuthResourcePrivileges,
-    OAuthResourceSeedMode, OAuthSelectAccountConfig, OAuthSelectAccountContext,
-    OAuthSelectAccountPolicy, OAuthSignupConfig, OAuthSignupContext, OAuthSignupPolicy,
-    OAuthSignupRedirect, OAuthTokenClaimsContributor, OAuthTokenClaimsInput, OAuthTokenGenerator,
-    OAuthTokenHasher, OAuthTokenIssueParams, OAuthUserInfoClaimsContributor,
+    OAuthInsecureRedirectUriPolicy, OAuthInteractionContext, OAuthMetadataContributor,
+    OAuthMetadataExtensionInput, OAuthMetadataType, OAuthPostLoginConfig, OAuthPostLoginContext,
+    OAuthPostLoginPolicy, OAuthProviderApi, OAuthProviderConfig, OAuthProviderExtension,
+    OAuthProviderPlugin, OAuthProviderRateLimits, OAuthRedirectUriValidator,
+    OAuthRefreshTokenEncryption, OAuthRefreshTokenFormatter, OAuthRequestUriInput,
+    OAuthRequestUriResolver, OAuthResourceIdentifierValidator, OAuthResourcePrivilegeContext,
+    OAuthResourcePrivileges, OAuthResourceSeedMode, OAuthSelectAccountConfig,
+    OAuthSelectAccountContext, OAuthSelectAccountPolicy, OAuthSignupConfig, OAuthSignupContext,
+    OAuthSignupPolicy, OAuthSignupRedirect, OAuthTokenClaimsContributor, OAuthTokenClaimsInput,
+    OAuthTokenGenerator, OAuthTokenHasher, OAuthTokenIssueParams, OAuthUserInfoClaimsContributor,
     OAuthUserInfoClaimsInput, OAuthVerifiedClientAssertion, consume_client_assertion,
 };
 pub use oauth_proxy::{OAuthProxyConfig, OAuthProxyPlugin};
@@ -470,6 +477,15 @@ pub use password_management::{
 pub use phone_number::{PhoneNumberConfig, PhoneNumberPlugin, SendPhoneOtp};
 pub use session_management::{GetSessionQuery, GetSessionResponse, SessionManagementPlugin};
 pub use siwe::{SiweConfig, SiwePlugin};
+pub use stripe::{
+    StripeApi, StripeApiError, StripeCheckoutOptions, StripeCheckoutParameters,
+    StripeCustomerReference, StripeEventHandler, StripeHttpClient, StripeOrganizationCustomerHooks,
+    StripePlan, StripePlanSource, StripePlugin, StripePortal, StripeReferenceAuthorizer,
+    StripeRequestOptions, StripeSubscription, StripeSubscriptionEvent,
+    StripeSubscriptionEventHandler, StripeSubscriptionEventKind, StripeSubscriptionLookup,
+    StripeSubscriptionStore, StripeSubscriptions, StripeUserCustomerHooks,
+};
+pub use test_utils::{TestAuthOptions, TestCookie, TestHelpers, TestLogin, TestUtilsPlugin};
 pub use two_factor::{
     SendTwoFactorOtp, TwoFactorBackupCipher, TwoFactorBackupStorage, TwoFactorConfig,
     TwoFactorOtpCipher, TwoFactorOtpHasher, TwoFactorOtpStorage, TwoFactorPlugin,

@@ -65,6 +65,7 @@ impl<S: AuthSchema> ScimManagedStore for SeaOrmStore<S> {
                 "id" => user::Column::Id,
                 "userNameKey" => user::Column::UserNameKey,
                 "externalIdKey" => user::Column::ExternalIdKey,
+                "connectionUserKey" => user::Column::ConnectionUserKey,
                 "emailValueIndex" => user::Column::EmailValueIndex,
                 "workEmailValueIndex" => user::Column::WorkEmailValueIndex,
                 _ => {
@@ -232,6 +233,16 @@ impl<S: AuthSchema> ScimManagedStore for SeaOrmStore<S> {
             created_at: row.created_at,
             updated_at: row.updated_at,
         }))
+    }
+
+    async fn scim_profile_source(&self, user_id: &str) -> AuthResult<Option<String>> {
+        use super::entities::scim_subject as subject;
+        Ok(subject::Entity::find()
+            .filter(subject::Column::UserId.eq(user_id))
+            .one(self.scoped_connection())
+            .await
+            .map_err(map_db_err)?
+            .and_then(|row| row.profile_source_id))
     }
 
     async fn find_scim_managed_credential(

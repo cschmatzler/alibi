@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import { digest } from "./common";
 import { assuranceEvent, assurancePhase } from "./evidence";
+import { rememberExactJsonResponse } from "./exact-json";
+import { mutateJsonBody } from "./json-wire";
 
 export const wireMutationSchema = z
   .object({
@@ -89,6 +91,7 @@ const transportHeaders = new Set([
 export async function mutateTransport(request: Request, response: Response): Promise<Response> {
   const phase = assurancePhase();
   const route = routeFor(request);
+  if (route) rememberExactJsonResponse(response, request.method, route);
 
   if (!phase || !route || (!configured && process.env.COMPAT_ASSURANCE_DISCOVER_WIRE !== "1")) {
     return response;
@@ -206,48 +209,17 @@ export async function mutateTransport(request: Request, response: Response): Pro
   } else if (!json && configured.operator === "change-value" && configured.pointer.length === 0) {
     output = `${text}__assurance_mutation`;
     changed = true;
-  } else if (json) {
-    const pointer = configured.pointer;
-    let parent = body;
-
-    for (const key of pointer.slice(0, -1)) {
-      parent = record(parent) && Object.hasOwn(parent, key) ? parent[key] : undefined;
-    }
-
-    const last = pointer.at(-1);
-    const exists =
-      pointer.length === 0 || (last !== undefined && record(parent) && Object.hasOwn(parent, last));
-
-    if (exists) {
-      if (configured.operator === "drop-field" && last !== undefined && record(parent)) {
-        if (Array.isArray(parent)) {
-          parent.splice(Number(last), 1);
-        } else {
-          delete parent[last];
-        }
-        changed = true;
-      } else if (configured.operator === "change-value") {
-        const old = pointer.length === 0 ? body : (parent as Record<string, unknown>)[last!];
-        if (!record(old)) {
-          const value =
-            typeof old === "boolean"
-              ? !old
-              : typeof old === "number"
-                ? old + 86400
-                : typeof old === "string"
-                  ? `${old}__assurance_mutation`
-                  : "__assurance_mutation";
-          if (pointer.length === 0) {
-            body = value;
-          } else {
-            (parent as Record<string, unknown>)[last!] = value;
-          }
-          changed = !Object.is(old, value);
-        }
-      }
-      if (changed) {
-        output = JSON.stringify(body);
-      }
+  } else if (
+    json &&
+    (configured.operator === "drop-field" || configured.operator === "change-value")
+  ) {
+    const mutation = mutateJsonBody(body, {
+      operator: configured.operator,
+      pointer: configured.pointer,
+    });
+    if (mutation.changed) {
+      changed = true;
+      output = JSON.stringify(mutation.value);
     }
   }
 

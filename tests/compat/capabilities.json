@@ -495,8 +495,9 @@
           "GitLab self hosted callback login link refresh and replay preserve actual account and foreign owners",
           "OAuth proxy checks origin provider authenticated age and state before writes and retains legacy completion",
           "OAuth proxy restoration and session failures preserve exact stages rows and retry",
-          "OAuth proxy linking follows the saved authenticated owner without creating any session",
-          "anonymous OAuth recovers only server-captured owner without the original anonymous cookie",
+          "OAuth proxy HTTP linking follows the saved authenticated owner without creating any session",
+          "OAuth proxy SDK linking follows the saved authenticated owner without creating any session",
+          "anonymous HTTP OAuth recovers only server-captured owner without the original anonymous cookie",
           "apple provider refresh rotates stored credentials and excludes foreign owners",
           "apple real code exchange persists tokens and consumes callback state",
           "apple token transport preserves absent expiry and scope",
@@ -1074,7 +1075,7 @@
           "Discord callback exchanges without PKCE and preserves current foreign and replay state",
           "GitLab profile admission rejects inactive and truthy locked rows and preserves nullish defaults",
           "GitLab self hosted callback login link refresh and replay preserve actual account and foreign owners",
-          "anonymous OAuth recovers only server-captured owner without the original anonymous cookie",
+          "anonymous HTTP OAuth recovers only server-captured owner without the original anonymous cookie",
           "apple real code exchange persists tokens and consumes callback state",
           "apple rejects wrong provider and callback state without creating identities",
           "atlassian actual userinfo empty-name mapping and callback replay",
@@ -1385,7 +1386,7 @@
         "authorization": [
           "GitLab profile admission rejects inactive and truthy locked rows and preserves nullish defaults",
           "GitLab self hosted callback login link refresh and replay preserve actual account and foreign owners",
-          "anonymous OAuth recovers only server-captured owner without the original anonymous cookie",
+          "anonymous HTTP OAuth recovers only server-captured owner without the original anonymous cookie",
           "apple real code exchange persists tokens and consumes callback state",
           "apple rejects wrong provider and callback state without creating identities",
           "atlassian actual userinfo empty-name mapping and callback replay",
@@ -1697,7 +1698,7 @@
           "Discord profile defaults persist original provider owners names and avatar URLs",
           "GitLab profile admission rejects inactive and truthy locked rows and preserves nullish defaults",
           "GitLab self hosted callback login link refresh and replay preserve actual account and foreign owners",
-          "anonymous OAuth recovers only server-captured owner without the original anonymous cookie",
+          "anonymous HTTP OAuth recovers only server-captured owner without the original anonymous cookie",
           "apple provider refresh rotates stored credentials and excludes foreign owners",
           "apple real code exchange persists tokens and consumes callback state",
           "apple token transport preserves absent expiry and scope",
@@ -2428,7 +2429,8 @@
       "implemented": true,
       "evidence": {
         "success": [
-          "OAuth proxy linking follows the saved authenticated owner without creating any session",
+          "OAuth proxy HTTP linking follows the saved authenticated owner without creating any session",
+          "OAuth proxy SDK linking follows the saved authenticated owner without creating any session",
           "OAuth proxy restoration and session failures preserve exact stages rows and retry",
           "OAuth proxy checks origin provider authenticated age and state before writes and retains legacy completion",
           "OAuth proxy cookie state authenticates nonce consumes expiry and retains Source replay semantics",
@@ -2444,7 +2446,8 @@
           "OAuth proxy cookie linking restores the saved owner across browser session changes"
         ],
         "state": [
-          "OAuth proxy linking follows the saved authenticated owner without creating any session",
+          "OAuth proxy HTTP linking follows the saved authenticated owner without creating any session",
+          "OAuth proxy SDK linking follows the saved authenticated owner without creating any session",
           "OAuth proxy restoration and session failures preserve exact stages rows and retry",
           "OAuth proxy checks origin provider authenticated age and state before writes and retains legacy completion",
           "OAuth proxy cookie state authenticates nonce consumes expiry and retains Source replay semantics",
@@ -2488,8 +2491,8 @@
           "device custom asynchronous generators preserve exact codes and reject normalized aliases",
           "client IP client-ip-disabled device redemption stores polling context and preserves foreign authority",
           "client IP client-ip-trusted device redemption stores polling context and preserves foreign authority",
-          "compact ordinary device approve claims actual grant through revoked cache and refuses a foreign decision",
-          "compact ordinary device deny claims actual grant through revoked cache and refuses a foreign decision",
+          "compact device approve requires active owned session authority for the actual grant",
+          "compact device deny requires active owned session authority for the actual grant",
           "device empty generators persist usable codes and preserve client binding through consumption"
         ],
         "rejection": "device approve flow returns a bearer token",
@@ -2501,8 +2504,8 @@
           "device custom asynchronous generators preserve exact codes and reject normalized aliases",
           "client IP client-ip-disabled device redemption stores polling context and preserves foreign authority",
           "client IP client-ip-trusted device redemption stores polling context and preserves foreign authority",
-          "compact ordinary device approve claims actual grant through revoked cache and refuses a foreign decision",
-          "compact ordinary device deny claims actual grant through revoked cache and refuses a foreign decision",
+          "compact device approve requires active owned session authority for the actual grant",
+          "compact device deny requires active owned session authority for the actual grant",
           "device empty generators persist usable codes and preserve client binding through consumption"
         ]
       }
@@ -2650,7 +2653,7 @@
           "facebook Limited Login mapped authenticates signed identity with optional age and original mapping",
           "facebook Limited Login missing-email denies genuine invalid proof or profile before identity writes",
           "facebook Limited Login missing-subject denies genuine invalid proof or profile before identity writes",
-          "facebook Limited Login no-iat authenticates signed identity with optional age and original mapping",
+          "facebook Limited Login no-iat denies genuine invalid proof or profile before identity writes",
           "facebook Limited Login nonce denies genuine invalid proof or profile before identity writes",
           "facebook Limited Login not-before denies genuine invalid proof or profile before identity writes",
           "facebook Limited Login null-email denies genuine invalid proof or profile before identity writes",
@@ -2775,7 +2778,7 @@
           "huggingface public real secret or public exchange and GET profile refresh replay and local logout preserve foreign authority",
           "huggingface zero name fallback profile retains original raw account and typed persistence",
           "compact interaction anonymous linking retains the original cached projection while later hooks publish the genuine completed owner",
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical",
+          "compact interaction factor enrollment and OTP require active session authority",
           "compact interaction multi-session selection and revoked-current fallback replace genuine cache with the physically selected owner",
           "compact interaction pending two-factor scrubs real issuance before later multi-session hooks and completes browser cache only after actual OTP",
           "compact interaction signed-email verification publishes the original authenticated projection through actual multi-session and JWT hooks",
@@ -3226,6 +3229,7 @@
       "implemented": true,
       "evidence": {
         "success": [
+          "database-backed session and account lists honor the configured find-many limit",
           "compact cache authenticates the signed token and complete payload while retaining revoked ordinary authority only until explicit bypass",
           "github link social creates an account that listAccounts returns",
           "social sign-in preserves previously granted account scopes",
@@ -3250,6 +3254,7 @@
       "implemented": true,
       "evidence": {
         "success": [
+          "database-backed session and account lists honor the configured find-many limit",
           "admin impersonation restores the original admin session and hides impersonated sessions",
           "compact ordinary fresh list-sessions retains genuinely signed revoked authority and rejects bypass expired and foreign-bound cache"
         ],
@@ -4024,7 +4029,7 @@
           "admin revoked malformed schemas reject before session cleanup and preserve every owned row",
           "admin JSON and media rejection precedes authenticated permissions and retains session state",
           "admin creation validates email only after permission and literal role validation without inserting invalid owners",
-          "compromised admin create preserves actual pre-hash user creation and set-password keeps configured original hashing"
+          "compromised admin create leaves no user and set-password keeps configured original hashing"
         ],
         "authorization": [
           "admin create-only grant cannot select explicit or nested roles and retains default creation",
@@ -4032,7 +4037,7 @@
           "admin tampered session rejects every valid guest operation without changing owned state",
           "admin revoked session rejects every valid guest operation without changing owned state",
           "admin creation validates email only after permission and literal role validation without inserting invalid owners",
-          "compromised admin create preserves actual pre-hash user creation and set-password keeps configured original hashing"
+          "compromised admin create leaves no user and set-password keeps configured original hashing"
         ],
         "state": [
           "admin create validates explicit and nested roles before lookup and persists legitimate array ownership",
@@ -4045,7 +4050,7 @@
           "admin revoked malformed schemas reject before session cleanup and preserve every owned row",
           "admin JSON and media rejection precedes authenticated permissions and retains session state",
           "admin creation validates email only after permission and literal role validation without inserting invalid owners",
-          "compromised admin create preserves actual pre-hash user creation and set-password keeps configured original hashing"
+          "compromised admin create leaves no user and set-password keeps configured original hashing"
         ]
       }
     },
@@ -4166,6 +4171,7 @@
       "implemented": true,
       "evidence": {
         "success": [
+          "database-backed session and account lists honor the configured find-many limit",
           "admin ban, unban, and user-session routes match TS",
           "admin missing malformed schemas reject before session cleanup and preserve every owned row",
           "admin tampered malformed schemas reject before session cleanup and preserve every owned row",
@@ -4349,7 +4355,7 @@
       "evidence": {
         "success": [
           "admin create-user, set-role, set-user-password, and remove-user match TS",
-          "compromised admin create preserves actual pre-hash user creation and set-password keeps configured original hashing"
+          "compromised admin create leaves no user and set-password keeps configured original hashing"
         ],
         "rejection": [
           "admin missing session rejects every valid guest operation without changing owned state",
@@ -4359,7 +4365,7 @@
           "admin tampered malformed schemas reject before session cleanup and preserve every owned row",
           "admin revoked malformed schemas reject before session cleanup and preserve every owned row",
           "admin JSON and media rejection precedes authenticated permissions and retains session state",
-          "compromised admin create preserves actual pre-hash user creation and set-password keeps configured original hashing"
+          "compromised admin create leaves no user and set-password keeps configured original hashing"
         ],
         "authorization": [
           "admin missing session rejects every valid guest operation without changing owned state",
@@ -4374,7 +4380,7 @@
           "admin tampered malformed schemas reject before session cleanup and preserve every owned row",
           "admin revoked malformed schemas reject before session cleanup and preserve every owned row",
           "admin JSON and media rejection precedes authenticated permissions and retains session state",
-          "compromised admin create preserves actual pre-hash user creation and set-password keeps configured original hashing"
+          "compromised admin create leaves no user and set-password keeps configured original hashing"
         ]
       }
     },
@@ -4715,7 +4721,7 @@
           "device custom asynchronous generators preserve exact codes and reject normalized aliases",
           "client IP client-ip-disabled device redemption stores polling context and preserves foreign authority",
           "client IP client-ip-trusted device redemption stores polling context and preserves foreign authority",
-          "compact ordinary device approve claims actual grant through revoked cache and refuses a foreign decision",
+          "compact device approve requires active owned session authority for the actual grant",
           "device empty generators persist usable codes and preserve client binding through consumption"
         ],
         "rejection": [
@@ -4724,20 +4730,20 @@
           "device requests pre-bound to a user cannot be claimed by another user",
           "client IP client-ip-disabled device redemption stores polling context and preserves foreign authority",
           "client IP client-ip-trusted device redemption stores polling context and preserves foreign authority",
-          "compact ordinary device approve claims actual grant through revoked cache and refuses a foreign decision"
+          "compact device approve requires active owned session authority for the actual grant"
         ],
         "authorization": [
           "device requests pre-bound to a user cannot be claimed by another user",
           "client IP client-ip-disabled device redemption stores polling context and preserves foreign authority",
           "client IP client-ip-trusted device redemption stores polling context and preserves foreign authority",
-          "compact ordinary device approve claims actual grant through revoked cache and refuses a foreign decision"
+          "compact device approve requires active owned session authority for the actual grant"
         ],
         "state": [
           "device requests pre-bound to a user cannot be claimed by another user",
           "device custom asynchronous generators preserve exact codes and reject normalized aliases",
           "client IP client-ip-disabled device redemption stores polling context and preserves foreign authority",
           "client IP client-ip-trusted device redemption stores polling context and preserves foreign authority",
-          "compact ordinary device approve claims actual grant through revoked cache and refuses a foreign decision",
+          "compact device approve requires active owned session authority for the actual grant",
           "device empty generators persist usable codes and preserve client binding through consumption"
         ]
       }
@@ -4779,13 +4785,13 @@
       "upstream": true,
       "implemented": true,
       "evidence": {
-        "success": "compact ordinary device deny claims actual grant through revoked cache and refuses a foreign decision",
+        "success": "compact device deny requires active owned session authority for the actual grant",
         "rejection": [
-          "compact ordinary device deny claims actual grant through revoked cache and refuses a foreign decision",
+          "compact device deny requires active owned session authority for the actual grant",
           "device endpoint schemas preserve OAuth validation and media type errors"
         ],
-        "authorization": "compact ordinary device deny claims actual grant through revoked cache and refuses a foreign decision",
-        "state": "compact ordinary device deny claims actual grant through revoked cache and refuses a foreign decision"
+        "authorization": "compact device deny requires active owned session authority for the actual grant",
+        "state": "compact device deny requires active owned session authority for the actual grant"
       }
     },
     {
@@ -4799,7 +4805,7 @@
           "device configuration controls client validation lifetime polling and verification URL parameters",
           "client IP client-ip-disabled device redemption stores polling context and preserves foreign authority",
           "client IP client-ip-trusted device redemption stores polling context and preserves foreign authority",
-          "compact ordinary device deny claims actual grant through revoked cache and refuses a foreign decision",
+          "compact device deny requires active owned session authority for the actual grant",
           "device empty generators persist usable codes and preserve client binding through consumption",
           "device signed fractional durations floor responses and preserve millisecond state",
           "device generator validation and request callback errors preserve bodies without persistence"
@@ -4898,7 +4904,6 @@
           "email OTP signs up a verified user and consumes its scoped code once",
           "last login actual authentication methods and anonymous upgrade preserve resolver context and original issuance snapshots",
           "verification global OTP delivery waits for a successful issuance after a creation error",
-          "verification global cache OTP creation veto prevents delivery and preserves SQL cache and sessions",
           "verification global cache real OTP admission retains mailbox operation retry counter and replay isolation",
           "verification global cache-default retains literal default OTP magic and transfer TTL diagnostics with real publication intervals",
           "verification global custom real OTP admission retains mailbox operation retry counter and replay isolation",
@@ -4982,6 +4987,7 @@
           "encrypted OAuth actual persisted tokens decrypt with pinned crypto while refresh rotates only owned secrets"
         ],
         "rejection": [
+          "database-backed session and account lists honor the configured find-many limit",
           "account token routes reject conflicting and foreign account selectors",
           "One Tap encrypted provider account cookies authenticate token reads and reject altered credentials",
           "GitLab self hosted callback login link refresh and replay preserve actual account and foreign owners",
@@ -5037,7 +5043,8 @@
           "builtin social link authorization requires a session and retains configured scope additions",
           "GitLab authorization preserves hosted issuer ordered scopes and authenticated link PKCE",
           "GitLab self hosted callback login link refresh and replay preserve actual account and foreign owners",
-          "OAuth proxy linking follows the saved authenticated owner without creating any session",
+          "OAuth proxy HTTP linking follows the saved authenticated owner without creating any session",
+          "OAuth proxy SDK linking follows the saved authenticated owner without creating any session",
           "dropbox explicit browser link rejects missing raw account while retaining the existing principal",
           "dropbox explicit browser link admits raw account while retaining the existing principal",
           "facebook explicit browser link retains the actual local owner and foreign rows through app-inspected raw identity admission",
@@ -5085,7 +5092,8 @@
           "builtin social link authorization requires a session and retains configured scope additions",
           "GitLab authorization preserves hosted issuer ordered scopes and authenticated link PKCE",
           "GitLab self hosted callback login link refresh and replay preserve actual account and foreign owners",
-          "OAuth proxy linking follows the saved authenticated owner without creating any session",
+          "OAuth proxy HTTP linking follows the saved authenticated owner without creating any session",
+          "OAuth proxy SDK linking follows the saved authenticated owner without creating any session",
           "duplicate OAuth same owner keys reject global callbacks while row-id lifecycle remains scoped",
           "duplicate OAuth foreign owner keys reject global callbacks while row-id lifecycle remains scoped",
           "duplicate signed Google identity rejects direct sign-in and linking before selecting any owner",
@@ -5546,7 +5554,7 @@
         "rejection": [
           "organization deletion rejects other tenants and member roles before changing any selection or record",
           "organization deletion body and media validation precede disabled configuration and session authentication",
-          "organization deletion of a real legacy orphan clears only the authenticated token before empty missing-row rejection",
+          "organization deletion of a real legacy orphan keeps the active selection on missing-row rejection",
           "organization deletion hook rejections preserve their exact nontransactional partial writes",
           "organization deletion guards prevent configured callbacks for denied authority and genuine missing rows"
         ],
@@ -5559,7 +5567,7 @@
           "organization deletion retains extension rows and valid keys while clearing only its current selected token",
           "organization deletion rejects other tenants and member roles before changing any selection or record",
           "organization deletion body and media validation precede disabled configuration and session authentication",
-          "organization deletion of a real legacy orphan clears only the authenticated token before empty missing-row rejection",
+          "organization deletion of a real legacy orphan keeps the active selection on missing-row rejection",
           "organization deletion leaves an unrelated active organization selected when deleting another owned organization",
           "organization deletion hooks receive raw rows and original authority after token clearing and before committed deletion",
           "organization deletion hook rejections preserve their exact nontransactional partial writes",
@@ -6174,7 +6182,7 @@
         "success": [
           "phone verification signs up a phone owner and preserves identity across new sessions",
           "external phone OTP verification enforces provider binding and replaces local expiry policy",
-          "compact ordinary phone verification consumes genuine delivery proof before updating the revoked cached owner"
+          "compact phone verification consumes genuine proof and rejects revoked session authority"
         ],
         "rejection": [
           "phone endpoint schemas reject every malformed field before any state transition",
@@ -6185,7 +6193,7 @@
         },
         "state": [
           "phone verification signs up a phone owner and preserves identity across new sessions",
-          "compact ordinary phone verification consumes genuine delivery proof before updating the revoked cached owner"
+          "compact phone verification consumes genuine proof and rejects revoked session authority"
         ]
       }
     },
@@ -6199,13 +6207,13 @@
           "phone updates bind the requester preserve its session and reject occupied numbers",
           "external phone OTP verification enforces provider binding and replaces local expiry policy",
           "anonymous phone verified login transfers only the actual anonymous owner and preserves rejected proof state",
-          "compact ordinary phone verification consumes genuine delivery proof before updating the revoked cached owner"
+          "compact phone verification consumes genuine proof and rejects revoked session authority"
         ],
         "rejection": [
           "phone OTP rejects foreign numbers exhausted attempts expiry and disabled signup",
           "phone endpoint schemas reject every malformed field before any state transition",
           "anonymous phone verified login transfers only the actual anonymous owner and preserves rejected proof state",
-          "compact ordinary phone verification consumes genuine delivery proof before updating the revoked cached owner"
+          "compact phone verification consumes genuine proof and rejects revoked session authority"
         ],
         "authorization": "phone updates bind the requester preserve its session and reject occupied numbers",
         "state": [
@@ -6213,7 +6221,7 @@
           "phone updates bind the requester preserve its session and reject occupied numbers",
           "external phone OTP verification enforces provider binding and replaces local expiry policy",
           "anonymous phone verified login transfers only the actual anonymous owner and preserves rejected proof state",
-          "compact ordinary phone verification consumes genuine delivery proof before updating the revoked cached owner"
+          "compact phone verification consumes genuine proof and rejects revoked session authority"
         ]
       }
     },
@@ -6641,7 +6649,10 @@
       "upstream": true,
       "implemented": true,
       "evidence": {
-        "success": "revoke other sessions keeps the caller alive",
+        "success": [
+          "database-backed session and account lists honor the configured find-many limit",
+          "revoke other sessions keeps the caller alive"
+        ],
         "rejection": "session-gated routes reject requests without a session",
         "authorization": "session-gated routes reject requests without a session",
         "state": "revoke other sessions keeps the caller alive"
@@ -6710,7 +6721,7 @@
       "implemented": true,
       "evidence": {
         "success": [
-          "anonymous OAuth recovers only server-captured owner without the original anonymous cookie",
+          "anonymous HTTP OAuth recovers only server-captured owner without the original anonymous cookie",
           "anonymous cancellation application errors and disabled cleanup retain stage-specific committed state",
           "anonymous issuance inherits only a real signed browser-session preference",
           "anonymous upgrade transfers original completed user and session snapshots before cleanup",
@@ -6840,6 +6851,7 @@
           "multiple sessions retire repeated genuine proofs before applying fractional capacity"
         ],
         "rejection": [
+          "email sign-in applies the configured limit before selecting the credential account",
           "admin create-user, set-role, set-user-password, and remove-user match TS",
           "admin zero duration and empty reason use source defaults while owned sessions transition",
           "admin explicit fractional and negative bans persist milliseconds and revoke only target sessions",
@@ -7252,7 +7264,7 @@
           "Google default signed ID-token sign-in owns sessions and persists only accepted direct token fields",
           "OAuth proxy checks origin provider authenticated age and state before writes and retains legacy completion",
           "OAuth proxy restoration and session failures preserve exact stages rows and retry",
-          "anonymous OAuth recovers only server-captured owner without the original anonymous cookie",
+          "anonymous HTTP OAuth recovers only server-captured owner without the original anonymous cookie",
           "apple JWKS rotation is observed on each signed token admission",
           "apple profile mapping receives supplied name and cannot replace raw subject",
           "apple published configured authorization scopes and form-post PKCE",
@@ -7429,7 +7441,6 @@
           "facebook Limited Login empty-image authenticates signed identity with optional age and original mapping",
           "facebook Limited Login future authenticates signed identity with optional age and original mapping",
           "facebook Limited Login mapped authenticates signed identity with optional age and original mapping",
-          "facebook Limited Login no-iat authenticates signed identity with optional age and original mapping",
           "facebook Limited Login null-name authenticates signed identity with optional age and original mapping",
           "facebook Limited Login numeric-name authenticates signed identity with optional age and original mapping",
           "facebook Limited Login old authenticates signed identity with optional age and original mapping",
@@ -7593,11 +7604,11 @@
           "kakao numeric nickname nested profile retains original raw account and typed persistence",
           "kakao numeric thumbnail nested profile retains original raw account and typed persistence",
           "kakao public real secret or public exchange and GET profile refresh replay and local logout preserve foreign authority",
-          "kakao published configured authorization retains ordered scopes while omitting PKCE",
-          "kakao published configured-endpoint authorization retains ordered scopes while omitting PKCE",
-          "kakao published default authorization retains ordered scopes while omitting PKCE",
-          "kakao published disabled-configured authorization retains ordered scopes while omitting PKCE",
-          "kakao published disabled-scope authorization retains ordered scopes while omitting PKCE",
+          "kakao published configured authorization retains ordered scopes and sends PKCE",
+          "kakao published configured-endpoint authorization retains ordered scopes and sends PKCE",
+          "kakao published default authorization retains ordered scopes and sends PKCE",
+          "kakao published disabled-configured authorization retains ordered scopes and sends PKCE",
+          "kakao published disabled-scope authorization retains ordered scopes and sends PKCE",
           "kakao string raw subject nested profile retains original raw account and typed persistence",
           "kakao truthy numeric email flags nested profile retains original raw account and typed persistence",
           "kakao unverified email nested profile retains original raw account and typed persistence",
@@ -8212,7 +8223,8 @@
           "paybin true-token preserves callback error stage and consumed state without writes",
           "paybin two-parts preserves callback error stage and consumed state without writes",
           "paybin zero-email preserves callback error stage and consumed state without writes",
-          "paybin zero-token preserves callback error stage and consumed state without writes"
+          "paybin zero-token preserves callback error stage and consumed state without writes",
+          "microsoft signed keys-without-alg verification imports keys as RS256 and pins the token algorithm"
         ],
         "rejection": [
           "social sign-in rejects invalid callbackURL",
@@ -8304,7 +8316,7 @@
           "facebook remote JWKS weak-modulus applies usable public key selection to actual signed proof",
           "figma rejects direct ID-token sign-in without remote verification or identity writes",
           "huggingface rejects direct ID-token sign-in without remote verification or identity writes",
-          "kakao rejects direct ID-token sign-in without remote verification or identity writes",
+          "kakao rejects malformed ID tokens without remote verification or identity writes",
           "kick rejects direct ID-token sign-in without remote verification or identity writes",
           "line delegated direct HTTP failure rejects before owned or foreign writes",
           "line delegated direct disabled rejects before owned or foreign writes",
@@ -8350,7 +8362,6 @@
           "microsoft genuine signed unknown-kid rejection preserves all foreign rows and pre-photo mapping order",
           "microsoft selected JWK first-duplicate-import rejects genuine signed admission at configured trusted tenant",
           "microsoft selected JWK mismatched-algorithm rejects genuine signed admission at configured trusted tenant",
-          "microsoft selected JWK missing-algorithm rejects genuine signed admission at configured trusted tenant",
           "microsoft selected JWK missing-key rejects genuine signed admission at configured trusted tenant",
           "naver rejects direct ID-token sign-in without remote verification or identity writes",
           "paybin reserved authorization parameters reject before issuer requests",
@@ -8358,7 +8369,8 @@
           "polar unsupported ID token and invalid provider state produce no requests",
           "railway unsupported ID token and invalid provider state produce no requests",
           "paypal unsupported ID token and invalid provider state produce no requests",
-          "notion unsupported ID token and invalid provider state produce no requests"
+          "notion unsupported ID token and invalid provider state produce no requests",
+          "facebook Limited Login no-iat denies genuine invalid proof or profile before identity writes"
         ],
         "authorization": [
           "social sign-in rejects invalid callbackURL",
@@ -8472,8 +8484,8 @@
           "microsoft genuine signed unknown-kid rejection preserves all foreign rows and pre-photo mapping order",
           "microsoft selected JWK first-duplicate-import rejects genuine signed admission at configured trusted tenant",
           "microsoft selected JWK mismatched-algorithm rejects genuine signed admission at configured trusted tenant",
-          "microsoft selected JWK missing-algorithm rejects genuine signed admission at configured trusted tenant",
-          "microsoft selected JWK missing-key rejects genuine signed admission at configured trusted tenant"
+          "microsoft selected JWK missing-key rejects genuine signed admission at configured trusted tenant",
+          "facebook Limited Login no-iat denies genuine invalid proof or profile before identity writes"
         ],
         "state": [
           "Discord authorization conditions JS permissions on effective bot scope and defaults prompt",
@@ -8485,7 +8497,7 @@
           "Google default signed ID-token sign-in owns sessions and persists only accepted direct token fields",
           "OAuth proxy checks origin provider authenticated age and state before writes and retains legacy completion",
           "OAuth proxy restoration and session failures preserve exact stages rows and retry",
-          "anonymous OAuth recovers only server-captured owner without the original anonymous cookie",
+          "anonymous HTTP OAuth recovers only server-captured owner without the original anonymous cookie",
           "apple JWKS rotation is observed on each signed token admission",
           "apple explicit empty client array rejects empty token audience without writes",
           "apple profile mapping receives supplied name and cannot replace raw subject",
@@ -8647,7 +8659,6 @@
           "facebook Limited Login empty-image authenticates signed identity with optional age and original mapping",
           "facebook Limited Login future authenticates signed identity with optional age and original mapping",
           "facebook Limited Login mapped authenticates signed identity with optional age and original mapping",
-          "facebook Limited Login no-iat authenticates signed identity with optional age and original mapping",
           "facebook Limited Login null-name authenticates signed identity with optional age and original mapping",
           "facebook Limited Login numeric-name authenticates signed identity with optional age and original mapping",
           "facebook Limited Login old authenticates signed identity with optional age and original mapping",
@@ -8779,11 +8790,11 @@
           "kakao numeric nickname nested profile retains original raw account and typed persistence",
           "kakao numeric thumbnail nested profile retains original raw account and typed persistence",
           "kakao public real secret or public exchange and GET profile refresh replay and local logout preserve foreign authority",
-          "kakao published configured authorization retains ordered scopes while omitting PKCE",
-          "kakao published configured-endpoint authorization retains ordered scopes while omitting PKCE",
-          "kakao published default authorization retains ordered scopes while omitting PKCE",
-          "kakao published disabled-configured authorization retains ordered scopes while omitting PKCE",
-          "kakao published disabled-scope authorization retains ordered scopes while omitting PKCE",
+          "kakao published configured authorization retains ordered scopes and sends PKCE",
+          "kakao published configured-endpoint authorization retains ordered scopes and sends PKCE",
+          "kakao published default authorization retains ordered scopes and sends PKCE",
+          "kakao published disabled-configured authorization retains ordered scopes and sends PKCE",
+          "kakao published disabled-scope authorization retains ordered scopes and sends PKCE",
           "kakao string raw subject nested profile retains original raw account and typed persistence",
           "kakao truthy numeric email flags nested profile retains original raw account and typed persistence",
           "kakao unverified email nested profile retains original raw account and typed persistence",
@@ -9168,7 +9179,8 @@
           "paybin true-token preserves callback error stage and consumed state without writes",
           "paybin two-parts preserves callback error stage and consumed state without writes",
           "paybin zero-email preserves callback error stage and consumed state without writes",
-          "paybin zero-token preserves callback error stage and consumed state without writes"
+          "paybin zero-token preserves callback error stage and consumed state without writes",
+          "microsoft signed keys-without-alg verification imports keys as RS256 and pins the token algorithm"
         ]
       }
     },
@@ -9527,7 +9539,6 @@
           "compact negative-infinite preserves the complete signed writer envelope while published decoding rejects it and the server uses storage",
           "compact zero raw max-age preserves actual writer lifetime and header flooring",
           "phone signup rejects overflowing numeric ownership claims",
-          "phone signup rejects integral and exponential ownership claims but admits zero",
           "phone signup rejects numeric ownership claims including rounded inputs",
           "bearer bearer-default preserves signed issuance header precedence and physical session lifecycle",
           "bearer bearer-signed preserves signed issuance header precedence and physical session lifecycle",
@@ -10186,13 +10197,13 @@
           "two-factor passwordless option retains password ownership for mixed social and credential accounts",
           "two-factor passwordless child overrides preserve required schemas and independently permit social URI and backup operations",
           "two-factor passwordless social owner completes real enrollment, URI retrieval, backup regeneration and disable without a credential password",
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical"
+          "compact interaction factor enrollment and OTP require active session authority"
         ],
         "authorization": [
           "two-factor disable deletes factor and trust state and rotates the authoritative session",
           "two-factor disable requires a persistent cookie session and rejects API key emulation",
           "two-factor passwordless social owner completes real enrollment, URI retrieval, backup regeneration and disable without a credential password",
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical"
+          "compact interaction factor enrollment and OTP require active session authority"
         ],
         "state": [
           "two-factor disable deletes factor and trust state and rotates the authoritative session",
@@ -10200,7 +10211,7 @@
           "two-factor passwordless option retains password ownership for mixed social and credential accounts",
           "two-factor passwordless child overrides preserve required schemas and independently permit social URI and backup operations",
           "two-factor passwordless treats a retained empty credential hash as absent and rejects explicit null before mutation",
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical"
+          "compact interaction factor enrollment and OTP require active session authority"
         ]
       }
     },
@@ -10247,7 +10258,7 @@
           "two-factor pending backup expired disabled cleanup preserves the actual lookup snapshot and failure stage",
           "two-factor pending backup missing-user disabled cleanup preserves the actual lookup snapshot and failure stage",
           "two-factor pending backup newest-expired disabled cleanup preserves the actual lookup snapshot and failure stage",
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical",
+          "compact interaction factor enrollment and OTP require active session authority",
           "compact interaction pending two-factor scrubs real issuance before later multi-session hooks and completes browser cache only after actual OTP"
         ],
         "rejection": [
@@ -10296,7 +10307,7 @@
           "two-factor two-factor-backup-custom applies configured generation and storage through enrollment, server-only view, consumption and regeneration",
           "two-factor invalid backup generation preserves validation and credentials while OTP-only enrollment has no backup factor",
           "two-factor pending backup disableSession consumes duplicates and attempt state without issuing a session or trusting the device",
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical",
+          "compact interaction factor enrollment and OTP require active session authority",
           "compact interaction pending two-factor scrubs real issuance before later multi-session hooks and completes browser cache only after actual OTP"
         ]
       }
@@ -10377,7 +10388,7 @@
       "implemented": true,
       "evidence": {
         "success": [
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical",
+          "compact interaction factor enrollment and OTP require active session authority",
           "compact interaction pending two-factor scrubs real issuance before later multi-session hooks and completes browser cache only after actual OTP",
           "two-factor OTP failures share the pending account budget and successful OTP resets it without consuming a backup code",
           "two-factor OTP resends retain generations until the newest code is consumed once under concurrent requests",
@@ -10435,7 +10446,7 @@
           "two-factor pending otp newest-expired disabled cleanup preserves the actual lookup snapshot and failure stage"
         ],
         "state": [
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical",
+          "compact interaction factor enrollment and OTP require active session authority",
           "compact interaction pending two-factor scrubs real issuance before later multi-session hooks and completes browser cache only after actual OTP",
           "two-factor OTP enable uses an authoritative owner, validates method before password verification and succeeds with disabled TOTP without a factor",
           "two-factor OTP failures share the pending account budget and successful OTP resets it without consuming a backup code",
@@ -10556,7 +10567,7 @@
       "implemented": true,
       "evidence": {
         "success": [
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical",
+          "compact interaction factor enrollment and OTP require active session authority",
           "compact interaction pending two-factor scrubs real issuance before later multi-session hooks and completes browser cache only after actual OTP",
           "two-factor OTP failures share the pending account budget and successful OTP resets it without consuming a backup code",
           "two-factor OTP resends retain generations until the newest code is consumed once under concurrent requests",
@@ -10641,7 +10652,7 @@
           "verification global hashed two-factor wrong-code retry uses the original logical identifier and deadline before real completion"
         ],
         "state": [
-          "compact interaction factor enable and OTP session branch retain revoked ordinary authority while disable remains physical",
+          "compact interaction factor enrollment and OTP require active session authority",
           "compact interaction pending two-factor scrubs real issuance before later multi-session hooks and completes browser cache only after actual OTP",
           "two-factor OTP failures share the pending account budget and successful OTP resets it without consuming a backup code",
           "two-factor OTP resends retain generations until the newest code is consumed once under concurrent requests",
@@ -10769,6 +10780,7 @@
           "duplicate canonical credentials keep the first scoped physical row authoritative for sign-in"
         ],
         "rejection": [
+          "database-backed session and account lists honor the configured find-many limit",
           "duplicate OAuth same owner keys reject global callbacks while row-id lifecycle remains scoped",
           "duplicate OAuth foreign owner keys reject global callbacks while row-id lifecycle remains scoped",
           "duplicate canonical credentials keep the first scoped physical row authoritative for sign-in"

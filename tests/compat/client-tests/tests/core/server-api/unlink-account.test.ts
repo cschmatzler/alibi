@@ -1,3 +1,6 @@
+import { setTimeout } from "node:timers/promises";
+
+import { decodeJwt } from "jose";
 import { expect } from "vitest";
 import { z } from "zod";
 
@@ -118,9 +121,19 @@ compatScenario(
     expect(wrongOwner.result.body!.code).toBe("ACCOUNT_NOT_FOUND");
     expect(await state()).toEqual(before);
     const session = before.owner.sessions.find((row) => row.token === owner.result.data!.token)!;
-    const live = await owner.client.getSession();
+    let liveJwt: string | null = null;
+    const live = await owner.client.getSession({
+      fetchOptions: {
+        onSuccess({ response }) {
+          liveJwt = response.headers.get("set-auth-jwt");
+        },
+      },
+    });
     expect(live.error).toBeNull();
     expect(live.data!.session.token).toBe(session.token);
+    expect(liveJwt).toBeTypeOf("string");
+    const firstIssueSecond = decodeJwt(liveJwt!).iat!;
+    expect(Number.isInteger(firstIssueSecond)).toBe(true);
     const oldCreatedAt = new Date(live.data!.session.createdAt).toISOString();
     const aged = await ctx.rawRequest({
       path: "/__test/expire-session",
@@ -193,6 +206,10 @@ compatScenario(
       expect(denial.result.body!.code).toBe("FAILED_TO_UNLINK_LAST_ACCOUNT");
     }
     expect(await state()).toEqual(after);
+    // A repeated read can sign the same JWT again within the initial issuance second.
+    while (Math.floor(Date.now() / 1000) <= firstIssueSecond) {
+      await setTimeout(Math.max(1, (firstIssueSecond + 1) * 1000 - Date.now()));
+    }
     expect((await owner.client.getSession()).data!.user.id).toBe(owner.result.data!.user.id);
     expect((await foreign.client.getSession()).data!.user.id).toBe(foreign.result.data!.user.id);
     return {

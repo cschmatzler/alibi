@@ -1,4 +1,6 @@
+mod check;
 mod migration;
+mod release;
 mod seaorm;
 mod selection;
 mod sqlx;
@@ -30,6 +32,15 @@ enum Backend {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Generate a secret for Better Auth-compatible configuration.
+    Secret,
+    /// Check that the live database can store the configured auth schema.
+    Check(check::CheckArgs),
+    /// Utilities for preparing release notes and versions.
+    Release {
+        #[command(subcommand)]
+        command: release::Command,
+    },
     /// Generate the auth schema file with `SQLx` or `SeaORM` entity definitions.
     ///
     /// By default generates core-only entities. Use --plugins to include
@@ -58,24 +69,43 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let Command::Generate {
-        backend,
-        output,
-        plugins,
-    } = Cli::parse().command;
-    let plugins = if plugins.iter().any(|p| p == "all") {
-        list_plugins().into_iter().map(String::from).collect()
-    } else {
-        plugins
+    let result = match Cli::parse().command {
+        Command::Secret => write_secret(),
+        Command::Check(args) => return check::run(args),
+        Command::Release { command } => release::run(command),
+        Command::Generate {
+            backend,
+            output,
+            plugins,
+        } => generate(backend, output, plugins),
     };
-    let schema = generate_schema(&plugins, backend);
-    match write_schema(output.as_deref(), &schema) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             _ = writeln!(std::io::stderr().lock(), "{message}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn write_secret() -> Result<(), String> {
+    let secret: [u8; 32] = rand::random();
+    _ = writeln!(
+        std::io::stderr().lock(),
+        "Add the following to your .env file:"
+    );
+    let mut output = String::from("BETTER_AUTH_SECRET=");
+    use std::fmt::Write as _;
+    for byte in secret {
+        _ = write!(output, "{byte:02x}");
+    }
+    writeln!(std::io::stdout().lock(), "{output}")
+        .map_err(|error| format!("failed to write stdout: {error}"))
+}
+
+fn generate(backend: Backend, output: Option<PathBuf>, plugins: Vec<String>) -> Result<(), String> {
+    let schema = generate_schema(&selection::expand_all(plugins), backend);
+    write_schema(output.as_deref(), &schema)
 }
 
 fn write_schema(output: Option<&Path>, schema: &str) -> Result<(), String> {

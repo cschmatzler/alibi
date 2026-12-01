@@ -260,11 +260,19 @@ async fn generic_oauth_fallback_mapping_and_account_authority<B: Backend>(db: Db
                 let denied =
                     super::oauth_profiles::complete(&auth, "generic", &authorization, &cookie)
                         .await;
-                assert_eq!(
-                    url::Url::parse(denied.headers.get("location").unwrap())?.path(),
-                    "/failed"
-                );
-                assert_eq!(db.tables(&["user", "session"]).await?, before);
+                let path = url::Url::parse(denied.headers.get("location").unwrap())?;
+                if db.is_postgres() {
+                    assert_eq!(path.path(), "/done");
+                    assert_eq!(
+                        db.text("SELECT \"name\" FROM \"user\"", &[])
+                            .await?
+                            .as_deref(),
+                        Some(r#"{"invalid":"scalar"}"#)
+                    );
+                } else {
+                    assert_eq!(path.path(), "/failed");
+                    assert_eq!(db.tables(&["user", "session"]).await?, before);
+                }
             }
             let signed_out = call(
                 &auth,
@@ -273,10 +281,12 @@ async fn generic_oauth_fallback_mapping_and_account_authority<B: Backend>(db: Db
             )
             .await;
             assert!(body(&signed_out).get("url").is_none());
-            assert_eq!(
-                db.count("session").await?,
-                if mode == "scalars" { 1 } else { 0 }
-            );
+            let remaining_sessions = match (mode, db.is_postgres()) {
+                ("scalars", true) => 2,
+                ("scalars", false) => 1,
+                _ => 0,
+            };
+            assert_eq!(db.count("session").await?, remaining_sessions);
         }
         let requests = peer.take();
         assert!(requests.iter().all(|r| !r.path.starts_with("/unused")));

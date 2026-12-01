@@ -415,6 +415,8 @@ pub(super) fn public_jwks_error(value: &Value) -> Option<&'static str> {
 #[derive(Clone, Copy)]
 enum FieldKind {
     String,
+    DocumentClientId,
+    DocumentClientName,
     Boolean,
     Uris,
     Uri,
@@ -456,6 +458,36 @@ const FIELDS: &[(&str, FieldKind)] = &[
 pub(super) fn validate(body: Option<&JsValue>) -> AuthResult<JsValue> {
     validate_metadata(body, "body", FIELDS)
 }
+
+pub(super) fn validate_document(body: &JsValue) -> AuthResult<JsValue> {
+    const DOCUMENT_FIELDS: &[(&str, FieldKind)] = &[
+        ("redirect_uris", FieldKind::Uris),
+        ("scope", FieldKind::String),
+        ("client_name", FieldKind::DocumentClientName),
+        ("client_uri", FieldKind::String),
+        ("logo_uri", FieldKind::String),
+        ("contacts", FieldKind::Contacts),
+        ("tos_uri", FieldKind::String),
+        ("policy_uri", FieldKind::String),
+        ("software_id", FieldKind::String),
+        ("software_version", FieldKind::String),
+        ("software_statement", FieldKind::String),
+        ("post_logout_redirect_uris", FieldKind::Uris),
+        ("backchannel_logout_uri", FieldKind::Uri),
+        ("backchannel_logout_session_required", FieldKind::Boolean),
+        ("token_endpoint_auth_method", FieldKind::Method),
+        ("jwks", FieldKind::Jwks),
+        ("jwks_uri", FieldKind::String),
+        ("grant_types", FieldKind::Grants),
+        ("response_types", FieldKind::Responses),
+        ("application_type", FieldKind::Application),
+        ("subject_type", FieldKind::Subject),
+        ("dpop_bound_access_tokens", FieldKind::Boolean),
+        ("client_id", FieldKind::DocumentClientId),
+    ];
+    validate_metadata(Some(body), "document", DOCUMENT_FIELDS)
+}
+
 fn validate_metadata(
     body: Option<&JsValue>,
     location: &str,
@@ -470,8 +502,10 @@ fn validate_metadata(
     let mut issues = Vec::new();
     let mut output = indexmap::IndexMap::new();
     for (name, kind) in fields {
-        let Some(value) = object.get(*name) else {
-            continue;
+        let value = match object.get(*name) {
+            Some(value) => value,
+            None if matches!(kind, FieldKind::DocumentClientId) => &JsValue::Undefined,
+            None => continue,
         };
         let path = format!("{location}.{name}");
         let normalized = match (kind, value) {
@@ -522,7 +556,11 @@ fn validate_field(kind: FieldKind, value: &JsValue, path: &str, issues: &mut Vec
     use crate::authentication_helpers::{JsonFieldKind, field_issue, json_type};
     let mut add = |issue: String| issues.push(format!("[{path}] {issue}"));
     match kind {
-        FieldKind::String | FieldKind::Method | FieldKind::Uri => {
+        FieldKind::String
+        | FieldKind::DocumentClientId
+        | FieldKind::DocumentClientName
+        | FieldKind::Method
+        | FieldKind::Uri => {
             if let Some(issue) =
                 field_issue(JsonFieldKind::String, Some(value), json_type(Some(value)))
             {
@@ -530,6 +568,14 @@ fn validate_field(kind: FieldKind, value: &JsValue, path: &str, issues: &mut Vec
                 return;
             }
             if let Some(text) = value.as_str() {
+                if js_trim(text).is_empty() {
+                    if matches!(kind, FieldKind::DocumentClientId) {
+                        add("client_id cannot be empty".into());
+                    }
+                    if matches!(kind, FieldKind::DocumentClientName) {
+                        add("client_name cannot be empty".into());
+                    }
+                }
                 if matches!(kind, FieldKind::Method) && js_trim(text).is_empty() {
                     add("Too small: expected string to have >=1 characters".into());
                 }

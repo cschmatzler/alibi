@@ -90,6 +90,11 @@ pub trait OrganizationStore: Send + Sync {
 #[async_trait]
 pub trait MemberStore: Send + Sync {
     async fn create_member(&self, member: CreateMember) -> AuthResult<Member>;
+
+    /// Insert a member with a caller-provided identifier when the adapter supports it.
+    async fn create_member_with_id(&self, member: CreateMember, _id: String) -> AuthResult<Member> {
+        self.create_member(member).await
+    }
     async fn get_member(&self, organization_id: &str, user_id: &str) -> AuthResult<Option<Member>>;
     async fn get_member_by_id(&self, id: &str) -> AuthResult<Option<Member>>;
     async fn update_member_role(&self, member_id: &str, role: &str) -> AuthResult<Member>;

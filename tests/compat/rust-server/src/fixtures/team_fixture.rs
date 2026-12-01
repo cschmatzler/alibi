@@ -623,6 +623,8 @@ enum TeamOperation {
         permission: Option<OrganizationPermissions>,
         #[serde(rename = "permissionJson")]
         permission_json: Option<String>,
+        #[serde(rename = "createdAt")]
+        created_at: Option<chrono::DateTime<chrono::Utc>>,
     },
     SetMemberRole {
         #[serde(rename = "organizationId")]
@@ -937,7 +939,7 @@ pub(crate) fn router(database: DatabaseConnection, profiles: Vec<TeamProfile>) -
                             Ok::<_, AuthError>(row.map_or(Value::Null, |row| json!({"role":row.role,"permission":row.permission,"updatedAt":row.updated_at})))
                         }.await
                     },
-                    TeamOperation::SeedRole {organization_id,role,permission,permission_json} => {
+                    TeamOperation::SeedRole {organization_id,role,permission,permission_json,created_at} => {
                         async {
                             // Explicit raw-only seeds exercise legacy SQL, including malformed
                             // JSON. Typed seeds still verify their literal representation.
@@ -954,11 +956,12 @@ pub(crate) fn router(database: DatabaseConnection, profiles: Vec<TeamProfile>) -
                                 return Err(AuthError::bad_request("Missing legacy permission"));
                             }
                             let role = profile.auth.store().create_organization_role(CreateOrganizationRole {organization_id,role,permission:permission.unwrap_or_default()}).await?;
-                            if let Some(raw) = permission_json {
+                            if permission_json.is_some() || created_at.is_some() {
                                 let mut row: organization_role::ActiveModel = organization_role::Entity::find_by_id(&role.id)
                                     .one(&database).await.map_err(|error| AuthError::internal(error.to_string()))?
                                     .ok_or_else(|| AuthError::internal("Seeded role missing"))?.into();
-                                row.permission = Set(raw);
+                                if let Some(raw) = permission_json { row.permission = Set(raw); }
+                                if let Some(created_at) = created_at { row.created_at = Set(created_at); }
                                 row.update(&database).await.map_err(|error| AuthError::internal(error.to_string()))?;
                             }
                             Ok(json!({"roleId":role.id,"organizationId":role.organization_id,"role":role.role}))

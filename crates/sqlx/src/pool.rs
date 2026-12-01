@@ -44,6 +44,22 @@ impl From<PgPool> for SqlxPool {
 }
 
 impl SqlxPool {
+    /// Check a list of expected auth tables against the current database.
+    ///
+    /// # Errors
+    /// Returns schema findings or a database access error.
+    pub async fn check_schema_tables(
+        &self,
+        tables: Vec<alibi_core::store::schema_validation::ExpectedTable>,
+    ) -> AuthResult<()> {
+        let findings = crate::store::schema_check::inspect_expected(self, None, tables).await?;
+        if findings.is_empty() {
+            Ok(())
+        } else {
+            Err(alibi_core::store::SchemaMismatch { findings }.into())
+        }
+    }
+
     /// Connect a SQLite (`sqlite:`) or PostgreSQL (`postgres:`/`postgresql:`) URL.
     ///
     /// # Errors

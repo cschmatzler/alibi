@@ -15,9 +15,14 @@ import {
   type Source,
   sourceSurfaces,
 } from "../support/assurance/inventory";
-import { type Campaign, classifyMutation, type Mutation } from "../support/assurance/mutations";
+import {
+  type Campaign,
+  classifyMutation,
+  type Mutation,
+  planMutationScenarios,
+} from "../support/assurance/mutations";
 import type { SuiteResult } from "../support/assurance/processes";
-import { assuranceReport } from "../support/assurance/report";
+import { assuranceReport, assuranceReportForRuns } from "../support/assurance/report";
 
 test("upstream inventory discovers undeclared options, test templates and unmeasured decisions", () => {
   const text = `import { test as check, describe } from "vitest";
@@ -173,6 +178,53 @@ test("mutation detection requires a reached behavioral failure and clean matchin
   };
   expect(classifyMutation(sourceMutation, baseline, sourceCandidate).status).toBe("killed");
 
+  const broader = structuredClone(baseline);
+  broader.registered.push("unrelated");
+  broader.outcomes.push({ name: "unrelated", status: "passed", coverage: {} });
+  const inventory: Inventory = {
+    schemaVersion: 1,
+    version: upstreamPin.version,
+    commit: upstreamPin.commit,
+    digest: "inventory",
+    sources: [],
+    surfaces: [
+      { id: "loaded#branch:0:0", source: "loaded", kind: "branch", name: "arm 0", line: 1 },
+    ],
+    mutations: [],
+  };
+  const plan = planMutationScenarios(inventory, broader, [sourceMutation, mutation]);
+  expect(plan.get(sourceMutation.id)).toEqual(["owner"]);
+  expect(plan.get(mutation.id)).toEqual(["owner"]);
+
+  const shared = structuredClone(broader);
+  shared.registered.push("required", "fourth");
+  shared.outcomes.push(
+    { name: "required", status: "passed", coverage: {} },
+    { name: "fourth", status: "passed", coverage: {} },
+  );
+  const contracts = new Map([[sourceMutation.id, ["required", "unselected"]]]);
+  const withOwners = planMutationScenarios(
+    inventory,
+    shared,
+    [sourceMutation, mutation],
+    contracts,
+  );
+  expect(withOwners.get(sourceMutation.id)).toEqual(["required", "owner"]);
+  expect(withOwners.get(mutation.id)).toEqual(["owner"]);
+  expect(classifyMutation(sourceMutation, broader, sourceCandidate).status).toBe("inconclusive");
+  expect(
+    classifyMutation(sourceMutation, broader, sourceCandidate, plan.get(sourceMutation.id)).status,
+  ).toBe("killed");
+  expect(classifyMutation(sourceMutation, broader, sourceCandidate, ["unrelated"]).status).toBe(
+    "inconclusive",
+  );
+  expect(classifyMutation(mutation, broader, candidate, plan.get(mutation.id)).status).toBe(
+    "killed",
+  );
+  expect(classifyMutation(mutation, broader, survivor, plan.get(mutation.id)).status).toBe(
+    "inconclusive",
+  );
+
   for (const change of [
     (value: SuiteResult) => {
       delete value.outcomes[0]!.coverage.Rust;
@@ -311,7 +363,7 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
       fixture.passing,
       fixture.campaign,
       "parity",
-      fixture.controls,
+      { controls: fixture.controls, candidateBuiltByRun: true },
     );
   const complete = report();
   expect(complete.status).toBe("complete-within-declared-scope");
@@ -319,6 +371,106 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   expect(complete.summary.provenContracts).toBe(1);
   expect(complete.summary.mutationDetections).toBe(1);
   expect(complete.branches).toEqual({ total: 1, reached: 1, missing: [] });
+
+  const secondId = "second-run";
+  const secondMutation = { ...sourceMutation, id: "loaded#omit-effect:3:4", start: 3, end: 4 };
+  const sharedInventory = { ...inventory, mutations: [...inventory.mutations, secondMutation] };
+  const firstCampaign = {
+    ...campaign,
+    universe: [sourceMutation.id, secondMutation.id],
+    notRun: [secondMutation.id],
+  };
+  const withSecondRun = (input: SuiteResult) => {
+    const result = structuredClone(input);
+    result.runId = secondId;
+    for (const outcome of result.outcomes) {
+      for (const coverage of Object.values(outcome.coverage)) {
+        coverage.runId = secondId;
+        if (coverage.mutation) coverage.mutation = secondMutation.id;
+      }
+    }
+    return result;
+  };
+  const firstRun = {
+    suite: passing,
+    campaign: firstCampaign,
+    mode: "parity" as const,
+    controls,
+    candidateBuiltByRun: true,
+  };
+  const secondRun = {
+    suite: withSecondRun(passing),
+    campaign: {
+      ...firstCampaign,
+      runId: secondId,
+      baseline: withSecondRun(firstCampaign.baseline),
+      confirmation: withSecondRun(firstCampaign.confirmation!),
+      selected: [secondMutation.id],
+      notRun: [sourceMutation.id],
+      results: [
+        { ...campaign.results[0]!, id: secondMutation.id, execution: withSecondRun(execution) },
+      ],
+    },
+    mode: "parity" as const,
+    controls: { ...controls, runId: secondId },
+    candidateBuiltByRun: true,
+  };
+  const combined = assuranceReportForRuns(sharedInventory, policy, [firstRun, secondRun]);
+  expect(combined.status).toBe("complete-within-declared-scope");
+  expect(combined.runIds).toEqual(["run", secondId]);
+  expect(combined.summary).toMatchObject({ scenarios: 1, passed: 1, mutationDetections: 2 });
+  expect(assuranceReportForRuns(sharedInventory, policy, [firstRun]).unresolvedMutations).toEqual([
+    secondMutation.id,
+  ]);
+  expect(
+    assuranceReportForRuns(sharedInventory, policy, [firstRun, { ...secondRun, controls }])
+      .unresolvedMutations,
+  ).toEqual([secondMutation.id]);
+  expect(
+    assuranceReportForRuns(sharedInventory, policy, [
+      firstRun,
+      { ...secondRun, campaign: { ...secondRun.campaign, confirmation: passing } },
+    ]).unresolvedMutations,
+  ).toEqual([secondMutation.id]);
+
+  const duplicateOption = { ...inventory.surfaces[1]!, id: "existing-overloaded-option" };
+  const overloadedInventory = {
+    ...inventory,
+    surfaces: [...inventory.surfaces, duplicateOption],
+  };
+  const ambiguous = assuranceReportForRuns(overloadedInventory, policy, [
+    { ...firstRun, campaign },
+  ]);
+  expect(ambiguous.summary.unmapped).toBe(2);
+  expect(ambiguous.contracts[0]!.gaps[0]).toContain("resolves to 2 records");
+  const explicitPolicy = {
+    ...policy,
+    contracts: [
+      {
+        ...policy.contracts[0],
+        upstream: [{ id: inventory.surfaces[1]!.id }, { id: duplicateOption.id }],
+      },
+    ],
+  };
+  expect(
+    assuranceReportForRuns(overloadedInventory, explicitPolicy, [{ ...firstRun, campaign }]).status,
+  ).toBe("complete-within-declared-scope");
+
+  const missingRoute = assuranceReport(inventory, policy, passing, campaign, "parity", {
+    controls,
+    routeGaps: { stripe: ["GET /subscription/list"] },
+    candidateBuiltByRun: true,
+  });
+  expect(missingRoute.status).toBe("incomplete");
+  expect(missingRoute.missingRoutes).toEqual([
+    { plugin: "stripe", route: "GET /subscription/list" },
+  ]);
+
+  const prebuilt = assuranceReport(inventory, policy, passing, campaign, "parity", { controls });
+  expect(prebuilt.status).toBe("incomplete");
+  expect(prebuilt.errors).toContain(
+    "The assurance run did not build the Rust fixture from the recorded inputs",
+  );
 
   const controlError = "Missing, stale or failing harness negative controls";
   expect(assuranceReport(inventory, policy, passing, campaign, "parity").errors).toContain(
@@ -332,7 +484,7 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
     { ...controls, timedOut: true },
   ]) {
     expect(
-      assuranceReport(inventory, policy, passing, campaign, "parity", invalid).errors,
+      assuranceReport(inventory, policy, passing, campaign, "parity", { controls: invalid }).errors,
     ).toContain(controlError);
   }
 

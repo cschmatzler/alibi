@@ -73,6 +73,7 @@ axum = { workspace = true, optional = true }
 url = { workspace = true }
 http = { workspace = true }
 tracing.workspace = true
+opentelemetry.workspace = true
 sqlparser = { version = "0.63.0", features = ["visitor"] }
 icu_collator = "2.3.1"
 

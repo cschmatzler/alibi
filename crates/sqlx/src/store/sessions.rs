@@ -259,21 +259,32 @@ where
         user_id: &str,
         now: DateTime<Utc>,
     ) -> AuthResult<Vec<S::Session>> {
+        Self::find_user_sessions_on(exec, user_id, Some(now), self.find_many_limit()).await
+    }
+
+    async fn find_user_sessions_on(
+        exec: Exec<'_>,
+        user_id: &str,
+        expires_after: Option<DateTime<Utc>>,
+        limit: i64,
+    ) -> AuthResult<Vec<S::Session>> {
         let user_id = S::Session::parse_user_id(user_id)?;
         let table = <S::Session as SqlxModel>::TABLE;
-        let mut live = model::select_model::<S::Session>(exec);
-        live.push(" WHERE ");
-        live.compare_model::<S::Session>(table, S::Session::user_id_column(), " = ", user_id);
-        live.push(" AND ");
-        live.compare_model::<S::Session>(
-            table,
-            S::Session::expires_at_column(),
-            " > ",
-            S::Session::timestamp_value(S::Session::expires_at_column(), now),
-        );
-        live.push(" LIMIT ");
-        live.bind(self.find_many_limit());
-        exec.fetch_all(live).await
+        let mut sql = model::select_model::<S::Session>(exec);
+        sql.push(" WHERE ");
+        sql.compare_model::<S::Session>(table, S::Session::user_id_column(), " = ", user_id);
+        if let Some(at) = expires_after {
+            sql.push(" AND ");
+            sql.compare_model::<S::Session>(
+                table,
+                S::Session::expires_at_column(),
+                " > ",
+                S::Session::timestamp_value(S::Session::expires_at_column(), at),
+            );
+        }
+        sql.push(" LIMIT ");
+        sql.bind(limit);
+        exec.fetch_all(sql).await
     }
 
     pub(super) async fn end_user_sessions_preserving_on(
@@ -583,7 +594,7 @@ where
             );
         }
         sql.push(" LIMIT ");
-        sql.bind(self.find_many_limit());
+        sql.bind(i64::try_from(tokens.len()).unwrap_or(i64::MAX));
         self.exec().fetch_all(sql).await
     }
 
@@ -597,6 +608,21 @@ where
         sql.column(table, S::Session::created_at_column());
         sql.push(" ASC");
         self.exec().fetch_all(sql).await
+    }
+
+    async fn find_user_sessions(
+        &self,
+        user_id: &str,
+        expires_after: Option<DateTime<Utc>>,
+        limit: usize,
+    ) -> AuthResult<Vec<S::Session>> {
+        Self::find_user_sessions_on(
+            self.exec(),
+            user_id,
+            expires_after,
+            i64::try_from(limit).unwrap_or(i64::MAX),
+        )
+        .await
     }
 
     async fn update_session_fields(

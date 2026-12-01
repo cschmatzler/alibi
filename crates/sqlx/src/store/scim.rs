@@ -224,6 +224,18 @@ impl<S: AuthSchema> ScimManagedStore for SqlxStore<S> {
         }))
     }
 
+    async fn scim_profile_source(&self, user_id: &str) -> AuthResult<Option<String>> {
+        let exec = self.exec();
+        let mut sql = crate::sql::Sql::with(exec.engine(), "SELECT ");
+        sql.ident("profileSourceId");
+        sql.push(" FROM ");
+        sql.ident("scimSubject");
+        sql.push(" WHERE ");
+        sql.compare("scimSubject", "userId", " = ", user_id);
+        model::limit_one(&mut sql);
+        Ok(exec.fetch_scalar::<Option<String>>(sql).await?.flatten())
+    }
+
     async fn find_scim_managed_credential(
         &self,
         id: &str,

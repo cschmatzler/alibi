@@ -109,6 +109,8 @@ pub struct OpenApiEndpoint {
     pub request_body: Option<Value>,
     pub responses: IndexMap<String, Value>,
     pub server_only: bool,
+    /// Omit the endpoint from generated OpenAPI without changing dispatch.
+    pub hidden: bool,
     /// Rust extension omitted by the pinned-equivalent document policy.
     pub native_extension: bool,
 }
@@ -156,6 +158,21 @@ pub struct OpenApiRegistry {
     pub(crate) core_overrides: Vec<OpenApiModel>,
 }
 impl OpenApiRegistry {
+    /// Return the declared operation ID before document-level deduplication.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn operation_id_for(&self, plugin: &str, method: &HttpMethod, path: &str) -> Option<&str> {
+        self.endpoints
+            .iter()
+            .find(|endpoint| {
+                endpoint.plugin == plugin
+                    && endpoint.route.method == *method
+                    && (endpoint.route.path == path
+                        || endpoint.route.context_path.as_deref() == Some(path))
+            })
+            .and_then(|endpoint| endpoint.metadata.operation_id.as_deref())
+    }
+
     /// Whether an installed endpoint is available only through server calls.
     /// This is independent of document hiding and disabled-path configuration.
     #[must_use]

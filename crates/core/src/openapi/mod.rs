@@ -149,6 +149,7 @@ impl OpenApiBuilder {
             {
                 if (endpoint.plugin == "open-api" && !endpoint.metadata.native_extension)
                     || endpoint.metadata.server_only
+                    || endpoint.metadata.hidden
                     || (endpoint.metadata.native_extension && !include_native_extensions)
                     || config.is_path_disabled(&endpoint.route.path)
                     || endpoint
@@ -194,7 +195,7 @@ impl OpenApiBuilder {
             HttpMethod::Patch => "patch",
             HttpMethod::Options | HttpMethod::Head => return self,
         };
-        if metadata.server_only {
+        if metadata.server_only || metadata.hidden {
             return self;
         }
         let mut parameters = metadata.parameters.clone();

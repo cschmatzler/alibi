@@ -8,7 +8,7 @@ impl AccountStore<StatelessSchema> for StatelessStore {
     async fn create_account(&self, create_account: CreateAccount) -> AuthResult<AccountView> {
         let now = Utc::now();
         let account = AccountView {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: self.generate_model_id("account")?,
             account_id: create_account.account_id,
             provider_id: create_account.provider_id,
             user_id: create_account.user_id,

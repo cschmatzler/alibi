@@ -549,8 +549,12 @@ impl ScimPlugin {
                     let attributes = profile.prepare(&cid)?;
                     if let Ok(mut keys) = attempted.lock() {
                         *keys = Some((
-                            attributes.user_name_key.clone(),
-                            attributes.external_id_key.clone(),
+                            (
+                                attributes.user_name_key.clone(),
+                                attributes.external_id_key.clone(),
+                            ),
+                            locked.user_id.clone(),
+                            profile.primary_email.clone(),
                         ));
                     }
                     database
@@ -642,10 +646,16 @@ impl ScimPlugin {
                 ));
             }
             Err(cause) => {
-                let keys = tried.lock().ok().and_then(|keys| keys.clone());
-                if let Some(keys) = keys
-                    && let Some(response) =
-                        committed_key_conflict(ctx, &retry_connection, &retry_id, &keys).await?
+                let attempted = tried.lock().ok().and_then(|keys| keys.clone());
+                if let Some((keys, user_id, email)) = attempted
+                    && let Ok(Some(response)) = committed_user_update_conflict(
+                        ctx,
+                        &retry_connection,
+                        &retry_id,
+                        &keys,
+                        Some((&user_id, &email)),
+                    )
+                    .await
                 {
                     return Ok(response);
                 }
@@ -792,6 +802,9 @@ impl ScimPlugin {
             attributes.user_name_key.clone(),
             attributes.external_id_key.clone(),
         );
+        let retry_email = profile.primary_email.clone();
+        let attempted_user = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let observed_user = attempted_user.clone();
         let cid = connection.id.clone();
         let domain = connection.domain.clone();
         let id = id.to_owned();
@@ -803,6 +816,9 @@ impl ScimPlugin {
                     let locked = database
                         .lock_scim_user(&id, &cid, &domain, Some(&attributes), now)
                         .await?;
+                    if let Ok(mut attempted) = attempted_user.lock() {
+                        *attempted = Some(locked.user_id.clone());
+                    }
                     // A reprovisioned source must still be inactive under the same
                     // externalId; an active owner keeps it unique.
                     if reprovision
@@ -887,11 +903,18 @@ impl ScimPlugin {
                 message,
             }) => return Ok(Err(Box::new(error(status, &message, code.as_deref())))),
             Err(cause) if !matches!(cause, AuthError::CallbackFailure(_)) => {
-                return match committed_key_conflict(ctx, &connection.id, &retry_id, &retry_keys)
-                    .await?
+                let user_id = observed_user.lock().ok().and_then(|value| value.clone());
+                return match committed_user_update_conflict(
+                    ctx,
+                    &connection.id,
+                    &retry_id,
+                    &retry_keys,
+                    user_id.as_deref().map(|id| (id, retry_email.as_str())),
+                )
+                .await
                 {
-                    Some(response) => Ok(Err(Box::new(response))),
-                    None => Err(cause),
+                    Ok(Some(response)) => Ok(Err(Box::new(response))),
+                    _ => Err(cause),
                 };
             }
             Err(AuthError::CallbackFailure(cause)) => {
@@ -1093,7 +1116,14 @@ impl ScimPlugin {
             .extensions
             .get::<super::projection::ScimProjectionHandle<S>>();
         let roles = configured.as_ref().is_some_and(|handle| handle.1.is_some());
-        let cid = connection.id;
+        let retries = match &resolution {
+            ScimIdentityResolution::Create => None,
+            ScimIdentityResolution::Link { user_id, .. } => {
+                Some(keys::connection_user(&connection.id, user_id)?)
+            }
+        };
+        let email = profile.primary_email.clone();
+        let cid = connection.id.clone();
         let domain = connection.domain;
         let key = keys::connection(&cid)?;
         let result =
@@ -1226,7 +1256,20 @@ impl ScimPlugin {
                     None,
                 ));
             }
-            Err(cause) => return Err(cause),
+            Err(cause) => {
+                if let Ok(Some(response)) = committed_user_create_conflict(
+                    ctx,
+                    &connection.id,
+                    &(name_key, external_key),
+                    &email,
+                    retries.as_deref(),
+                )
+                .await
+                {
+                    return Ok(response);
+                }
+                return Err(cause);
+            }
         };
         let location = resource_url(
             &format!(
@@ -1410,12 +1453,21 @@ impl ScimPlugin {
             let key = keys::connection(&cid)?;
             let configured = configured.clone();
             let patch = patch.clone();
+            let claims = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let observed = claims.clone();
             let result =
                 alibi_core::store::transaction::<S, _, _>(ctx.database.as_ref(), move |database| {
                     Box::pin(async move {
-                        let (group, states) = database
-                            .patch_scim_group(&id, &cid, &domain, patch, roles)
-                            .await?;
+                        let mut keys = None;
+                        let result = database
+                            .patch_scim_group_recording_claims(
+                                &id, &cid, &domain, patch, roles, &mut keys,
+                            )
+                            .await;
+                        *claims
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = keys;
+                        let (group, states) = result?;
                         reconcile_projected_users(database, &domain, states, configured).await?;
                         database.fence_scim_connection(&cid, &key).await?;
                         Ok(group)
@@ -1476,7 +1528,16 @@ impl ScimPlugin {
                     };
                     return Ok(error(500, detail, None));
                 }
-                Err(error) => return Err(error),
+                Err(cause) => {
+                    let keys = observed.lock().ok().and_then(|keys| keys.clone());
+                    if let Some(keys) = keys
+                        && let Ok(Some(response)) =
+                            group_key_conflict(ctx, &connection.id, Some(&group.id), &keys).await
+                    {
+                        return Ok(response);
+                    }
+                    return Err(cause);
+                }
             }
         }
         Err(AuthError::internal(
@@ -1530,26 +1591,6 @@ impl ScimPlugin {
             .as_ref()
             .map(|value| keys::group_external_id(&connection.id, value))
             .transpose()?;
-        for (field, key, label) in [
-            ("displayNameKey", Some(name_key.clone()), "displayName"),
-            ("externalIdKey", external_key.clone(), "externalId"),
-        ] {
-            if let Some(key) = key
-                && ctx
-                    .database
-                    .list_scim_groups(&connection.id, &[(field.into(), key)], 0, 1)
-                    .await?
-                    .groups
-                    .first()
-                    .is_some_and(|group| group.id != id)
-            {
-                return Ok(error(
-                    409,
-                    &format!("SCIM Group {label} already exists"),
-                    Some("uniqueness"),
-                ));
-            }
-        }
         let data = alibi_core::store::ReplaceScimGroup {
             connection_id: connection.id.clone(),
             provisioning_domain_id: connection.domain.clone(),
@@ -1559,6 +1600,10 @@ impl ScimPlugin {
             external_id_key: external_key,
             member_ids: members,
         };
+        let claims = alibi_core::store::ScimGroupKeyClaims::from(&data);
+        if let Some(response) = group_key_conflict(ctx, &connection.id, Some(id), &claims).await? {
+            return Ok(response);
+        }
         let configured = ctx
             .extensions
             .get::<super::projection::ScimProjectionHandle<S>>();
@@ -1630,7 +1675,14 @@ impl ScimPlugin {
                     };
                     return Ok(error(500, detail, None));
                 }
-                Err(error) => return Err(error),
+                Err(cause) => {
+                    if let Ok(Some(response)) =
+                        group_key_conflict(ctx, &connection.id, Some(&group.id), &claims).await
+                    {
+                        return Ok(response);
+                    }
+                    return Err(cause);
+                }
             }
         }
         Err(AuthError::internal(
@@ -1770,24 +1822,12 @@ impl ScimPlugin {
             .as_ref()
             .map(|value| keys::group_external_id(&connection.id, value))
             .transpose()?;
-        for (field, key, label) in [
-            ("displayNameKey", Some(name_key.clone()), "displayName"),
-            ("externalIdKey", external_key.clone(), "externalId"),
-        ] {
-            if let Some(key) = key
-                && ctx
-                    .database
-                    .list_scim_groups(&connection.id, &[(field.into(), key)], 0, 1)
-                    .await?
-                    .total_results
-                    > 0
-            {
-                return Ok(error(
-                    409,
-                    &format!("SCIM Group {label} already exists"),
-                    Some("uniqueness"),
-                ));
-            }
+        let claims = alibi_core::store::ScimGroupKeyClaims {
+            display_name_key: name_key.clone(),
+            external_id_key: external_key.clone(),
+        };
+        if let Some(response) = group_key_conflict(ctx, &connection.id, None, &claims).await? {
+            return Ok(response);
         }
         let now = chrono::Utc::now().trunc_subsecs(3);
         let data = alibi_core::store::CreateScimGroup {
@@ -1810,7 +1850,7 @@ impl ScimPlugin {
             .get::<super::projection::ScimProjectionHandle<S>>();
         let with_roles = configured.as_ref().is_some_and(|handle| handle.1.is_some());
         let domain = connection.domain;
-        let cid = connection.id;
+        let cid = connection.id.clone();
         let key = keys::connection(&cid)?;
         let result =
             alibi_core::store::transaction::<S, _, _>(ctx.database.as_ref(), move |database| {
@@ -1846,7 +1886,14 @@ impl ScimPlugin {
                 };
                 return Ok(error(500, detail, None));
             }
-            Err(error) => return Err(error),
+            Err(cause) => {
+                if let Ok(Some(response)) =
+                    group_key_conflict(ctx, &connection.id, None, &claims).await
+                {
+                    return Ok(response);
+                }
+                return Err(cause);
+            }
         };
         let base = format!(
             "{}{}",
@@ -2568,13 +2615,50 @@ fn patch_body(
     }
 }
 
+async fn group_key_conflict<S: AuthSchema>(
+    ctx: &AuthContext<S>,
+    connection: &str,
+    current: Option<&str>,
+    claims: &alibi_core::store::ScimGroupKeyClaims,
+) -> AuthResult<Option<EndpointResponse>> {
+    for (field, key, label) in [
+        (
+            "displayNameKey",
+            Some(&claims.display_name_key),
+            "displayName",
+        ),
+        (
+            "externalIdKey",
+            claims.external_id_key.as_ref(),
+            "externalId",
+        ),
+    ] {
+        if let Some(key) = key
+            && ctx
+                .database
+                .list_scim_groups(connection, &[(field.into(), key.clone())], 0, 1)
+                .await?
+                .groups
+                .iter()
+                .any(|group| current != Some(group.id.as_str()))
+        {
+            return Ok(Some(error(
+                409,
+                &format!("SCIM Group {label} already exists"),
+                Some("uniqueness"),
+            )));
+        }
+    }
+    Ok(None)
+}
+
 /// Recheck a failed User write against committed state, so a concurrent
 /// `userName` or `externalId` claim surfaces as SCIM uniqueness instead of a
 /// storage error.
 async fn committed_key_conflict<S: AuthSchema>(
     ctx: &AuthContext<S>,
     connection: &str,
-    id: &str,
+    current: Option<&str>,
     (user_name_key, external_id_key): &(String, Option<String>),
 ) -> AuthResult<Option<EndpointResponse>> {
     for (field, key, label) in [
@@ -2588,7 +2672,7 @@ async fn committed_key_conflict<S: AuthSchema>(
                 .await?
                 .users
                 .iter()
-                .any(|source| source.id != id)
+                .any(|source| current != Some(source.id.as_str()))
         {
             return Ok(Some(error(
                 409,
@@ -2599,6 +2683,67 @@ async fn committed_key_conflict<S: AuthSchema>(
     }
     Ok(None)
 }
+
+async fn committed_user_update_conflict<S: AuthSchema>(
+    ctx: &AuthContext<S>,
+    connection: &str,
+    source_id: &str,
+    keys: &(String, Option<String>),
+    email_claim: Option<(&str, &str)>,
+) -> AuthResult<Option<EndpointResponse>> {
+    use alibi_core::AuthUser as _;
+    if let Some(response) = committed_key_conflict(ctx, connection, Some(source_id), keys).await? {
+        return Ok(Some(response));
+    }
+    if let Some((user_id, email)) = email_claim
+        && ctx.database.scim_profile_source(user_id).await?.as_deref() == Some(source_id)
+        && ctx
+            .database
+            .get_user_by_email(&email.into())
+            .await?
+            .is_some_and(|user| user.id() != user_id)
+    {
+        return Ok(Some(error(
+            409,
+            "A Better Auth User already uses this email",
+            Some("uniqueness"),
+        )));
+    }
+    Ok(None)
+}
+
+async fn committed_user_create_conflict<S: AuthSchema>(
+    ctx: &AuthContext<S>,
+    connection: &str,
+    keys: &(String, Option<String>),
+    email: &str,
+    connection_user_key: Option<&str>,
+) -> AuthResult<Option<EndpointResponse>> {
+    if let Some(response) = committed_key_conflict(ctx, connection, None, keys).await? {
+        return Ok(Some(response));
+    }
+    let detail = if let Some(key) = connection_user_key {
+        (ctx.database
+            .list_scim_users(
+                connection,
+                &[("connectionUserKey".into(), key.to_owned())],
+                0,
+                1,
+            )
+            .await?
+            .total_results
+            > 0)
+        .then_some("This connection already provisions the resolved Better Auth User")
+    } else {
+        ctx.database
+            .get_user_by_email(&email.into())
+            .await?
+            .is_some()
+            .then_some("A Better Auth User already uses this email")
+    };
+    Ok(detail.map(|detail| error(409, detail, Some("uniqueness"))))
+}
+
 fn user_uniqueness(detail: &str) -> AuthError {
     AuthError::Api {
         status: 409,

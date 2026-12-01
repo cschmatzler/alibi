@@ -1,0 +1,50 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execute = promisify(execFile);
+const cli = fileURLToPath(new URL("../node_modules/auth/dist/index.mjs", import.meta.url));
+
+type CliOptions = { cwd: string; env: NodeJS.ProcessEnv; timeout: number };
+type CliResult = { code: number; stdout: string; stderr: string };
+type CliRunner = (args: string[], options: CliOptions) => Promise<CliResult>;
+
+export async function collectCliExit(
+  pending: Promise<{ stdout: string; stderr: string }>,
+): Promise<CliResult> {
+  try {
+    return { code: 0, ...(await pending) };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      typeof error.code === "number" &&
+      "stdout" in error &&
+      typeof error.stdout === "string" &&
+      "stderr" in error &&
+      typeof error.stderr === "string"
+    ) {
+      return { code: error.code, stdout: error.stdout, stderr: error.stderr };
+    }
+    throw error;
+  }
+}
+
+let executeCli: CliRunner = (args, options) =>
+  collectCliExit(execute(process.execPath, args, options));
+
+export function setCliRunner(runner: CliRunner) {
+  executeCli = runner;
+}
+
+export function runPinnedCli(cwd: string, args: string[]) {
+  return runProgram(cli, cwd, args);
+}
+
+export function runProgram(program: string, cwd: string, args: string[]) {
+  return executeCli([program, ...args], {
+    cwd,
+    env: { PATH: process.env.PATH, NO_COLOR: "1", BETTER_AUTH_TELEMETRY: "false" },
+    timeout: 10_000,
+  });
+}

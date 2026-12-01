@@ -1,0 +1,778 @@
+//! Shared in-memory records for application-defined models.
+
+use crate::store::{memory_transaction::merge_rows, memory_user_sort};
+use crate::utils::javascript::slice_index;
+use crate::utils::json::{JsObject, JsString, JsValue};
+use crate::{AuthError, AuthResult};
+use indexmap::{IndexMap, IndexSet};
+use std::cell::RefCell;
+use std::cmp::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// Named records in an in-memory database.
+pub type MemoryTables = IndexMap<String, Vec<JsObject>>;
+
+/// Shared model collections and serial ID state.
+#[derive(Clone, Default)]
+pub struct MemoryDatabase {
+    tables: Arc<Mutex<MemoryTables>>,
+    serial_ids: Arc<Mutex<IndexMap<String, f64>>>,
+}
+
+impl MemoryDatabase {
+    #[must_use]
+    pub fn new(tables: MemoryTables) -> Self {
+        Self {
+            tables: Arc::new(Mutex::new(tables)),
+            ..Self::default()
+        }
+    }
+
+    /// Access the live model collections. Release the guard before using an adapter.
+    /// # Errors
+    /// Returns an error when the database's lock is poisoned.
+    pub fn lock(&self) -> AuthResult<MutexGuard<'_, MemoryTables>> {
+        self.tables
+            .lock()
+            .map_err(|_| AuthError::internal("Memory database lock poisoned"))
+    }
+
+    fn reserve_serial_id(&self, model: &str, rows: &[JsObject]) -> AuthResult<f64> {
+        let mut counters = self
+            .serial_ids
+            .lock()
+            .map_err(|_| AuthError::internal("Memory serial ID lock poisoned"))?;
+        let counter = counters.entry(model.to_owned()).or_default();
+        for row in rows {
+            if let Some(JsValue::Number(id)) = row.get("id")
+                && *id > *counter
+            {
+                *counter = *id;
+            }
+        }
+        *counter += 1.0;
+        Ok(*counter)
+    }
+}
+
+/// A query over the native values of a custom model's physical fields.
+#[derive(Clone, Debug)]
+pub struct MemoryPredicate {
+    pub field: JsString,
+    pub value: JsValue,
+    pub operator: MemoryOperator,
+    pub connector: MemoryConnector,
+    pub mode: MemoryMatchMode,
+}
+
+impl MemoryPredicate {
+    #[must_use]
+    pub fn equal(field: impl Into<JsString>, value: JsValue) -> Self {
+        Self {
+            field: field.into(),
+            value,
+            operator: MemoryOperator::Equal,
+            connector: MemoryConnector::And,
+            mode: MemoryMatchMode::Sensitive,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub enum MemoryConnector {
+    #[default]
+    And,
+    Or,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MemoryMatchMode {
+    #[default]
+    Sensitive,
+    Insensitive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MemoryOperator {
+    #[default]
+    Equal,
+    NotEqual,
+    In,
+    NotIn,
+    Contains,
+    StartsWith,
+    EndsWith,
+    LessThan,
+    LessThanOrEqual,
+    GreaterThan,
+    GreaterThanOrEqual,
+}
+
+impl MemoryOperator {
+    const fn native(self) -> &'static str {
+        match self {
+            Self::Equal => "eq",
+            Self::NotEqual => "ne",
+            Self::In => "in",
+            Self::NotIn => "not_in",
+            Self::Contains => "contains",
+            Self::StartsWith => "starts_with",
+            Self::EndsWith => "ends_with",
+            Self::LessThan => "lt",
+            Self::LessThanOrEqual => "lte",
+            Self::GreaterThan => "gt",
+            Self::GreaterThanOrEqual => "gte",
+        }
+    }
+}
+
+/// Selection, ordering, and pagination for a custom model.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MemoryQuery<'a> {
+    pub filter: &'a [MemoryPredicate],
+    pub select: Option<&'a [JsString]>,
+    pub sort: Option<MemorySort<'a>>,
+    pub joins: &'a [MemoryJoin<'a>],
+    pub offset: Option<f64>,
+    pub limit: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MemorySort<'a> {
+    pub field: &'a JsString,
+    pub direction: MemorySortDirection,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub enum MemorySortDirection {
+    #[default]
+    Ascending,
+    Descending,
+}
+
+/// Join a physical model and expose its rows under the requested output field.
+#[derive(Clone, Copy, Debug)]
+pub struct MemoryJoin<'a> {
+    pub model: &'a str,
+    pub output: &'a str,
+    pub from: &'a JsString,
+    pub to: &'a JsString,
+    pub relation: MemoryJoinRelation,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum MemoryJoinRelation {
+    One,
+    Many { limit: Option<f64> },
+}
+
+/// Mutable in-memory collections for custom model records.
+///
+/// Attached adapters share the original database and serialize each write.
+#[derive(Clone)]
+pub struct MemoryAdapter {
+    database: MemoryDatabase,
+    serial_ids: bool,
+    default_find_many_limit: f64,
+}
+
+impl Default for MemoryAdapter {
+    fn default() -> Self {
+        Self::new(MemoryDatabase::default())
+    }
+}
+
+impl MemoryAdapter {
+    #[must_use]
+    pub const fn new(database: MemoryDatabase) -> Self {
+        Self {
+            database,
+            serial_ids: false,
+            default_find_many_limit: 100.0,
+        }
+    }
+
+    /// Use a different fallback limit when a query leaves it unspecified.
+    #[must_use]
+    pub const fn with_default_find_many_limit(mut self, limit: f64) -> Self {
+        self.default_find_many_limit = limit;
+        self
+    }
+
+    /// Generate serial IDs from the database, shared by attached adapters and transactions.
+    #[must_use]
+    pub const fn with_serial_ids(mut self) -> Self {
+        self.serial_ids = true;
+        self
+    }
+
+    /// Insert a record into the model, creating its collection when needed.
+    /// # Errors
+    /// Returns an error when the database's lock is poisoned.
+    pub fn create(&self, model: &str, mut row: JsObject) -> AuthResult<JsObject> {
+        let mut tables = self.database.lock()?;
+        if self.serial_ids {
+            let rows: &[JsObject] = tables.get(model).map_or(&[], Vec::as_slice);
+            let id = self.database.reserve_serial_id(model, rows)?;
+            _ = row.insert("id".into(), JsValue::Number(id));
+        }
+        tables
+            .entry(model.to_owned())
+            .or_default()
+            .push(row.clone());
+        Ok(row)
+    }
+
+    /// Read all model records matching the supplied predicates.
+    /// # Errors
+    /// Returns an error when the model or filter is invalid or the lock is poisoned.
+    pub fn find(&self, model: &str, filter: &[MemoryPredicate]) -> AuthResult<Vec<JsObject>> {
+        self.read(model, filter, None, &[])
+    }
+
+    fn read(
+        &self,
+        model: &str,
+        filter: &[MemoryPredicate],
+        select: Option<&[JsString]>,
+        joins: &[MemoryJoin<'_>],
+    ) -> AuthResult<Vec<JsObject>> {
+        validate_filter(filter)?;
+        let database = self.database.lock()?;
+        let rows = database.get(model).ok_or_else(|| unknown_model(model))?;
+        let rows: Vec<_> = matching_rows(rows, filter)?
+            .into_iter()
+            .map(|index| select_fields(&rows[index], select, joins))
+            .collect();
+        if joins.is_empty() || rows.is_empty() {
+            return Ok(rows);
+        }
+        join_records(rows, &database, joins, self.default_find_many_limit)
+    }
+
+    /// Read the first matching record with optional projection and joins.
+    /// # Errors
+    /// Returns an error when the model, filter, or join is invalid or the lock is poisoned.
+    pub fn find_one(
+        &self,
+        model: &str,
+        filter: &[MemoryPredicate],
+        select: Option<&[JsString]>,
+        joins: &[MemoryJoin<'_>],
+    ) -> AuthResult<Option<JsObject>> {
+        Ok(self.read(model, filter, select, joins)?.into_iter().next())
+    }
+
+    /// Count all matching records before applying a page limit.
+    /// # Errors
+    /// Returns an error when the model or filter is invalid or the lock is poisoned.
+    pub fn count(&self, model: &str, filter: &[MemoryPredicate]) -> AuthResult<usize> {
+        validate_filter(filter)?;
+        let database = self.database.lock()?;
+        let rows = database.get(model).ok_or_else(|| unknown_model(model))?;
+        Ok(matching_rows(rows, filter)?.len())
+    }
+
+    /// Select fields, order the results, and apply JavaScript slice pagination.
+    /// # Errors
+    /// Returns an error when the query cannot read or order the model.
+    pub fn find_many(&self, model: &str, query: MemoryQuery<'_>) -> AuthResult<Vec<JsObject>> {
+        let mut rows = self.read(model, query.filter, query.select, query.joins)?;
+        if let Some(sort) = query.sort
+            && rows.len() > 1
+        {
+            rows = sort_rows(&rows, sort)?;
+        }
+        let start = query
+            .offset
+            .map_or(0, |offset| slice_index(offset, rows.len()));
+        drop(rows.drain(..start));
+        rows.truncate(slice_index(
+            query.limit.unwrap_or(self.default_find_many_limit),
+            rows.len(),
+        ));
+        Ok(rows)
+    }
+
+    /// Update the matching records and return the first updated record.
+    /// An empty filter leaves the collection untouched.
+    /// # Errors
+    /// Returns an error when the model or filter is invalid or the lock is poisoned.
+    pub fn update(
+        &self,
+        model: &str,
+        filter: &[MemoryPredicate],
+        patch: &JsObject,
+    ) -> AuthResult<Option<JsObject>> {
+        if filter.is_empty() {
+            return Ok(None);
+        }
+        self.mutate(model, filter, |rows, indices| {
+            let first = indices.first().copied();
+            for index in indices {
+                rows[index].extend(patch.clone());
+            }
+            first.map(|index| rows[index].clone())
+        })
+    }
+
+    /// Update every matching record and return the affected count.
+    /// # Errors
+    /// Returns an error when the model or filter is invalid or the lock is poisoned.
+    pub fn update_many(
+        &self,
+        model: &str,
+        filter: &[MemoryPredicate],
+        patch: &JsObject,
+    ) -> AuthResult<usize> {
+        self.mutate(model, filter, |rows, indices| {
+            for index in &indices {
+                rows[*index].extend(patch.clone());
+            }
+            indices.len()
+        })
+    }
+
+    /// Remove matching records when a filter is supplied.
+    /// # Errors
+    /// Returns an error when the model or filter is invalid or the lock is poisoned.
+    pub fn delete(&self, model: &str, filter: &[MemoryPredicate]) -> AuthResult<()> {
+        if !filter.is_empty() {
+            _ = self.delete_many(model, filter)?;
+        }
+        Ok(())
+    }
+
+    /// Remove every matching record and return the affected count.
+    /// # Errors
+    /// Returns an error when the model or filter is invalid or the lock is poisoned.
+    pub fn delete_many(&self, model: &str, filter: &[MemoryPredicate]) -> AuthResult<usize> {
+        self.mutate(model, filter, |rows, indices| {
+            let count = indices.len();
+            let mut matching = indices.into_iter().peekable();
+            let mut current = 0;
+            rows.retain(|_| {
+                let keep = matching.next_if_eq(&current).is_none();
+                current += 1;
+                keep
+            });
+            count
+        })
+    }
+
+    /// Atomically remove and return the first matching record.
+    /// # Errors
+    /// Returns an error when the model or filter is invalid or the lock is poisoned.
+    pub fn consume_one(
+        &self,
+        model: &str,
+        filter: &[MemoryPredicate],
+    ) -> AuthResult<Option<JsObject>> {
+        self.mutate(model, filter, |rows, indices| {
+            indices.first().map(|index| rows.remove(*index))
+        })
+    }
+
+    /// Apply increments and then assignments to the first matching record.
+    /// Missing and non-numeric counter values start at zero.
+    /// # Errors
+    /// Returns an error when the model or filter is invalid or the lock is poisoned.
+    pub fn increment_one(
+        &self,
+        model: &str,
+        filter: &[MemoryPredicate],
+        increments: &[(JsString, f64)],
+        set: &JsObject,
+    ) -> AuthResult<Option<JsObject>> {
+        self.mutate(model, filter, |rows, indices| {
+            let row = rows.get_mut(*indices.first()?)?;
+            for (field, delta) in increments {
+                let previous = match row.get(field) {
+                    Some(JsValue::Number(value)) => *value,
+                    _ => 0.0,
+                };
+                _ = row.insert(field.clone(), JsValue::Number(previous + delta));
+            }
+            row.extend(set.clone());
+            Some(row.clone())
+        })
+    }
+
+    fn mutate<R>(
+        &self,
+        model: &str,
+        filter: &[MemoryPredicate],
+        apply: impl FnOnce(&mut Vec<JsObject>, Vec<usize>) -> R,
+    ) -> AuthResult<R> {
+        validate_filter(filter)?;
+        let mut database = self.database.lock()?;
+        let rows = database
+            .get_mut(model)
+            .ok_or_else(|| unknown_model(model))?;
+        let indices = matching_rows(rows, filter)?;
+        Ok(apply(rows, indices))
+    }
+
+    /// Run work on a private snapshot and merge its changed rows into the shared
+    /// database. An error discards the snapshot.
+    ///
+    /// # Errors
+    /// Returns an error from the callback, a poisoned lock, or a non-scalar ID.
+    pub async fn transaction<R>(
+        &self,
+        work: impl AsyncFnOnce(&Self) -> AuthResult<R>,
+    ) -> AuthResult<R> {
+        let base = self.database.lock()?.clone();
+        let snapshot = Self {
+            database: MemoryDatabase {
+                tables: Arc::new(Mutex::new(base.clone())),
+                serial_ids: Arc::clone(&self.database.serial_ids),
+            },
+            serial_ids: self.serial_ids,
+            default_find_many_limit: self.default_find_many_limit,
+        };
+        let result = work(&snapshot).await?;
+        let changed = snapshot.database.lock()?;
+        let mut live = self.database.lock()?;
+        let mut merged = live.clone();
+        let models = base.keys().chain(changed.keys()).collect::<IndexSet<_>>();
+        for model in models {
+            let Some(changed_rows) = changed.get(model) else {
+                _ = merged.shift_remove(model);
+                continue;
+            };
+            let current = keyed(live.get(model).map_or(&[], Vec::as_slice))?;
+            let before = keyed(base.get(model).map_or(&[], Vec::as_slice))?;
+            let after = keyed(changed_rows)?;
+            let pairs = merge_rows(
+                current.iter().map(|(key, row)| (key, *row)),
+                before.iter().map(|(key, row)| (key, *row)),
+                after.iter().map(|(key, row)| (key, *row)),
+            )?;
+            _ = merged.insert(
+                model.clone(),
+                pairs.into_iter().map(|(_, row)| row).collect(),
+            );
+        }
+        *live = merged;
+        Ok(result)
+    }
+}
+
+fn select_fields(
+    row: &JsObject,
+    select: Option<&[JsString]>,
+    joins: &[MemoryJoin<'_>],
+) -> JsObject {
+    let Some(select) = select else {
+        return row.clone();
+    };
+    if select.is_empty() && joins.is_empty() {
+        return row.clone();
+    }
+    row.iter()
+        .filter(|(field, _)| select.contains(field) || joins.iter().any(|join| join.from == *field))
+        .map(|(field, value)| (field.clone(), value.clone()))
+        .collect()
+}
+
+enum JoinedRows {
+    One(Option<JsObject>),
+    Many {
+        rows: Vec<JsValue>,
+        ids: IndexSet<RowId>,
+        limit: f64,
+    },
+}
+
+fn join_records(
+    rows: Vec<JsObject>,
+    database: &MemoryTables,
+    joins: &[MemoryJoin<'_>],
+    default_limit: f64,
+) -> AuthResult<Vec<JsObject>> {
+    let tables: Vec<_> = joins
+        .iter()
+        .map(|join| {
+            database.get(join.model).ok_or_else(|| {
+                AuthError::bad_request(format!("JoinOption model {} not found", join.model))
+            })
+        })
+        .collect::<AuthResult<_>>()?;
+    let mut groups = IndexMap::new();
+    for row in rows {
+        let id = row.get("id").unwrap_or(&JsValue::Undefined);
+        let id = id.coerce_js_string().map_err(AuthError::bad_request)?;
+        let (_, related) = groups.entry(id).or_insert_with(|| {
+            let related: Vec<_> = joins
+                .iter()
+                .map(|join| match join.relation {
+                    MemoryJoinRelation::One => JoinedRows::One(None),
+                    MemoryJoinRelation::Many { limit } => JoinedRows::Many {
+                        rows: Vec::new(),
+                        ids: IndexSet::new(),
+                        limit: limit.unwrap_or(default_limit),
+                    },
+                })
+                .collect();
+            (row.clone(), related)
+        });
+        for ((join, table), related) in joins.iter().zip(&tables).zip(related) {
+            let key = row.get(join.from).unwrap_or(&JsValue::Undefined);
+            let mut matching = table.iter().filter(|related| {
+                let other = related.get(join.to).unwrap_or(&JsValue::Undefined);
+                strictly_equal(key, other)
+            });
+            match related {
+                JoinedRows::One(result) => *result = matching.next().cloned(),
+                JoinedRows::Many { rows, ids, limit } => {
+                    let mut count = 0.0;
+                    for row in matching {
+                        if count >= *limit {
+                            break;
+                        }
+                        if ids.insert(row_id(row)?) {
+                            rows.push(JsValue::Object(row.clone()));
+                            count += 1.0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(groups
+        .into_values()
+        .map(|(mut base, related)| {
+            for (join, related) in joins.iter().zip(related) {
+                let value = match related {
+                    JoinedRows::One(row) => row.map_or(JsValue::Null, JsValue::Object),
+                    JoinedRows::Many { rows, .. } => JsValue::Array(rows),
+                };
+                _ = base.insert(join.output.into(), value);
+            }
+            base
+        })
+        .collect())
+}
+
+fn strictly_equal(lhs: &JsValue, rhs: &JsValue) -> bool {
+    match (lhs, rhs) {
+        (JsValue::String(lhs), JsValue::String(rhs)) => lhs == rhs,
+        (JsValue::Number(lhs), JsValue::Number(rhs)) => lhs == rhs,
+        (JsValue::Bool(lhs), JsValue::Bool(rhs)) => lhs == rhs,
+        (JsValue::Null, JsValue::Null) | (JsValue::Undefined, JsValue::Undefined) => true,
+        _ => false,
+    }
+}
+
+fn sort_rows(rows: &[JsObject], sort: MemorySort<'_>) -> AuthResult<Vec<JsObject>> {
+    let collator = icu_collator::Collator::try_new(
+        icu_collator::CollatorPreferences::default(),
+        icu_collator::options::CollatorOptions::default(),
+    )
+    .map_err(|error| AuthError::internal(error.to_string()))?;
+    let error = RefCell::new(None);
+    let value = |index: usize| rows[index].get(sort.field).unwrap_or(&JsValue::Undefined);
+    let indices = memory_user_sort::indices(rows.len(), |left, right| {
+        let order = compare_fields(value(left), value(right), &collator);
+        let order = match order {
+            Ok(order) => order,
+            Err(reason) => {
+                _ = error.borrow_mut().get_or_insert(reason);
+                Ordering::Equal
+            }
+        };
+        match sort.direction {
+            MemorySortDirection::Ascending => order,
+            MemorySortDirection::Descending => order.reverse(),
+        }
+    });
+    if let Some(reason) = error.into_inner() {
+        return Err(reason);
+    }
+    Ok(indices
+        .into_iter()
+        .map(|index| rows[index].clone())
+        .collect())
+}
+
+fn compare_fields(
+    left: &JsValue,
+    right: &JsValue,
+    collator: &icu_collator::CollatorBorrowed<'_>,
+) -> AuthResult<Ordering> {
+    use JsValue::{Bool, Date, Null, Number, String, Undefined};
+
+    let compare_text = |left: &JsString, right: &JsString| {
+        collator.compare_utf16(&left.code_units(), &right.code_units())
+    };
+    Ok(match (left, right) {
+        (Null | Undefined, Null | Undefined) => Ordering::Equal,
+        (Null | Undefined, _) => Ordering::Less,
+        (_, Null | Undefined) => Ordering::Greater,
+        (String(left), String(right)) => compare_text(left, right),
+        (Date(left), Date(right)) => left.timestamp_millis().cmp(&right.timestamp_millis()),
+        (Number(left), Number(right)) => left.partial_cmp(right).unwrap_or(Ordering::Equal),
+        (Bool(left), Bool(right)) => left.cmp(right),
+        _ => compare_text(
+            &left.coerce_js_string().map_err(AuthError::bad_request)?,
+            &right.coerce_js_string().map_err(AuthError::bad_request)?,
+        ),
+    })
+}
+
+fn validate_filter(filter: &[MemoryPredicate]) -> AuthResult<()> {
+    if filter
+        .iter()
+        .any(|term| term.operator == MemoryOperator::In && term.value.as_array().is_none())
+    {
+        return Err(AuthError::bad_request("Value must be an array"));
+    }
+    Ok(())
+}
+
+fn matching_rows(rows: &[JsObject], filter: &[MemoryPredicate]) -> AuthResult<Vec<usize>> {
+    let mut matched = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        if matches(row, filter)? {
+            matched.push(index);
+        }
+    }
+    Ok(matched)
+}
+
+fn matches(row: &JsObject, filter: &[MemoryPredicate]) -> AuthResult<bool> {
+    let Some((first, rest)) = filter.split_first() else {
+        return Ok(true);
+    };
+    let mut matched = matches_term(row, first)?;
+    for term in rest {
+        let value = matches_term(row, term)?;
+        matched = match term.connector {
+            MemoryConnector::And => matched && value,
+            MemoryConnector::Or => matched || value,
+        };
+    }
+    Ok(matched)
+}
+
+fn matches_term(row: &JsObject, term: &MemoryPredicate) -> AuthResult<bool> {
+    use MemoryOperator::{Contains, EndsWith, In, NotIn, StartsWith};
+
+    let lhs = row.get(&term.field).unwrap_or(&JsValue::Undefined);
+    let rhs = &term.value;
+    let op = term.operator;
+    let insensitive = term.mode == MemoryMatchMode::Insensitive
+        && (matches!(rhs, JsValue::String(_))
+            || rhs
+                .as_array()
+                .is_some_and(|values| values.iter().all(|v| matches!(v, JsValue::String(_)))));
+
+    if matches!(op, In | NotIn) {
+        let operands = rhs
+            .as_array()
+            .ok_or_else(|| AuthError::bad_request("Value must be an array"))?;
+        let matched = operands
+            .iter()
+            .any(|value| member_equal(lhs, value, insensitive));
+        return Ok(matched == (op == In));
+    }
+    if matches!(op, Contains | StartsWith | EndsWith) {
+        if insensitive && (!matches!(lhs, JsValue::String(_)) || !matches!(rhs, JsValue::String(_)))
+        {
+            return Ok(false);
+        }
+        if !insensitive && !matches!(lhs, JsValue::String(_)) {
+            return match (op, lhs) {
+                (Contains, JsValue::Null | JsValue::Undefined) => Ok(false),
+                (Contains, JsValue::Array(values)) => {
+                    Ok(values.iter().any(|value| member_equal(value, rhs, false)))
+                }
+                _ => Err(AuthError::bad_request(
+                    "Memory string predicate requires a string field",
+                )),
+            };
+        }
+    }
+    if insensitive
+        && matches!(
+            op,
+            MemoryOperator::Equal | MemoryOperator::NotEqual | Contains | StartsWith | EndsWith
+        )
+        && let (JsValue::String(lhs), JsValue::String(rhs)) = (lhs, rhs)
+    {
+        return Ok(crate::user_query::matches_native_operand(
+            &JsValue::String(lowercase(lhs)),
+            &JsValue::String(lowercase(rhs)),
+            op.native(),
+        ));
+    }
+    Ok(crate::user_query::matches_native_operand(
+        lhs,
+        rhs,
+        op.native(),
+    ))
+}
+
+fn member_equal(lhs: &JsValue, rhs: &JsValue, insensitive: bool) -> bool {
+    match (lhs, rhs) {
+        (JsValue::String(lhs), JsValue::String(rhs)) if insensitive => {
+            lowercase(lhs) == lowercase(rhs)
+        }
+        (JsValue::Number(lhs), JsValue::Number(rhs)) => {
+            lhs == rhs || (lhs.is_nan() && rhs.is_nan())
+        }
+        _ => strictly_equal(lhs, rhs),
+    }
+}
+
+fn lowercase(value: &JsString) -> JsString {
+    if let Some(value) = value.as_str() {
+        return value.to_lowercase().into();
+    }
+    let units = value.code_units();
+    let mut lowered = Vec::with_capacity(units.len());
+    let mut run = String::new();
+    for character in char::decode_utf16(units.iter().copied()) {
+        match character {
+            Ok(character) => run.push(character),
+            Err(error) => {
+                lowered.extend(run.to_lowercase().encode_utf16());
+                run.clear();
+                lowered.push(error.unpaired_surrogate());
+            }
+        }
+    }
+    lowered.extend(run.to_lowercase().encode_utf16());
+    JsString::from_code_units(lowered)
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum RowId {
+    Undefined,
+    Null,
+    Bool(bool),
+    Number(u64),
+    String(JsString),
+}
+
+fn keyed(rows: &[JsObject]) -> AuthResult<Vec<(RowId, &JsObject)>> {
+    rows.iter().map(|row| Ok((row_id(row)?, row))).collect()
+}
+
+fn row_id(row: &JsObject) -> AuthResult<RowId> {
+    Ok(match row.get("id").unwrap_or(&JsValue::Undefined) {
+        JsValue::Undefined => RowId::Undefined,
+        JsValue::Null => RowId::Null,
+        JsValue::Bool(value) => RowId::Bool(*value),
+        JsValue::Number(value) if *value == 0.0 => RowId::Number(0),
+        JsValue::Number(value) if value.is_nan() => RowId::Number(f64::NAN.to_bits()),
+        JsValue::Number(value) => RowId::Number(value.to_bits()),
+        JsValue::String(value) => RowId::String(value.clone()),
+        _ => return Err(AuthError::bad_request("Memory row IDs must be scalar")),
+    })
+}
+
+fn unknown_model(model: &str) -> AuthError {
+    AuthError::internal(format!("Model {model} not found"))
+}

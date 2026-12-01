@@ -332,7 +332,10 @@ async fn exercise<S: AuthSchema>(
         if raw_string.is_some() {
             assert_eq!(session["payload"], Value::Null);
         } else if !db.is_postgres() && payload.is_boolean() {
-            assert_eq!(session["payload"], json!(i64::from(payload.as_bool().unwrap())));
+            assert_eq!(
+                session["payload"],
+                json!(i64::from(payload.as_bool().unwrap()))
+            );
         } else {
             assert_eq!(session["payload"], payload);
         }
@@ -393,19 +396,28 @@ async fn exercise<S: AuthSchema>(
             .await?;
         assert!(foreign.is_none());
     }
-    // A structured value cannot bind to TEXT; failed binding is atomic.
+    // PostgreSQL's driver serializes objects for a text parameter. SQLite
+    // rejects the parameter and leaves the entire row unchanged.
     let before = db.table("session").await?;
-    let _ = call(
+    let structured = call(
         &auth,
         request(
             "/update-session",
             Some(json!({"label":{"invalid":"object"},"fraction":99})),
             &cookie,
         ),
-        500,
+        if db.is_postgres() { 200 } else { 500 },
     )
     .await;
-    assert_eq!(db.table("session").await?, before);
+    if db.is_postgres() {
+        assert_eq!(
+            body(&structured)["session"]["label"],
+            r#"{"invalid":"object"}"#
+        );
+        assert_eq!(body(&structured)["session"]["fraction"], 99);
+    } else {
+        assert_eq!(db.table("session").await?, before);
+    }
     let original = db.table("session").await?;
     for (input, status) in [
         (json!({}), 400),

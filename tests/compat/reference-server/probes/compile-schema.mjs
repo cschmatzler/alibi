@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 
+import { stripe } from "@better-auth/stripe";
 import { Kysely, PostgresDialect } from "kysely";
 import { Pool } from "pg";
 
@@ -9,7 +10,19 @@ import { config } from "./schema-parity.mjs";
 
 const kind = process.argv[2] ?? "sqlite";
 if (!["sqlite", "postgres"].includes(kind)) throw new Error(`Unknown dialect ${kind}`);
-const inspect = process.argv[3] === "inspect";
+const mode = process.argv[3];
+const inspect = mode === "inspect";
+const plugins = [...config.plugins];
+if (mode === "stripe") {
+  plugins.push(
+    stripe({
+      stripeClient: {},
+      stripeWebhookSecret: "whsec_schema_fixture",
+      subscription: { enabled: true, plans: [] },
+      organization: { enabled: true },
+    }),
+  );
+}
 if (kind === "postgres" && !process.env.BETTER_AUTH_TEST_POSTGRES_URL) {
   throw new Error("Set BETTER_AUTH_TEST_POSTGRES_URL to a disposable database");
 }
@@ -27,7 +40,7 @@ try {
     await pool.query(`CREATE SCHEMA "${schemaName}"`);
     await pool.query(`SET search_path TO "${schemaName}"`);
   }
-  const migration = await getMigrations({ ...config, database });
+  const migration = await getMigrations({ ...config, plugins, database });
   if (inspect) {
     await migration.runMigrations();
     const query = await readFile(

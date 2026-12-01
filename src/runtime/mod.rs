@@ -32,6 +32,7 @@ pub struct Alibi<S: AuthSchema> {
     session_manager: SessionManager<S>,
     pub(super) context: AuthContext<S>,
     openapi: Arc<OpenApiRegistry>,
+    schema_tables: Vec<alibi_core::store::schema_validation::ExpectedTable>,
     pub(super) endpoint_hooks: Vec<Arc<dyn alibi_core::endpoint::EndpointHook<S>>>,
 }
 
@@ -88,6 +89,24 @@ impl<S: AuthSchema> AuthBuilder<S> {
 }
 
 impl<S: AuthSchema> Alibi<S> {
+    /// Check the attached adapter's live schema explicitly.
+    ///
+    /// # Errors
+    /// Returns schema findings, an error from the database, or an unsupported
+    /// operation if this adapter has no live schema.
+    pub async fn check_schema(&self) -> AuthResult<()> {
+        self.store.check_schema_tables(&self.schema_tables).await
+    }
+
+    async fn check_runtime_schema(&self) -> AuthResult<()> {
+        if self.config.advanced.database.validate_schema != Some(false)
+            && self.store.supports_schema_check()
+        {
+            self.check_schema().await?;
+        }
+        Ok(())
+    }
+
     /// Publish an application-owned event to the configured telemetry sink.
     /// Delivery is awaited; a sink failure is logged and does not fail authentication.
     /// The host is responsible for excluding secrets and personal data from its payload.

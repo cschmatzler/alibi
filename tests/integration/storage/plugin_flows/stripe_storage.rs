@@ -1,0 +1,425 @@
+use super::*;
+use alibi::plugins::{StripePlan, StripePlugin, StripeSubscriptionLookup, StripeSubscriptions};
+use alibi::store::{SchemaMigrator as _, TransactionStore as _};
+
+backend_tests!(
+    stripe_subscription_rows_support_checkout_and_active_lookup,
+    stripe_signup_links_customer_before_the_application_callback,
+    stripe_organization_hooks_sync_seats_and_guard_deletion,
+);
+postgres_tests!(
+    stripe_subscription_rows_support_checkout_and_active_lookup,
+    stripe_signup_links_customer_before_the_application_callback,
+    stripe_organization_hooks_sync_seats_and_guard_deletion,
+);
+
+async fn stripe_subscription_rows_support_checkout_and_active_lookup<B: Backend>(
+    db: Db,
+) -> TestResult {
+    let (connection, store) = db.migrated::<B>(SECRET).await?;
+    store.migrate_stripe(false).await?;
+    store.migrate_stripe(true).await?;
+    let subscriptions = store.stripe_subscriptions().unwrap();
+
+    let auth = super::auth_probe::fast_builder::<B>(&connection)
+        .plugin(StripePlugin::new("whsec_test").subscriptions(
+            StripeSubscriptions::using_auth_store(vec![StripePlan {
+                name: "standard".into(),
+                price_id: Some("price_monthly".into()),
+                ..Default::default()
+            }]),
+        ))
+        .build()
+        .await?;
+    let owner = signup(&auth, "stripe-storage-owner@example.test").await;
+    let owner_body = body(&owner);
+    let reference = owner_body["user"]["id"].as_str().unwrap();
+    let row = subscriptions
+        .create_subscription(None, reference, "standard", "cus_fixture", json!(3))
+        .await?;
+    assert!(!row.id.is_empty());
+    assert_eq!(row.status, "incomplete");
+    assert_eq!(row.fields["cancelAtPeriodEnd"], false);
+    assert_eq!(
+        subscriptions
+            .find_incomplete_subscription(reference)
+            .await?
+            .unwrap()
+            .id,
+        row.id
+    );
+    assert!(!subscriptions.has_trialed(reference).await?);
+
+    let patch = json!({
+        "status": "active", "stripeSubscriptionId": "sub_fixture",
+        "trialStart": "2026-01-02T03:04:05.000Z", "stripeScheduleId": "sched_fixture",
+    });
+    subscriptions
+        .update_subscription(&row.id, patch.as_object().unwrap().clone())
+        .await?;
+    subscriptions
+        .update_subscription(
+            &row.id,
+            json!({"stripeScheduleId": null})
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .await?;
+    assert!(subscriptions.has_trialed(reference).await?);
+    assert!(!subscriptions.has_trialed("another").await?);
+    assert!(
+        subscriptions
+            .find_incomplete_subscription(reference)
+            .await?
+            .is_none()
+    );
+    let stored = subscriptions
+        .find_subscription(StripeSubscriptionLookup::StripeId("sub_fixture"))
+        .await?
+        .unwrap();
+    assert_eq!(stored.fields["trialStart"], "2026-01-02T03:04:05.000Z");
+    assert_eq!(stored.fields["stripeScheduleId"], Value::Null);
+
+    let list = Box::pin(auth.dispatch_endpoint(
+        StripePlugin::list_active_subscriptions_endpoint(&json!({}))?,
+        alibi::endpoint::EndpointOptions {
+            headers: Some([("cookie".into(), cookies(&owner))].into_iter().collect()),
+            ..Default::default()
+        },
+    ))
+    .await?
+    .into_response()?;
+    assert_eq!(list.status, 200);
+    let list = body(&list);
+    assert_eq!(list[0]["priceId"], "price_monthly");
+    assert_eq!(list[0]["id"], row.id);
+    subscriptions.delete_subscription(&row.id).await?;
+    assert!(
+        subscriptions
+            .list_active_subscriptions(reference, 1)
+            .await?
+            .is_empty()
+    );
+    B::close(connection).await
+}
+
+#[derive(Clone, Default)]
+struct CustomerFixture(Arc<Mutex<Vec<serde_json::Value>>>);
+
+#[async_trait::async_trait]
+impl alibi::plugins::StripeApi for CustomerFixture {
+    async fn request(
+        &self,
+        method: HttpMethod,
+        path: &[&str],
+        parameters: &[(&str, &str)],
+    ) -> Result<Value, alibi::plugins::StripeApiError> {
+        let parameter = |key| {
+            parameters
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| *value)
+        };
+        let value = match (&method, path) {
+            (HttpMethod::Get, ["customers", "search"]) => json!({
+                "data": [{
+                    "id": "cus_other_owner",
+                    "metadata": { "userId": "somebody-else", "customerType": "user" },
+                }],
+            }),
+            (HttpMethod::Post, ["customers"])
+                if parameter("email") == Some("stripe-signup@example.test")
+                    && parameter("description") == Some("Application-created customer")
+                    && parameter("metadata[userId]").is_some_and(|owner| owner != "spoof")
+                    && parameter("metadata[customerType]") == Some("user") =>
+            {
+                json!({ "id": "cus_signup", "email": "stripe-signup@example.test" })
+            }
+            (HttpMethod::Get, ["customers", "cus_signup"]) => {
+                json!({ "id": "cus_signup", "email": "stripe-signup@example.test" })
+            }
+            _ => {
+                return Err(alibi::plugins::StripeApiError {
+                    code: Some("resource_missing".into()),
+                    message: format!("Unexpected customer fixture request {path:?}"),
+                });
+            }
+        };
+        self.0
+            .lock()
+            .unwrap()
+            .push(json!({ "path": path, "method": format!("{method:?}") }));
+        Ok(value)
+    }
+}
+
+#[async_trait::async_trait]
+impl alibi::plugins::StripeUserCustomerHooks for CustomerFixture {
+    async fn create_parameters(
+        &self,
+        _user: &alibi::UserView,
+        _call: &alibi::endpoint::EndpointCall,
+    ) -> alibi::AuthResult<serde_json::Map<String, Value>> {
+        Ok(serde_json::Map::from_iter([
+            ("description".into(), json!("Application-created customer")),
+            (
+                "metadata".into(),
+                json!({"userId": "spoof", "customerType": "organization"}),
+            ),
+            ("email".into(), json!("overridden@example.test")),
+        ]))
+    }
+
+    async fn customer_ready(
+        &self,
+        customer: &Value,
+        user: &alibi::UserView,
+        _call: &alibi::endpoint::EndpointCall,
+    ) -> alibi::AuthResult<()> {
+        let retained = user
+            .extension_fields
+            .get("stripeCustomerId")
+            .and_then(alibi::utils::json::JsValue::as_str);
+        assert_eq!(retained, customer["id"].as_str());
+        self.0
+            .lock()
+            .unwrap()
+            .push(json!({"ready": user.id, "customer": retained}));
+        Ok(())
+    }
+}
+
+async fn stripe_signup_links_customer_before_the_application_callback<B: Backend>(
+    db: Db,
+) -> TestResult {
+    let (connection, store) = db.migrated::<B>(SECRET).await?;
+    store.migrate_stripe(false).await?;
+    let fixture = CustomerFixture::default();
+    let auth = super::auth_probe::fast_builder::<B>(&connection)
+        .plugin(
+            StripePlugin::new("whsec_test")
+                .api(fixture.clone())
+                .create_customer_on_signup(true)
+                .user_customer_hooks(fixture.clone()),
+        )
+        .build()
+        .await?;
+    let owner = signup(&auth, "stripe-signup@example.test").await;
+    let owner_body = body(&owner);
+    let user = owner_body["user"]["id"].as_str().unwrap();
+    let subscriptions = store.stripe_subscriptions().unwrap();
+    assert_eq!(
+        subscriptions
+            .stripe_customer_id(user, false)
+            .await?
+            .as_deref(),
+        Some("cus_signup"),
+    );
+    assert_eq!(
+        subscriptions
+            .stripe_customer_references("cus_signup", false, 2)
+            .await?[0]
+            .reference_id,
+        user,
+    );
+    assert_eq!(
+        *fixture.0.lock().unwrap(),
+        vec![
+            json!({"path": ["customers", "search"], "method": "Get"}),
+            json!({"path": ["customers"], "method": "Post"}),
+            json!({"path": ["customers", "cus_signup"], "method": "Get"}),
+            json!({"ready": user, "customer": "cus_signup"}),
+        ]
+    );
+    B::close(connection).await
+}
+
+#[derive(Clone, Default)]
+struct OrganizationBillingFixture(Arc<Mutex<Vec<&'static str>>>);
+
+#[async_trait::async_trait]
+impl alibi::plugins::StripeApi for OrganizationBillingFixture {
+    async fn request(
+        &self,
+        method: HttpMethod,
+        path: &[&str],
+        parameters: &[(&str, &str)],
+    ) -> Result<Value, alibi::plugins::StripeApiError> {
+        let parameter = |key| {
+            parameters
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| *value)
+        };
+        let (event, value) = match (method, path) {
+            (HttpMethod::Get, ["customers", "cus_org"]) => (
+                "read-name",
+                json!({"id": "cus_org", "name": "Billing organization"}),
+            ),
+            (HttpMethod::Post, ["customers", "cus_org"])
+                if parameter("name") == Some("Renamed") =>
+            {
+                ("rename", json!({}))
+            }
+            (HttpMethod::Get, ["subscriptions", "sub_org"]) => (
+                "read-seats",
+                json!({"id": "sub_org", "status": "active", "items": {
+                    "data": [{"id": "si_org_seats", "price": {"id": "price_seat"}, "quantity": 1}]
+                }}),
+            ),
+            (HttpMethod::Post, ["subscriptions", "sub_org"])
+                if parameter("items[0][id]") == Some("si_org_seats")
+                    && parameter("items[0][quantity]") == Some("2")
+                    && parameter("proration_behavior") == Some("always_invoice") =>
+            {
+                ("seats", json!({}))
+            }
+            (HttpMethod::Get, ["subscriptions"])
+                if parameter("customer") == Some("cus_org")
+                    && parameter("status") == Some("all")
+                    && parameter("limit") == Some("100") =>
+            {
+                if parameter("starting_after") == Some("sub_canceled") {
+                    (
+                        "active-page",
+                        json!({"data": [{"id": "sub_org", "status": "active"}], "has_more": false}),
+                    )
+                } else {
+                    (
+                        "canceled-page",
+                        json!({"data": [{"id": "sub_canceled", "status": "canceled"}], "has_more": true}),
+                    )
+                }
+            }
+            _ => {
+                return Err(alibi::plugins::StripeApiError {
+                    code: Some("resource_missing".into()),
+                    message: format!("Unexpected organization billing request {path:?}"),
+                });
+            }
+        };
+        self.0.lock().unwrap().push(event);
+        Ok(value)
+    }
+}
+
+async fn stripe_organization_hooks_sync_seats_and_guard_deletion<B: Backend>(db: Db) -> TestResult {
+    use alibi::plugins::OrganizationPlugin;
+    let (connection, store) = db.migrated::<B>(SECRET).await?;
+    store.migrate_stripe(true).await?;
+    let fixture = OrganizationBillingFixture::default();
+    let auth = super::auth_probe::fast_builder::<B>(&connection)
+        .plugin(OrganizationPlugin::new())
+        .plugin(
+            StripePlugin::new("whsec_test")
+                .api(fixture.clone())
+                .subscriptions(
+                    StripeSubscriptions::using_auth_store(vec![StripePlan {
+                        name: "standard".into(),
+                        price_id: Some("price_monthly".into()),
+                        seat_price_id: Some("price_seat".into()),
+                        proration_behavior: Some("always_invoice".into()),
+                        ..Default::default()
+                    }])
+                    .organizations(true),
+                ),
+        )
+        .build()
+        .await?;
+    let owner = signup(&auth, "organization-billing-owner@example.test").await;
+    let target = signup(&auth, "organization-billing-target@example.test").await;
+    let cookie = cookies(&owner);
+    let target_body = body(&target);
+    let target_id = target_body["user"]["id"].as_str().unwrap();
+    let created = call(
+        &auth,
+        request(
+            "/organization/create",
+            Some(json!({
+                "name": "Billing organization", "slug": "billing-organization",
+            })),
+            &cookie,
+        ),
+        200,
+    )
+    .await;
+    let organization = body(&created);
+    let organization_id = organization["id"].as_str().unwrap();
+    let subscriptions = store.stripe_subscriptions().unwrap();
+    subscriptions
+        .link_stripe_customer(organization_id, true, "cus_org")
+        .await?;
+    let local = subscriptions
+        .create_subscription(None, organization_id, "standard", "cus_org", json!(1))
+        .await?;
+    subscriptions
+        .update_subscription(
+            &local.id,
+            serde_json::Map::from_iter([
+                ("status".into(), json!("active")),
+                ("stripeSubscriptionId".into(), json!("sub_org")),
+            ]),
+        )
+        .await?;
+    let _ = call(
+        &auth,
+        request(
+            "/organization/update",
+            Some(json!({
+                "organizationId": organization_id, "data": {"name": "Renamed"},
+            })),
+            &cookie,
+        ),
+        200,
+    )
+    .await;
+
+    let _ = Box::pin(auth.dispatch_endpoint(
+        OrganizationPlugin::add_member_endpoint(&serde_json::from_value(json!({
+            "userId": target_id, "organizationId": organization_id, "role": "member",
+        }))?)?,
+        alibi::endpoint::EndpointOptions::default(),
+    ))
+    .await?;
+    let seats = subscriptions
+        .find_subscription(StripeSubscriptionLookup::LocalId(&local.id))
+        .await?
+        .and_then(|row| row.fields.get("seats").and_then(Value::as_f64));
+    assert_eq!(seats, Some(2.0));
+    let denied = call(
+        &auth,
+        request(
+            "/organization/delete",
+            Some(json!({
+                "organizationId": organization_id,
+            })),
+            &cookie,
+        ),
+        400,
+    )
+    .await;
+    assert_eq!(
+        body(&denied)["code"],
+        "ORGANIZATION_HAS_ACTIVE_SUBSCRIPTION"
+    );
+    assert!(
+        auth.context()
+            .database
+            .get_organization_by_id(organization_id)
+            .await?
+            .is_some()
+    );
+    assert_eq!(
+        *fixture.0.lock().unwrap(),
+        [
+            "read-name",
+            "rename",
+            "read-seats",
+            "seats",
+            "canceled-page",
+            "active-page"
+        ]
+    );
+    B::close(connection).await
+}

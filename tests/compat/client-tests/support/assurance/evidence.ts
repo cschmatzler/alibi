@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 
 import { z } from "zod";
 
-import { localURL } from "./common";
+import { localURL } from "./common.ts";
 
 export const coverageSchema = z
   .object({

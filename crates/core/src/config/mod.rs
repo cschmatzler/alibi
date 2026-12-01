@@ -58,6 +58,25 @@ pub enum AwaitedNotificationErrorPolicy {
     LogAndContinue,
 }
 
+/// Experimental runtime features.
+#[derive(Clone, Debug, Default)]
+pub struct ExperimentalConfig {
+    pub instrumentation: InstrumentationConfig,
+}
+
+/// OpenTelemetry spans emitted by this auth instance.
+#[derive(Clone, Debug)]
+pub struct InstrumentationConfig {
+    /// Use the application's OpenTelemetry tracer provider. Enabled by default.
+    pub enabled: bool,
+}
+
+impl Default for InstrumentationConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 /// Main configuration for `Alibi`
 #[derive(Clone)]
 pub struct AuthConfig {
@@ -150,6 +169,8 @@ pub struct AuthConfig {
 
     /// Advanced configuration options
     pub advanced: AdvancedConfig,
+    /// Experimental runtime features.
+    pub experimental: ExperimentalConfig,
 }
 
 impl Default for AuthConfig {
@@ -178,6 +199,7 @@ impl Default for AuthConfig {
             awaited_notification_errors: AwaitedNotificationErrorPolicy::default(),
             user_validation: None,
             advanced: AdvancedConfig::default(),
+            experimental: ExperimentalConfig::default(),
         }
     }
 }

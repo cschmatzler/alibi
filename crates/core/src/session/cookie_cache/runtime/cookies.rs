@@ -15,43 +15,30 @@ pub(in crate::session::cookie_cache::runtime) fn cookie_values<H: std::hash::Bui
     headers: &std::collections::HashMap<String, String, H>,
     chunks: bool,
 ) -> IndexMap<String, String> {
+    if chunks {
+        return headers.get("cookie").map_or_else(IndexMap::new, |header| {
+            crate::utils::cookie_utils::parse_cookie_header(header)
+        });
+    }
     let mut values = IndexMap::new();
     if let Some(header) = headers.get("cookie") {
         for pair in header.split(';') {
             let Some((name, value)) = pair.split_once('=') else {
                 continue;
             };
-            let (name, mut value) = if chunks {
-                (
-                    name.trim_matches([' ', '\t']),
-                    value.trim_matches([' ', '\t']),
-                )
-            } else {
-                (
-                    crate::utils::javascript::trim(name),
-                    crate::utils::javascript::trim(value),
-                )
-            };
-            if value.starts_with('"') && (!chunks || (value.len() >= 2 && value.ends_with('"'))) {
+            let name = crate::utils::javascript::trim(name);
+            let mut value = crate::utils::javascript::trim(value);
+            if value.starts_with('"') {
                 value = if value.len() == 1 {
                     ""
                 } else {
                     value.get(1..value.len() - 1).unwrap_or(value)
                 };
             }
-            if chunks && (name.is_empty() || !name.bytes().all(|byte|
-                matches!(byte, b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'0'..=b'9' | b'A'..=b'Z' | b'^' | b'_' | b'`' | b'a'..=b'z' | b'|' | b'~'))
-                || !value.bytes().all(|byte| matches!(byte, 0x20..=0x21 | 0x23..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))) {
-                continue;
-            }
             let decoded = percent_encoding::percent_decode_str(value)
                 .decode_utf8()
                 .map_or_else(|_| value.to_owned(), std::borrow::Cow::into_owned);
-            if chunks {
-                _ = values.insert(name.to_owned(), decoded);
-            } else {
-                _ = values.entry(name.to_owned()).or_insert(decoded);
-            }
+            _ = values.entry(name.to_owned()).or_insert(decoded);
         }
     }
     values

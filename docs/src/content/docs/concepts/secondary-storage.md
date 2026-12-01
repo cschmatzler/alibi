@@ -43,6 +43,8 @@ async fn auth_config(secret: &str, redis_url: &str) -> Result<AuthConfig, redis:
 
 (`redis::RedisError` comes from the `redis` crate; add `redis = "1"` or box the error.)
 
+Use `RedisAdapter::from_better_auth_client(redis::Client::open(redis_url)?)` to share the default `better-auth:` namespace with `@better-auth/redis-storage`. This constructor treats zero and negative durations passed to `set` as persistent writes. Use `with_key_prefix` when the TypeScript adapter supplies a custom prefix. `list_keys()` returns keys relative to the prefix, and `clear()` removes keys in that namespace.
+
 Application models that are cached must implement `serde::Deserialize`, and the user and session models need `secondary_storage` on their `AuthEntity` attribute so they can be snapshotted:
 
 ```rust nocheck
@@ -60,7 +62,7 @@ pub struct Session { /* … */ }
 | `session.preserve_in_database = true` | Keep ended sessions in SQL (expired, not deleted) when they are revoked |
 | `verification.store_in_database = true` | Also persist verification values in SQL |
 
-Cached credentials and user snapshots are authoritative. A SQL fallback for a *missing* cached session exists only when both `store_in_database` and `preserve_in_database` are off; a corrupted cached credential never authenticates. `list-sessions` reads the secondary index.
+Cached credentials and user snapshots are authoritative. A missing cache entry falls back to SQL when `store_in_database` is enabled and `preserve_in_database` is disabled. In that mode `list-sessions` reads live sessions from SQL. Other secondary-storage modes list sessions from the secondary index.
 
 ## Verification values
 

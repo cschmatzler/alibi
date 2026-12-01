@@ -2,6 +2,7 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import { compatScenario } from "../../../support/scenario";
+import { createTracingFetch, type TraceEntry } from "../../../support/trace";
 
 const stateSchema = z.object({
   sessions: z.array(z.record(z.string(), z.unknown())),
@@ -415,104 +416,141 @@ for (const expiry of [false, true]) {
   }
 }
 
-compatScenario(
-  "session replacement continues after collection rejection while launched callbacks retain deleted physical snapshots",
-  async (ctx) => {
-    const owner = ctx.actor("collection-owner", "additional-cached-fields");
-    const rejecting = ctx.actor("collection-rejecting", "additional-cached-fields");
-    const slow = ctx.actor("collection-slow", "additional-cached-fields");
-    const email = ctx.uniqueEmail("collection-owner");
-    expect(
-      (
-        await owner.client.signUp.email({
-          email,
-          name: "Collection owner",
-          password: "Password123!",
-        })
-      ).error,
-    ).toBeNull();
-    expect(
-      (await rejecting.client.signIn.email({ email, password: "Password123!" })).error,
-    ).toBeNull();
-    expect((await slow.client.signIn.email({ email, password: "Password123!" })).error).toBeNull();
-
-    const rejectedToken = z
-      .string()
-      .parse((await rejecting.client.getSession()).data?.session.token);
-    const slowToken = z.string().parse((await slow.client.getSession()).data?.session.token);
-    const expiresAt = new Date(Date.now() + 86_400_000 * 6).toISOString();
-
-    for (const [token, label] of [
-      [rejectedToken, "collection-reject"],
-      [slowToken, "collection-slow"],
-    ]) {
+for (const mode of ["replacement", "bulk revocation"] as const) {
+  compatScenario(
+    `session ${mode} aborts after collection rejection and lets launched callbacks finish`,
+    async (ctx) => {
+      const owner = ctx.actor("collection-owner", "additional-cached-fields");
+      const rejecting = ctx.actor("collection-rejecting", "additional-cached-fields");
+      const slow = ctx.actor("collection-slow", "additional-cached-fields");
+      const email = ctx.uniqueEmail("collection-owner");
       expect(
         (
-          await ctx.rawRequest({
-            path: "/__test/additional-fields/rewind-session?profile=cached",
-            method: "POST",
-            json: { token, label, expiresAt },
+          await owner.client.signUp.email({
+            email,
+            name: "Collection owner",
+            password: "Password123!",
           })
-        ).status,
-      ).toBe(200);
-    }
+        ).error,
+      ).toBeNull();
+      expect(
+        (await rejecting.client.signIn.email({ email, password: "Password123!" })).error,
+      ).toBeNull();
+      expect(
+        (await slow.client.signIn.email({ email, password: "Password123!" })).error,
+      ).toBeNull();
 
-    const read = async () => {
-      const result = await ctx.rawRequest({
-        path: "/__test/additional-fields/state?profile=cached",
-      });
-      expect(result.status).toBe(200);
+      const rejectedToken = z
+        .string()
+        .parse((await rejecting.client.getSession()).data?.session.token);
+      const slowToken = z.string().parse((await slow.client.getSession()).data?.session.token);
+      const expiresAt = new Date(Date.now() + 86_400_000 * 6).toISOString();
 
-      const state = stateSchema.parse(result.body);
-      state.events = state.events.filter((event) => event.entity !== "account");
-      return state;
-    };
-    const before = await read();
-    expect(before.sessions.find((row) => row.token === rejectedToken)?.label).toBe(
-      "collection-reject",
-    );
-    expect(before.sessions.find((row) => row.token === slowToken)?.label).toBe("collection-slow");
+      for (const [token, label] of [
+        [rejectedToken, "collection-reject"],
+        [slowToken, "collection-slow"],
+      ]) {
+        expect(
+          (
+            await ctx.rawRequest({
+              path: "/__test/additional-fields/rewind-session?profile=cached",
+              method: "POST",
+              json: { token, label, expiresAt },
+            })
+          ).status,
+        ).toBe(200);
+      }
 
-    const result = await owner.client.changePassword({
-      currentPassword: "Password123!",
-      newPassword: "Replacement184!",
-      revokeOtherSessions: true,
-    });
-    expect(result.error).toBeNull();
+      const read = async () => {
+        const traces: TraceEntry[] = [];
+        const transport = createTracingFetch(ctx.baseURL, "primary", traces);
+        const response = await transport(
+          `${ctx.baseURL}/__test/additional-fields/state?profile=cached`,
+        );
+        expect(response.status).toBe(200);
 
-    const replacementToken = z.string().parse(result.data?.token);
-    const pending = await read();
-    expect(pending.sessions.map((row) => row.token)).toEqual([replacementToken]);
-    expect(pending.events.filter((event) => event.phase === "settled")).toEqual([]);
-    expect(
-      pending.events.filter(
-        (event) =>
-          event.phase === "output" &&
-          event.entity === "session" &&
-          event.value === "collection-slow",
-      ),
-    ).toHaveLength(1);
+        const state = stateSchema.parse(await response.json());
+        const complete = (event: Record<string, unknown>) =>
+          event.phase === "completed" && event.path === "/revoke-sessions";
+        const completed = state.events.findIndex(complete);
+        const settled = state.events.findIndex((event) => event.phase === "settled");
+        if (mode === "bulk revocation" && settled >= 0) {
+          expect(completed).toBeGreaterThanOrEqual(0);
+          expect(completed).toBeLessThan(settled);
+        }
+        // The completion receipt can interleave with projections that were already
+        // running when the aggregate rejected. Preserve the projections' order.
+        const ordered = [
+          ...state.events.filter((event) => !complete(event)),
+          ...state.events.filter(complete),
+        ];
+        const trace = traces[0]!;
+        const shape = trace.responseBodyShape as { events: unknown[] };
+        expect(shape.events).toHaveLength(ordered.length);
+        trace.responseBodyShape = {
+          ...shape,
+          events: ordered.map((event) => shape.events[state.events.indexOf(event)]),
+        };
+        ctx.recordTransport(traces);
+        state.events = ordered.filter((event) => event.entity !== "account");
+        return state;
+      };
+      const before = await read();
+      expect(before.sessions.find((row) => row.token === rejectedToken)?.label).toBe(
+        "collection-reject",
+      );
+      expect(before.sessions.find((row) => row.token === slowToken)?.label).toBe("collection-slow");
 
-    await new Promise((resolve) => setTimeout(resolve, 350));
-    const final = await read();
-    expect(final.events.filter((event) => event.phase === "settled")).toEqual([
-      {
-        phase: "settled",
-        entity: "session",
-        field: "label",
-        value: "collection-slow",
-        requestScoped: true,
-      },
-    ]);
-    expect(final.sessions).toEqual(pending.sessions);
+      const result =
+        mode === "replacement"
+          ? await owner.client.changePassword({
+              currentPassword: "Password123!",
+              newPassword: "Replacement184!",
+              revokeOtherSessions: true,
+            })
+          : await owner.client.revokeSessions();
+      expect(result.error).toMatchObject({ status: 500 });
 
-    // State reads are real HTTP observations; callback receipts remain independently comparable.
-    return {
-      sessions: before.sessions,
-      result: ctx.snapshot(result),
-      pending: pending.events.slice(before.events.length),
-      final: final.events.slice(before.events.length),
-    };
-  },
-  ["POST /change-password"],
-);
+      const pending = await read();
+      expect(pending.sessions).toEqual(before.sessions);
+      if (mode === "bulk revocation") {
+        expect(
+          pending.events.filter(
+            (event) => event.phase === "completed" && event.path === "/revoke-sessions",
+          ),
+        ).toEqual([expect.objectContaining({ record: null })]);
+      }
+      expect(pending.events.filter((event) => event.phase === "settled")).toEqual([]);
+      expect(
+        pending.events.filter(
+          (event) =>
+            event.phase === "output" &&
+            event.entity === "session" &&
+            event.value === "collection-slow",
+        ),
+      ).toHaveLength(1);
+
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const final = await read();
+      expect(final.events.filter((event) => event.phase === "settled")).toEqual([
+        {
+          phase: "settled",
+          entity: "session",
+          field: "label",
+          value: "collection-slow",
+          requestScoped: mode === "replacement",
+        },
+      ]);
+      expect(final.sessions).toEqual(pending.sessions);
+
+      // State reads are real HTTP observations; callback receipts remain independently comparable.
+      return {
+        sessions: before.sessions,
+        result: ctx.snapshot(result),
+        pending: pending.events.slice(before.events.length),
+        final: final.events.slice(before.events.length),
+      };
+    },
+    [mode === "replacement" ? "POST /change-password" : "POST /revoke-sessions"],
+  );
+}

@@ -187,6 +187,19 @@ pub trait AccountStore<S: AuthSchema>: Send + Sync {
             .collect()
     }
 
+    /// Return the bounded account collection used for endpoint reads.
+    async fn list_user_accounts_record(
+        &self,
+        user_id: &str,
+        limit: usize,
+    ) -> AuthResult<Vec<AdapterRecord<S::Account>>> {
+        self.find_user_accounts(user_id, limit)
+            .await?
+            .into_iter()
+            .map(AdapterRecord::physical)
+            .collect()
+    }
+
     /// Return a retained adapter record. The default is the physical model's
     /// serialized snapshot; initialized stores apply their declared output policy.
     async fn update_account_record(
@@ -209,6 +222,12 @@ pub trait AccountStore<S: AuthSchema>: Send + Sync {
     /// Return all scoped physical rows in the adapter's native order. Do not
     /// select or collapse duplicate provider identities, or sort by mutable dates.
     async fn get_user_accounts(&self, user_id: &str) -> AuthResult<Vec<S::Account>>;
+    /// Read up to `limit` physical accounts in the adapter's native order.
+    async fn find_user_accounts(&self, user_id: &str, limit: usize) -> AuthResult<Vec<S::Account>> {
+        let mut accounts = self.get_user_accounts(user_id).await?;
+        accounts.truncate(limit);
+        Ok(accounts)
+    }
     async fn update_account(&self, id: &str, update: UpdateAccount) -> AuthResult<S::Account>;
     async fn delete_account(&self, id: &str) -> AuthResult<()>;
 }

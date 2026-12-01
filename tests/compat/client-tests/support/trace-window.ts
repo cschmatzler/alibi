@@ -42,7 +42,13 @@ export type RequestWindow = {
   /** Original direct server-call input and library response, before client projection. */
   logicalEndpoint?: { input: unknown; response: unknown; digest: string };
   memberAdditionOwner?: { organizationId: string; userId: string };
-  jwtKeyringInput?: { profile: string; operation: string };
+  jwtKeyringInput?: {
+    profile: string;
+    operation: string;
+    absentRequest?: unknown;
+    payload?: unknown;
+    overrideOptions?: unknown;
+  };
   /** Exact application error destination supplied to an actual OAuth grant. */
   oauthErrorCallbackURL?: string;
 };

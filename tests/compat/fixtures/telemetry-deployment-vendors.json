@@ -1,0 +1,17 @@
+[
+  { "label": "unrecognized", "env": { "HOSTING_PROVIDER": "example" } },
+  { "label": "cloudflare", "env": { "CF_PAGES_URL": "https://example.test", "VERCEL": "1" } },
+  { "label": "workerd", "workerd": true, "env": { "VERCEL_ENV": "production" } },
+  { "label": "vercel", "env": { "CF_PAGES": "", "VERCEL_ENV": "preview", "NETLIFY": "1" } },
+  { "label": "netlify", "env": { "NETLIFY_URL": "https://preview.example.test", "RENDER": "1" } },
+  { "label": "render", "env": { "RENDER_INTERNAL_HOSTNAME": "render-fixture", "AWS_EXECUTION_ENV": "lambda" } },
+  { "label": "aws", "env": { "LAMBDA_TASK_ROOT": "/fixture", "K_SERVICE": "gcp" } },
+  { "label": "gcp", "env": { "GOOGLE_CLOUD_PROJECT": "fixture", "AZURE_FUNCTION_NAME": "fixture" } },
+  { "label": "azure", "env": { "WEBSITE_INSTANCE_ID": "fixture", "DENO_REGION": "fixture" } },
+  { "label": "deno", "env": { "DENO_DEPLOYMENT_ID": "fixture", "FLY_REGION": "fixture" } },
+  { "label": "fly", "env": { "FLY_ALLOC_ID": "fixture", "RAILWAY_ENVIRONMENT_NAME": "fixture" } },
+  { "label": "railway", "env": { "RAILWAY_STATIC_URL": "fixture", "DYNO": "web.1" } },
+  { "label": "heroku", "env": { "HEROKU_APP_NAME": "fixture", "DO_APP_NAME": "fixture" } },
+  { "label": "digitalocean", "env": { "DIGITALOCEAN": "0", "KOYEB": "fixture" } },
+  { "label": "koyeb", "env": { "KOYEB_DEPLOYMENT_ID": "fixture" } }
+]

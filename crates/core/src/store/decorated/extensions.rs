@@ -79,6 +79,9 @@ impl<S: AuthSchema> MemberStore for PluginStore<S> {
     async fn create_member(&self, member: CreateMember) -> AuthResult<Member> {
         self.inner.create_member(member).await
     }
+    async fn create_member_with_id(&self, member: CreateMember, id: String) -> AuthResult<Member> {
+        self.inner.create_member_with_id(member, id).await
+    }
     async fn get_member(&self, organization_id: &str, user_id: &str) -> AuthResult<Option<Member>> {
         self.inner.get_member(organization_id, user_id).await
     }
@@ -931,6 +934,9 @@ impl<S: AuthSchema> crate::store::ScimManagedStore for PluginStore<S> {
         connection: &str,
     ) -> AuthResult<Option<crate::store::ScimUserRecord>> {
         self.inner.get_scim_user(id, connection).await
+    }
+    async fn scim_profile_source(&self, user_id: &str) -> AuthResult<Option<String>> {
+        self.inner.scim_profile_source(user_id).await
     }
 
     async fn find_scim_managed_credential(

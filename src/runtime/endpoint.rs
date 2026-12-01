@@ -3,9 +3,10 @@ use super::{
     endpoint_hooks::{self, BeforeHooks, HookTransport},
 };
 use alibi_core::endpoint::{
-    EndpointCall, EndpointError, EndpointHook, EndpointOptions, EndpointOutput, EndpointResponse,
-    ServerEndpoint, is_endpoint_api_error, with_endpoint_call_context,
+    EndpointCall, EndpointError, EndpointOptions, EndpointOutput, EndpointResponse, ServerEndpoint,
+    is_endpoint_api_error, with_endpoint_call_context,
 };
+use alibi_core::instrumentation::{AuthSpan, http_method_name};
 use alibi_core::{AuthContext, AuthError, AuthRequest, AuthSchema, HttpMethod};
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ impl<S: AuthSchema> Alibi<S> {
         endpoint: ServerEndpoint<T>,
         options: EndpointOptions,
     ) -> Result<EndpointOutput<T>, EndpointError> {
+        self.check_runtime_schema().await?;
         let builtin = alibi_plugins::user_management::BuiltinUserEndpoints;
         let plugin = self
             .get_plugin(endpoint.plugin())
@@ -58,11 +60,32 @@ impl<S: AuthSchema> Alibi<S> {
         // not the initialized store projection or a second host resolution.
         call.extensions()
             .insert((*context.as_ref().unwrap_or(&self.context).config).clone());
-        with_endpoint_call_context(
-            call.clone(),
-            self.dispatch_endpoint_inner(call, plugin, context.as_ref().unwrap_or(&self.context)),
-        )
-        .await
+        let context = context.as_ref().unwrap_or(&self.context);
+        let route = call.path().unwrap_or("/:virtual");
+        let operation_id = self
+            .openapi
+            .operation_id_for(plugin.name(), call.default_method(), route)
+            .unwrap_or(definition.operation_id);
+        let method = call
+            .method()
+            .or_else(|| call.request().map(AuthRequest::method))
+            .unwrap_or_else(|| call.default_method());
+        let span = AuthSpan::endpoint(
+            context.config.experimental.instrumentation.enabled,
+            || format!("{} {route}", http_method_name(method)),
+            route,
+            operation_id,
+        );
+        let result = span
+            .run(with_endpoint_call_context(
+                call.clone(),
+                Box::pin(self.dispatch_endpoint_inner(call, plugin, context, operation_id)),
+            ))
+            .await;
+        if let Err(error) = &result {
+            span.record_error(&error.error);
+        }
+        result
     }
 
     async fn resolve_endpoint_context(
@@ -112,23 +135,16 @@ impl<S: AuthSchema> Alibi<S> {
         mut call: EndpointCall,
         plugin: &dyn alibi_core::AuthPlugin<S>,
         context: &AuthContext<S>,
+        operation_id: &str,
     ) -> Result<EndpointOutput<T>, EndpointError> {
-        let hooks: Vec<&dyn EndpointHook<S>> = self
-            .endpoint_hooks
-            .iter()
-            .map(AsRef::as_ref)
-            .chain(
-                self.plugins
-                    .iter()
-                    .flat_map(|plugin| plugin.endpoint_hooks()),
-            )
-            .collect();
+        let hooks = self.logical_endpoint_hooks(HookTransport::Direct);
         let mut outer = call.clone();
         let (patch, before_headers) = match Box::pin(endpoint_hooks::run_before(
             &hooks,
             &call,
             context,
             HookTransport::Direct,
+            operation_id,
         ))
         .await
         .map_err(|failure| EndpointError {
@@ -147,18 +163,28 @@ impl<S: AuthSchema> Alibi<S> {
                 .extensions()
                 .insert(self.context.config.advanced.ip_address.clone());
         }
-        let response = match with_endpoint_call_context(call.clone(), async {
-            plugin.validate_endpoint(&call, context)
-        })
-        .await
-        {
-            Ok(input) => {
+        let route = outer.path().unwrap_or("/:virtual");
+        let handler_span = AuthSpan::endpoint(
+            context.config.experimental.instrumentation.enabled,
+            || format!("handler {route}"),
+            route,
+            operation_id,
+        );
+        let response = handler_span
+            .run(async {
+                let input = with_endpoint_call_context(call.clone(), async {
+                    plugin.validate_endpoint(&call, context)
+                })
+                .await?;
                 let handler = call.handler_context(input.body, input.query);
                 with_endpoint_call_context(handler.clone(), plugin.on_endpoint(&handler, context))
                     .await
-            }
-            Err(error) => Err(error),
-        };
+            })
+            .await;
+        if let Err(error) = &response {
+            handler_span.record_error(error);
+        }
+        drop(handler_span);
         let mut response = match response {
             Ok(response) => response,
             Err(error) if is_endpoint_api_error(&error) => EndpointResponse::error(error),
@@ -181,6 +207,7 @@ impl<S: AuthSchema> Alibi<S> {
             context,
             response,
             HookTransport::Direct,
+            operation_id,
         ))
         .await?
         .into_output()

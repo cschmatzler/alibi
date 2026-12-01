@@ -3,6 +3,7 @@ mod contracts;
 mod database_hooks;
 mod decorated;
 mod jwks;
+pub mod memory;
 pub(crate) mod memory_transaction;
 pub mod mysql_parameter;
 pub mod postgres_parameter;
@@ -2030,6 +2031,9 @@ mod memory_user_sort_tests {
 }
 
 mod migrations;
+#[doc(hidden)]
+pub mod schema_validation;
+pub use schema_validation::{SchemaFinding, SchemaMismatch};
 pub mod oauth_clients;
 mod org_extensions;
 pub mod scim;
@@ -2043,6 +2047,7 @@ pub mod secondary_storage;
 mod session_deletion;
 mod sso;
 pub mod stateless;
+mod stripe;
 mod wallets;
 use crate::schema::AuthSchema;
 use contracts::create_user_data;
@@ -2074,8 +2079,8 @@ pub use scim::{
     CreateScimGroup, CreateScimManagedConnection, CreateScimProjectionGrant, CreateScimUser,
     DecommissionScimManagedConnection, ReplaceScimGroup, ReplaceScimUser,
     RevokeScimManagedCredential, RotateScimManagedCredential, ScimAuthorizationSource,
-    ScimConnectionBinding, ScimGroupMemberRecord, ScimGroupMemberships, ScimGroupPage,
-    ScimGroupRecord, ScimIdentitySource, ScimIdentityState, ScimIdentityTombstone,
+    ScimConnectionBinding, ScimGroupKeyClaims, ScimGroupMemberRecord, ScimGroupMemberships,
+    ScimGroupPage, ScimGroupRecord, ScimIdentitySource, ScimIdentityState, ScimIdentityTombstone,
     ScimManagedConnection, ScimManagedConnectionEvent, ScimManagedConnectionState,
     ScimManagedCreation, ScimManagedCredential, ScimManagedStore, ScimProjectedUserState,
     ScimProjectionCandidate, ScimProjectionPreparedUser, ScimRoleExistenceInput,
@@ -2093,6 +2098,11 @@ pub use sso::{
     SsoFieldType, SsoProvider, SsoProviderStore, SsoProviderUpdate, SsoProviderUpdateWork,
     prepare_sso_fields, project_sso_provider, sso_field_column, sso_field_definition,
     validate_sso_fields,
+};
+pub use stripe::{
+    StripeCustomerReference, StripeSubscription, StripeSubscriptionColumn,
+    StripeSubscriptionLookup, StripeSubscriptionStore, serialize_stripe_date,
+    stripe_subscription_columns,
 };
 pub use wallets::WalletAddressStore;
 

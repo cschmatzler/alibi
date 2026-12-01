@@ -323,6 +323,22 @@ impl<S: AuthSchema> AuthTransaction<S> for PluginTransaction<'_, S> {
             .patch_scim_group(id, connection, domain, patch, roles)
             .await
     }
+    async fn patch_scim_group_recording_claims(
+        &self,
+        id: &str,
+        connection: &str,
+        domain: &str,
+        patch: crate::store::ScimGroupPatch,
+        roles: bool,
+        claims: &mut Option<crate::store::ScimGroupKeyClaims>,
+    ) -> AuthResult<(
+        crate::store::ScimGroupRecord,
+        Vec<crate::store::ScimProjectionPreparedUser>,
+    )> {
+        self.inner
+            .patch_scim_group_recording_claims(id, connection, domain, patch, roles, claims)
+            .await
+    }
     async fn replace_scim_group(
         &self,
         id: &str,
@@ -885,6 +901,29 @@ impl<S: AuthSchema> PluginTransaction<'_, S> {
 
 #[async_trait]
 impl<S: AuthSchema> TransactionStore<S> for PluginStore<S> {
+    fn schema_adapter_id(&self) -> &'static str {
+        self.inner.schema_adapter_id()
+    }
+
+    fn supports_schema_check(&self) -> bool {
+        self.inner.supports_schema_check()
+    }
+
+    async fn check_schema(&self) -> AuthResult<()> {
+        self.inner.check_schema().await
+    }
+
+    async fn check_schema_tables(
+        &self,
+        tables: &[crate::store::schema_validation::ExpectedTable],
+    ) -> AuthResult<()> {
+        self.inner.check_schema_tables(tables).await
+    }
+
+    fn stripe_subscriptions(&self) -> Option<&dyn crate::store::StripeSubscriptionStore> {
+        self.inner.stripe_subscriptions()
+    }
+
     async fn transaction_boxed(
         &self,
         work: Box<TransactionWork<S>>,
@@ -931,9 +970,11 @@ impl<S: AuthSchema> PluginStore<S> {
                 Some(at) => tx.get_live_user_sessions(user_id, at).await?,
                 None => tx.get_user_sessions(user_id).await?,
             };
-            // Better Auth's bulk deletion reads the adapter output before deleting.
-            // Projection errors leave deletion authorized and sibling projections running.
-            _ = self.session_records(sessions.clone()).await;
+            // The adapter projects the deletion snapshot before any rows are changed.
+            let limit = self.config.advanced.database.default_find_many_limit;
+            _ = self
+                .session_records(sessions.iter().take(limit).cloned().collect())
+                .await?;
             session_ids = sessions
                 .iter()
                 .map(|session| session.id().into_owned())

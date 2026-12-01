@@ -233,28 +233,6 @@ async fn update_user_core<S: alibi_core::AuthSchema>(
     if let Some(policy) = &policy {
         if let Some(value) = &update_req.username {
             policy.validate_hook_value(value).await?;
-            let normalized = policy.normalize(value)?;
-            let current_username = current_user.username();
-            if policy.immutable_username
-                && current_username
-                    .as_ref()
-                    .is_some_and(|value| !value.is_empty() && *value != normalized)
-            {
-                return Err(AuthError::Upstream {
-                    status: 400,
-                    code: codes::USERNAME_IS_IMMUTABLE,
-                    message: "Username cannot be updated",
-                });
-            }
-            if let Some(existing_user) = context.database.get_user_by_username(&normalized).await?
-                && existing_user.id() != current_user.id()
-            {
-                return Err(AuthError::Upstream {
-                    status: 400,
-                    code: codes::USERNAME_IS_ALREADY_TAKEN,
-                    message: "Username is already taken. Please try another.",
-                });
-            }
         }
         if let Some(value) = &update_req.display_username {
             policy.validate_display(value).await?;
@@ -280,6 +258,29 @@ async fn update_user_core<S: alibi_core::AuthSchema>(
         .get("username")
         .and_then(JsValue::as_str)
         .map(str::to_owned);
+    if let (Some(policy), Some(username)) = (&policy, &username) {
+        let normalized = policy.normalize(username)?;
+        if policy.immutable_username
+            && current_user
+                .username()
+                .is_some_and(|value| !value.is_empty() && value != normalized)
+        {
+            return Err(AuthError::Upstream {
+                status: 400,
+                code: codes::USERNAME_IS_IMMUTABLE,
+                message: "Username cannot be updated",
+            });
+        }
+        if let Some(existing_user) = context.database.get_user_by_username(&normalized).await?
+            && existing_user.id() != current_user.id()
+        {
+            return Err(AuthError::Upstream {
+                status: 400,
+                code: codes::USERNAME_IS_ALREADY_TAKEN,
+                message: "Username is already taken. Please try another.",
+            });
+        }
+    }
     let display_username = additional_fields
         .get("displayUsername")
         .and_then(JsValue::as_str)

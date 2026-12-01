@@ -3,6 +3,14 @@ use alibi_core::store::adapter::RawFieldValue;
 use alibi_core::{AuthError, AuthResult, utils::json::JsValue};
 use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, Statement, Value, sea_query::ColumnType};
 
+pub(crate) fn uses_postgres_text_parameter(backend: DbBackend, column: &impl ColumnTrait) -> bool {
+    backend == DbBackend::Postgres
+        && matches!(
+            column.def().get_column_type(),
+            ColumnType::Text | ColumnType::String(_)
+        )
+}
+
 /// Called by generated model bindings before any backend affinity conversion.
 ///
 /// # Errors
@@ -93,8 +101,7 @@ pub(crate) async fn prepare_value<C: ConnectionTrait>(
     } else {
         value
     };
-    if backend == DbBackend::Postgres && matches!(column.def().get_column_type(), ColumnType::Text)
-    {
+    if uses_postgres_text_parameter(backend, column) {
         return Ok(Value::String(
             alibi_core::store::postgres_parameter::text_parameter(&JsValue::from(value))?
                 .map(|text| text.to_utf8_binding()),

@@ -25,19 +25,20 @@ impl<S: AuthSchema> Alibi<S> {
         request: &mut alibi_core::AuthRequest,
         route: &alibi_core::AuthRoute,
         context: &alibi_core::AuthContext<S>,
+        operation_id: &str,
     ) -> alibi_core::AuthResult<Option<alibi_core::AuthResponse>> {
         // Retain the logical frame even without application endpoint hooks:
         // handlers publish renewed session cookies into this frame's extensions.
         let mut call = EndpointCall::from_http_request(request, route);
         call.extensions().insert((*context.config).clone());
         let mut outer = call.clone();
-        let hooks: Vec<&dyn alibi_core::endpoint::EndpointHook<S>> =
-            self.endpoint_hooks.iter().map(AsRef::as_ref).collect();
+        let hooks = self.logical_endpoint_hooks(HookTransport::Http);
         let (patch, headers) = match Box::pin(endpoint_hooks::run_before(
             &hooks,
             &call,
             context,
             HookTransport::Http,
+            operation_id,
         ))
         .await
         {
@@ -82,6 +83,7 @@ impl<S: AuthSchema> Alibi<S> {
         request: &alibi_core::AuthRequest,
         context: &alibi_core::AuthContext<S>,
         mut response: alibi_core::AuthResponse,
+        operation_id: Option<&str>,
     ) -> alibi_core::AuthResult<alibi_core::AuthResponse> {
         let Some(frame) = request.extensions().get::<HttpEndpointFrame>() else {
             return Ok(response);
@@ -131,8 +133,7 @@ impl<S: AuthSchema> Alibi<S> {
         } else {
             logical.merge_headers(headers);
         }
-        let hooks: Vec<&dyn alibi_core::endpoint::EndpointHook<S>> =
-            self.endpoint_hooks.iter().map(AsRef::as_ref).collect();
+        let hooks = self.logical_endpoint_hooks(HookTransport::Http);
         let logical = Box::pin(endpoint_hooks::run_after(
             &hooks,
             &frame.call,
@@ -140,6 +141,7 @@ impl<S: AuthSchema> Alibi<S> {
             context,
             logical,
             HookTransport::Http,
+            operation_id.unwrap_or_else(|| frame.outer.operation_id()),
         ))
         .await
         .map_err(http_hook_error)?;

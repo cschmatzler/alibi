@@ -185,6 +185,28 @@ impl<S: AuthSchema> SessionStore<S> for PluginStore<S> {
         self.session_records(sessions).await
     }
 
+    async fn list_user_sessions_record(
+        &self,
+        user_id: &str,
+        only_active: bool,
+        limit: usize,
+    ) -> AuthResult<Vec<AdapterRecord<S::Session>>> {
+        let fallback = self.database_session_fallback();
+        if !self.config.session.stateless && self.secondary().is_some() && !fallback {
+            return self.cached_user_session_records(user_id).await;
+        }
+        let expires_after = (only_active || fallback).then(chrono::Utc::now);
+        let sessions = if self.config.session.stateless {
+            self.find_user_sessions(user_id, expires_after, limit)
+                .await?
+        } else {
+            self.inner
+                .find_user_sessions(user_id, expires_after, limit)
+                .await?
+        };
+        self.session_records(sessions).await
+    }
+
     async fn refresh_session_record(
         &self,
         token: &str,
@@ -421,7 +443,6 @@ impl<S: AuthSchema> SessionStore<S> for PluginStore<S> {
                 .retain(|_, session| session.user_id().as_ref() != user_id);
             return Ok(());
         }
-        _ = self.get_user_sessions_record(user_id).await;
         let tokens = self.cached_user_tokens(user_id).await?;
         let revocation = CacheRevocation {
             store: self,
@@ -429,10 +450,19 @@ impl<S: AuthSchema> SessionStore<S> for PluginStore<S> {
             tokens,
         };
         if self.session_uses_database() {
-            if self.preserves_session_rows() {
+            let live_only = self.preserves_session_rows().then(chrono::Utc::now);
+            let snapshot = self
+                .inner
+                .find_user_sessions(
+                    user_id,
+                    live_only,
+                    self.config.advanced.database.default_find_many_limit,
+                )
+                .await?;
+            _ = self.session_records(snapshot).await?;
+            if let Some(now) = live_only {
                 // Retained audit rows are not a new session end. Capture only
                 // live rows, and leave the cache intact if the bulk was vetoed.
-                let now = chrono::Utc::now();
                 let mut pending = Vec::new();
                 for session in self.inner.get_user_sessions(user_id).await? {
                     if session.expires_at() > now {

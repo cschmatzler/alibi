@@ -1,0 +1,59 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import { runPinnedCli } from "./cli-runner.ts";
+
+const betterAuth = new URL("../node_modules/better-auth/dist/index.mjs", import.meta.url);
+const schema = new URL("../../../../crates/schema-registry/schema/sqlite.sql", import.meta.url);
+
+export async function cliCheckFixture() {
+  const cwd = await mkdtemp(join(tmpdir(), "better-auth-cli-check-"));
+  const file = join(cwd, "db.sqlite");
+  const config = join(cwd, "auth.mjs");
+  const database = new DatabaseSync(file);
+  const check = async (...args: string[]) => {
+    const { code, stdout, stderr } = await runPinnedCli(cwd, ["check", ...args]);
+    return { code, stdout, stderr: stderr.replaceAll(cwd, "<workspace>") };
+  };
+  try {
+    database.exec(await readFile(schema, "utf8"));
+    await writeFile(
+      config,
+      `
+import { DatabaseSync } from "node:sqlite";
+import { betterAuth } from ${JSON.stringify(betterAuth.href)};
+export default betterAuth({
+  baseURL: "http://localhost:3000",
+  secret: "cli-schema-test-synthetic-secret-42",
+  database: new DatabaseSync(${JSON.stringify(file)}),
+  advanced: { database: { validateSchema: false } },
+  logger: { disabled: true }
+});
+`,
+    );
+    const missing = await check("--cwd", join(cwd, "missing"));
+    const nonDirectory = await check("--cwd", file);
+    const nonDirectoryParent = await check("--cwd", join(file, "child"));
+    const lexicalParent = await check("--cwd", `${cwd}/missing/..`, "--config", config);
+    const emptyCwd = await check("--cwd", "", "--config", config);
+    const valid = await check("--cwd", cwd, "--config", config);
+    const subcommand = await check("schema", "--cwd", cwd, "--config", config);
+    database.exec('ALTER TABLE "user" DROP COLUMN "image"');
+    const drift = await check("--cwd", cwd, "--config", config);
+    return Response.json({
+      missing,
+      nonDirectory,
+      nonDirectoryParent,
+      lexicalParent,
+      emptyCwd,
+      valid,
+      subcommand,
+      drift,
+    });
+  } finally {
+    database.close();
+    await rm(cwd, { force: true, recursive: true });
+  }
+}

@@ -10,6 +10,8 @@ pub(crate) enum JsonFieldKind {
     NonEmptyString,
     Email,
     Boolean,
+    Number,
+    CustomString,
     Record,
     OneOf(&'static [&'static str]),
 }
@@ -191,6 +193,14 @@ pub(crate) fn field_issue(
         JsonFieldKind::Boolean if !value.is_some_and(JsValue::is_boolean) => Some(format!(
             "Invalid input: expected boolean, received {received_type}"
         )),
+        JsonFieldKind::Number if !matches!(value, Some(JsValue::Number(number)) if number.is_finite()) => {
+            Some(format!(
+                "Invalid input: expected number, received {received_type}"
+            ))
+        }
+        JsonFieldKind::CustomString if !value.is_some_and(JsValue::is_string) => {
+            Some("Invalid input".to_owned())
+        }
         JsonFieldKind::Email if !value.and_then(JsValue::as_str).is_some_and(is_valid_email) => {
             Some("Invalid email address".to_owned())
         }

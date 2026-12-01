@@ -3,6 +3,7 @@ use crate::TestSchema;
 use alibi::integrations::axum::AxumIntegration;
 use alibi::middleware::RateLimitConfig;
 use alibi::plugins::api_key::{ApiKeyConfig, ApiKeyPlugin};
+use alibi::plugins::i18n::{GetLocale, I18nPlugin, LocaleDetectionStrategy, locales};
 use alibi::plugins::multi_session::MultiSessionPlugin;
 use alibi::plugins::one_time_token::OneTimeTokenPlugin;
 use alibi::plugins::password_management::SendResetPassword;
@@ -23,6 +24,22 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+struct FixtureLocale;
+
+#[async_trait::async_trait]
+impl GetLocale<TestSchema> for FixtureLocale {
+    async fn get_locale(
+        &self,
+        call: &alibi::endpoint::EndpointCall,
+        _ctx: &alibi::AuthContext<TestSchema>,
+    ) -> AuthResult<Option<String>> {
+        Ok(call
+            .headers()
+            .and_then(|headers| headers.get("x-auth-language"))
+            .cloned())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionClock {
@@ -35,6 +52,7 @@ pub(super) async fn router(
     config: &AuthConfig,
     database: DatabaseConnection,
     reset_sender: Arc<dyn SendResetPassword>,
+    oauth: impl Fn() -> alibi::plugins::OAuthPlugin,
 ) -> AuthResult<Router> {
     let mut router = Router::new();
     let mut caches = HashMap::<String, Arc<dyn CacheAdapter>>::new();
@@ -65,14 +83,17 @@ pub(super) async fn router(
         "session-no-freshness",
         "snake-casing",
         "session-cookie-cleanup",
+        "i18n",
+        "bounded-account-session-lists",
         "account-unlink-all",
     ] {
         let path = format!("/__test/profiles/{name}/api/auth");
         let mut config = config.clone().base_path(&path);
         let profile_database = if let Some(mode) = name.strip_prefix("id-strategy-") {
-            let database = alibi::seaorm::sea_orm::Database::connect(crate::sqlite_fixture::options())
-                .await
-                .map_err(|error| alibi::AuthError::internal(error.to_string()))?;
+            let database =
+                alibi::seaorm::sea_orm::Database::connect(crate::sqlite_fixture::options())
+                    .await
+                    .map_err(|error| alibi::AuthError::internal(error.to_string()))?;
             crate::backend::migrate(&database)
                 .await
                 .map_err(|error| alibi::AuthError::internal(error.to_string()))?;
@@ -168,6 +189,9 @@ pub(super) async fn router(
         if name == "account-unlink-all" {
             config.account.account_linking.allow_unlinking_all = true;
         }
+        if name == "bounded-account-session-lists" {
+            config.advanced.database.default_find_many_limit = 1;
+        }
         if name.starts_with("stateless-refresh-") {
             let auth = Arc::new(
                 AuthBuilder::without_database(config)
@@ -201,8 +225,37 @@ pub(super) async fn router(
             .plugin(TwoFactorPlugin::new())
             .plugin(OrganizationPlugin::new())
             .plugin(alibi::plugins::open_api::OpenApiPlugin::new());
-        if name == "account-unlink-all" {
+        if matches!(
+            name,
+            "account-unlink-all" | "bounded-account-session-lists" | "i18n"
+        ) {
             builder = builder.plugin(alibi::plugins::AccountManagementPlugin::new());
+        }
+        if name == "i18n" {
+            use LocaleDetectionStrategy::{Callback, Cookie, Header, Session};
+            let mut translations = locales();
+            _ = translations.entry(String::new()).or_default().insert(
+                "INVALID_EMAIL_OR_PASSWORD".into(),
+                "Empty locale dictionary".into(),
+            );
+            _ = translations.entry("de".into()).or_default().insert(
+                "INVALID_USERNAME_OR_PASSWORD".into(),
+                "Benutzername oder Passwort ungültig".into(),
+            );
+            _ = translations.entry("qx".into()).or_default();
+            _ = translations
+                .entry("qy".into())
+                .or_default()
+                .insert("INVALID_EMAIL_OR_PASSWORD".into(), String::new());
+            let mut plugin = I18nPlugin::new(translations)?;
+            plugin.detection = vec![Header, Cookie, Session, Callback];
+            plugin.user_locale_field = "name".to_owned();
+            plugin.locale_cookie = "auth-language".to_owned();
+            plugin.get_locale = Some(Arc::new(FixtureLocale));
+            builder = builder.plugin(plugin);
+        }
+        if name == "bounded-account-session-lists" {
+            builder = builder.plugin(oauth());
         }
         if name.starts_with("session-secondary-") {
             builder = builder

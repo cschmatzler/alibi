@@ -360,6 +360,11 @@ export function classifyDifferences(differences: readonly Difference[]) {
   return { clientDiffs, rawDiffs, unclassified };
 }
 
+const requestedAssuranceScenarios = process.env.COMPAT_ASSURANCE_SCENARIOS;
+const selectedAssuranceScenarios = requestedAssuranceScenarios
+  ? new Set<string>(JSON.parse(requestedAssuranceScenarios))
+  : undefined;
+
 export function compatScenario(
   scenarioName: string,
   scenario: (ctx: ScenarioServerContext) => Promise<unknown>,
@@ -371,6 +376,7 @@ export function compatScenario(
     readonly sessionCookieSecretsByAuthPath?: Readonly<Record<string, string>>;
     readonly managedAccountCookieProfiles?: ComparisonContext["managedAccountCookieProfiles"];
     readonly remoteJwtSignerSecret?: ComparisonContext["remoteJwtSignerSecret"];
+    readonly organizationInvitationLifetimeMs?: number;
     readonly sessionCookieSecret?: string;
     /** External service required by this scenario; register an explicit skip when absent. */
     readonly requiresEnvironment?: string;
@@ -379,6 +385,10 @@ export function compatScenario(
   } = {},
   reproduction?: unknown,
 ) {
+  if (selectedAssuranceScenarios && !selectedAssuranceScenarios.has(scenarioName)) {
+    test.skip(scenarioName, () => undefined);
+    return;
+  }
   const { oracle, requiresEnvironment, ...comparisonOptions } = options;
   assuranceEvent({ event: "registered", name: scenarioName });
   const register = requiresEnvironment && !process.env[requiresEnvironment] ? test.skip : test;

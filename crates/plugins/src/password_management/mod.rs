@@ -1125,7 +1125,8 @@ mod transaction_tests {
     }
 
     #[tokio::test]
-    async fn change_password_deferred_mirror_does_not_jump_preceding_after_hook_failure() {
+    async fn change_password_deferred_mirror_runs_after_an_ordinary_after_hook_failure() {
+        use alibi_core::store::CacheAdapter;
         for failure in [Failure::AfterDelete, Failure::AfterUpdate] {
             let cache = RecordingCache::new(false);
             let fixture =
@@ -1133,16 +1134,11 @@ mod transaction_tests {
             let (request, response) = fixture.change(Some(true)).await;
             assert!(response.is_err());
             fixture.assert_password("hash:NewPassword123!").await;
-            assert_eq!(
-                fixture
-                    .raw
-                    .get_user_sessions(&fixture.user.id)
-                    .await
-                    .unwrap()
-                    .len(),
-                1
-            );
-            assert!(cache.writes.lock().unwrap().is_empty());
+            let sessions = fixture.raw.get_user_sessions(&fixture.user.id).await.unwrap();
+            assert_eq!(sessions.len(), 1);
+            let session = SessionView::from(&sessions[0]);
+            assert_eq!(*cache.writes.lock().unwrap(), [session.token.clone()]);
+            assert!(cache.get(&session.token).await.unwrap().is_some());
             assert_unpublished(&request);
         }
     }
@@ -1345,19 +1341,16 @@ mod transaction_tests {
             let session =
                 TestSession::from_secondary_snapshot(snapshot["session"].clone().into()).unwrap();
             assert_eq!(session.token(), token);
-            for error in [
-                fixture.ctx.database.get_session(&token).await.unwrap_err(),
+            assert!(fixture.ctx.database.get_session(&token).await.unwrap().is_none());
+            assert!(
                 fixture
                     .ctx
                     .database
                     .get_session_user(&token)
                     .await
-                    .unwrap_err(),
-            ] {
-                assert!(
-                    matches!(error, AuthError::Internal(message) if message == "Secondary session owner is absent")
-                );
-            }
+                    .unwrap()
+                    .is_none()
+            );
             cache
                 .set(
                     &format!("revoked-sessions-before-{}", fixture.user.id),

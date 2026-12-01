@@ -98,6 +98,23 @@ pub trait AuthTransaction<S: AuthSchema>: Send + Sync {
             "Transactional SCIM Group patching is unsupported",
         ))
     }
+    /// A patch may supply the keys selected from the transaction-owned Group.
+    /// The caller can recheck those keys after rollback.
+    async fn patch_scim_group_recording_claims(
+        &self,
+        id: &str,
+        connection: &str,
+        domain: &str,
+        patch: crate::store::ScimGroupPatch,
+        roles: bool,
+        _claims: &mut Option<crate::store::ScimGroupKeyClaims>,
+    ) -> AuthResult<(
+        crate::store::ScimGroupRecord,
+        Vec<crate::store::ScimProjectionPreparedUser>,
+    )> {
+        self.patch_scim_group(id, connection, domain, patch, roles)
+            .await
+    }
     async fn replace_scim_group(
         &self,
         _id: &str,
@@ -754,6 +771,38 @@ pub enum AfterCommitErrorPolicy {
 }
 #[async_trait]
 pub trait TransactionStore<S: AuthSchema>: Send + Sync {
+    /// Identify the adapter in schema validation diagnostics.
+    fn schema_adapter_id(&self) -> &'static str {
+        "custom"
+    }
+
+    /// Whether this adapter provides a live schema check.
+    fn supports_schema_check(&self) -> bool {
+        false
+    }
+
+    /// Check the tables required by this store. Adapters implementing a check
+    /// should also return true from [`Self::supports_schema_check`].
+    async fn check_schema(&self) -> AuthResult<()> {
+        Err(crate::AuthError::not_implemented(format!(
+            "Schema validation is not available for adapter \"{}\".",
+            self.schema_adapter_id()
+        )))
+    }
+
+    /// Check the core schema and the physical tables contributed by installed plugins.
+    async fn check_schema_tables(
+        &self,
+        _tables: &[crate::store::schema_validation::ExpectedTable],
+    ) -> AuthResult<()> {
+        self.check_schema().await
+    }
+
+    /// Optional Stripe model operations owned by the database adapter.
+    fn stripe_subscriptions(&self) -> Option<&dyn crate::store::StripeSubscriptionStore> {
+        None
+    }
+
     async fn transaction_boxed(
         &self,
         work: Box<TransactionWork<S>>,

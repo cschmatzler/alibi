@@ -75,6 +75,16 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
     /// Routes that this plugin handles
     fn routes(&self) -> Vec<AuthRoute>;
 
+    /// Physical tables and columns required by this installed plugin.
+    fn schema_tables(&self) -> Vec<crate::store::schema_validation::ExpectedTable> {
+        Vec::new()
+    }
+
+    /// Extra trusted origins contributed by an installed integration.
+    fn trusted_origins(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
+
     /// Ordered rate-limit policies supplied by this installed plugin.
     fn rate_limits(&self) -> Vec<crate::middleware::rate_limit::PluginRateLimit> {
         Vec::new()
@@ -87,6 +97,12 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
 
     /// Installed logical-call hooks, in this plugin's registration order.
     fn endpoint_hooks(&self) -> Vec<&dyn crate::endpoint::EndpointHook<S>> {
+        Vec::new()
+    }
+
+    /// Logical endpoint hooks for HTTP. Opt in when the hook handles the same
+    /// logical values on both transports and has no legacy HTTP implementation.
+    fn http_endpoint_hooks(&self) -> Vec<&dyn crate::endpoint::EndpointHook<S>> {
         Vec::new()
     }
 
@@ -162,6 +178,18 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
     /// Called when the plugin is initialized
     async fn on_init(&self, _ctx: &mut AuthInitContext<S>) -> AuthResult<()> {
         Ok(())
+    }
+
+    /// Declare that this plugin implements a physical HTTP request hook.
+    /// This enables its OpenTelemetry span for instances using instrumentation.
+    fn instruments_http_request(&self) -> bool {
+        false
+    }
+
+    /// Declare that this plugin implements a physical HTTP response hook.
+    /// This enables its OpenTelemetry span for instances using instrumentation.
+    fn instruments_http_response(&self) -> bool {
+        false
     }
 
     /// Inspect the original physical HTTP request before routing, body parsing,

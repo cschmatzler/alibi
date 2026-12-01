@@ -1,10 +1,15 @@
 import { apiKey } from "@better-auth/api-key";
+import { electron } from "@better-auth/electron";
+import { expo } from "@better-auth/expo";
+import { memoryAdapter } from "@better-auth/memory-adapter";
 import { passkey } from "@better-auth/passkey";
+import { stripe } from "@better-auth/stripe";
 import { betterAuth } from "better-auth";
 import { createAuthEndpoint } from "better-auth/api";
 import {
   admin,
   deviceAuthorization,
+  emailOTP,
   jwt,
   lastLoginMethod,
   multiSession,
@@ -17,6 +22,7 @@ import {
   username,
 } from "better-auth/plugins";
 import type { Database } from "better-sqlite3";
+import Stripe from "stripe";
 import { z } from "zod";
 
 const documentationPlugin = () => ({
@@ -163,10 +169,14 @@ export const OPEN_API_PROFILES = [
   "openapi-disabled",
   "openapi-jwt",
   "openapi-username",
+  "openapi-email-otp",
   "openapi-custom-schema",
   "openapi-plugins",
   "openapi-plugins-teams",
   "openapi-plugins-configured",
+  "openapi-plugins-stripe-webhook",
+  "openapi-plugins-stripe",
+  "openapi-plugins-stripe-organization",
 ] as const;
 
 export function openApiProfiles(port: number, database: Database) {
@@ -196,6 +206,7 @@ export function openApiProfiles(port: number, database: Database) {
   );
   return new Map(
     OPEN_API_PROFILES.map((name) => {
+      const withStripe = name.startsWith("openapi-plugins-stripe");
       const options =
         name === "openapi-configured"
           ? { path: "/docs", theme: "moon" as const, nonce: "fixture-reference-nonce" }
@@ -245,13 +256,16 @@ export function openApiProfiles(port: number, database: Database) {
                             getNonce: async () => "OpenApiDocumentationNonce",
                             verifyMessage: async () => false,
                           }),
+                          electron(),
+                          expo(),
                         ]
                       : [];
       const auth = betterAuth({
         baseURL: `http://localhost:${port}`,
         basePath: `/__test/profiles/${name}/api/auth`,
         secret: "fixture-open-api-only-secret-at-least-32-chars",
-        database,
+        database: withStripe ? memoryAdapter({}) : database,
+        rateLimit: { enabled: false },
         ...(name === "openapi-minimal"
           ? {}
           : {
@@ -287,7 +301,26 @@ export function openApiProfiles(port: number, database: Database) {
           ...(name === "openapi-configured" ? ["/error"] : []),
           ...(name === "openapi-jwt" ? ["/jwks", "/token"] : []),
         ],
-        plugins: [...extra, openAPI(options)],
+        plugins: [
+          ...extra,
+          ...(name === "openapi-email-otp"
+            ? [emailOTP({ sendVerificationOTP: async () => {} })]
+            : []),
+          ...(withStripe
+            ? [
+                stripe({
+                  stripeClient: new Stripe("sk_test_compat_fixture"),
+                  stripeWebhookSecret: "whsec_compat_fixture",
+                  subscription:
+                    name === "openapi-plugins-stripe-webhook"
+                      ? { enabled: false }
+                      : { enabled: true, plans: [] },
+                  organization: { enabled: name === "openapi-plugins-stripe-organization" },
+                }),
+              ]
+            : []),
+          openAPI(options),
+        ],
       });
       return [name, auth] as const;
     }),

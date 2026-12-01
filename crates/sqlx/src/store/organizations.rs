@@ -178,11 +178,7 @@ where
             assignments.push(("logo", logo.into()));
         }
         if let Some(metadata) = update.metadata {
-            let metadata = JsonMetadata::for_backend(
-                alibi_core::utils::json::to_js_value(&metadata)?,
-                backend,
-            )?;
-            assignments.push(("metadata", metadata.into_sql_value()));
+            assignments.push(("metadata", metadata_patch(metadata, backend)?));
         }
         let mut additional = ActiveRow::new();
         self.organization_models
@@ -342,15 +338,17 @@ fn apply_organization_update(
         active.set("logo", logo);
     }
     if let Some(metadata) = update.metadata {
-        active.set(
-            "metadata",
-            Some(JsonMetadata::for_backend(
-                alibi_core::utils::json::to_js_value(&metadata)?,
-                backend,
-            )?)
-            .into_sql_value(),
-        );
+        active.set("metadata", metadata_patch(metadata, backend)?);
     }
 
     Ok(active)
+}
+
+fn metadata_patch(metadata: serde_json::Value, backend: Engine) -> AuthResult<SqlValue> {
+    if backend == Engine::Postgres && metadata.is_null() {
+        // The organization adapter stringifies a supplied null. Preserve it
+        // as JSON null for native JSON columns and as "null" for text columns.
+        return Ok(SqlValue::Json(Some(Box::new(metadata))));
+    }
+    Ok(JsonMetadata::for_backend(metadata.into(), backend)?.into_sql_value())
 }

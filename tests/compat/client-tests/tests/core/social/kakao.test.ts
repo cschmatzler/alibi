@@ -114,13 +114,24 @@ async function callback(
   const path =
     authProfilePath(mode) +
     `/callback/kakao?code=fixture-code&state=${encodeURIComponent(url.searchParams.get("state")!)}`;
-  return {
-    actor,
-    start,
-    url,
-    path,
-    response: await actor.fetch(ctx.baseURL + path, { redirect: "manual" }),
-  };
+  const startedAt = Date.now();
+  const response = await actor.fetch(ctx.baseURL + path, { redirect: "manual" });
+  return { actor, start, url, path, response, startedAt, finishedAt: Date.now() };
+}
+
+function dateValue(value: unknown): number {
+  return value instanceof Date ? value.getTime() : Date.parse(String(value));
+}
+
+function checkedDates(row: Row, basis: Row, fields: string[]) {
+  const output = { ...row };
+  for (const field of fields) {
+    const time = dateValue(output[field]);
+    expect(Number.isFinite(time)).toBe(true);
+    expect(time).toBe(dateValue(basis[field]));
+    delete output[field];
+  }
+  return { ...output, checkedDates: fields };
 }
 
 for (const mode of [
@@ -290,7 +301,9 @@ for (const mode of ["default", "public", "mapped", "configured-endpoint", "clien
       expect(await state(ctx)).toEqual(after);
       expect(await receipts(ctx)).toHaveLength(2);
 
+      const refreshStartedAt = Date.now();
       const refreshed = await flow.actor.client.refreshToken({ accountId: account.id });
+      const refreshFinishedAt = Date.now();
       expect(refreshed.error).toBeNull();
 
       const rotated = await state(ctx);
@@ -327,18 +340,67 @@ for (const mode of ["default", "public", "mapped", "configured-endpoint", "clien
       expect(final.sessions).toEqual(other.before.sessions);
       expect(await receipts(ctx)).toEqual(requests);
 
+      const persistedSession = after.sessions.find((row) => row.id === session.data!.session.id)!;
+      const refreshedAccount = rotated.accounts.find((row) => row.id === account.id)!;
+      expect(persistedSession).toMatchObject({
+        userId: user.id,
+        token: session.data!.session.token,
+      });
+      expect(refreshed.data!.accessToken).toBe(refreshedAccount.accessToken);
+      expect(refreshedAccount.createdAt).toBe(account.createdAt);
+      const within = (time: number, start: number, end: number) => {
+        expect(time).toBeGreaterThanOrEqual(start);
+        expect(time).toBeLessThanOrEqual(end);
+      };
+      for (const row of [user, account, persistedSession]) {
+        for (const name of ["createdAt", "updatedAt"]) {
+          within(dateValue(row[name]), flow.startedAt, flow.finishedAt);
+        }
+      }
+      within(dateValue(account.accessTokenExpiresAt) - 3_600_000, flow.startedAt, flow.finishedAt);
+      within(dateValue(persistedSession.expiresAt) - 604_800_000, flow.startedAt, flow.finishedAt);
+      within(
+        dateValue(refreshedAccount.accessTokenExpiresAt) - 1_800_000,
+        refreshStartedAt,
+        refreshFinishedAt,
+      );
+      within(dateValue(refreshedAccount.updatedAt), refreshStartedAt, refreshFinishedAt);
+
+      const userDates = ["createdAt", "updatedAt"];
+      const sessionDates = [...userDates, "expiresAt"];
+      const accountDates = [...userDates, "accessTokenExpiresAt"];
+      const projectState = (snapshot: Stored, credentials: Row) => ({
+        users: snapshot.users.map((row) =>
+          row.id === user.id ? checkedDates(row, user, userDates) : row,
+        ),
+        sessions: snapshot.sessions.map((row) =>
+          row.id === persistedSession.id ? checkedDates(row, persistedSession, sessionDates) : row,
+        ),
+        accounts: snapshot.accounts.map((row) =>
+          row.id === account.id ? checkedDates(row, credentials, accountDates) : row,
+        ),
+      });
       return {
         before: other.before,
         start: ctx.snapshot(flow.start),
         callback: { status: flow.response.status, location: flow.response.headers.get("location") },
-        session: ctx.snapshot(session),
-        after,
+        session: ctx.snapshot({
+          ...session,
+          data: {
+            user: checkedDates(session.data!.user, user, userDates),
+            session: checkedDates(session.data!.session, persistedSession, sessionDates),
+          },
+        }),
+        after: projectState(after, account),
         mapper,
         denied: ctx.snapshot(denied),
-        refreshed: ctx.snapshot(refreshed),
-        rotated,
+        refreshed: ctx.snapshot({
+          ...refreshed,
+          data: checkedDates(refreshed.data!, refreshedAccount, ["accessTokenExpiresAt"]),
+        }),
+        rotated: projectState(rotated, refreshedAccount),
         signedOut: ctx.snapshot(signedOut),
-        final,
+        final: projectState(final, refreshedAccount),
         receipts: requests,
       };
     },

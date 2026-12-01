@@ -377,6 +377,7 @@ mod secondary {
     backend_tests!(
         secondary_session_modes_keep_cache_authority_and_physical_database_effects,
         secondary_expiry_and_malformed_credentials_never_fall_back_to_a_preserved_audit_row,
+        secondary_bulk_fallback_returns_every_requested_token,
         transactional_secondary_issuance_and_scope_keep_actual_cache_partial_effects_on_rollback,
         failed_http_secondary_issuance_rolls_back_sql_and_exposes_no_cookie,
         bulk_revocation_rejects_lost_index_entries_without_revoking_new_sessions,
@@ -385,11 +386,43 @@ mod secondary {
     postgres_tests!(
         secondary_session_modes_keep_cache_authority_and_physical_database_effects,
         secondary_expiry_and_malformed_credentials_never_fall_back_to_a_preserved_audit_row,
+        secondary_bulk_fallback_returns_every_requested_token,
         transactional_secondary_issuance_and_scope_keep_actual_cache_partial_effects_on_rollback,
         bulk_revocation_rejects_lost_index_entries_without_revoking_new_sessions
     );
     use alibi::store::{CacheAdapter, MemoryCacheAdapter};
     use std::sync::Arc;
+
+    async fn secondary_bulk_fallback_returns_every_requested_token<B: Backend>(
+        db: Db,
+    ) -> TestResult {
+        let cache = Arc::new(MemoryCacheAdapter::new());
+        let mut config =
+            AuthConfig::new("secondary-session-fixture-secret-at-least-32").base_url(ORIGIN);
+        config.session.secondary_storage = Some(cache.clone());
+        config.session.store_in_database = true;
+        config.advanced.database.default_find_many_limit = 1;
+        let (auth, _db) = fixture_with_config::<B>(db, config).await;
+        let (_, first, _) = issued(&auth, "first@secondary.fixture.test").await;
+        let (_, second, _) = issued(&auth, "second@secondary.fixture.test").await;
+        let (_, cached, _) = issued(&auth, "cached@secondary.fixture.test").await;
+        cache.delete(&first).await?;
+        cache.delete(&second).await?;
+        assert!(cache.get(&cached).await?.is_some());
+
+        let tokens = [
+            second.clone(),
+            cached.clone(),
+            first.clone(),
+            second.clone(),
+        ];
+        let rows = auth.store().get_sessions_by_tokens_record(&tokens).await?;
+        assert_eq!(
+            rows.iter().map(AuthSession::token).collect::<Vec<_>>(),
+            [second.as_str(), cached.as_str(), first.as_str()]
+        );
+        Ok(())
+    }
 
     async fn mode<B: Backend>(
         db: Db,

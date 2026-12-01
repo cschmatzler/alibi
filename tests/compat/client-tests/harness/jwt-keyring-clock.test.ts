@@ -20,6 +20,92 @@ type Key = {
 };
 type State = { keys: Key[]; events: { operation: string; key?: Omit<Key, "id"> }[] };
 
+async function captureOverrides(role: string, delay: number) {
+  const fixture = await startFixture({
+    directory: `/tmp/better-auth-keyring-override-${crypto.randomUUID()}`,
+    runId: crypto.randomUUID(),
+    role,
+    inventoryPath: "/tmp/better-auth-keyring-clock-unused-inventory.json",
+  });
+  try {
+    const traces: TraceEntry[] = [];
+    const transport = createTracingFetch(fixture.url, "owner", traces);
+    const startedAt = Date.now();
+    await setTimeout(delay);
+    const observations = [];
+    for (const profile of ["jwt-keyring-plain", "jwt-keyring-claims"]) {
+      const control = async (operation: string, fields = {}) => {
+        const response = await transport(`${fixture.url}/__test/jwt-keyring`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ profile, operation, ...fields }),
+        });
+        expect(response.ok).toBe(true);
+        return response.json();
+      };
+      await control("reset");
+      const response = (await control("api-sign-overrides", {
+        payload: {
+          sub: "keyring-clock-owner",
+          ...(profile === "jwt-keyring-plain" ? { exp: 4102444800 } : {}),
+        },
+        absentRequest: true,
+      })) as { token: string };
+      const jwks = await transport(`${fixture.url}/__test/profiles/${profile}/api/auth/jwks`);
+      expect(jwks.ok).toBe(true);
+      const { keys } = (await jwks.json()) as { keys: JWK[] };
+      const state = (await control("state")) as State;
+      expect(state.keys[0]?.id).toBe(keys[0]?.kid);
+      const { payload } = await jwtVerify(response.token, await importJWK(keys[0]!));
+      observations.push({ state, payload });
+    }
+    return {
+      startedAt,
+      finishedAt: Date.now(),
+      baseURL: fixture.url,
+      windows: traces.map((trace) => trace[requestWindow]),
+      value: { observation: observations, traces },
+    };
+  } finally {
+    await fixture.stop();
+  }
+}
+
+test("server-only keyring defaults require the actual signing clock and a signed publication", async () => {
+  const left = await captureOverrides("source-left", 0);
+  const right = await captureOverrides("source-right", 3000);
+  const context = {
+    leftBaseURL: left.baseURL,
+    rightBaseURL: right.baseURL,
+    leftStartedAt: left.startedAt,
+    rightStartedAt: right.startedAt,
+    leftFinishedAt: left.finishedAt,
+    rightFinishedAt: right.finishedAt,
+    leftRequestWindows: left.windows,
+    rightRequestWindows: right.windows,
+  } satisfies ComparisonContext;
+  expect(compareValues(left.value, right.value, context)).toEqual([]);
+
+  for (const change of ["clock", "signature"] as const) {
+    const altered = structuredClone(context);
+    for (const window of altered.rightRequestWindows) {
+      if (window?.jwtKeyringInput?.operation !== "api-sign-overrides") continue;
+      if (change === "clock") {
+        window.startedAt += 60000;
+        window.finishedAt += 60000;
+      } else {
+        const receipt = window.controlObservation!;
+        const body = receipt.body as { token: string };
+        body.token = body.token.slice(0, body.token.lastIndexOf(".") + 1) + "AA";
+        receipt.digest = createHash("sha256").update(JSON.stringify(body)).digest("hex");
+      }
+    }
+    const diffs = compareValues(left.value, right.value, altered);
+    expect(diffs.some((diff) => diff.path === "observation.0.state.keys.0.createdAt")).toBe(true);
+    expect(diffs.some((diff) => diff.path === "observation.1.payload.exp")).toBe(true);
+  }
+});
+
 async function capture(role: string, delay: number, profile: string) {
   const authPath = `/__test/profiles/${profile}/api/auth`;
   const fixture = await startFixture({

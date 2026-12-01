@@ -756,6 +756,12 @@ fn mock_oauth_plugin_at(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--telemetry-project-probe") {
+        let mode = args.next().ok_or("Missing telemetry project probe mode")?;
+        println!("{}", fixtures::telemetry_fixture::project_process(&mode).await?);
+        return Ok(());
+    }
     backend::init_tracing();
 
     let port: u16 = std::env::var("PORT")
@@ -867,6 +873,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             outbox: reset_outbox.clone(),
             mode: reset_password_mode.clone(),
         }),
+        || {
+            mock_oauth_plugin(
+                port,
+                social_profile.clone(),
+                social_id_token_valid.clone(),
+                oauth_refresh_mode.clone(),
+            )
+        },
     )
     .await?;
     let (api_key_storage_router, api_key_storage_reset) =
@@ -1310,14 +1324,60 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sso_router = fixtures::sso_fixture::router(&config, reset_database.clone()).await?;
     let oauth_provider_router =
         fixtures::oauth_provider_fixture::router(&config, reset_database.clone()).await?;
+    let expo_router = fixtures::expo_fixture::router(&config, reset_database.clone()).await?;
+    let electron_router =
+        fixtures::electron_fixture::router(&config, reset_database.clone()).await?;
+    let (stripe_router, stripe_reset) =
+        fixtures::stripe_fixture::router(&config, reset_database.clone()).await?;
+    let memory_adapter_router = fixtures::memory_adapter_fixture::router(&config).await?;
+    let cimd_router =
+        fixtures::cimd_discovery_fixture::router(&config, reset_database.clone()).await?;
+    let mcp_resource = "https://mcp.fixture.test/mcp/";
+    let mut mcp_jwt = alibi::plugins::jwt::JwtPluginConfig::default();
+    mcp_jwt.claims.issuer = Some("https://issuer.fixture.test/mcp".into());
+    let mcp_jwt = alibi::plugins::jwt::JwtPlugin::with_config(mcp_jwt);
+    let mcp_provider = alibi::plugins::OAuthProviderPlugin::with_mcp_resource(
+        alibi::plugins::OAuthProviderConfig {
+            scopes: ["openid", "offline_access", "mcp:read"]
+                .map(str::to_owned)
+                .into(),
+            resources: vec![serde_json::json!({
+                "identifier": mcp_resource,
+                "dpopBoundAccessTokensRequired": true
+            })],
+            ..Default::default()
+        },
+        mcp_resource,
+        None,
+    )?;
+    let mcp_auth = Arc::new(
+        AuthBuilder::<TestSchema>::new(config.clone())
+            .store(backend::store::<TestSchema>(
+                config.clone(),
+                reset_database.clone(),
+            ))
+            .plugin(mcp_jwt.clone())
+            .plugin(mcp_provider)
+            .build()
+            .await?,
+    );
+    let mcp_admission_router = fixtures::mcp_admission_fixture::router(mcp_auth.clone(), mcp_jwt)?;
+    let mcp_router: Router = mcp_auth.clone().axum_router().with_state(mcp_auth);
 
     let database_delete_hooks_router =
         fixtures::delete_hooks_fixture::router(&config, reset_database.clone()).await?;
     let factor_table_router =
         fixtures::two_factor_table_fixture::router(&config, reset_database.clone()).await?;
-    let postgres_schema_router = fixtures::postgres_schema_fixture::router(&config).await?;
+    let (postgres_schema_router, postgres_schema_reset) =
+        fixtures::postgres_schema_fixture::router(&config).await?;
     let app = Router::new()
         .merge(lifecycle_controls)
+        .merge(fixtures::instrumentation_fixture::router(config.clone()))
+        .merge(fixtures::telemetry_fixture::router())
+        .merge(fixtures::schema_validation_fixture::router(config.clone()))
+        .merge(fixtures::test_utils_fixture::router(config.clone()))
+        .merge(fixtures::cli_secret_fixture::router())
+        .merge(fixtures::redis_storage_fixture::router())
         .merge(organization_timestamp_fixture::router(
             reset_database.clone(),
         ))
@@ -1325,6 +1385,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(device_fixture::router(reset_database.clone()))
         .merge(invitation_fixture::router(reset_database.clone()))
         .route("/__health", get(health_check))
+        .route("/api/auth/__test/i18n/dictionaries", get(i18n_dictionaries))
+        .route("/api/auth/__test/i18n/options", post(i18n_options))
+        .route("/api/auth/__test/i18n/direct", post(i18n_direct))
         .route("/__test/server-api/passkey-auth-options", post(move |Json(input): Json<serde_json::Value>| {
             let auth = auth_for_passkey_auth_options.clone();
             async move {
@@ -1965,6 +2028,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(move || {
                 let ott_reset = ott_reset.clone();
                 let scim_reset = scim_reset.clone();
+                let stripe_reset = stripe_reset.clone();
                 let api_key_storage_reset = api_key_storage_reset.clone();
                 let verification_storage_reset = verification_storage_reset.clone();
                 let user_validation_app = user_validation_app.clone();
@@ -2019,9 +2083,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let invitation_acceptance_reset = invitation_acceptance_reset.clone();
                 let invitation_lifecycle_reset = invitation_lifecycle_reset.clone();
                 let anonymous_reset = anonymous_reset.clone();
+                let postgres_schema_reset = postgres_schema_reset.clone();
                 async move {
                     ott_reset.reset();
                     scim_reset().await;
+                    if let Err(error) = stripe_reset.reset().await {
+                        return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"message":error.to_string()})));
+                    }
                     if let Err(error)=fixtures::application_device_grant_fixture::reset(&database).await {return (axum::http::StatusCode::INTERNAL_SERVER_ERROR,Json(serde_json::json!({"message":error.to_string()})));}
                     api_key_storage_reset.reset().await;
                     railway_reset.reset().await;
@@ -2071,6 +2139,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     registration_receipts.reset();
                     passkey_auth_events.lock().unwrap().clear();
                     backup_receipts.reset();
+                    if let Err(error) = postgres_schema_reset.reset().await {
+                        return (
+                            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(serde_json::json!({ "message": error.to_string() })),
+                        );
+                    }
                     if let Err(error) = reset_database_state(&database).await {
                         return (
                             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -2755,6 +2829,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(user_lifecycle_router)
         .merge(open_api_router)
         .merge(oauth_provider_router)
+        .merge(expo_router)
+        .merge(electron_router)
+        .merge(stripe_router)
+        .merge(memory_adapter_router)
+        .merge(cimd_router)
+        .merge(fixtures::cimd_validation_fixture::router())
+        .merge(mcp_admission_router)
+        .route(
+            "/__test/mcp/jwks",
+            get({
+                let auth = mcp_router.clone();
+                move || async move {
+                    use tower::ServiceExt;
+                    auth.oneshot(
+                        axum::http::Request::get("/api/auth/jwks")
+                            .body(axum::body::Body::empty())
+                            .expect("static request is valid"),
+                    )
+                    .await
+                    .expect("auth router is infallible")
+                }
+            }),
+        )
+        .route_service(
+            "/.well-known/oauth-protected-resource",
+            mcp_router.clone().into_service(),
+        )
+        .route_service(
+            "/.well-known/oauth-protected-resource/mcp",
+            mcp_router.into_service(),
+        )
         .merge(sso_router)
         .merge(scim_router)
         .merge(sso_date_router)
@@ -2817,6 +2922,134 @@ async fn shutdown_signal() {
 /// refuses to compare against a reference server reporting another version.
 const UPSTREAM_VERSION: &str = "1.7.29";
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct I18nOptionsProbe {
+    translations: std::collections::BTreeMap<String, alibi::plugins::i18n::TranslationDictionary>,
+    default_locale: Option<String>,
+}
+
+async fn i18n_options(Json(input): Json<I18nOptionsProbe>) -> Json<serde_json::Value> {
+    use alibi::plugins::i18n::{I18nPlugin, LocaleDetectionStrategy};
+    use serde_json::json;
+
+    match I18nPlugin::<TestSchema>::new(input.translations) {
+        Ok(mut plugin) => {
+            if let Some(locale) = input.default_locale {
+                plugin.default_locale = locale;
+            }
+            let detection: Vec<_> = plugin
+                .detection
+                .iter()
+                .map(|strategy| match strategy {
+                    LocaleDetectionStrategy::Header => "header",
+                    LocaleDetectionStrategy::Cookie => "cookie",
+                    LocaleDetectionStrategy::Session => "session",
+                    LocaleDetectionStrategy::Callback => "callback",
+                })
+                .collect();
+            Json(json!({
+                "defaultLocale": plugin.default_locale,
+                "detection": detection,
+                "localeCookie": plugin.locale_cookie,
+                "userLocaleField": plugin.user_locale_field,
+            }))
+        }
+        Err(AuthError::Internal(message)) => Json(json!({ "error": message })),
+        Err(error) => Json(json!({ "error": error.to_string() })),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct I18nDirectProbe {
+    #[serde(flatten)]
+    options: I18nOptionsProbe,
+    callback_locale: Option<String>,
+}
+
+struct I18nRequestlessLocale(String);
+
+#[async_trait::async_trait]
+impl alibi::plugins::i18n::GetLocale<alibi::store::StatelessSchema> for I18nRequestlessLocale {
+    async fn get_locale(
+        &self,
+        call: &alibi::endpoint::EndpointCall,
+        _: &alibi::AuthContext<alibi::store::StatelessSchema>,
+    ) -> AuthResult<Option<String>> {
+        Ok(call.request().is_none().then(|| self.0.clone()))
+    }
+}
+
+async fn i18n_direct(Json(input): Json<I18nDirectProbe>) -> axum::response::Response {
+    use alibi::endpoint::{EndpointOptions, EndpointResponse, ServerEndpoint};
+    use alibi::plugins::i18n::{I18nPlugin, LocaleDetectionStrategy};
+
+    let run = async {
+        let mut plugin = I18nPlugin::new(input.options.translations)?;
+        if let Some(locale) = input.options.default_locale {
+            plugin.default_locale = locale;
+        }
+        if let Some(locale) = input.callback_locale {
+            plugin.detection = vec![LocaleDetectionStrategy::Callback];
+            plugin.get_locale = Some(Arc::new(I18nRequestlessLocale(locale)));
+        }
+        let config = AuthConfig::new("alibi-parity-synthetic-probe-secret-42")
+            .base_url("http://localhost:3000");
+        let auth = AuthBuilder::in_memory(config)
+            .rate_limit(RateLimitConfig::new().enabled(false))
+            .plugin(EmailPasswordPlugin::new())
+            .plugin(plugin)
+            .build()
+            .await?;
+        let endpoint = ServerEndpoint::<Value>::new("email-password", "signInEmail")
+            .with_body(&json!({ "email": "missing@example.test", "password": "wrongpassword" }))?;
+        match auth
+            .dispatch_endpoint(endpoint, EndpointOptions::default())
+            .await
+        {
+            Ok(output) => output.into_response(),
+            Err(error) => {
+                let mut response = EndpointResponse::error(error.error);
+                if let Some(body) = error.body {
+                    response = response.with_error_body(*body);
+                }
+                response.to_response()
+            }
+        }
+    };
+    match run.await {
+        Ok(response) => response.into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
+async fn i18n_dictionaries()
+-> Result<Json<std::collections::BTreeMap<String, String>>, axum::http::StatusCode> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+
+    let dictionaries = alibi::plugins::i18n::locales()
+        .into_iter()
+        .map(|(locale, dictionary)| {
+            let bytes = serde_json::to_vec(&dictionary)?;
+            Ok((locale, URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))))
+        })
+        .collect::<Result<_, serde_json::Error>>()
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(dictionaries))
+}
+
 async fn health_check() -> impl IntoResponse {
-    axum::Json(serde_json::json!({ "ok": true, "upstreamVersion": UPSTREAM_VERSION }))
+    let backend = if cfg!(feature = "seaorm") {
+        "seaorm"
+    } else {
+        "sqlx"
+    };
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "upstreamVersion": UPSTREAM_VERSION,
+        "backend": backend,
+        "assuranceRunId": std::env::var("COMPAT_ASSURANCE_RUN_ID").ok(),
+    }))
 }
