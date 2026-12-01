@@ -279,71 +279,87 @@ fn entra_name(claims: &JsValue) -> Result<JsValue, String> {
     let name = name_part(&["given_name", "givenname"])?
         .concat(&" ".into())
         .concat(&name_part(&["family_name", "familyname"])?);
-    let name = name.to_utf8().map_err(profile_exception)?;
-    let trimmed = alibi_core::utils::javascript::trim(&name);
-    Ok(if trimmed.is_empty() {
+    let name = name.trim_matches(alibi_core::utils::javascript::is_whitespace);
+    Ok(if name.is_empty() {
         JsValue::Undefined
     } else {
-        JsValue::String(trimmed.into())
+        JsValue::String(name)
     })
 }
 
-fn entra_oid(token: &JsValue) -> Result<&str, String> {
-    token
+fn entra_token_profile(token: &JsValue) -> Result<JsObject, String> {
+    let oid = token
         .get("oid")
-        .and_then(JsValue::as_str)
-        .filter(|oid| !alibi_core::utils::javascript::trim(oid).is_empty())
-        .ok_or_else(|| "Microsoft profile has no object ID".into())
-}
-
-fn entra_profile(token: &JsValue, remote: Option<JsValue>) -> Result<JsObject, String> {
-    let oid = entra_oid(token)?;
-    let remote = remote
-        .filter(|remote| {
-            token
-                .get("sub")
-                .and_then(JsValue::as_str)
-                .is_some_and(|sub| remote.get("sub").and_then(JsValue::as_str) == Some(sub))
+        .and_then(JsValue::as_js_string)
+        .filter(|oid| {
+            !oid.trim_matches(alibi_core::utils::javascript::is_whitespace)
+                .is_empty()
         })
-        .unwrap_or(JsValue::Undefined);
-    let email_claim = present(token.get("email")).or_else(|| present(remote.get("email")));
+        .ok_or("Microsoft profile has no object ID")?;
+    let name = entra_name(token)?;
+    let email_claim = present(token.get("email"));
     let email = if let Some(email) = email_claim {
         email.clone()
     } else {
+        let oid = oid
+            .as_str()
+            .ok_or_else(|| profile_exception("Invalid placeholder email"))?;
         let generated = format!("{oid}@microsoft-entra-id.placeholder.invalid");
         if !crate::authentication_helpers::is_valid_email(&generated) {
             return Err(profile_exception("Invalid placeholder email"));
         }
         JsValue::String(generated.into())
     };
-    let verified = if (matches!(remote, JsValue::Undefined) && email_claim.is_some_and(truthy))
-        || (!matches!(remote, JsValue::Undefined) && email_claim.is_some())
-    {
+    let verified = if email_claim.is_some_and(truthy) {
         present(token.get("email_verified"))
-            .or_else(|| present(remote.get("email_verified")))
             .cloned()
             .unwrap_or(JsValue::Bool(false))
     } else {
         JsValue::Bool(false)
     };
-    let image = present(token.get("picture"))
-        .or_else(|| present(remote.get("picture")))
-        .cloned()
-        .unwrap_or(JsValue::Undefined);
-    let name = match entra_name(token)? {
-        JsValue::Undefined => entra_name(&remote)?,
-        name => name,
-    };
-    let mut data = object_spread(remote);
-    data.extend(object_spread(token.clone()));
+    let mut data = object_spread(token.clone());
     data.extend(profile(
         "oid",
-        JsValue::String(oid.into()),
+        JsValue::String(oid.clone()),
         name,
         email,
-        image,
+        field(token, "picture"),
         verified,
     ));
+    Ok(data)
+}
+
+fn entra_profile_with_remote(
+    token: &JsValue,
+    mut token_profile: JsObject,
+    remote: Option<JsValue>,
+) -> Result<JsObject, String> {
+    let Some(remote) = remote.filter(|remote| {
+        token
+            .get("sub")
+            .and_then(JsValue::as_js_string)
+            .is_some_and(|sub| remote.get("sub").and_then(JsValue::as_js_string) == Some(sub))
+    }) else {
+        return Ok(token_profile);
+    };
+    let email_claim = present(token.get("email")).or_else(|| present(remote.get("email")));
+    if let Some(email) = email_claim {
+        let verified = present(token.get("email_verified"))
+            .or_else(|| present(remote.get("email_verified")))
+            .cloned()
+            .unwrap_or(JsValue::Bool(false));
+        token_profile.insert("email".into(), email.clone());
+        token_profile.insert("emailVerified".into(), verified);
+    }
+    if present(token_profile.get("name")).is_none() {
+        token_profile.insert("name".into(), entra_name(&remote)?);
+    }
+    let image = present(token.get("picture"))
+        .cloned()
+        .unwrap_or_else(|| field(&remote, "picture"));
+    token_profile.insert("image".into(), image);
+    let mut data = object_spread(remote);
+    data.extend(token_profile);
     Ok(data)
 }
 
@@ -386,7 +402,7 @@ fn display_profile(kind: GenericProfile, raw: JsValue) -> Result<JsObject, Strin
             field(&raw, "picture"),
             JsValue::Bool(false),
         ),
-        GenericProfile::MicrosoftEntraId => return entra_profile(&raw, None),
+        GenericProfile::MicrosoftEntraId => return entra_token_profile(&raw),
         GenericProfile::Patreon => {
             let data = field(&raw, "data");
             let id = profile_property(&data, "id")?;
@@ -405,16 +421,24 @@ fn display_profile(kind: GenericProfile, raw: JsValue) -> Result<JsObject, Strin
             field(&raw, "sub"),
             field(&raw, "name"),
             field(&raw, "email"),
-            first(&raw, &["picture", "https://slack.com/user_image_512"]),
+            present(raw.get("picture"))
+                .cloned()
+                .unwrap_or_else(|| field(&raw, "https://slack.com/user_image_512")),
             present(raw.get("email_verified"))
                 .cloned()
                 .unwrap_or(JsValue::Bool(false)),
         ),
         GenericProfile::Yandex => {
             let email = present(raw.get("default_email"))
-                .or_else(|| present(raw.pointer("/emails/0")))
-                .filter(|email| truthy(email))
-                .ok_or("Yandex profile has no email")?;
+                .cloned()
+                .unwrap_or_else(|| {
+                    field(&raw, "emails")
+                        .property("0")
+                        .unwrap_or(JsValue::Undefined)
+                });
+            if !truthy(&email) {
+                return Err("Yandex profile has no email".into());
+            }
             let avatar = raw.get("default_avatar_id").filter(|avatar| truthy(avatar));
             let image = match avatar {
                 Some(avatar) if !raw.get("is_avatar_empty").is_some_and(truthy) => JsValue::String(
@@ -424,11 +448,17 @@ fn display_profile(kind: GenericProfile, raw: JsValue) -> Result<JsObject, Strin
                 ),
                 _ => JsValue::Undefined,
             };
+            let name = first(&raw, &["display_name", "real_name", "first_name"]);
+            let name = if matches!(name, JsValue::Undefined) {
+                field(&raw, "login")
+            } else {
+                name
+            };
             (
                 "id",
                 field(&raw, "id"),
-                first(&raw, &["display_name", "real_name", "first_name", "login"]),
-                email.clone(),
+                name,
+                email,
                 image,
                 JsValue::Bool(false),
             )
@@ -461,7 +491,7 @@ impl GenericProfile {
             let Some(claims) = claims else {
                 return Err("Microsoft ID token unavailable".into());
             };
-            _ = entra_oid(&claims)?;
+            let token_profile = entra_token_profile(&claims)?;
             let remote = if has_access_token(&request) {
                 fetch_json(
                     reqwest::Client::new()
@@ -472,7 +502,7 @@ impl GenericProfile {
             } else {
                 None
             };
-            return entra_profile(&claims, remote);
+            return entra_profile_with_remote(&claims, token_profile, remote);
         }
 
         let access_token = bearer_access_token(&request)?;
@@ -625,7 +655,11 @@ mod tests {
         for (raw, property, receiver) in [
             (json!({}), "id", "undefined"),
             (json!({"data": null}), "id", "null"),
-            (json!({"data": {"id": "public-id"}}), "full_name", "undefined"),
+            (
+                json!({"data": {"id": "public-id"}}),
+                "full_name",
+                "undefined",
+            ),
             (
                 json!({"data": {"id": "public-id", "attributes": null}}),
                 "full_name",
@@ -723,6 +757,86 @@ mod tests {
     }
 
     #[test]
+    fn generic_profile_fallbacks_preserve_terminal_null_and_js_string_indices() {
+        let slack = display_profile(
+            GenericProfile::Slack,
+            json!({"sub":"slack","picture":null,"https://slack.com/user_image_512":null}).into(),
+        )
+        .unwrap();
+        assert_eq!(slack.get("image"), Some(&JsValue::Null));
+
+        let yandex = display_profile(
+            GenericProfile::Yandex,
+            json!({"id":"yandex","default_email":"yandex@example.test","display_name":null,
+                "real_name":null,"first_name":null,"login":null})
+            .into(),
+        )
+        .unwrap();
+        assert_eq!(yandex.get("name"), Some(&JsValue::Null));
+
+        for (emails, first_unit) in [
+            ("local@example.test", u16::from(b'l')),
+            ("😀suffix", 0xd83d),
+        ] {
+            let yandex = display_profile(
+                GenericProfile::Yandex,
+                json!({"id":"yandex","emails":emails}).into(),
+            )
+            .unwrap();
+            assert_eq!(
+                yandex
+                    .get("email")
+                    .and_then(JsValue::as_js_string)
+                    .map(JsString::code_units),
+                Some([first_unit].as_slice()),
+            );
+        }
+        assert!(
+            display_profile(
+                GenericProfile::Yandex,
+                json!({"default_email":"","emails":["fallback@example.test"]}).into(),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn entra_preserves_js_strings_and_resolves_token_fallback_before_userinfo() {
+        let token = alibi_core::utils::json::parse_value(
+            r#"{"oid":"known","picture":null,"given_name":"  \ud800 ","familyname":" "}"#,
+        )
+        .unwrap();
+        let data = entra_token_profile(&token).unwrap();
+        assert_eq!(data.get("image"), Some(&JsValue::Null));
+        assert_eq!(
+            data.get("name")
+                .and_then(JsValue::as_js_string)
+                .map(JsString::code_units),
+            Some([0xd800].as_slice()),
+        );
+
+        let token = JsValue::from(json!({"oid":"known","picture":null,"name":"","email":"",
+            "email_verified":true,"sub":"same"}));
+        let data = entra_token_profile(&token).unwrap();
+        assert_eq!(data.get("emailVerified"), Some(&JsValue::Bool(false)));
+        let merged = entra_profile_with_remote(
+            &token,
+            data,
+            Some(json!({"sub":"same","picture":null,"name":"Remote Name"}).into()),
+        )
+        .unwrap();
+        assert_eq!(merged.get("image"), Some(&JsValue::Null));
+        assert_eq!(merged.get("name").and_then(JsValue::as_str), Some(""));
+        assert_eq!(merged.get("email").and_then(JsValue::as_str), Some(""));
+        assert_eq!(merged.get("emailVerified"), Some(&JsValue::Bool(true)));
+
+        assert_eq!(
+            entra_token_profile(&json!({"oid":"bad id","sub":"same"}).into()).unwrap_err(),
+            profile_exception("Invalid placeholder email"),
+        );
+    }
+
+    #[test]
     fn entra_uses_object_id_and_only_merges_same_subject_profiles() {
         let token = JsValue::from(
             json!({"oid":"object-id","sub":"pairwise-subject","givenname":"Example","familyname":"Person"}),
@@ -733,13 +847,19 @@ mod tests {
         let matched = JsValue::from(
             json!({"sub":"pairwise-subject","email":"confirmed@example.com","email_verified":true,"picture":"https://profile.example/image"}),
         );
-        let fallback = JsValue::Object(entra_profile(&token, Some(foreign)).unwrap());
+        let fallback = JsValue::Object(
+            entra_profile_with_remote(&token, entra_token_profile(&token).unwrap(), Some(foreign))
+                .unwrap(),
+        );
         assert_eq!(
             fallback.get("email").and_then(JsValue::as_str),
             Some("object-id@microsoft-entra-id.placeholder.invalid")
         );
         assert_eq!(fallback.get("emailVerified"), Some(&JsValue::Bool(false)));
-        let merged = JsValue::Object(entra_profile(&token, Some(matched)).unwrap());
+        let merged = JsValue::Object(
+            entra_profile_with_remote(&token, entra_token_profile(&token).unwrap(), Some(matched))
+                .unwrap(),
+        );
         assert_eq!(
             merged.get("oid").and_then(JsValue::as_str),
             Some("object-id")
