@@ -57,7 +57,15 @@ function link(number: number) {
   return `([#${number}](${github}/pull/${number}))`;
 }
 
-async function observe(ctx: ScenarioContext, cases: { manifest: unknown; rewrites: unknown }[]) {
+async function observe(
+  ctx: ScenarioContext,
+  cases: {
+    manifest: unknown;
+    rewrites: unknown;
+    manifestSource?: string;
+    rewritesSource?: string;
+  }[],
+) {
   const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/release-render`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -407,6 +415,70 @@ compatScenario(
           })),
         ),
     );
+  },
+  [],
+  120_000,
+);
+
+compatScenario(
+  "release JSON syntax failures preserve Node diagnostics and leave output absent",
+  async (ctx) => {
+    const inputs = [
+      ["", "Unexpected end of JSON input"],
+      ["{", "Expected property name or '}' in JSON at position 1 (line 1 column 2)"],
+      ['{"x":1,}', "Expected double-quoted property name in JSON at position 7 (line 1 column 8)"],
+      [
+        '{"é😶":\r\n"A",false}',
+        "Expected double-quoted property name in JSON at position 13 (line 2 column 5)",
+      ],
+      ["-01", "Unexpected number in JSON at position 2 (line 1 column 3)"],
+      ["1e-", "Exponent part is missing a number in JSON at position 3 (line 1 column 4)"],
+      ['"\\u00z0"', "Bad Unicode escape in JSON at position 5 (line 1 column 6)"],
+      ["undefined", '"undefined" is not valid JSON'],
+      ["😶", "Unexpected token '�', \"😶\" is not valid JSON"],
+      [
+        '[true, "html", X, false, "long enough"]',
+        'Unexpected token \'X\', ...", "html", X, false, "... is not valid JSON',
+      ],
+    ] as const;
+    const cases = inputs.map(([source], index) => ({
+      manifest: manifest([entry("local", "Release fixture")]),
+      rewrites: { rewrites: [] },
+      ...(index % 2 === 0 ? { manifestSource: source } : { rewritesSource: source }),
+    }));
+    const failure = (message: string) => ({
+      code: 1,
+      body: null,
+      stdout: "",
+      diagnostic: `SyntaxError: ${message}`,
+    });
+    const observed = await assertExactJsonModel(
+      inputs.map(([, message]) => failure(message)),
+      () => observe(ctx, cases),
+    );
+    const commentSources = [inputs[2], inputs[6]] as const;
+    const comments = await assertExactJsonModel(
+      commentSources.map(([, message]) => failure(message)),
+      async () => {
+        const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/release-comment`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(
+            commentSources.map(([source]) => ({
+              mode: "wrap",
+              source: "raw",
+              version: "1.7.29",
+              head: "a".repeat(40),
+              text: "Release notes",
+              fallbacksSource: source,
+            })),
+          ),
+        });
+        expect(response.status).toBe(200);
+        return response;
+      },
+    );
+    return { observed, comments };
   },
   [],
   120_000,

@@ -103,7 +103,7 @@ fn parse_fallbacks(json: &str) -> Result<Vec<Fallback>, String> {
         format!("Invalid release-note fallbacks\n{error}")
     }
 
-    let fallbacks: Value = serde_json::from_str(json).map_err(error)?;
+    let fallbacks: Value = super::super::parse_json(json)?;
     let mut issues = Issues::default();
     let root = IssuePath::default();
     if let Some(rows) = fallbacks.as_array() {

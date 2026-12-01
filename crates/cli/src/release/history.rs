@@ -73,7 +73,7 @@ pub(super) fn prerelease_changesets(
 ) -> Result<IndexSet<String>, String> {
     let invalid =
         |message: String| format!("Invalid changeset pre-release state at {reference}\n{message}");
-    let state: Value = serde_json::from_str(content).map_err(|error| invalid(error.to_string()))?;
+    let state: Value = super::parse_json(content)?;
     let diagnostic = |expected: &str, received: Option<&Value>, path: &str| {
         let mut message = format!("✖ {}", schema_error::invalid_type(expected, received));
         if !path.is_empty() {
@@ -244,7 +244,7 @@ fn package_version(git: &Git, reference: &str) -> Result<Option<String>, String>
     let Some(content) = git.read_file(reference, PACKAGE_MANIFEST)? else {
         return Ok(None);
     };
-    let json: Value = serde_json::from_str(&content).map_err(|error| error.to_string())?;
+    let json: Value = super::parse_json(&content)?;
     Ok(json
         .get("version")
         .and_then(Value::as_str)

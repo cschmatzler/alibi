@@ -146,4 +146,26 @@ data <<STATE
 {"changesets":[null,1,"Ready",false]}
 STATE
 
+commit refs/heads/state-syntax
+committer Release Fixture <release@example.test> 1700000420 +0000
+data <<MESSAGE
+Break the changeset prerelease JSON
+MESSAGE
+from :2
+M 100644 inline .changeset/pre.json
+data <<STATE
+{"changesets":["Ready",]}
+STATE
+
+commit refs/heads/package-syntax
+committer Release Fixture <release@example.test> 1700000420 +0000
+data <<MESSAGE
+Break the package manifest JSON
+MESSAGE
+from :2
+M 100644 inline packages/better-auth/package.json
+data <<MANIFEST
+{"version":"1.7.30",}
+MANIFEST
+
 done

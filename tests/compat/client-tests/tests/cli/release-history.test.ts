@@ -57,6 +57,14 @@ compatScenario(
           "  → at changesets[3]",
         ].join("\n"),
       ),
+      stateSyntax: receipt(
+        1,
+        `SyntaxError: Unexpected token ']', ...":["Ready",]}\n" is not valid JSON`,
+      ),
+      packageSyntax: receipt(
+        1,
+        "SyntaxError: Expected double-quoted property name in JSON at position 20 (line 1 column 21)",
+      ),
       candidate: candidate("1.7.29", "a2ffc55edb7e987e6e09ec83f9c080f8319c177c"),
       published: candidate("1.7.28"),
       beta: candidate("1.8.0-beta.3", "e5eee497efc6b0a42301e98642b357cb4664209c"),

@@ -2710,6 +2710,26 @@
       ]
     },
     {
+      "id": "release-tooling-json-syntax",
+      "claim": "Malformed release manifests, rewrites, comment fallbacks, and changeset state produce the Node JSON syntax message with exit code one and leave output artifacts absent.",
+      "upstream": [
+        { "id": "git:packages/release-tooling/src/command.ts#export:7:262:runCommand" },
+        { "id": "git:packages/release-tooling/src/release-notes/render.ts#export:8936:9295:applyReleaseRewrites" },
+        { "id": "git:packages/release-tooling/src/release-notes/collect.ts#export:6152:6691:findPendingChangesets" },
+        { "id": "git:packages/release-tooling/src/release-notes/collect.ts#export:8117:8425:findUnreleasedVersionCommit" }
+      ],
+      "scenarios": [
+        "release JSON syntax failures preserve Node diagnostics and leave output absent",
+        "release checks committed changesets and finds the original version commit across retries"
+      ],
+      "mutations": [
+        "wire:f2062f8b3571c12433aafbd1",
+        "wire:1e53cbbb1edc172aa1f2f753",
+        "wire:ff0016c2faf9c066da451cab",
+        "wire:2ab34d16374f967097049cdb"
+      ]
+    },
+    {
       "id": "release-tooling-comment",
       "claim": "Release review comments preserve approved Markdown and Unicode text, carry draft or merged instructions, and report invalid workflow markers and fallback fields.",
       "upstream": [

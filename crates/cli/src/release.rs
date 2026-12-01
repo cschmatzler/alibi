@@ -108,6 +108,15 @@ pub(crate) fn run(command: Command) -> Result<(), String> {
     writeln!(stdout).map_err(|error| error.to_string())
 }
 
+fn parse_json(content: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(content).map_err(|error| {
+        alibi_core::utils::json::javascript_json_diagnostic(content).map_or_else(
+            || error.to_string(),
+            |message| format!("SyntaxError: {message}"),
+        )
+    })
+}
+
 fn parse_semver(value: &str) -> Option<Version> {
     let version = Version::parse(value).ok()?;
     (value.len() <= 256

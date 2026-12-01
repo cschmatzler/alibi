@@ -30,9 +30,7 @@ async function observeArtifact(
   const diagnostic =
     result.code === 0
       ? result.stderr.trimEnd()
-      : (result.stderr.split(/\n {4}at /)[0] ?? "")
-          .replace(/^Error: /, "")
-          .trimEnd();
+      : (result.stderr.split(/\n {4}at /)[0] ?? "").replace(/^Error: /, "").trimEnd();
   return {
     code: result.code,
     body,
@@ -49,7 +47,12 @@ await runCommand(() => applyReleaseRewrites(manifest, rewrites, output));
 `;
 
 export async function releaseRenderFixture(request: Request) {
-  const cases = (await request.json()) as { manifest: unknown; rewrites: unknown }[];
+  const cases = (await request.json()) as {
+    manifest: unknown;
+    rewrites: unknown;
+    manifestSource?: string;
+    rewritesSource?: string;
+  }[];
   return withReleaseSource(async (checkout) => {
     const program = join(checkout, "compat-release-render.mjs");
     await writeFile(program, renderScript);
@@ -59,8 +62,8 @@ export async function releaseRenderFixture(request: Request) {
       const rewrites = join(checkout, `rewrites-${index}.json`);
       const output = join(checkout, `release-${index}.md`);
       await Promise.all([
-        writeFile(manifest, JSON.stringify(input.manifest)),
-        writeFile(rewrites, JSON.stringify(input.rewrites)),
+        writeFile(manifest, input.manifestSource ?? JSON.stringify(input.manifest)),
+        writeFile(rewrites, input.rewritesSource ?? JSON.stringify(input.rewrites)),
       ]);
       const result = await runReleaseProgram(program, checkout, [manifest, rewrites, output]);
       results.push(await observeArtifact(result, output, manifest));
@@ -74,7 +77,13 @@ type ReleaseCommentInput = {
   head: string;
   text: string;
 } & (
-  | { mode: "wrap"; source?: "raw" | "ai"; fallbacks?: unknown[]; merged?: boolean }
+  | {
+      mode: "wrap";
+      source?: "raw" | "ai";
+      fallbacks?: unknown[];
+      fallbacksSource?: string;
+      merged?: boolean;
+    }
   | { mode: "extract" }
 );
 
@@ -102,7 +111,9 @@ export async function releaseCommentFixture(request: Request) {
       if (input.mode === "wrap") {
         args.push("--body", path);
         if (input.source) args.push("--source", input.source);
-        if (input.fallbacks !== undefined) args.push("--fallbacks", JSON.stringify(input.fallbacks));
+        if (input.fallbacksSource !== undefined) args.push("--fallbacks", input.fallbacksSource);
+        else if (input.fallbacks !== undefined)
+          args.push("--fallbacks", JSON.stringify(input.fallbacks));
         if (input.merged) args.push("--merged");
       } else {
         args.push("--comment", path);
@@ -164,6 +175,8 @@ export async function releaseHistoryFixture() {
       stateEmpty: ["check-changesets", "state-empty"],
       stateString: ["check-changesets", "state-string"],
       stateMixed: ["check-changesets", "state-mixed"],
+      stateSyntax: ["check-changesets", "state-syntax"],
+      packageSyntax: ["candidate", "1.7.30", "package-syntax"],
       candidate: ["candidate", "1.7.29", "release"],
       published: ["candidate", "1.7.28", "release"],
       beta: ["candidate", "1.8.0-beta.3", "beta"],

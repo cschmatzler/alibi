@@ -3,6 +3,10 @@
 //! `JsValue` carries IEEE754 numbers, including Infinity and signed zero, without
 //! enabling `serde_json` features that reserve otherwise valid application keys.
 
+#[path = "json_diagnostics.rs"]
+mod diagnostics;
+use diagnostics::{JsonDiagnosis, ParseFailure};
+
 #[path = "js_string.rs"]
 mod js_string;
 pub use js_string::JsString;
@@ -691,9 +695,18 @@ impl<'de> Deserializer<'de> for JsValue {
 struct Parser<'a> {
     input: &'a str,
     position: usize,
+    reject_leading_zero: bool,
 }
 
 impl Parser<'_> {
+    fn error(&self, legacy: &'static str, diagnosis: JsonDiagnosis) -> ParseFailure {
+        ParseFailure {
+            position: self.position,
+            legacy,
+            diagnosis,
+        }
+    }
+
     fn peek(&self) -> Option<u8> {
         self.input.as_bytes().get(self.position).copied()
     }
@@ -713,9 +726,9 @@ impl Parser<'_> {
             false
         }
     }
-    fn string(&mut self) -> Result<JsString, serde_json::Error> {
+    fn string(&mut self, missing: JsonDiagnosis) -> Result<JsString, ParseFailure> {
         if !self.take(b'"') {
-            return Err(invalid("expected JSON string"));
+            return Err(self.error("expected JSON string", missing));
         }
         let mut units = Vec::new();
         loop {
@@ -726,10 +739,9 @@ impl Parser<'_> {
                 }
                 Some(b'\\') => {
                     self.position += 1;
-                    let escaped = self
-                        .peek()
-                        .ok_or_else(|| invalid("unterminated JSON escape"))?;
-                    self.position += 1;
+                    let escaped = self.peek().ok_or_else(|| {
+                        self.error("unterminated JSON escape", JsonDiagnosis::Unexpected)
+                    })?;
                     let unit = match escaped {
                         b'"' => 34,
                         b'\\' => 92,
@@ -740,44 +752,79 @@ impl Parser<'_> {
                         b'r' => 13,
                         b't' => 9,
                         b'u' => {
+                            self.position += 1;
                             let mut unit = 0_u16;
                             for _ in 0..4 {
                                 let digit = self
                                     .peek()
                                     .and_then(|b| char::from(b).to_digit(16))
-                                    .ok_or_else(|| invalid("invalid JSON unicode escape"))?;
+                                    .ok_or_else(|| {
+                                        self.error(
+                                            "invalid JSON unicode escape",
+                                            JsonDiagnosis::At("Bad Unicode escape in JSON"),
+                                        )
+                                    })?;
                                 unit = unit * 16
-                                    + u16::try_from(digit)
-                                        .map_err(|_| invalid("invalid JSON unicode escape"))?;
+                                    + u16::try_from(digit).map_err(|_| {
+                                        self.error(
+                                            "invalid JSON unicode escape",
+                                            JsonDiagnosis::At("Bad Unicode escape in JSON"),
+                                        )
+                                    })?;
                                 self.position += 1;
                             }
-                            unit
+                            units.push(unit);
+                            continue;
                         }
-                        _ => return Err(invalid("invalid JSON escape")),
+                        _ => {
+                            let diagnosis = if self.input[self.position..]
+                                .chars()
+                                .next()
+                                .is_some_and(|character| u32::from(character) > 0xff)
+                            {
+                                JsonDiagnosis::Unexpected
+                            } else {
+                                JsonDiagnosis::At("Bad escaped character in JSON")
+                            };
+                            return Err(self.error("invalid JSON escape", diagnosis));
+                        }
                     };
+                    self.position += 1;
                     units.push(unit);
                 }
-                Some(0..=31) => return Err(invalid("control character in JSON string")),
+                Some(0..=31) => {
+                    return Err(self.error(
+                        "control character in JSON string",
+                        JsonDiagnosis::At("Bad control character in string literal in JSON"),
+                    ));
+                }
                 Some(_) => {
                     let ch = self
                         .input
                         .get(self.position..)
                         .and_then(|rest| rest.chars().next())
-                        .ok_or_else(|| invalid("invalid JSON string"))?;
+                        .ok_or_else(|| {
+                            self.error("invalid JSON string", JsonDiagnosis::Unexpected)
+                        })?;
                     units.extend_from_slice(ch.encode_utf16(&mut [0; 2]));
                     self.position += ch.len_utf8();
                 }
-                None => return Err(invalid("unterminated JSON string")),
+                None => {
+                    return Err(self.error(
+                        "unterminated JSON string",
+                        JsonDiagnosis::At("Unterminated string in JSON"),
+                    ));
+                }
             }
         }
     }
-    fn value(&mut self, depth: usize) -> Result<JsValue, serde_json::Error> {
+    fn value(&mut self, depth: usize) -> Result<JsValue, ParseFailure> {
         self.whitespace();
         match self.peek() {
-            Some(b'"') => self.string().map(JsValue::String),
+            Some(b'"') => self.string(JsonDiagnosis::Unexpected).map(JsValue::String),
             Some(b'{') => {
                 if depth >= 127 {
-                    return Err(invalid("recursion limit exceeded"));
+                    return Err(self.error("recursion limit exceeded", JsonDiagnosis::Unsupported));
                 }
                 self.position += 1;
                 self.whitespace();
@@ -785,12 +832,22 @@ impl Parser<'_> {
                 if self.take(b'}') {
                     return Ok(JsValue::Object(values));
                 }
+                let mut first = true;
                 loop {
                     self.whitespace();
-                    let key = self.string()?;
+                    let message = if first {
+                        "Expected property name or '}' in JSON"
+                    } else {
+                        "Expected double-quoted property name in JSON"
+                    };
+                    let key = self.string(JsonDiagnosis::At(message))?;
+                    first = false;
                     self.whitespace();
                     if !self.take(b':') {
-                        return Err(invalid("expected JSON colon"));
+                        return Err(self.error(
+                            "expected JSON colon",
+                            JsonDiagnosis::At("Expected ':' after property name in JSON"),
+                        ));
                     }
                     let value = self.value(depth + 1)?;
                     _ = values.insert(key, value);
@@ -799,14 +856,17 @@ impl Parser<'_> {
                         break;
                     }
                     if !self.take(b',') {
-                        return Err(invalid("expected JSON object delimiter"));
+                        return Err(self.error(
+                            "expected JSON object delimiter",
+                            JsonDiagnosis::At("Expected ',' or '}' after property value in JSON"),
+                        ));
                     }
                 }
                 Ok(JsValue::Object(values))
             }
             Some(b'[') => {
                 if depth >= 127 {
-                    return Err(invalid("recursion limit exceeded"));
+                    return Err(self.error("recursion limit exceeded", JsonDiagnosis::Unsupported));
                 }
                 self.position += 1;
                 self.whitespace();
@@ -821,7 +881,10 @@ impl Parser<'_> {
                         break;
                     }
                     if !self.take(b',') {
-                        return Err(invalid("expected JSON array delimiter"));
+                        return Err(self.error(
+                            "expected JSON array delimiter",
+                            JsonDiagnosis::At("Expected ',' or ']' after array element in JSON"),
+                        ));
                     }
                 }
                 Ok(JsValue::Array(values))
@@ -830,20 +893,16 @@ impl Parser<'_> {
             Some(b'f') => self.literal("false", JsValue::Bool(false)),
             Some(b'n') => self.literal("null", JsValue::Null),
             Some(b'-' | b'0'..=b'9') => self.number(),
-            _ => Err(invalid("expected JSON value")),
+            _ => Err(self.error("expected JSON value", JsonDiagnosis::Unexpected)),
         }
     }
-    fn literal(&mut self, text: &str, value: JsValue) -> Result<JsValue, serde_json::Error> {
-        if self
-            .input
-            .get(self.position..)
-            .is_some_and(|rest| rest.starts_with(text))
-        {
-            self.position += text.len();
-            Ok(value)
-        } else {
-            Err(invalid("invalid JSON literal"))
+    fn literal(&mut self, text: &str, value: JsValue) -> Result<JsValue, ParseFailure> {
+        for byte in text.bytes() {
+            if !self.take(byte) {
+                return Err(self.error("invalid JSON literal", JsonDiagnosis::Unexpected));
+            }
         }
+        Ok(value)
     }
     fn digits(&mut self) -> bool {
         let start = self.position;
@@ -852,28 +911,58 @@ impl Parser<'_> {
         }
         self.position > start
     }
-    fn number(&mut self) -> Result<JsValue, serde_json::Error> {
+    fn number(&mut self) -> Result<JsValue, ParseFailure> {
         let start = self.position;
         _ = self.take(b'-');
-        if !self.take(b'0') && !self.digits() {
-            return Err(invalid("invalid JSON number"));
+        if self.take(b'0') {
+            if self.reject_leading_zero && self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+                return Err(self.error("invalid JSON number", JsonDiagnosis::Unexpected));
+            }
+        } else if !self.digits() {
+            return Err(self.error(
+                "invalid JSON number",
+                JsonDiagnosis::At("No number after minus sign in JSON"),
+            ));
         }
         if self.take(b'.') && !self.digits() {
-            return Err(invalid("invalid JSON fraction"));
+            return Err(self.error(
+                "invalid JSON fraction",
+                JsonDiagnosis::At("Unterminated fractional number in JSON"),
+            ));
         }
         if self.take(b'e') || self.take(b'E') {
             _ = self.take(b'+') || self.take(b'-');
             if !self.digits() {
-                return Err(invalid("invalid JSON exponent"));
+                return Err(self.error(
+                    "invalid JSON exponent",
+                    JsonDiagnosis::At("Exponent part is missing a number in JSON"),
+                ));
             }
         }
         self.input
             .get(start..self.position)
-            .ok_or_else(|| invalid("invalid JSON number bounds"))?
+            .ok_or_else(|| self.error("invalid JSON number bounds", JsonDiagnosis::Unsupported))?
             .parse::<f64>()
             .map(JsValue::Number)
-            .map_err(|_| invalid("invalid JSON number"))
+            .map_err(|_| self.error("invalid JSON number", JsonDiagnosis::Unsupported))
     }
+}
+
+fn parse_structure(input: &str, reject_leading_zero: bool) -> Result<JsValue, ParseFailure> {
+    let mut parser = Parser {
+        input,
+        position: 0,
+        reject_leading_zero,
+    };
+    let value = parser.value(0)?;
+    parser.whitespace();
+    if parser.position != input.len() {
+        return Err(parser.error(
+            "trailing JSON input",
+            JsonDiagnosis::At("Unexpected non-whitespace character after JSON"),
+        ));
+    }
+    Ok(value)
 }
 
 /// Parse JSON structure with JavaScript f64 conversion and UTF-16 escape decoding; structural recursion is bounded to its default depth.
@@ -882,13 +971,13 @@ impl Parser<'_> {
 ///
 /// Returns an error if the input is not valid JSON.
 pub fn parse_value(input: &str) -> Result<JsValue, serde_json::Error> {
-    let mut parser = Parser { input, position: 0 };
-    let value = parser.value(0)?;
-    parser.whitespace();
-    if parser.position != input.len() {
-        return Err(invalid("trailing JSON input"));
-    }
-    Ok(value)
+    parse_structure(input, false).map_err(|failure| invalid(failure.legacy))
+}
+
+/// Return the Node.js diagnostic for malformed JSON recognized by this parser.
+#[must_use]
+pub fn javascript_json_diagnostic(input: &str) -> Option<String> {
+    parse_structure(input, true).err()?.javascript(input)
 }
 
 /// # Errors

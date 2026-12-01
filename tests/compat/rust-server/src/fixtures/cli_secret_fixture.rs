@@ -226,9 +226,12 @@ async fn release_conventional_header(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RenderInput {
     manifest: Value,
     rewrites: Value,
+    manifest_source: Option<String>,
+    rewrites_source: Option<String>,
 }
 
 async fn release_render(Json(cases): Json<Vec<RenderInput>>) -> AuthResult<Json<Vec<Value>>> {
@@ -250,10 +253,18 @@ async fn observe_release_render(
         let manifest = directory.join(format!("manifest-{index}.json"));
         let rewrites = directory.join(format!("rewrites-{index}.json"));
         let output = directory.join(format!("release-{index}.md"));
-        tokio::fs::write(&manifest, serde_json::to_vec(&input.manifest)?)
+        let manifest_source = match input.manifest_source {
+            Some(source) => source.into_bytes(),
+            None => serde_json::to_vec(&input.manifest)?,
+        };
+        tokio::fs::write(&manifest, manifest_source)
             .await
             .map_err(io_error)?;
-        tokio::fs::write(&rewrites, serde_json::to_vec(&input.rewrites)?)
+        let rewrites_source = match input.rewrites_source {
+            Some(source) => source.into_bytes(),
+            None => serde_json::to_vec(&input.rewrites)?,
+        };
+        tokio::fs::write(&rewrites, rewrites_source)
             .await
             .map_err(io_error)?;
         let result = Command::new(executable)
@@ -313,6 +324,8 @@ enum CommentOperation {
         source: Option<String>,
         #[serde(default, deserialize_with = "provided_json")]
         fallbacks: Option<Value>,
+        #[serde(rename = "fallbacksSource")]
+        fallbacks_source: Option<String>,
         merged: Option<bool>,
     },
     Extract,
@@ -349,13 +362,16 @@ async fn observe_release_comment(
             CommentOperation::Wrap {
                 source,
                 fallbacks,
+                fallbacks_source,
                 merged,
             } => {
                 command.args(["wrap", "--body"]).arg(&body);
                 if let Some(source) = source {
                     command.args(["--source", &source]);
                 }
-                if let Some(fallbacks) = fallbacks {
+                if let Some(source) = fallbacks_source {
+                    command.args(["--fallbacks", &source]);
+                } else if let Some(fallbacks) = fallbacks {
                     command.args(["--fallbacks", &serde_json::to_string(&fallbacks)?]);
                 }
                 if merged == Some(true) {
@@ -399,7 +415,7 @@ async fn release_history() -> AuthResult<Json<Value>> {
 
 async fn observe_release_history(executable: &str, workspace: &Path) -> AuthResult<Value> {
     import_git_fixture(workspace, include_bytes!("../../../fixtures/release-history.fast-import")).await?;
-    let cases: [(&str, &[&str]); 13] = [
+    let cases: [(&str, &[&str]); 15] = [
         ("validVersion", &["validate", "--version", "1.8.0-beta.3"]),
         ("invalidVersion", &["validate", "--version", "1.8.0+build"]),
         ("consumed", &["check-changesets", "--branch", "main"]),
@@ -408,6 +424,20 @@ async fn observe_release_history(executable: &str, workspace: &Path) -> AuthResu
         ("stateEmpty", &["check-changesets", "--branch", "state-empty"]),
         ("stateString", &["check-changesets", "--branch", "state-string"]),
         ("stateMixed", &["check-changesets", "--branch", "state-mixed"]),
+        (
+            "stateSyntax",
+            &["check-changesets", "--branch", "state-syntax"],
+        ),
+        (
+            "packageSyntax",
+            &[
+                "candidate",
+                "--version",
+                "1.7.30",
+                "--branch",
+                "package-syntax",
+            ],
+        ),
         (
             "candidate",
             &["candidate", "--version", "1.7.29", "--branch", "release"],

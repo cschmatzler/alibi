@@ -114,12 +114,12 @@ fn strict_version<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Version,
 fn read_json(path: &Path) -> Result<Value, String> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+    super::super::parse_json(&String::from_utf8_lossy(&bytes))
 }
 
 pub(super) fn read_manifest(path: &Path) -> Result<Manifest, String> {
-    read_json(path)
-        .and_then(parse_manifest)
+    let input = read_json(path)?;
+    parse_manifest(input)
         .map_err(|error| format!("Invalid release manifest {}\n{error}", path.display()))
 }
 
@@ -369,11 +369,9 @@ fn validate_boolean(issues: &mut Issues, path: &IssuePath, value: Option<&Value>
 }
 
 pub(super) fn read_rewrites(path: &Path) -> Result<Rewrites, String> {
-    let rewrites = read_json(path).and_then(|input| {
-        validate_rewrites(&input)?;
-        serde_json::from_value(input).map_err(|error| error.to_string())
-    });
-    rewrites
+    let input = read_json(path)?;
+    validate_rewrites(&input)
+        .and_then(|()| serde_json::from_value(input).map_err(|error| error.to_string()))
         .map_err(|error| format!("AI rewrite output must contain a valid rewrites array\n{error}"))
 }
 
