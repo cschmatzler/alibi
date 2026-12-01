@@ -28,6 +28,13 @@ import { organization } from "better-auth/plugins/organization";
 import { defaultStatements } from "better-auth/plugins/organization/access";
 
 import { accountLinkingFixture } from "./fixtures/account-linking-fixture";
+import {
+  adapterBundledMemoryFixture,
+  adapterCaseInsensitiveFixture,
+  adapterGeneratedRowsFixture,
+  adapterSuiteFixture,
+  adapterTransactionsFixture,
+} from "./fixtures/adapter-generated-rows";
 import { additionalFieldsFixture } from "./fixtures/additional-fields-fixture";
 import { createAdminBannedMessageFixture } from "./fixtures/admin-banned-message-fixture";
 import { createAdminPermissionFixture } from "./fixtures/admin-permission-fixture";
@@ -40,32 +47,14 @@ import { createApiKeyOptionsFixture } from "./fixtures/api-key-options-fixture";
 import { apiKeyStorageFixture } from "./fixtures/api-key-storage-fixture";
 import { appleProviderFixture } from "./fixtures/apple-provider-fixture";
 import { atlassianProviderFixture } from "./fixtures/atlassian-provider-fixture";
+import { autoChangesetFixture } from "./fixtures/auto-changeset-fixture";
 import { createBearerFixture } from "./fixtures/bearer-fixture";
 import { createCaptchaFixture } from "./fixtures/captcha-fixture";
 import { casingFixture } from "./fixtures/casing-fixture";
 import { cimdDiscoveryFixture } from "./fixtures/cimd-discovery-fixture";
 import { cimdValidation } from "./fixtures/cimd-validation-fixture";
-import {
-  adapterBundledMemoryFixture,
-  adapterCaseInsensitiveFixture,
-  adapterGeneratedRowsFixture,
-  adapterSuiteFixture,
-  adapterTransactionsFixture,
-} from "./fixtures/adapter-generated-rows";
-import { autoChangesetFixture } from "./fixtures/auto-changeset-fixture";
-import { cliCheckFixture } from "./fixtures/cli-check-fixture";
+import { cliCheckFixture, cliConfigCheckFixture } from "./fixtures/cli-check-fixture";
 import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
-import { releaseCollectionFixture } from "./fixtures/release-collection-fixture";
-import { releaseRewriteFixture } from "./fixtures/release-rewrite-fixture";
-import {
-  releaseClassificationFixture,
-  releaseConventionalHeaderFixture,
-} from "./fixtures/release-classification-fixture";
-import {
-  releaseCommentFixture,
-  releaseHistoryFixture,
-  releaseRenderFixture,
-} from "./fixtures/release-render-fixture";
 import { createClientIpFixture } from "./fixtures/client-ip-fixture";
 import { cloudflareProviderFixture } from "./fixtures/cloudflare-provider-fixture";
 import { cognitoProviderFixture } from "./fixtures/cognito-provider-fixture";
@@ -85,17 +74,6 @@ import { googleIdTokenProfiles } from "./fixtures/google-id-token-fixture";
 import { huggingfaceProviderFixture } from "./fixtures/huggingface-provider-fixture";
 import { idStrategyFixture } from "./fixtures/id-strategy-fixture";
 import { instrumentationFixture } from "./fixtures/instrumentation-fixture.ts";
-import {
-  telemetryAuthConfigFixture,
-  telemetryContainerFixture,
-  telemetryFingerprintFixture,
-  telemetryFixture,
-  telemetryProjectFixture,
-  telemetryTransportFixture,
-  telemetryVendorFixture,
-  telemetryRuntimeFixture,
-  telemetrySystemFixture,
-} from "./fixtures/telemetry-fixture.ts";
 import { createJwtKeyringFixture } from "./fixtures/jwt-keyring-fixture";
 import { createRemoteJwtFixture } from "./fixtures/jwt-remote-fixture";
 import { kakaoProviderFixture } from "./fixtures/kakao-provider-fixture";
@@ -145,6 +123,17 @@ import { railwayProviderFixture } from "./fixtures/railway-provider-fixture";
 import { createRateLimitFixture } from "./fixtures/rate-limit-fixture";
 import { redditProviderFixture } from "./fixtures/reddit-provider-fixture";
 import { redisScanFixture, redisStorageFixture } from "./fixtures/redis-storage-fixture.ts";
+import {
+  releaseClassificationFixture,
+  releaseConventionalHeaderFixture,
+} from "./fixtures/release-classification-fixture";
+import { releaseCollectionFixture } from "./fixtures/release-collection-fixture";
+import {
+  releaseCommentFixture,
+  releaseHistoryFixture,
+  releaseRenderFixture,
+} from "./fixtures/release-render-fixture";
+import { releaseRewriteFixture } from "./fixtures/release-rewrite-fixture";
 import { schemaValidationFixture } from "./fixtures/schema-validation-fixture.ts";
 import { scimFixture } from "./fixtures/scim-fixture";
 import { createServerEndpointFixture } from "./fixtures/server-endpoint-fixture";
@@ -164,7 +153,22 @@ import {
   teamConfigOptions,
   teamConfigEvidence,
 } from "./fixtures/team-config-fixture";
-import { testUtilsCleanup, testUtilsDefaults, testUtilsFixture } from "./fixtures/test-utils-fixture.ts";
+import {
+  telemetryAuthConfigFixture,
+  telemetryContainerFixture,
+  telemetryFingerprintFixture,
+  telemetryFixture,
+  telemetryProjectFixture,
+  telemetryTransportFixture,
+  telemetryVendorFixture,
+  telemetryRuntimeFixture,
+  telemetrySystemFixture,
+} from "./fixtures/telemetry-fixture.ts";
+import {
+  testUtilsCleanup,
+  testUtilsDefaults,
+  testUtilsFixture,
+} from "./fixtures/test-utils-fixture.ts";
 import { createTwoFactorDeliveryFixture } from "./fixtures/two-factor-delivery-fixture";
 import { createTwoFactorOtpFixture } from "./fixtures/two-factor-otp-fixture";
 import { createTwoFactorPendingLookupFixture } from "./fixtures/two-factor-pending-lookup-fixture";
@@ -3322,7 +3326,10 @@ const server = await serveFixture({
       if (url.pathname === "/api/auth/__test/release-classification" && request.method === "POST") {
         return releaseClassificationFixture(request);
       }
-      if (url.pathname === "/api/auth/__test/release-conventional-header" && request.method === "POST") {
+      if (
+        url.pathname === "/api/auth/__test/release-conventional-header" &&
+        request.method === "POST"
+      ) {
         return releaseConventionalHeaderFixture(request);
       }
       if (url.pathname === "/api/auth/__test/adapter-generated-rows" && request.method === "GET") {
@@ -3331,7 +3338,10 @@ const server = await serveFixture({
       if (url.pathname === "/api/auth/__test/adapter-transactions" && request.method === "GET") {
         return adapterTransactionsFixture();
       }
-      if (url.pathname === "/api/auth/__test/adapter-case-insensitive" && request.method === "GET") {
+      if (
+        url.pathname === "/api/auth/__test/adapter-case-insensitive" &&
+        request.method === "GET"
+      ) {
         return adapterCaseInsensitiveFixture();
       }
       if (url.pathname === "/api/auth/__test/adapter-bundled-memory" && request.method === "GET") {
@@ -3360,6 +3370,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/cli-check" && request.method === "GET") {
         return cliCheckFixture();
+      }
+      if (url.pathname === "/api/auth/__test/cli-config-check" && request.method === "GET") {
+        return cliConfigCheckFixture();
       }
       if (url.pathname === "/api/auth/__test/cli-secret" && request.method === "GET") {
         return cliSecretFixture();

@@ -3,10 +3,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { makeSchemaProjects } from "../../fixtures/cli-schema-project.mjs";
 import { runPinnedCli } from "./cli-runner.ts";
 
 const betterAuth = new URL("../node_modules/better-auth/dist/index.mjs", import.meta.url);
 const schema = new URL("../../../../crates/schema-registry/schema/sqlite.sql", import.meta.url);
+
+export async function cliConfigCheckFixture() {
+  const root = await mkdtemp(join(tmpdir(), "better-auth-cli-config-"));
+  try {
+    const observations: Record<string, unknown> = {};
+    for (const { name, args } of await makeSchemaProjects(root)) {
+      const { code, stdout, stderr } = await runPinnedCli(root, ["check", ...args]);
+      observations[name] = { code, stdout, stderr: stderr.replaceAll(root, "<workspace>") };
+    }
+    return Response.json(observations);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+}
 
 export async function cliCheckFixture() {
   const cwd = await mkdtemp(join(tmpdir(), "better-auth-cli-check-"));

@@ -1,9 +1,9 @@
 ---
 title: "CLI"
-description: "alibi generate: create application-owned models, plugin tables and bootstrap migrations."
+description: "Generate application-owned auth models and check database schemas with Alibi."
 ---
 
-The `alibi` binary generates the Rust source for your auth models. It has one command, `generate`.
+The `alibi` binary generates Rust source for auth models and checks required database tables and columns.
 
 ## Install
 
@@ -63,6 +63,17 @@ An unknown name is rejected, and the error lists the valid ones. `--help` shows 
 
 Plugins that need no storage (bearer, CAPTCHA, magic link, email OTP, one-time token, multi-session, OpenAPI, …) have no generator name.
 
-## Exit status
+## `check`
 
-`0` on success; non-zero for invalid arguments (such as an unknown plugin name) or when the output file or its directory cannot be written.
+Run `cargo install --path crates/cli --locked` from the repository root to use the current `check` options.
+
+```bash
+alibi check --config src/auth.ts
+alibi check schema --database-url sqlite:./db.sqlite --plugins organization
+```
+
+`alibi check` and `alibi check schema` run the same check. Set `--cwd` to choose the project directory. When you pass `--database-url` or set `DATABASE_URL`, the CLI checks SQLite or PostgreSQL using the native schema registry. `--plugins` selects the extra tables and columns to check in this mode.
+
+With `--config`, the CLI loads the specified Better Auth configuration in Node.js 24 or later. When you omit the database URL and config path, it looks for an auth config in the project directory and its conventional subdirectories. The check uses the application's adapter and its configuration. Projects with the Better Auth CLI installed also get its loader dependencies for JSX, TypeScript path aliases, and framework imports.
+
+The schema check exits with `0` on success, `1` for schema drift, and `2` when the check cannot run.

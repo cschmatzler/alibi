@@ -279,7 +279,7 @@ export async function candidateSourceDigest() {
         path !== "tests/compat/assurance-contracts.json" &&
         (path.endsWith(".rs") ||
           (path.startsWith("crates/cli/src/") && path.endsWith(".prompt.md")) ||
-          /^(?:crates\/|src\/|tests\/(?:compat|fixtures)\/).+\.(?:der|fast-import|html|js|json|pem|sql)$/.test(
+          /^(?:crates\/|src\/|tests\/(?:compat|fixtures)\/).+\.(?:der|fast-import|html|[cm]?js|json|pem|sql)$/.test(
             path,
           ) ||
           /(?:^|\/)(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?)$/.test(path)),

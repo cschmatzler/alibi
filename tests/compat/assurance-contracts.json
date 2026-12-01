@@ -690,6 +690,23 @@
       ]
     },
     {
+      "id": "cli-check-project-configuration",
+      "claim": "The schema checker discovers project configuration or uses an explicit path, loads the published application adapter, reports SQLite, Drizzle and Prisma validation, and keeps connection details out of diagnostics.",
+      "upstream": [
+        { "id": "git:packages/cli/src/utils/get-config.ts#export:15115:15390:getAuth" },
+        { "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:4043:4419:check > fails rather than passing an unchecked adapter" },
+        { "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:4423:4965:check > does not print database credentials when validation cannot run" }
+      ],
+      "scenarios": ["the CLI resolves project auth configs and reports the configured adapter schema check"],
+      "mutations": [
+        "npm:auth/dist/index.mjs#negate-condition:45564:45576",
+        "npm:auth/dist/index.mjs#negate-condition:47769:47774",
+        "npm:auth/dist/index.mjs#negate-condition:47997:48003",
+        "npm:auth/dist/index.mjs#negate-condition:48174:48186",
+        "npm:auth/dist/index.mjs#negate-condition:48528:48603"
+      ]
+    },
+    {
       "id": "cli-check-live-schema",
       "claim": "The check command and its schema subcommand inspect a live configured SQLite schema. A match exits successfully with a stdout receipt. Schema drift exits with status 1 and prints the structured diagnosis on stderr.",
       "upstream": [
