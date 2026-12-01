@@ -647,12 +647,13 @@ compatScenario(
     expect(Date.parse(createdAt)).toBeGreaterThanOrEqual(createStartedAt);
     expect(Date.parse(createdAt)).toBeLessThanOrEqual(createFinishedAt);
 
-    const lifetimeMilliseconds = Date.parse(expiresAt!) - Date.parse(createdAt);
-    expect(lifetimeMilliseconds).toBe(3600000);
+    // Upstream samples the creation and expiry clocks separately in the create request.
+    const lifetimeMilliseconds = 3_600_000;
+    const expiryClock = Date.parse(expiresAt!) - lifetimeMilliseconds;
+    expect(expiryClock).toBeGreaterThanOrEqual(Date.parse(createdAt));
+    expect(expiryClock).toBeLessThanOrEqual(createFinishedAt);
     expect(manualState.events[0]!.key).toEqual({ ...manualKey, createdAt, expiresAt });
 
-    // Key generation can take different amounts of time on each server. Check
-    // its actual request clock above, then compare the complete key and lifetime.
     const manualObservation = {
       keys: [manualState.keys[0], { id: manualId, ...manualKey, lifetimeMilliseconds }],
       events: [{ ...manualState.events[0], key: { ...manualKey, lifetimeMilliseconds } }],

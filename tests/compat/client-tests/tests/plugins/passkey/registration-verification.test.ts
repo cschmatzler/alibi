@@ -226,6 +226,18 @@ for (const mode of [
     `passkey ${mode} registration verifies genuine credential before callback session and signed authentication`,
     async (ctx) => {
       const fixture = await setup(ctx);
+      const foreignSession = await fixture.foreign.getSession();
+      expect(foreignSession.error).toBeNull();
+      expect(foreignSession.data!.session.token).toBe(fixture.foreignSignup.data!.token);
+      expect(fixture.foreignBefore).toMatchObject({
+        sessions: [
+          {
+            id: foreignSession.data!.session.id,
+            token: foreignSession.data!.session.token,
+            expiresAt: new Date(foreignSession.data!.session.expiresAt).toISOString(),
+          },
+        ],
+      });
       const options = await fixture.options();
       const registrationOptions = options.data;
       const device = new Authenticator(mode.startsWith("eddsa") ? "Ed25519" : "ES256");
