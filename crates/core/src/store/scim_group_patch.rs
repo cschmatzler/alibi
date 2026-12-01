@@ -230,7 +230,12 @@ pub fn apply_scim_group_patch(
             }
             // The reference treats Date as a record, then iterates its own
             // enumerable properties. A trusted Date has none.
-            if matches!(operation.value, Some(JsValue::Date(_))) {
+            if operation
+                .value
+                .as_ref()
+                .and_then(JsValue::as_date)
+                .is_some()
+            {
                 continue;
             }
             let Some(JsValue::Object(values)) = operation.value.as_ref() else {

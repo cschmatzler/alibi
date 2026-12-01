@@ -21,6 +21,10 @@ export function adapterCaseInsensitiveFixture() {
   return runAdapterProbe("adapter-case-insensitive-probe");
 }
 
+export function adapterBundledMemoryFixture() {
+  return runAdapterProbe("adapter-bundled-memory-probe");
+}
+
 async function runAdapterProbe(file: string) {
   const directory = await mkdtemp(join(tmpdir(), "alibi-adapter-probe-"));
   const receipt = join(directory, "observations.json");

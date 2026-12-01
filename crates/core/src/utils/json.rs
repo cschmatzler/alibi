@@ -29,6 +29,7 @@ use std::{
     borrow::Cow,
     fmt,
     ops::Range,
+    sync::Arc,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,8 +41,46 @@ pub enum JsValue {
     String(JsString),
     /// A trusted SDK Date value; JSON transport still produces a string.
     Date(chrono::DateTime<chrono::Utc>),
+    DateReference(JsDateReference),
     Array(Vec<Self>),
     Object(JsObject),
+}
+
+/// A JavaScript Date with an identity shared by its clones.
+#[derive(Clone, Debug)]
+pub struct JsDateReference {
+    value: chrono::DateTime<chrono::Utc>,
+    identity: Arc<()>,
+}
+
+impl JsDateReference {
+    #[must_use]
+    pub fn new(value: chrono::DateTime<chrono::Utc>) -> Self {
+        Self {
+            value,
+            identity: Arc::new(()),
+        }
+    }
+
+    #[must_use]
+    pub const fn value(&self) -> &chrono::DateTime<chrono::Utc> {
+        &self.value
+    }
+
+    #[must_use]
+    pub fn same_reference(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.identity, &other.identity)
+    }
+
+    pub(crate) fn identity_key(&self) -> usize {
+        Arc::as_ptr(&self.identity).addr()
+    }
+}
+
+impl PartialEq for JsDateReference {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
 }
 
 /// Explicit typed decoding for values outside ordinary UTF-8 JSON.
@@ -81,6 +120,7 @@ impl JsValue {
                 value.format(" %H:%M:%S GMT%z (Coordinated Universal Time)")
             )
             .into(),
+            Self::DateReference(date) => Self::Date(date.value).coerce_js_string()?,
             Self::Number(value) => ryu_js::Buffer::new().format(*value).to_owned().into(),
             Self::Array(values) => {
                 let mut units = Vec::new();
@@ -179,10 +219,20 @@ impl JsValue {
     }
     #[must_use]
     pub const fn as_date(&self) -> Option<&chrono::DateTime<chrono::Utc>> {
-        if let Self::Date(value) = self {
-            Some(value)
-        } else {
-            None
+        match self {
+            Self::Date(value) => Some(value),
+            Self::DateReference(date) => Some(date.value()),
+            _ => None,
+        }
+    }
+    pub(crate) fn strictly_equal(&self, rhs: &Self) -> bool {
+        match (self, rhs) {
+            (Self::String(lhs), Self::String(rhs)) => lhs == rhs,
+            (Self::Number(lhs), Self::Number(rhs)) => lhs == rhs,
+            (Self::Bool(lhs), Self::Bool(rhs)) => lhs == rhs,
+            (Self::DateReference(lhs), Self::DateReference(rhs)) => lhs.same_reference(rhs),
+            (Self::Null, Self::Null) | (Self::Undefined, Self::Undefined) => true,
+            _ => false,
         }
     }
     #[must_use]
@@ -281,7 +331,7 @@ impl JsValue {
             Self::Bool(value) => *value,
             Self::Number(value) => *value != 0.0 && !value.is_nan(),
             Self::String(value) => !value.is_empty(),
-            Self::Date(_) | Self::Array(_) | Self::Object(_) => true,
+            Self::Date(_) | Self::DateReference(_) | Self::Array(_) | Self::Object(_) => true,
         }
     }
     #[must_use]
@@ -487,6 +537,9 @@ impl Serialize for NativeValuePayload<'_> {
                 "Date",
                 &(value.timestamp(), value.timestamp_subsec_nanos()),
             ),
+            JsValue::DateReference(date) => {
+                NativeValuePayload(&JsValue::Date(date.value)).serialize(serializer)
+            }
             JsValue::Array(value) => serializer.serialize_newtype_variant(name, 6, "Array", value),
             JsValue::Object(value) => {
                 serializer.serialize_newtype_variant(name, 7, "Object", value)
@@ -604,6 +657,7 @@ impl<'de> Deserializer<'de> for JsValue {
             Self::Date(value) => visitor.visit_string(crate::utils::datetime::json_date_millis(
                 value.timestamp_millis(),
             )),
+            Self::DateReference(date) => Self::Date(date.value).deserialize_any(visitor),
             Self::Array(a) => {
                 visitor.visit_seq(serde::de::value::SeqDeserializer::new(a.into_iter()))
             }
@@ -654,6 +708,7 @@ impl<'de> Deserializer<'de> for JsValue {
             | Self::Bool(_)
             | Self::Number(_)
             | Self::Date(_)
+            | Self::DateReference(_)
             | Self::Array(_)) => value.deserialize_any(visitor),
         }
     }
@@ -1327,6 +1382,7 @@ fn finite_value(value: &JsValue) -> Result<Value, serde_json::Error> {
         JsValue::Date(value) => Ok(Value::String(crate::utils::datetime::json_date_millis(
             value.timestamp_millis(),
         ))),
+        JsValue::DateReference(date) => finite_value(&JsValue::Date(date.value)),
         JsValue::Array(a) => a
             .iter()
             .map(|value| {
@@ -1378,6 +1434,7 @@ fn write_value(value: &JsValue, bytes: &mut Vec<u8>) -> Result<(), serde_json::E
             bytes,
             &crate::utils::datetime::json_date_millis(value.timestamp_millis()),
         )?,
+        JsValue::DateReference(date) => write_value(&JsValue::Date(date.value), bytes)?,
         JsValue::Array(a) => {
             bytes.push(b'[');
             for (index, item) in a.iter().enumerate() {
@@ -1628,7 +1685,8 @@ pub(crate) fn normalize_json_dates(value: &mut JsValue) {
         | JsValue::Null
         | JsValue::Bool(_)
         | JsValue::Number(_)
-        | JsValue::Date(_) => {}
+        | JsValue::Date(_)
+        | JsValue::DateReference(_) => {}
     }
 }
 

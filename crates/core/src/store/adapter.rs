@@ -399,6 +399,7 @@ impl RawFieldValue {
             JsValue::Number(value) => Self::Number(*value),
             JsValue::String(value) => Self::Text(value.clone()),
             JsValue::Date(value) => Self::Date(*value),
+            JsValue::DateReference(date) => Self::Date(*date.value()),
             JsValue::Array(_) | JsValue::Object(_) => Self::Json(value.clone()),
         })
     }

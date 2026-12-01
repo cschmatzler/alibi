@@ -358,7 +358,7 @@ impl FieldValues {
         if self.has_adapter_field(name) {
             return None;
         }
-        let Some(JsValue::Date(date)) = self.values.get(name) else {
+        let Some(date) = self.values.get(name).and_then(JsValue::as_date) else {
             return None;
         };
         let date = *date;

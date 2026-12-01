@@ -2,11 +2,12 @@
 
 use crate::store::{memory_transaction::merge_rows, memory_user_sort};
 use crate::utils::javascript::slice_index;
-use crate::utils::json::{JsObject, JsString, JsValue};
+use crate::utils::json::{JsDateReference, JsObject, JsString, JsValue};
 use crate::{AuthError, AuthResult};
 use indexmap::{IndexMap, IndexSet};
 use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Named records in an in-memory database.
@@ -425,7 +426,7 @@ impl MemoryAdapter {
         let base = self.database.lock()?.clone();
         let snapshot = Self {
             database: MemoryDatabase {
-                tables: Arc::new(Mutex::new(base.clone())),
+                tables: Arc::new(Mutex::new(snapshot_tables(&base))),
                 serial_ids: Arc::clone(&self.database.serial_ids),
             },
             serial_ids: self.serial_ids,
@@ -456,6 +457,39 @@ impl MemoryAdapter {
         }
         *live = merged;
         Ok(result)
+    }
+}
+
+fn snapshot_tables(base: &MemoryTables) -> MemoryTables {
+    let mut snapshot = base.clone();
+    let mut dates = HashMap::new();
+    for row in snapshot.values_mut().flatten() {
+        for value in row.values_mut() {
+            copy_date_references(value, &mut dates);
+        }
+    }
+    snapshot
+}
+
+fn copy_date_references(value: &mut JsValue, seen: &mut HashMap<usize, JsDateReference>) {
+    match value {
+        JsValue::DateReference(date) => {
+            *date = seen
+                .entry(date.identity_key())
+                .or_insert_with(|| JsDateReference::new(*date.value()))
+                .clone();
+        }
+        JsValue::Array(values) => {
+            for value in values {
+                copy_date_references(value, seen);
+            }
+        }
+        JsValue::Object(record) => {
+            for value in record.values_mut() {
+                copy_date_references(value, seen);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -521,7 +555,7 @@ fn join_records(
             let key = row.get(join.from).unwrap_or(&JsValue::Undefined);
             let mut matching = table.iter().filter(|related| {
                 let other = related.get(join.to).unwrap_or(&JsValue::Undefined);
-                strictly_equal(key, other)
+                key.strictly_equal(other)
             });
             match related {
                 JoinedRows::One(result) => *result = matching.next().cloned(),
@@ -553,16 +587,6 @@ fn join_records(
             base
         })
         .collect())
-}
-
-fn strictly_equal(lhs: &JsValue, rhs: &JsValue) -> bool {
-    match (lhs, rhs) {
-        (JsValue::String(lhs), JsValue::String(rhs)) => lhs == rhs,
-        (JsValue::Number(lhs), JsValue::Number(rhs)) => lhs == rhs,
-        (JsValue::Bool(lhs), JsValue::Bool(rhs)) => lhs == rhs,
-        (JsValue::Null, JsValue::Null) | (JsValue::Undefined, JsValue::Undefined) => true,
-        _ => false,
-    }
 }
 
 fn sort_rows(rows: &[JsObject], sort: MemorySort<'_>) -> AuthResult<Vec<JsObject>> {
@@ -601,8 +625,11 @@ fn compare_fields(
     right: &JsValue,
     collator: &icu_collator::CollatorBorrowed<'_>,
 ) -> AuthResult<Ordering> {
-    use JsValue::{Bool, Date, Null, Number, String, Undefined};
+    use JsValue::{Bool, Null, Number, String, Undefined};
 
+    if let (Some(left), Some(right)) = (left.as_date(), right.as_date()) {
+        return Ok(left.timestamp_millis().cmp(&right.timestamp_millis()));
+    }
     let compare_text = |left: &JsString, right: &JsString| {
         collator.compare_utf16(&left.code_units(), &right.code_units())
     };
@@ -611,7 +638,6 @@ fn compare_fields(
         (Null | Undefined, _) => Ordering::Less,
         (_, Null | Undefined) => Ordering::Greater,
         (String(left), String(right)) => compare_text(left, right),
-        (Date(left), Date(right)) => left.timestamp_millis().cmp(&right.timestamp_millis()),
         (Number(left), Number(right)) => left.partial_cmp(right).unwrap_or(Ordering::Equal),
         (Bool(left), Bool(right)) => left.cmp(right),
         _ => compare_text(
@@ -722,7 +748,7 @@ fn member_equal(lhs: &JsValue, rhs: &JsValue, insensitive: bool) -> bool {
         (JsValue::Number(lhs), JsValue::Number(rhs)) => {
             lhs == rhs || (lhs.is_nan() && rhs.is_nan())
         }
-        _ => strictly_equal(lhs, rhs),
+        _ => lhs.strictly_equal(rhs),
     }
 }
 
@@ -775,4 +801,60 @@ fn row_id(row: &JsObject) -> AuthResult<RowId> {
 
 fn unknown_model(model: &str) -> AuthError {
     AuthError::internal(format!("Model {model} not found"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn transactions_copy_date_references_and_preserve_aliases() -> AuthResult<()> {
+        let adapter = MemoryAdapter::default();
+        let instant = chrono::DateTime::from_timestamp_millis(100)
+            .ok_or_else(|| AuthError::internal("Invalid test timestamp"))?;
+        let shared = JsValue::DateReference(JsDateReference::new(instant));
+        let id = |id: &str| MemoryPredicate::equal("id", JsValue::String(id.into()));
+        for name in ["one", "two"] {
+            _ = adapter.create(
+                "record",
+                [
+                    ("id".into(), JsValue::String(name.into())),
+                    ("date".into(), shared.clone()),
+                ]
+                .into_iter()
+                .collect(),
+            )?;
+        }
+        let live_filter = [MemoryPredicate::equal("date", shared)];
+        let copied = adapter
+            .transaction(async |snapshot| {
+                assert_eq!(snapshot.count("record", &live_filter)?, 0);
+                let copied = snapshot
+                    .find_one("record", &[id("one")], None, &[])?
+                    .and_then(|row| row.get("date").cloned())
+                    .ok_or_else(|| AuthError::internal("Missing copied date"))?;
+                assert_eq!(
+                    snapshot.count("record", &[MemoryPredicate::equal("date", copied.clone())])?,
+                    2
+                );
+                _ = snapshot.update(
+                    "record",
+                    &[id("one")],
+                    &[("changed".into(), JsValue::Bool(true))]
+                        .into_iter()
+                        .collect(),
+                )?;
+                Ok(copied)
+            })
+            .await?;
+        let rows = adapter.find("record", &live_filter)?;
+        assert!(
+            matches!(rows.as_slice(), [row] if row.get("id").and_then(JsValue::as_str) == Some("two"))
+        );
+        let rows = adapter.find("record", &[MemoryPredicate::equal("date", copied)])?;
+        assert!(
+            matches!(rows.as_slice(), [row] if row.get("id").and_then(JsValue::as_str) == Some("one"))
+        );
+        Ok(())
+    }
 }

@@ -155,7 +155,7 @@ pub(in crate::oauth::providers) fn gitlab_user_info(profile: Value) -> Result<Ma
         Value::Bool(value) => *value,
         Value::Number(value) => *value != 0.0 && !value.is_nan(),
         Value::String(value) => !value.is_empty(),
-        Value::Array(_) | Value::Object(_) | Value::Date(_) => true,
+        Value::Array(_) | Value::Object(_) | Value::Date(_) | Value::DateReference(_) => true,
     });
     if profile.get("state").and_then(Value::as_str) != Some("active") || locked {
         return Err("GitLab account is inactive or locked".into());

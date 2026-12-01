@@ -1,3 +1,4 @@
+mod adapter_bundled_memory;
 mod adapter_case_insensitive;
 mod adapter_generated_rows;
 mod adapter_suite;
@@ -26,6 +27,10 @@ pub(crate) fn router(config: AuthConfig) -> Router<Arc<Alibi<TestSchema>>> {
         .route("/api/auth/__test/test-utils", get(move || probe(config)))
         .route("/api/auth/__test/test-utils/cleanup", get(cleanup_probe))
         .route("/api/auth/__test/adapter-suite", get(adapter_suite::probe))
+        .route(
+            "/api/auth/__test/adapter-bundled-memory",
+            get(adapter_bundled_memory::probe),
+        )
         .route("/api/auth/__test/adapter-transactions", get(adapter_transactions::probe))
         .route(
             "/api/auth/__test/adapter-case-insensitive",

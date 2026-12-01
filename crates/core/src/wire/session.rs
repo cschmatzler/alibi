@@ -219,6 +219,7 @@ impl AuthSession for SessionView {
                     .map(|value| value.trunc() as i64),
                 Value::Object(_) | Value::Undefined => None,
                 Value::Date(date) => Some(date.timestamp_millis()),
+                Value::DateReference(date) => Some(date.value().timestamp_millis()),
             };
             let date = milliseconds
                 .and_then(DateTime::<Utc>::from_timestamp_millis)

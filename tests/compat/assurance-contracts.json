@@ -2828,6 +2828,41 @@
       ]
     },
     {
+      "id": "adapter-bundled-memory-suites",
+      "claim": "The published normal, joins, numeric ID, UUID, and auth-flow suites execute 448 cases against native memory operations. A Date returned by the adapter matches when reused, and a separate Date for the same instant has a different identity.",
+      "upstream": [
+        { "id": "git:packages/test-utils/src/adapter/suites/auth-flow.ts#export:297:7093:authFlowTestSuite" },
+        { "id": "git:packages/test-utils/src/adapter/suites/basic.ts#export:490:863:normalTestSuite" },
+        { "id": "git:packages/test-utils/src/adapter/suites/basic.ts#export:879:103277:getNormalTestSuiteTests" },
+        { "id": "git:packages/test-utils/src/adapter/suites/joins.ts#export:154:671:joinsTestSuite" },
+        { "id": "git:packages/test-utils/src/adapter/suites/number-id.ts#export:201:1116:numberIdTestSuite" },
+        { "id": "git:packages/test-utils/src/adapter/suites/uuid.ts#export:289:3012:uuidTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/auth-flow.d.mts#export:232:1390:authFlowTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/auth-flow.mjs#export:6201:6218:authFlowTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/basic.d.mts#export:246:7745:normalTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/basic.d.mts#export:7768:18722:getNormalTestSuiteTests" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/basic.mjs#export:87505:87528:getNormalTestSuiteTests" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/basic.mjs#export:87530:87545:normalTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/joins.d.mts#export:154:7565:joinsTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/joins.mjs#export:664:678:joinsTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/number-id.d.mts#export:154:7607:numberIdTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/number-id.mjs#export:1048:1065:numberIdTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/uuid.d.mts#export:154:7689:uuidTestSuite" },
+        { "id": "npm:@better-auth/test-utils/dist/adapter/suites/uuid.mjs#export:2518:2531:uuidTestSuite" }
+      ],
+      "scenarios": [
+        "five published adapter suites and Date identity comparisons pass against native memory operations"
+      ],
+      "mutations": [
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:7377:7403",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:10705:10739",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:11508:11542",
+        "npm:@better-auth/memory-adapter/dist/index.mjs#negate-condition:12144:12195",
+        "wire:21d249dab2f6c8fc1c04f32d",
+        "wire:5e47f60f3afafa16ab67a522"
+      ]
+    },
+    {
       "id": "adapter-case-insensitive-memory",
       "claim": "The bundled case-insensitive suite verifies all twelve memory adapter cases, including case-sensitive lookup, seven comparison operators, counts, updates, deletion, and fixture cleanup.",
       "upstream": [

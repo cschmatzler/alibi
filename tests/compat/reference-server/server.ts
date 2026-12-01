@@ -46,6 +46,7 @@ import { casingFixture } from "./fixtures/casing-fixture";
 import { cimdDiscoveryFixture } from "./fixtures/cimd-discovery-fixture";
 import { cimdValidation } from "./fixtures/cimd-validation-fixture";
 import {
+  adapterBundledMemoryFixture,
   adapterCaseInsensitiveFixture,
   adapterGeneratedRowsFixture,
   adapterSuiteFixture,
@@ -3332,6 +3333,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/adapter-case-insensitive" && request.method === "GET") {
         return adapterCaseInsensitiveFixture();
+      }
+      if (url.pathname === "/api/auth/__test/adapter-bundled-memory" && request.method === "GET") {
+        return adapterBundledMemoryFixture();
       }
       if (url.pathname === "/api/auth/__test/adapter-suite" && request.method === "GET") {
         return adapterSuiteFixture();

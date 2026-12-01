@@ -120,9 +120,11 @@ impl TryFrom<JsValue> for MetadataCell {
                     "cannot bind undefined JSON metadata",
                 ));
             }
-            JsValue::Null | JsValue::Array(_) | JsValue::Object(_) | JsValue::Date(_) => {
-                Storage::EncodedText(json::to_string(&value)?)
-            }
+            JsValue::Null
+            | JsValue::Array(_)
+            | JsValue::Object(_)
+            | JsValue::Date(_)
+            | JsValue::DateReference(_) => Storage::EncodedText(json::to_string(&value)?),
             _ => Storage::Scalar,
         };
         Ok(Self(value, storage))

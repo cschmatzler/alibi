@@ -75,20 +75,15 @@ fn operand_number(value: &JsValue) -> Option<f64> {
         JsValue::Bool(value) => Some(f64::from(u8::from(*value))),
         JsValue::Null => Some(0.0),
         JsValue::String(value) => value.as_str().and_then(string_to_number),
-        JsValue::Date(value) => Some(number_from_i64(value.timestamp_millis())),
-        _ => None,
+        _ => value
+            .as_date()
+            .map(|date| number_from_i64(date.timestamp_millis())),
     }
 }
 
 /// Compare physical primitive values, not their public string projections.
 pub(crate) fn matches_native_operand(lhs: &JsValue, rhs: &JsValue, operator: &str) -> bool {
-    let equal = |rhs: &JsValue| match (lhs, rhs) {
-        (JsValue::String(lhs), JsValue::String(rhs)) => lhs == rhs,
-        (JsValue::Number(lhs), JsValue::Number(rhs)) => lhs == rhs,
-        (JsValue::Bool(lhs), JsValue::Bool(rhs)) => lhs == rhs,
-        (JsValue::Null, JsValue::Null) | (JsValue::Undefined, JsValue::Undefined) => true,
-        _ => false,
-    };
+    let equal = |rhs: &JsValue| lhs.strictly_equal(rhs);
     match operator {
         "eq" | "ne" => {
             let matched = if rhs.is_null() {

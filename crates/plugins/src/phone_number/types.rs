@@ -137,7 +137,7 @@ pub(crate) fn reject_verified_input(
         Some(Value::Bool(value)) => *value,
         Some(Value::Number(value)) => *value != 0.0 && !value.is_nan(),
         Some(Value::String(value)) => !value.is_empty(),
-        Some(Value::Date(_) | Value::Array(_) | Value::Object(_)) => true,
+        Some(Value::Date(_) | Value::DateReference(_) | Value::Array(_) | Value::Object(_)) => true,
     };
     if truthy {
         return Err(phone_error(
@@ -158,7 +158,11 @@ pub(crate) async fn parse_signup_phone(
         Value::Undefined | Value::Null | Value::Bool(false) => false,
         Value::String(value) => !value.is_empty(),
         Value::Number(value) => *value != 0.0 && !value.is_nan(),
-        Value::Bool(true) | Value::Date(_) | Value::Array(_) | Value::Object(_) => true,
+        Value::Bool(true)
+        | Value::Date(_)
+        | Value::DateReference(_)
+        | Value::Array(_)
+        | Value::Object(_) => true,
     }) {
         return Err(phone_error(
             400,

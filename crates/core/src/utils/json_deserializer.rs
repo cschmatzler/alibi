@@ -82,7 +82,7 @@ impl<'de> EnumAccess<'de> for NativeEnum {
             JsValue::Bool(_) => "Bool",
             JsValue::Number(_) => "Number",
             JsValue::String(_) => "String",
-            JsValue::Date(_) => "Date",
+            JsValue::Date(_) | JsValue::DateReference(_) => "Date",
             JsValue::Array(_) => "Array",
             JsValue::Object(_) => "Object",
         };
@@ -98,13 +98,12 @@ impl<'de> VariantAccess<'de> for NativeEnum {
         }
     }
     fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, Error> {
-        match self.0 {
-            JsValue::Date(value) => {
-                seed.deserialize(serde::de::value::SeqDeserializer::<_, Error>::new(
-                    [value.timestamp(), i64::from(value.timestamp_subsec_nanos())].into_iter(),
-                ))
-            }
-            value => seed.deserialize(value),
+        if let Some(value) = self.0.as_date() {
+            seed.deserialize(serde::de::value::SeqDeserializer::<_, Error>::new(
+                [value.timestamp(), i64::from(value.timestamp_subsec_nanos())].into_iter(),
+            ))
+        } else {
+            seed.deserialize(self.0)
         }
     }
     fn tuple_variant<V: Visitor<'de>>(self, _: usize, _: V) -> Result<V::Value, Error> {

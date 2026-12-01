@@ -25,6 +25,7 @@ pub(in crate::jwt) fn js_raw_primitive_string(
         JsValue::Undefined => "undefined".into(),
         JsValue::Null => "null".into(),
         JsValue::String(value) => value.clone(),
+        JsValue::DateReference(date) => js_raw_primitive_string(&JsValue::Date(*date.value())),
         JsValue::Date(value) => format!(
             "{}{}{:04}{}",
             value.format("%a %b %d "),

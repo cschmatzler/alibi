@@ -454,6 +454,7 @@ impl ApiKeyPlugin {
             alibi_core::utils::json::JsValue::Number(value) => *value != 0.0 && !value.is_nan(),
             alibi_core::utils::json::JsValue::String(value) => !value.is_empty(),
             alibi_core::utils::json::JsValue::Date(_)
+            | alibi_core::utils::json::JsValue::DateReference(_)
             | alibi_core::utils::json::JsValue::Array(_)
             | alibi_core::utils::json::JsValue::Object(_) => true,
         }) {

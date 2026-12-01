@@ -14,6 +14,7 @@ pub fn text_parameter(value: &JsValue) -> AuthResult<Option<JsString>> {
             };
             return text_parameter(value);
         }
+        JsValue::DateReference(date) => return text_parameter(&JsValue::Date(*date.value())),
         JsValue::Date(date) => {
             let date = date.with_timezone(&chrono::Local);
             format!(

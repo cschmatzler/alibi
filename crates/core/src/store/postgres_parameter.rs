@@ -24,6 +24,7 @@ pub fn quoted_literal(value: &str) -> String {
 pub fn text_parameter(value: &JsValue) -> AuthResult<Option<JsString>> {
     Ok(Some(match value {
         JsValue::Undefined | JsValue::Null => return Ok(None),
+        JsValue::DateReference(date) => return text_parameter(&JsValue::Date(*date.value())),
         JsValue::Date(date) => {
             let date = date.with_timezone(&chrono::Local);
             let year = date.year();

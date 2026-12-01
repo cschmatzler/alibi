@@ -125,6 +125,7 @@ pub(super) fn check_permissions(
                     | JsValue::Bool(_)
                     | JsValue::Number(_)
                     | JsValue::Date(_)
+                    | JsValue::DateReference(_)
                     | JsValue::Object(_)
                     | JsValue::String(_) => {
                         return Err(alibi_core::AuthError::internal(
@@ -310,7 +311,9 @@ fn json_truthy(value: &alibi_core::utils::json::JsValue) -> bool {
         JsValue::Bool(value) => *value,
         JsValue::Number(value) => *value != 0.0 && !value.is_nan(),
         JsValue::String(value) => !value.is_empty(),
-        JsValue::Date(_) | JsValue::Array(_) | JsValue::Object(_) => true,
+        JsValue::Date(_) | JsValue::DateReference(_) | JsValue::Array(_) | JsValue::Object(_) => {
+            true
+        }
     }
 }
 
@@ -482,7 +485,9 @@ fn compare_metadata(left: Option<&str>, right: Option<&str>) -> AuthResult<std::
         JsValue::Bool(value) => Some(f64::from(*value)),
         JsValue::Number(value) => Some(*value),
         JsValue::String(value) => value.as_str().and_then(string_to_number),
-        JsValue::Date(value) => string_to_number(&value.timestamp_millis().to_string()),
+        JsValue::Date(_) | JsValue::DateReference(_) => value
+            .as_date()
+            .and_then(|date| string_to_number(&date.timestamp_millis().to_string())),
         JsValue::Array(_) | JsValue::Object(_) => None,
     };
     Ok(number(&left)

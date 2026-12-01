@@ -450,7 +450,7 @@ pub(in crate::oauth) fn js_number(value: &Value) -> Option<f64> {
         Value::Null => Some(0.0),
         Value::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
         Value::Number(value) => Some(*value),
-        Value::Undefined | Value::Date(_) | Value::Object(_) => None,
+        Value::Undefined | Value::Date(_) | Value::DateReference(_) | Value::Object(_) => None,
         Value::Array(_) => js_number(&Value::String(js_string(value).ok()?)),
         Value::String(value) => {
             let value = value.as_str()?.trim_matches(js_whitespace);

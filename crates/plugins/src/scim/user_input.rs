@@ -25,7 +25,7 @@ impl Issues {
             Some(JsValue::Number(value)) if value.is_infinite() => "Infinity",
             Some(JsValue::Number(_)) => "number",
             Some(JsValue::String(_)) => "string",
-            Some(JsValue::Date(_)) => "Date",
+            Some(JsValue::Date(_) | JsValue::DateReference(_)) => "Date",
             Some(JsValue::Array(_)) => "array",
             Some(JsValue::Object(_)) => "object",
         };
