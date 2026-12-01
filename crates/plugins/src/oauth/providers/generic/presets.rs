@@ -235,6 +235,17 @@ fn field(value: &JsValue, name: &str) -> JsValue {
     value.get(name).cloned().unwrap_or(JsValue::Undefined)
 }
 
+fn profile_property(value: &JsValue, property: &str) -> Result<JsValue, String> {
+    let receiver = match value {
+        JsValue::Null => "null",
+        JsValue::Undefined => "undefined",
+        _ => return Ok(field(value, property)),
+    };
+    Err(profile_exception(format!(
+        "Cannot read properties of {receiver} (reading '{property}')"
+    )))
+}
+
 fn profile(
     key: &str,
     id: JsValue,
@@ -377,19 +388,16 @@ fn display_profile(kind: GenericProfile, raw: JsValue) -> Result<JsObject, Strin
         ),
         GenericProfile::MicrosoftEntraId => return entra_profile(&raw, None),
         GenericProfile::Patreon => {
-            let data = raw
-                .get("data")
-                .ok_or_else(|| profile_exception("Patreon profile has no data"))?;
-            let attributes = data
-                .get("attributes")
-                .ok_or_else(|| profile_exception("Patreon profile has no attributes"))?;
+            let data = field(&raw, "data");
+            let id = profile_property(&data, "id")?;
+            let attributes = field(&data, "attributes");
             (
                 "id",
-                field(data, "id"),
-                field(attributes, "full_name"),
-                field(attributes, "email"),
-                field(attributes, "image_url"),
-                field(attributes, "is_email_verified"),
+                id,
+                profile_property(&attributes, "full_name")?,
+                field(&attributes, "email"),
+                field(&attributes, "image_url"),
+                field(&attributes, "is_email_verified"),
             )
         }
         GenericProfile::Slack => (
@@ -610,6 +618,34 @@ mod tests {
             GenericOAuthConfig::yandex("id", "secret").provider.scopes,
             ["login:info", "login:email", "login:avatar"]
         );
+    }
+
+    #[test]
+    fn patreon_reports_missing_or_null_profile_objects() {
+        for (raw, property, receiver) in [
+            (json!({}), "id", "undefined"),
+            (json!({"data": null}), "id", "null"),
+            (json!({"data": {"id": "public-id"}}), "full_name", "undefined"),
+            (
+                json!({"data": {"id": "public-id", "attributes": null}}),
+                "full_name",
+                "null",
+            ),
+        ] {
+            assert_eq!(
+                display_profile(GenericProfile::Patreon, raw.into()).unwrap_err(),
+                profile_exception(format!(
+                    "Cannot read properties of {receiver} (reading '{property}')"
+                ))
+            );
+        }
+        let empty = display_profile(
+            GenericProfile::Patreon,
+            json!({"data": {"id": "public-id", "attributes": {}}}).into(),
+        )
+        .unwrap();
+        assert_eq!(empty.get("id").and_then(JsValue::as_str), Some("public-id"));
+        assert!(matches!(empty.get("email"), Some(JsValue::Undefined)));
     }
 
     #[test]
