@@ -109,6 +109,36 @@ compatScenario("i18n detects locales and preserves the original coded error", as
       originalMessage: "You can't unlink your last account",
     },
   );
+  const uncoded = await errorResponse(
+    owner,
+    "/update-session",
+    400,
+    { "accept-language": "fr" },
+    {},
+    { message: "No fields to update" },
+  );
+  const unrecognized = ctx.actor("unsupported-session-locale", profile);
+  expect(
+    (
+      await unrecognized.client.signUp.email({
+        email: ctx.uniqueEmail("unknown-locale"),
+        name: "unknown-locale",
+        password: "password123",
+      })
+    ).error,
+  ).toBeNull();
+  const unknownSession = await errorResponse(
+    unrecognized,
+    "/unlink-account",
+    400,
+    { "x-auth-language": "de" },
+    { accountId: "unused-id" },
+    {
+      code: "FAILED_TO_UNLINK_LAST_ACCOUNT",
+      message: "Sie können Ihr letztes Konto nicht trennen",
+      originalMessage: "You can't unlink your last account",
+    },
+  );
   const username = await errorResponse(
     visitor,
     "/sign-in/username",
@@ -153,6 +183,8 @@ compatScenario("i18n detects locales and preserves the original coded error", as
     malformedWeight,
     malformedLongHeader,
     unlink,
+    uncoded,
+    unknownSession,
     username,
     session: ctx.snapshot(sessionBody),
     signup: ctx.snapshot(signup),

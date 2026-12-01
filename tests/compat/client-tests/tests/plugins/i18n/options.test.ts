@@ -50,7 +50,14 @@ compatScenario(
     );
     const empty = await probe({ translations: {} }, error);
     const emptyWithDefault = await probe({ translations: {}, defaultLocale: "fr" }, error);
-    return { withoutEnglish, withEnglish, explicit, unavailable, empty, emptyWithDefault };
+    const overrides = {
+      defaultLocale: "fr",
+      detection: ["callback", "cookie", "session", "header"],
+      localeCookie: "language",
+      userLocaleField: "languagePreference",
+    };
+    const custom = await probe({ translations: both, ...overrides }, overrides);
+    return { withoutEnglish, withEnglish, explicit, unavailable, empty, emptyWithDefault, custom };
   },
 );
 
@@ -68,6 +75,22 @@ compatScenario(
     const explicit = await probe({ translations: french, defaultLocale: "fr" }, translatedFrench);
     const unavailable = await probe({ translations: both, defaultLocale: "de" }, untranslated);
     const callback = await probe({ translations: french, callbackLocale: "fr" }, translatedFrench);
-    return { withoutEnglish, withEnglish, explicit, unavailable, callback };
+    const absentCallback = await probe(
+      { translations: both, detection: ["callback"], defaultLocale: "fr" },
+      translatedFrench,
+    );
+    const unavailableCallback = await probe(
+      { translations: both, callbackLocale: "de", defaultLocale: "fr" },
+      translatedFrench,
+    );
+    return {
+      withoutEnglish,
+      withEnglish,
+      explicit,
+      unavailable,
+      callback,
+      absentCallback,
+      unavailableCallback,
+    };
   },
 );

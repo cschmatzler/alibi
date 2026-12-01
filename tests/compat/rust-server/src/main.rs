@@ -2927,17 +2927,49 @@ const UPSTREAM_VERSION: &str = "1.7.29";
 struct I18nOptionsProbe {
     translations: std::collections::BTreeMap<String, alibi::plugins::i18n::TranslationDictionary>,
     default_locale: Option<String>,
+    detection: Option<Vec<String>>,
+    locale_cookie: Option<String>,
+    user_locale_field: Option<String>,
+}
+
+impl I18nOptionsProbe {
+    fn plugin<S: alibi::AuthSchema>(self) -> AuthResult<alibi::plugins::i18n::I18nPlugin<S>> {
+        use alibi::plugins::i18n::{I18nPlugin, LocaleDetectionStrategy};
+
+        let mut plugin = I18nPlugin::new(self.translations)?;
+        if let Some(locale) = self.default_locale {
+            plugin.default_locale = locale;
+        }
+        if let Some(detection) = self.detection {
+            plugin.detection = detection
+                .into_iter()
+                .filter_map(|strategy| {
+                    Some(match strategy.as_str() {
+                        "header" => LocaleDetectionStrategy::Header,
+                        "cookie" => LocaleDetectionStrategy::Cookie,
+                        "session" => LocaleDetectionStrategy::Session,
+                        "callback" => LocaleDetectionStrategy::Callback,
+                        _ => return None,
+                    })
+                })
+                .collect();
+        }
+        if let Some(cookie) = self.locale_cookie {
+            plugin.locale_cookie = cookie;
+        }
+        if let Some(field) = self.user_locale_field {
+            plugin.user_locale_field = field;
+        }
+        Ok(plugin)
+    }
 }
 
 async fn i18n_options(Json(input): Json<I18nOptionsProbe>) -> Json<serde_json::Value> {
-    use alibi::plugins::i18n::{I18nPlugin, LocaleDetectionStrategy};
+    use alibi::plugins::i18n::LocaleDetectionStrategy;
     use serde_json::json;
 
-    match I18nPlugin::<TestSchema>::new(input.translations) {
-        Ok(mut plugin) => {
-            if let Some(locale) = input.default_locale {
-                plugin.default_locale = locale;
-            }
+    match input.plugin::<TestSchema>() {
+        Ok(plugin) => {
             let detection: Vec<_> = plugin
                 .detection
                 .iter()
@@ -2983,13 +3015,10 @@ impl alibi::plugins::i18n::GetLocale<alibi::store::StatelessSchema> for I18nRequ
 
 async fn i18n_direct(Json(input): Json<I18nDirectProbe>) -> axum::response::Response {
     use alibi::endpoint::{EndpointOptions, EndpointResponse, ServerEndpoint};
-    use alibi::plugins::i18n::{I18nPlugin, LocaleDetectionStrategy};
+    use alibi::plugins::i18n::LocaleDetectionStrategy;
 
     let run = async {
-        let mut plugin = I18nPlugin::new(input.options.translations)?;
-        if let Some(locale) = input.options.default_locale {
-            plugin.default_locale = locale;
-        }
+        let mut plugin = input.options.plugin()?;
         if let Some(locale) = input.callback_locale {
             plugin.detection = vec![LocaleDetectionStrategy::Callback];
             plugin.get_locale = Some(Arc::new(I18nRequestlessLocale(locale)));

@@ -643,6 +643,131 @@
       ]
     },
     {
+      "id": "i18n-configurable-detectors-and-uncoded-errors",
+      "claim": "The locale plugin installs the application dictionaries and detector order, falls through when a session or callback supplies an unavailable locale, and preserves API errors that carry no error code.",
+      "upstream": [
+        {
+          "source": "git:packages/i18n/src/types.ts",
+          "kind": "option",
+          "name": "I18nOptions.translations"
+        },
+        {
+          "source": "git:packages/i18n/src/types.ts",
+          "kind": "option",
+          "name": "I18nOptions.detection"
+        },
+        {
+          "source": "git:packages/i18n/src/types.ts",
+          "kind": "option",
+          "name": "I18nOptions.userLocaleField"
+        },
+        {
+          "source": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts",
+          "kind": "option",
+          "name": "I18nOptions.translations"
+        },
+        {
+          "source": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts",
+          "kind": "option",
+          "name": "I18nOptions.detection"
+        },
+        {
+          "source": "npm:@better-auth/i18n/dist/index-4TTAE01G.d.mts",
+          "kind": "option",
+          "name": "I18nOptions.userLocaleField"
+        },
+        {
+          "source": "git:packages/i18n/src/index.ts",
+          "kind": "export",
+          "name": "I18nOptions"
+        },
+        {
+          "source": "git:packages/i18n/src/index.ts",
+          "kind": "export",
+          "name": "LocaleDetectionStrategy"
+        },
+        {
+          "source": "git:packages/i18n/src/index.ts",
+          "kind": "export",
+          "name": "TranslationDictionary"
+        },
+        {
+          "source": "git:packages/i18n/src/types.ts",
+          "kind": "export",
+          "name": "I18nOptions"
+        },
+        {
+          "source": "git:packages/i18n/src/types.ts",
+          "kind": "export",
+          "name": "LocaleDetectionStrategy"
+        },
+        {
+          "source": "git:packages/i18n/src/types.ts",
+          "kind": "export",
+          "name": "TranslationDictionary"
+        },
+        {
+          "source": "npm:@better-auth/i18n/dist/index.d.mts",
+          "kind": "export",
+          "name": "I18nOptions"
+        },
+        {
+          "source": "npm:@better-auth/i18n/dist/index.d.mts",
+          "kind": "export",
+          "name": "LocaleDetectionStrategy"
+        },
+        {
+          "source": "npm:@better-auth/i18n/dist/index.d.mts",
+          "kind": "export",
+          "name": "TranslationDictionary"
+        },
+        {
+          "source": "git:packages/i18n/src/index.ts",
+          "kind": "export",
+          "name": "i18n"
+        },
+        {
+          "source": "npm:@better-auth/i18n/dist/index.d.mts",
+          "kind": "export",
+          "name": "i18n"
+        },
+        {
+          "source": "npm:@better-auth/i18n/dist/index.mjs",
+          "kind": "export",
+          "name": "i18n"
+        },
+        {
+          "id": "git:packages/i18n/src/index.ts#source-file"
+        },
+        {
+          "id": "git:packages/i18n/src/types.ts#source-file"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index.mjs#unmeasured-control-flow:2088:2104:OptionalMemberExpression"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index.mjs#unmeasured-control-flow:2088:2114:OptionalCallExpression"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index.mjs#unmeasured-control-flow:2363:2388:OptionalMemberExpression"
+        },
+        {
+          "id": "npm:@better-auth/i18n/dist/index.mjs#unmeasured-control-flow:3109:3128:OptionalMemberExpression"
+        }
+      ],
+      "scenarios": [
+        "i18n validates dictionaries and selects the configured default locale",
+        "i18n applies fallbacks and requestless callbacks during server dispatch",
+        "i18n detects locales and preserves the original coded error"
+      ],
+      "mutations": [
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2475:2546",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2613:2627",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:2695:2754",
+        "npm:@better-auth/i18n/dist/index.mjs#negate-condition:3138:3167"
+      ]
+    },
+    {
       "id": "i18n-empty-locale-selection",
       "claim": "Empty language entries cannot shadow a supported header locale. An empty locale cookie falls through to the next detector, and an empty callback result uses the configured fallback even when an empty key exists in the dictionaries.",
       "upstream": [
