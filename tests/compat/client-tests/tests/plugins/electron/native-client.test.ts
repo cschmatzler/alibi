@@ -10,6 +10,9 @@ import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
 const runtime = Symbol.for("alibi.compat.electron.runtime");
+const imageHost = "https://images.fixture.test";
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X3foAAAAASUVORK5CYII=";
 const stub = `
 const fixture = () => globalThis[Symbol.for("alibi.compat.electron.runtime")];
 export const shell = { openExternal: async (url, options) => fixture().openExternal(url, options) };
@@ -21,13 +24,14 @@ export default {
     handle: (scheme, action) => fixture().handleScheme(scheme, action),
   },
   shell, contextBridge,
+  net: { fetch: (url, init) => fixture().fetchImage(url, init) },
   ipcMain: { handle: (channel, action) => fixture().handle(channel, action) },
   ipcRenderer: {
     invoke: (channel, argument) => fixture().invoke(channel, argument),
     on: (channel, listener) => fixture().listen(channel, listener),
     off: (channel, listener) => fixture().unlisten(channel, listener),
   },
-  webContents: { getFocusedWebContents: () => fixture().window.webContents },
+  webContents: { getFocusedWebContents: () => fixture()?.window.webContents },
   safeStorage: {
     isEncryptionAvailable: () => true,
     encryptString: (text) => Buffer.from(text).reverse(),
@@ -51,7 +55,7 @@ type ElectronModule = {
     protocol: string;
     signInURL: string;
     storage: { getItem(key: string): string | null; setItem(key: string, value: string): void };
-    userImageProxy: { enabled: boolean };
+    userImageProxy: { enabled: boolean; maxSize: number };
   }): BetterAuthClientPlugin & {
     getActions: NonNullable<BetterAuthClientPlugin["getActions"]>;
   };
@@ -85,6 +89,7 @@ compatScenario(
     const bridges: Record<string, unknown> = {};
     const storage = new Map<string, string>();
     const schemes = new Map<string, (request: Request) => Promise<Response>>();
+    const imageRequests: string[] = [];
     let opened: URL | undefined;
     const environment = {
       registerSchemes(value: unknown) {
@@ -97,6 +102,30 @@ compatScenario(
       },
       handleScheme(scheme: string, action: (request: Request) => Promise<Response>) {
         schemes.set(scheme, action);
+      },
+      async fetchImage(input: string, init: RequestInit) {
+        const url = new URL(input);
+        expect(url.origin).toBe(imageHost);
+        expect(init.method).toBe("GET");
+        expect(new Headers(init.headers).get("accept")).toBe("image/*");
+        imageRequests.push(url.pathname);
+        const headers = new Headers({ "content-type": "image/png; fixture=yes" });
+        if (url.pathname === "/vector") headers.set("content-type", "image/svg+xml");
+        if (url.pathname === "/too-large") headers.set("content-length", "129");
+        const bytes = Uint8Array.from(Buffer.from(png, "base64"));
+        if (url.pathname === "/stream-too-large") {
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(bytes);
+                controller.enqueue(new Uint8Array(128));
+                controller.close();
+              },
+            }),
+            { headers },
+          );
+        }
+        return new Response(bytes, { headers });
       },
       async openExternal(url: string, options: { activate: boolean }) {
         expect(options.activate).toBe(true);
@@ -153,7 +182,7 @@ compatScenario(
           electronClient({
             protocol: "com.fixture.desktop",
             signInURL: `${ctx.baseURL}/desktop-sign-in`,
-            userImageProxy: { enabled: true },
+            userImageProxy: { enabled: true, maxSize: 128 },
             storage: {
               getItem: (key) => storage.get(key) ?? null,
               setItem: (key, value) => {
@@ -174,6 +203,7 @@ compatScenario(
         },
       }) as unknown as {
         setupMain(config: { bridges: boolean; getWindow(): typeof environment.window }): void;
+        updateUser(data: { image: string }): Promise<{ error: unknown }>;
       };
 
       electron.setupMain({ bridges: true, getWindow: () => environment.window });
@@ -188,8 +218,6 @@ compatScenario(
       expect(browser.status).toBe(302);
       expect(new URL(browser.headers.get("location")!).hostname).toBe("github.com");
       const email = ctx.uniqueEmail("electron-native");
-      const png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X3foAAAAASUVORK5CYII=";
       const signup = await fetch(`${baseURL}/sign-up/email?${opened!.searchParams}`, {
         method: "POST",
         headers: { "content-type": "application/json", origin: ctx.baseURL },
@@ -234,6 +262,28 @@ compatScenario(
       expect(image.headers.get("content-type")).toBe("image/png");
       expect(image.headers.get("cache-control")).toBe("private, max-age=3600");
       expect(Buffer.from(await image.arrayBuffer())).toEqual(Buffer.from(png, "base64"));
+      expect((await loadImage(new Request("user-image://another-user"))).status).toBe(404);
+      expect(imageRequests).toEqual([]);
+      const readRemoteImage = async (path: string) => {
+        expect((await electron.updateUser({ image: imageHost + path })).error).toBeNull();
+        return loadImage(new Request(signedIn!.image!));
+      };
+      const remote = await readRemoteImage("/avatar");
+      expect(remote.status).toBe(200);
+      expect(remote.headers.get("content-type")).toBe("image/png");
+      expect(remote.headers.get("cache-control")).toBe("private, max-age=3600");
+      await expect(remote.arrayBuffer().then((bytes) => Buffer.from(bytes))).resolves.toEqual(
+        Buffer.from(png, "base64"),
+      );
+      const vector = await readRemoteImage("/vector");
+      const oversized = await readRemoteImage("/too-large");
+      expect([vector.status, oversized.status]).toEqual([404, 404]);
+      const oversizedStream = await readRemoteImage("/stream-too-large");
+      expect(oversizedStream.status).toBe(200);
+      await expect(oversizedStream.arrayBuffer()).rejects.toThrow("Image exceeds maximum size");
+      expect((await electron.updateUser({ image: "http://localhost/avatar" })).error).toBeNull();
+      expect((await loadImage(new Request(signedIn!.image!))).status).toBe(404);
+      expect(imageRequests).toEqual(["/avatar", "/vector", "/too-large", "/stream-too-large"]);
       await expect(runRenderer(() => renderer.authenticate({ token: token! }))).rejects.toThrow(
         "Code verifier not found.",
       );
@@ -244,6 +294,8 @@ compatScenario(
         name: signedIn?.name,
         deliveredToRenderer: received.length,
         imageContentType: image.headers.get("content-type"),
+        remoteImageStatus: remote.status,
+        rejectedImageStatuses: [vector.status, oversized.status],
         signedOut: true,
       };
     } finally {

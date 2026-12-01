@@ -2201,6 +2201,23 @@
       ]
     },
     {
+      "id": "electron-private-user-images",
+      "claim": "The published Electron image protocol serves the signed-in user's remote PNG with private caching. It refuses unauthorized users, local hosts, SVG responses, oversized declarations, and streams that exceed the configured limit.",
+      "upstream": [
+        { "id": "git:packages/electron/src/types/client.ts#option:2237:2266:ElectronClientOptions.userImageProxy.maxSize" },
+        { "id": "npm:@better-auth/electron/dist/client-DscuLZHA.d.mts#option:5630:5659:ElectronClientOptions.userImageProxy.maxSize" },
+        { "id": "npm:@better-auth/electron/dist/preload.d.mts#option:2476:2505:ElectronClientOptions.userImageProxy.maxSize" }
+      ],
+      "scenarios": ["the published Electron desktop client exchanges a browser grant over its renderer bridge"],
+      "mutations": [
+        "npm:@better-auth/electron/dist/client.mjs#negate-condition:16430:16469",
+        "npm:@better-auth/electron/dist/client.mjs#negate-condition:1736:1794",
+        "npm:@better-auth/electron/dist/client.mjs#negate-condition:2198:2271",
+        "npm:@better-auth/electron/dist/client.mjs#negate-condition:2354:2402",
+        "npm:@better-auth/electron/dist/client.mjs#negate-condition:2838:2857"
+      ]
+    },
+    {
       "id": "expo-authorization-proxy",
       "claim": "Expo rejects fragment-bearing and unknown provider URLs, signs a persisted OAuth state, and copies the Expo origin when configured.",
       "upstream": [
