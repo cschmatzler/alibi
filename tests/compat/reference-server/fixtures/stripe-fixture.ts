@@ -3,6 +3,8 @@ import { stripe } from "@better-auth/stripe";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import Stripe from "stripe";
 
+import { stripeOrganizationFixture } from "./stripe-organization-fixture.ts";
+
 export function stripeFixture(options: BetterAuthOptions) {
   const path = "/__test/profiles/stripe/api/auth";
   const noSecretPath = "/__test/profiles/stripe-no-secret/api/auth";
@@ -406,6 +408,9 @@ export function stripeFixture(options: BetterAuthOptions) {
     ],
   });
   const handle = (request: Request, pathname: string) => {
+    if (pathname === "/api/auth/__test/stripe-organization" && request.method === "GET") {
+      return stripeOrganizationFixture(options, new URL(request.url).origin);
+    }
     if (pathname.startsWith(`${path}/`)) return active.handler(request);
     if (pathname.startsWith(`${noSecretPath}/`)) return noSecret.handler(request);
     if (pathname.startsWith(`${subscriptionsPath}/`)) return subscriptions.handler(request);

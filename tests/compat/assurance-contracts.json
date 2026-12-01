@@ -2193,6 +2193,22 @@
       ]
     },
     {
+      "id": "stripe-organization-seat-sync",
+      "claim": "Stripe syncs a renamed organization to its existing customer and applies the configured proration when members are added or removed. Local seat counts follow the remote updates. An active subscription on a later page blocks organization deletion.",
+      "upstream": [
+        { "id": "npm:@better-auth/stripe/dist/index.mjs#unmeasured-control-flow:70620:70963:ForOfStatement" },
+        { "id": "npm:@better-auth/stripe/dist/index.mjs#unmeasured-control-flow:70971:71142:CatchClause" }
+      ],
+      "scenarios": ["Stripe syncs organization names and seats and blocks deletion with an active subscription"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:70774:70869",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:72426:72460",
+        "npm:@better-auth/stripe/dist/index.mjs#omit-effect:70065:70154",
+        "npm:@better-auth/stripe/dist/index.mjs#omit-effect:72643:72788",
+        "npm:@better-auth/stripe/dist/index.mjs#omit-effect:72796:72972"
+      ]
+    },
+    {
       "id": "stripe-active-subscription-list",
       "claim": "The authorized reference receives active and trialing subscriptions with the corresponding monthly or yearly price and limits.",
       "upstream": [

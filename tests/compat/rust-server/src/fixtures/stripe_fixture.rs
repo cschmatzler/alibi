@@ -19,6 +19,8 @@ use axum::Router;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 
+mod organization;
+
 struct EventHandler;
 
 #[derive(Clone, Default)]
@@ -569,7 +571,11 @@ pub(crate) async fn router(
     config: &AuthConfig,
     database: DatabaseConnection,
 ) -> AuthResult<(Router, StripeFixtureReset)> {
-    let mut router = Router::new();
+    let organization_config = config.clone();
+    let mut router = Router::new().route(
+        "/api/auth/__test/stripe-organization",
+        axum::routing::get(move || organization::probe(organization_config.clone())),
+    );
     for (name, secret) in [("stripe", "whsec_compat_fixture"), ("stripe-no-secret", "")] {
         let path = format!("/__test/profiles/{name}/api/auth");
         let config = config.clone().base_path(path.clone());
