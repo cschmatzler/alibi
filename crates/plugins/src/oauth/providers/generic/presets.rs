@@ -467,13 +467,51 @@ fn display_profile(kind: GenericProfile, raw: JsValue) -> Result<JsObject, Strin
     Ok(profile(key, id, name, email, image, verified))
 }
 
-async fn fetch_json(request: reqwest::RequestBuilder) -> Option<JsValue> {
-    let response = request.send().await.ok()?;
-    if !response.status().is_success() {
-        return None;
+fn textual_profile(content_type: &str) -> bool {
+    static JSON_MIME: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^application/(?:[\w!#$%&*.^`~\-]*\+)?json$").ok()
+    });
+    let mime = content_type.split(';').next().unwrap_or_default();
+    content_type.is_empty()
+        || mime.starts_with("text/")
+        || matches!(
+            mime,
+            "image/svg" | "application/xml" | "application/xhtml" | "application/html"
+        )
+        || JSON_MIME
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(mime))
+}
+
+async fn fetch_profile(request: reqwest::RequestBuilder) -> Result<Option<JsValue>, String> {
+    let response = request
+        .send()
+        .await
+        .map_err(|_| profile_exception("fetch failed"))?;
+    let success = response.status().is_success();
+    let textual = textual_profile(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default(),
+    );
+    let body = response
+        .bytes()
+        .await
+        .map_err(|_| profile_exception("terminated"))?;
+    if !success {
+        return Ok(None);
     }
-    let value = response.profile_json().await.ok()?;
-    truthy(&value).then_some(value)
+    let value = if textual {
+        let text = String::from_utf8_lossy(&body);
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        alibi_core::utils::json::parse_value(text).unwrap_or_else(|_| JsValue::String(text.into()))
+    } else {
+        // Better Fetch returns a Blob here. It is truthy and has none of the profile fields.
+        JsValue::Object(JsObject::new())
+    };
+    Ok(truthy(&value).then_some(value))
 }
 
 impl GenericProfile {
@@ -493,12 +531,12 @@ impl GenericProfile {
             };
             let token_profile = entra_token_profile(&claims)?;
             let remote = if has_access_token(&request) {
-                fetch_json(
+                fetch_profile(
                     reqwest::Client::new()
                         .get("https://graph.microsoft.com/oidc/userinfo")
                         .bearer_auth(bearer_access_token(&request)?),
                 )
-                .await
+                .await?
             } else {
                 None
             };
@@ -522,8 +560,8 @@ impl GenericProfile {
             Self::Yandex => client.get("https://login.yandex.ru/info?format=json").header("Authorization", format!("OAuth {access_token}")),
             Self::MicrosoftEntraId => unreachable!(),
         };
-        let raw = fetch_json(request)
-            .await
+        let raw = fetch_profile(request)
+            .await?
             .ok_or("Generic OAuth provider profile unavailable")?;
         display_profile(*self, raw)
     }
@@ -567,24 +605,89 @@ mod tests {
     #[tokio::test]
     async fn preset_profile_fetch_requires_success_status() {
         let (base, _) = recording_server(|_, path| {
-            let status = if path == "/multiple-choices" {
-                300
-            } else {
-                200
+            let (status, body) = match path {
+                "/multiple-choices" => (300, r#"{"id":"fixture"}"#),
+                "/empty" => (204, ""),
+                "/invalid-json" => (200, "wow"),
+                _ => (200, r#"{"id":"fixture"}"#),
             };
-            (status, None, r#"{"id":"fixture"}"#.to_owned())
+            (status, None, body.to_owned())
         })
         .await;
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         assert!(
-            fetch_json(client.get(format!("{base}/multiple-choices")))
+            fetch_profile(client.get(format!("{base}/multiple-choices")))
                 .await
+                .unwrap()
                 .is_none()
         );
-        let profile = fetch_json(client.get(format!("{base}/profile")))
+        let profile = fetch_profile(client.get(format!("{base}/profile")))
             .await
+            .unwrap()
             .unwrap();
         assert_eq!(profile.get("id").and_then(JsValue::as_str), Some("fixture"));
+        assert!(
+            fetch_profile(client.get(format!("{base}/empty")))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let malformed = fetch_profile(client.get(format!("{base}/invalid-json")))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(malformed.as_str(), Some("wow"));
+        let slack = display_profile(GenericProfile::Slack, malformed.clone()).unwrap();
+        assert_eq!(slack.get("emailVerified"), Some(&JsValue::Bool(false)));
+        assert_eq!(
+            display_profile(GenericProfile::Patreon, malformed).unwrap_err(),
+            profile_exception("Cannot read properties of undefined (reading 'id')"),
+        );
+    }
+
+    #[test]
+    fn profile_content_type_matches_better_fetch() {
+        for (content_type, expected) in [
+            ("", true),
+            ("application/json", true),
+            ("Application/Problem+JSON; charset=utf-8", true),
+            ("text/plain", true),
+            ("application/xml", true),
+            ("application/octet-stream", false),
+            ("application/json ", false),
+            ("image/svg+xml", false),
+            ("Text/plain", false),
+        ] {
+            assert_eq!(textual_profile(content_type), expected, "{content_type}");
+        }
+    }
+
+    #[tokio::test]
+    async fn profile_request_and_body_failures_keep_the_fetch_exception() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 10\r\n\r\n{}",
+            ).await.unwrap();
+            stream.shutdown().await.unwrap();
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        assert_eq!(
+            fetch_profile(client.get(&base)).await.unwrap_err(),
+            profile_exception("terminated"),
+        );
+        server.await.unwrap();
+        assert_eq!(
+            fetch_profile(client.get(&base)).await.unwrap_err(),
+            profile_exception("fetch failed"),
+        );
     }
 
     #[test]
