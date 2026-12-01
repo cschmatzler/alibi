@@ -542,8 +542,11 @@ pub(crate) async fn router(
             .store(store)
             .plugin(alibi::plugins::EmailPasswordPlugin::new())
             .plugin(alibi::plugins::SessionManagementPlugin::new());
-        let builder=if matches!(mode,"interaction"|"redirect-policy"|"request-uri"|"consent-reference") || mode.starts_with("postlogin-") || mode.starts_with("signup-") || mode.starts_with("token-") || mode.starts_with("registration-"){builder.rate_limit(alibi::middleware::RateLimitConfig::new().enabled(false))}else{builder};
-        let builder=if mode.starts_with("rate-") {builder.rate_limit(rate_limits::policies(mode).1)} else {builder};
+        let builder = if mode.starts_with("rate-") {
+            builder.rate_limit(rate_limits::policies(mode).1)
+        } else {
+            builder.rate_limit(alibi::middleware::RateLimitConfig::new().enabled(false))
+        };
         let builder = if matches!(mode,"encrypted-generator"|"encrypted-prefixed-generator"|"custom-encrypted-prefixed") {builder} else {builder.plugin(if mode.starts_with("logout-context") {JwtPlugin::with_config(JwtPluginConfig{keyring:Some(logout_context.clone()),disable_setting_jwt_header:true,claims:alibi::plugins::jwt::JwtClaimsConfig{issuer:mode.ends_with("issuer").then(||"https://explicit.fixture.test/issuer".into()),..Default::default()},..Default::default()})} else if mode=="resource-keyring"{JwtPlugin::with_config(JwtPluginConfig{additional_key_pairs:vec![alibi::plugins::jwt::JwtKeyPairConfig{algorithm:alibi::plugins::jwt::JwtAlgorithm::Es256,modulus_length:None}],..Default::default()})}else{JwtPlugin::with_config(JwtPluginConfig{disable_setting_jwt_header:matches!(mode,"interaction"|"redirect-policy"|"request-uri"|"consent-reference"|"retirement"|"preserved") || mode.starts_with("signup-") || mode.starts_with("postlogin-"),..Default::default()})})};
         let provider=if matches!(mode,"remote-jwks"|"remote-jwks-peer"){remote_provider.clone()}else if matches!(mode,"trusted"|"trusted-peer"){trusted_provider.clone()}else{OAuthProviderPlugin::with_config(provider)};
         let auth = Arc::new(builder.plugin(provider).build().await?);

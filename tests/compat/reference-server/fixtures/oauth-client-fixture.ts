@@ -1097,6 +1097,7 @@ export async function oauthClientFixture(base: BetterAuthOptions) {
     basePath: base.basePath,
     secret: base.secret,
     database: base.database,
+    rateLimit: base.rateLimit,
     emailAndPassword: { enabled: true },
     plugins: [
       username(),
