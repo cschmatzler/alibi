@@ -531,7 +531,7 @@ async fn custom_filter_probe() -> AuthResult<Json<Value>> {
     let model = "widget";
     let adapter = MemoryAdapter::default();
     for row in [
-        json!({ "id": "1", "name": "Alice", "count": 2, "tag": "ready" }),
+        json!({ "id": "1", "name": "Alice", "count": 2, "tag": "ready", "published": null }),
         json!({ "id": "2", "name": "alice", "count": 3 }),
         json!({ "id": "3", "name": "CAROL", "count": 4, "tag": null }),
         json!({ "id": "4", "name": "Ångström", "count": 5, "tag": "ready" }),
@@ -555,6 +555,14 @@ async fn custom_filter_probe() -> AuthResult<Json<Value>> {
         operator,
         ..MemoryPredicate::equal("count", value.into())
     };
+    let error = |field, operator, value: Value| {
+        query(&[MemoryPredicate {
+            operator,
+            ..MemoryPredicate::equal(field, value.into())
+        }])
+        .err()
+        .map(|error| error.to_string())
+    };
     Ok(Json(json!({
         "sensitive": query(&[MemoryPredicate::equal("name", json!("alice").into())])?,
         "equal": query(&[name(Equal, json!("ALICE"))])?,
@@ -576,6 +584,13 @@ async fn custom_filter_probe() -> AuthResult<Json<Value>> {
         "strictLess": query(&[count(LessThan, json!(4))])?,
         "inclusiveLess": query(&[count(LessThanOrEqual, json!(4))])?,
         "nullComparison": query(&[count(GreaterThan, Value::Null)])?,
+        "diagnostics": {
+            "numericContains": error("count", Contains, json!(2)),
+            "absentPrefix": error("tag", StartsWith, json!("read")),
+            "nullSuffix": error("published", EndsWith, json!("true")),
+            "numericPrefix": error("count", StartsWith, json!(2)),
+            "invalidOperand": error("name", Contains, json!({ "toString": 1 })),
+        },
         "orThenAnd": query(&[
             name(Equal, json!("ALICE")),
             MemoryPredicate { connector: MemoryConnector::Or, ..count(GreaterThanOrEqual, json!(4)) },

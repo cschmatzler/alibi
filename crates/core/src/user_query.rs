@@ -5,7 +5,7 @@ use crate::error::{AuthError, AuthResult};
 use crate::types::ListUsersParams;
 use crate::utils::{
     javascript::{number_from_i64, string_to_number},
-    json::JsValue,
+    json::{JsString, JsValue},
 };
 use chrono::{DateTime, Utc};
 use std::cmp::Ordering;
@@ -124,14 +124,19 @@ pub(crate) fn matches_native_operand(lhs: &JsValue, rhs: &JsValue, operator: &st
             let Ok(rhs) = rhs.coerce_js_string() else {
                 return false;
             };
-            let lhs = lhs.code_units();
-            let rhs = rhs.code_units();
-            match operator {
-                "contains" => rhs.is_empty() || lhs.windows(rhs.len()).any(|part| part == rhs),
-                "starts_with" => lhs.starts_with(rhs),
-                _ => lhs.ends_with(rhs),
-            }
+            matches_string_operand(lhs, &rhs, operator)
         }
+        _ => false,
+    }
+}
+
+pub(crate) fn matches_string_operand(lhs: &JsString, rhs: &JsString, operator: &str) -> bool {
+    let lhs = lhs.code_units();
+    let rhs = rhs.code_units();
+    match operator {
+        "contains" => rhs.is_empty() || lhs.windows(rhs.len()).any(|part| part == rhs),
+        "starts_with" => lhs.starts_with(&rhs),
+        "ends_with" => lhs.ends_with(&rhs),
         _ => false,
     }
 }

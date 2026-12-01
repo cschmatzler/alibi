@@ -230,7 +230,7 @@
     },
     {
       "id": "memory-custom-model-filters",
-      "claim": "In-memory custom model filters support native comparisons, ordered AND and OR connectors, membership, and case-insensitive text matching. A missing value does not match a case-sensitive contains query.",
+      "claim": "In-memory custom model filters support native comparisons, ordered AND and OR connectors, membership, and case-insensitive text matching. A missing value does not match a case-sensitive contains query. Invalid receiver types and failed operand coercion report the pinned JavaScript diagnostics.",
       "upstream": [
         {
           "id": "npm:@better-auth/memory-adapter/dist/index.mjs#unmeasured-control-flow:8603:8626:OptionalMemberExpression"

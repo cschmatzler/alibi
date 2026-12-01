@@ -101,8 +101,7 @@ async function transactionProbe(options: BetterAuthOptions) {
       data: { name, email: `${name}@example.test` },
     });
   const byId = (id: string) => [{ field: "id", value: id }];
-  const get = (id: string) =>
-    adapter.findOne<{ name: string }>({ model: "user", where: byId(id) });
+  const get = (id: string) => adapter.findOne<{ name: string }>({ model: "user", where: byId(id) });
   const hasEmail = async (name: string) =>
     (await adapter.findOne({
       model: "user",
@@ -406,7 +405,7 @@ export async function customFilterProbe() {
   const model = "widget";
   const adapter = memoryAdapter({
     widget: [
-      { id: "1", name: "Alice", count: 2, tag: "ready" },
+      { id: "1", name: "Alice", count: 2, tag: "ready", published: null },
       { id: "2", name: "alice", count: 3 },
       { id: "3", name: "CAROL", count: 4, tag: null },
       { id: "4", name: "Ångström", count: 5, tag: "ready" },
@@ -426,6 +425,15 @@ export async function customFilterProbe() {
     operator,
     value,
   });
+  const error = async (clause: Filter) => {
+    try {
+      await query(clause);
+      return null;
+    } catch (reason) {
+      if (reason instanceof Error) return reason.message;
+      throw reason;
+    }
+  };
   return Response.json({
     sensitive: await query(name("eq", "alice", "sensitive")),
     equal: await query(name("eq", "ALICE")),
@@ -444,6 +452,15 @@ export async function customFilterProbe() {
     strictLess: await query(count("lt", 4)),
     inclusiveLess: await query(count("lte", 4)),
     nullComparison: await query(count("gt", null)),
+    diagnostics: {
+      numericContains: await error(count("contains", 2)),
+      absentPrefix: await error({ field: "tag", operator: "starts_with", value: "read" }),
+      nullSuffix: await error({ field: "published", operator: "ends_with", value: "true" }),
+      numericPrefix: await error(count("starts_with", 2)),
+      invalidOperand: await error(
+        name("contains", { toString: 1 } as unknown as Filter["value"], "sensitive"),
+      ),
+    },
     orThenAnd: await query(
       name("eq", "ALICE"),
       { ...count("gte", 4), connector: "OR" },

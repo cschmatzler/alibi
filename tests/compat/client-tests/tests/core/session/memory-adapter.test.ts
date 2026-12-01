@@ -115,28 +115,31 @@ compatScenario("serial memory IDs replace forced IDs and survive row deletion", 
   );
 });
 
-compatScenario("memory transactions keep concurrent writes through commit and rollback", async (ctx) => {
-  return assertExactJsonModel(
-    {
-      observed: { target: "target", pending: false, removed: false },
-      committed: {
-        target: "committed",
-        sibling: "concurrent",
-        pending: true,
-        concurrent: true,
-        removed: true,
+compatScenario(
+  "memory transactions keep concurrent writes through commit and rollback",
+  async (ctx) => {
+    return assertExactJsonModel(
+      {
+        observed: { target: "target", pending: false, removed: false },
+        committed: {
+          target: "committed",
+          sibling: "concurrent",
+          pending: true,
+          concurrent: true,
+          removed: true,
+        },
+        rolledBack: { target: "committed", discarded: false, survivor: true },
       },
-      rolledBack: { target: "committed", discarded: false, survivor: true },
-    },
-    async () => {
-      const response = await ctx
-        .actor()
-        .fetch(`${ctx.baseURL}/api/auth/__test/memory-adapter/transactions`);
-      expect(response.status).toBe(200);
-      return response;
-    },
-  );
-});
+      async () => {
+        const response = await ctx
+          .actor()
+          .fetch(`${ctx.baseURL}/api/auth/__test/memory-adapter/transactions`);
+        expect(response.status).toBe(200);
+        return response;
+      },
+    );
+  },
+);
 
 compatScenario("memory user listing applies JavaScript pagination after sorting", async (ctx) => {
   const expected = {
@@ -276,6 +279,13 @@ compatScenario(
       strictLess: ["1", "2"],
       inclusiveLess: ["1", "2", "3"],
       nullComparison: [],
+      diagnostics: {
+        numericContains: "record[field]?.includes is not a function",
+        absentPrefix: "Cannot read properties of undefined (reading 'startsWith')",
+        nullSuffix: "Cannot read properties of null (reading 'endsWith')",
+        numericPrefix: "record[field].startsWith is not a function",
+        invalidOperand: "Cannot convert object to primitive value",
+      },
       orThenAnd: ["1", "4"],
     };
     return assertExactJsonModel(expected, async () => {

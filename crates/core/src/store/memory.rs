@@ -704,27 +704,10 @@ fn matches_term(row: &JsObject, term: &MemoryPredicate) -> AuthResult<bool> {
         return Ok(matched == (op == In));
     }
     if matches!(op, Contains | StartsWith | EndsWith) {
-        if insensitive && (!matches!(lhs, JsValue::String(_)) || !matches!(rhs, JsValue::String(_)))
-        {
-            return Ok(false);
-        }
-        if !insensitive && !matches!(lhs, JsValue::String(_)) {
-            return match (op, lhs) {
-                (Contains, JsValue::Null | JsValue::Undefined) => Ok(false),
-                (Contains, JsValue::Array(values)) => {
-                    Ok(values.iter().any(|value| member_equal(value, rhs, false)))
-                }
-                _ => Err(AuthError::bad_request(
-                    "Memory string predicate requires a string field",
-                )),
-            };
-        }
+        return string_matches(lhs, rhs, op, insensitive);
     }
     if insensitive
-        && matches!(
-            op,
-            MemoryOperator::Equal | MemoryOperator::NotEqual | Contains | StartsWith | EndsWith
-        )
+        && matches!(op, MemoryOperator::Equal | MemoryOperator::NotEqual)
         && let (JsValue::String(lhs), JsValue::String(rhs)) = (lhs, rhs)
     {
         return Ok(crate::user_query::matches_native_operand(
@@ -737,6 +720,58 @@ fn matches_term(row: &JsObject, term: &MemoryPredicate) -> AuthResult<bool> {
         lhs,
         rhs,
         op.native(),
+    ))
+}
+
+fn string_matches(
+    lhs: &JsValue,
+    rhs: &JsValue,
+    operator: MemoryOperator,
+    insensitive: bool,
+) -> AuthResult<bool> {
+    use MemoryOperator::{Contains, StartsWith};
+
+    let (text, query) = if insensitive {
+        let (JsValue::String(text), JsValue::String(query)) = (lhs, rhs) else {
+            return Ok(false);
+        };
+        (lowercase(text), lowercase(query))
+    } else {
+        match (operator, lhs) {
+            (_, JsValue::String(text)) => (
+                text.clone(),
+                rhs.coerce_js_string().map_err(AuthError::bad_request)?,
+            ),
+            (Contains, JsValue::Null | JsValue::Undefined) => return Ok(false),
+            (Contains, JsValue::Array(items)) => {
+                return Ok(items.iter().any(|item| member_equal(item, rhs, false)));
+            }
+            (Contains, _) => {
+                return Err(AuthError::bad_request(
+                    "record[field]?.includes is not a function",
+                ));
+            }
+            (_, value) => {
+                let member = if operator == StartsWith {
+                    "startsWith"
+                } else {
+                    "endsWith"
+                };
+                let message = match value {
+                    JsValue::Undefined => {
+                        format!("Cannot read properties of undefined (reading '{member}')")
+                    }
+                    JsValue::Null => format!("Cannot read properties of null (reading '{member}')"),
+                    _ => format!("record[field].{member} is not a function"),
+                };
+                return Err(AuthError::bad_request(message));
+            }
+        }
+    };
+    Ok(crate::user_query::matches_string_operand(
+        &text,
+        &query,
+        operator.native(),
     ))
 }
 
