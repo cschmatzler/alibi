@@ -22,11 +22,14 @@ compatScenario(
         code_challenge: "a".repeat(43),
         code_challenge_method: "S256",
       });
-      return fetch(`${ctx.baseURL}${mount}/oauth2/authorize?${query}`, {
+      const request = fetch(`${ctx.baseURL}${mount}/oauth2/authorize?${query}`, {
         redirect: "manual",
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(15_000),
       });
+      // The held requests can reject while the waiter is still being observed.
+      void request.catch(() => undefined);
+      return request;
     };
     const accepted = async (response: Response, clientId: string) => {
       expect(response.status).toBe(200);
@@ -64,6 +67,7 @@ compatScenario(
         error_description: "global metadata fetch concurrency limit exceeded",
       });
       await setTimeout(10_100);
+      await expect(waiter).resolves.toBeInstanceOf(Response);
       await accepted(await waiter, joined);
       await accepted(await authorize(next), next);
       await accepted(await authorize(replaced), replaced);

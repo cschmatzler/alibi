@@ -457,6 +457,20 @@
       ]
     },
     {
+      "id": "sso-provider-domain-selection",
+      "claim": "Select the provider by its normalized configured domains, including URL-shaped values and surrounding whitespace. An unusable list entry invalidates the list, and suffix matches require a DNS label boundary.",
+      "upstream": [
+        { "id": "git:packages/sso/src/utils.ts#export:1154:1460:domainMatches" },
+        { "id": "git:packages/sso/src/utils.ts#export:3438:3874:parseProviderDomains" }
+      ],
+      "scenarios": ["SSO authorization uses the registered provider and persists PKCE-bound state"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:4452:4471",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:5922:5942",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:6107:6120"
+      ]
+    },
+    {
       "id": "generic-oauth-gumroad-userinfo",
       "claim": "The Gumroad preset reads the bearer-authenticated user endpoint and projects the user ID, name, email, and profile image from the successful response.",
       "upstream": [
