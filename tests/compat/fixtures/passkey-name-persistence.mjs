@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { createPasskeyAdapters } from "./support/passkey-adapters.mjs";
+import { pin } from "./support/pinned-upstream.mjs";
 
 const { plugin, adapters, close } = await createPasskeyAdapters();
 const cases = [];
@@ -17,5 +18,5 @@ for (const [mode, name] of [["ordinary", " key "], ["high", " \ud800\ufeff"], ["
 }
 await close();
 assert.equal(cases.length, 12);
-await writeFile(new URL("../../../crates/core/src/store/passkey_name_cases.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", cases }) + "\n");
+await writeFile(new URL("../../../crates/core/src/store/passkey_name_cases.json", import.meta.url), JSON.stringify({ better_auth: pin.version, cases }) + "\n");
 console.log(`${cases.length} actual passkey name memory/SQLite persistence cases`);

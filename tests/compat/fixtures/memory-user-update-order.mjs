@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { memoryAdapter } from "../reference-server/node_modules/@better-auth/memory-adapter/dist/index.mjs";
+import { pin } from "./support/pinned-upstream.mjs";
 
 const pkg = JSON.parse(await readFile(new URL("../reference-server/node_modules/@better-auth/memory-adapter/package.json", import.meta.url)));
-assert.equal(pkg.version, "1.7.27");
+assert.equal(pkg.version, pin.version);
 const database = { user: ["first", "middle", "last"].map(id => ({ id, name: "tie", email: id + "@test" })) };
 const adapter = memoryAdapter(database)({ advanced: { database: { generateId: false } } });
 const cases = [];

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { getBody } from "../reference-server/node_modules/better-call/dist/utils.mjs";
+import { pin } from "./support/pinned-upstream.mjs";
 
 const pkg = JSON.parse(await readFile(new URL("../reference-server/node_modules/better-call/package.json", import.meta.url)));
 const auth = JSON.parse(await readFile(new URL("../reference-server/node_modules/better-auth/package.json", import.meta.url)));
-assert.equal(auth.version, "1.7.27");
+assert.equal(auth.version, pin.version);
 assert.equal(pkg.version, "1.4.6");
 const inputs = [
   ["json-utf16", "application/json", Buffer.from('{"\\ud800":"\\udfff","name":"\\ud800"}')],

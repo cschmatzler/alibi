@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { discord } from "../reference-server/node_modules/@better-auth/core/dist/social-providers/index.mjs";
+import { pin } from "./support/pinned-upstream.mjs";
 
 const pkg = JSON.parse(await readFile(new URL("../reference-server/node_modules/@better-auth/core/package.json", import.meta.url)));
-assert.equal(pkg.version, "1.7.27");
+assert.equal(pkg.version, pin.version);
 const inputs = [];
 for (const [kind, id] of [
   ["absent", undefined], ["null", null], ["false", false], ["zero", 0], ["true", true],

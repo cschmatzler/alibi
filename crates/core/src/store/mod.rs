@@ -134,7 +134,7 @@ mod memory_transaction_tests {
     fn memory_transaction_row_changes_use_actual_json_stringify_comparison() {
         let fixture =
             json::parse_value(include_str!("memory_transaction_json_cases.json")).unwrap();
-        assert_eq!(fixture["better_auth"], "1.7.27");
+        assert_eq!(fixture["better_auth"], "1.7.29");
         let cases = fixture["cases"].as_array().unwrap();
         assert_eq!(cases.len(), 6);
         for case in cases {
@@ -193,7 +193,7 @@ mod memory_transaction_tests {
     fn cases() -> Vec<JsValue> {
         let fixture =
             json::parse_value(include_str!("memory_transaction_isolation_cases.json")).unwrap();
-        assert_eq!(fixture["better_auth"], "1.7.27");
+        assert_eq!(fixture["better_auth"], "1.7.29");
         let cases = fixture["cases"].as_array().unwrap();
         assert_eq!(cases.len(), 5);
         cases.to_vec()
@@ -392,7 +392,7 @@ mod memory_user_id_tests {
         ) {
             let fixture =
                 json::parse_value(include_str!("memory_user_duplicate_cases.json")).unwrap();
-            assert_eq!(fixture["better_auth"], "1.7.27");
+            assert_eq!(fixture["better_auth"], "1.7.29");
             for input in fixture["inputs"].as_array().unwrap() {
                 store
                     .create_user(CreateUser {
@@ -507,7 +507,7 @@ mod memory_user_id_tests {
             let fixture =
                 json::parse_value(include_str!("memory_user_update_primitive_id_cases.json"))
                     .unwrap();
-            assert_eq!(fixture["better_auth"], "1.7.27");
+            assert_eq!(fixture["better_auth"], "1.7.29");
             let cases = fixture["cases"].as_array().unwrap();
             assert_eq!(cases.len(), 5);
             cases.to_vec()
@@ -1787,7 +1787,7 @@ mod memory_user_id_tests {
         use crate::utils::json::{self, JsValue};
         let fixture =
             json::parse_value(include_str!("memory_user_update_order_cases.json")).unwrap();
-        assert_eq!(fixture["better_auth"], "1.7.27");
+        assert_eq!(fixture["better_auth"], "1.7.29");
         for id in ["first", "middle", "last"] {
             store
                 .create_user(CreateUser {
@@ -1929,7 +1929,7 @@ mod memory_user_sort_tests {
         assert_eq!(data.v8, "14.6.202.34-node.40");
         assert_eq!(data.icu, "78.3");
         assert_eq!(data.locale, "en-US");
-        assert_eq!(data.better_auth, "1.7.27");
+        assert_eq!(data.better_auth, "1.7.29");
         assert_eq!(data.cases.len(), 77);
         data
     }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { passkey } from "../reference-server/node_modules/@better-auth/passkey/dist/index.mjs";
 import { createPasskeyAdapters } from "./support/passkey-adapters.mjs";
+import { pin } from "./support/pinned-upstream.mjs";
 
 const { adapters, close } = await createPasskeyAdapters();
 const cases = [];
@@ -25,7 +26,7 @@ for (const [backend, adapter] of Object.entries(adapters)) {
     const context = {
       options: {}, session: operation === "authentication" ? { user: { id: userId }, session: { token: "session" } } : null,
       adapter: { ...adapter, findMany: async (...args) => { events.push("read"); return adapter.findMany(...args); } },
-      internalAdapter: { createVerificationValue: async () => { events.push("publish"); } },
+      internalAdapter: { createVerificationValue: async value => { events.push("publish"); return value; } },
       createAuthCookie: () => ({ name: "challenge", attributes: {} }),
       secret: "read-order-oracle-secret-at-least-32-characters", appName: "Names",
     };
@@ -42,5 +43,5 @@ for (const [backend, adapter] of Object.entries(adapters)) {
 }
 await close();
 assert.equal(cases.length, 8);
-await writeFile(new URL("../../../crates/plugins/src/passkey/generation_read_order_cases.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", cases }) + "\n");
+await writeFile(new URL("../../../crates/plugins/src/passkey/generation_read_order_cases.json", import.meta.url), JSON.stringify({ better_auth: pin.version, cases }) + "\n");
 console.log(`${cases.length} actual generation callback mutation/read-order cases`);

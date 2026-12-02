@@ -526,7 +526,7 @@ pub(crate) mod test_store {
             crate::store::memory_user_id::MemoryUserId::apply_list(
                 state.users.iter().map(|(id, user)| (id, user)),
                 &params,
-                100,
+                crate::config::FindManyLimit::Integer(100),
             )
         }
     }

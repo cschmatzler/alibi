@@ -497,7 +497,7 @@ mod canonical_input_tests {
 
     fn assert_source_inputs(operation: &str, expected_cases: usize) {
         let fixture = json::parse_value(include_str!("canonical_input_cases.json")).unwrap();
-        assert_eq!(fixture["better_auth"], "1.7.27");
+        assert_eq!(fixture["better_auth"], "1.7.29");
         let cases = fixture["cases"].as_array().unwrap();
         assert_eq!(cases.len(), 36);
         let operation_id = if operation == "registration" {

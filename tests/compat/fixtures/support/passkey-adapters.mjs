@@ -5,13 +5,11 @@ import { Kysely, SqliteDialect } from "../../reference-server/node_modules/kysel
 import { kyselyAdapter } from "../../reference-server/node_modules/@better-auth/kysely-adapter/dist/index.mjs";
 import { memoryAdapter } from "../../reference-server/node_modules/@better-auth/memory-adapter/dist/index.mjs";
 import { passkey } from "../../reference-server/node_modules/@better-auth/passkey/dist/index.mjs";
+import { pin } from "./pinned-upstream.mjs";
 
 export async function createPasskeyAdapters(generateId = false) {
-  const pin = JSON.parse(await readFile(new URL("../../upstream-source.json", import.meta.url)));
-  assert.equal(pin.commit, "9faf6f6a1155a6cdaf8ba2d25ce53e4f5a3fda72");
-  assert.equal(pin.version, "1.7.27");
   for (const name of ["passkey", "memory-adapter", "kysely-adapter"]) {
-    assert.equal(JSON.parse(await readFile(new URL(`../../reference-server/node_modules/@better-auth/${name}/package.json`, import.meta.url))).version, "1.7.27");
+    assert.equal(JSON.parse(await readFile(new URL(`../../reference-server/node_modules/@better-auth/${name}/package.json`, import.meta.url))).version, pin.version);
   }
   const plugin = passkey();
   const options = { plugins: [plugin], advanced: { database: { generateId } } };

@@ -3,11 +3,10 @@ import { readFile, writeFile } from "node:fs/promises";
 import { username } from "../reference-server/node_modules/better-auth/dist/plugins/username/index.mjs";
 import { memoryAdapter } from "../reference-server/node_modules/@better-auth/memory-adapter/dist/index.mjs";
 import { parseUserOutput } from "../reference-server/node_modules/better-auth/dist/db/schema.mjs";
+import { pin } from "./support/pinned-upstream.mjs";
 
-const pin = JSON.parse(await readFile(new URL("../upstream-source.json", import.meta.url)));
-assert.equal(pin.commit, "9faf6f6a1155a6cdaf8ba2d25ce53e4f5a3fda72");
 for (const path of ["better-auth", "@better-auth/memory-adapter"]) {
-  assert.equal(JSON.parse(await readFile(new URL(`../reference-server/node_modules/${path}/package.json`, import.meta.url))).version, "1.7.27");
+  assert.equal(JSON.parse(await readFile(new URL(`../reference-server/node_modules/${path}/package.json`, import.meta.url))).version, pin.version);
 }
 const cases = [];
 for (const field of ["name", "username", "displayUsername"]) {
@@ -22,5 +21,5 @@ for (const field of ["name", "username", "displayUsername"]) {
   }
 }
 assert.equal(cases.length, 6);
-await writeFile(new URL("../../../crates/core/src/store/user_output_precedence_cases.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", cases }) + "\n");
+await writeFile(new URL("../../../crates/core/src/store/user_output_precedence_cases.json", import.meta.url), JSON.stringify({ better_auth: pin.version, cases }) + "\n");
 console.log(`${cases.length} actual configured/plugin user-output precedence cases`);
