@@ -4,6 +4,7 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import Stripe from "stripe";
 
 import { stripeOrganizationFixture } from "./stripe-organization-fixture.ts";
+import { stripeUserCustomerFixture } from "./stripe-user-customer-fixture.ts";
 
 export function stripeFixture(options: BetterAuthOptions) {
   const path = "/__test/profiles/stripe/api/auth";
@@ -408,6 +409,9 @@ export function stripeFixture(options: BetterAuthOptions) {
     ],
   });
   const handle = (request: Request, pathname: string) => {
+    if (pathname === "/api/auth/__test/stripe-user-customers" && request.method === "GET") {
+      return stripeUserCustomerFixture(options, new URL(request.url).origin);
+    }
     if (pathname === "/api/auth/__test/stripe-organization" && request.method === "GET") {
       const url = new URL(request.url);
       return stripeOrganizationFixture(

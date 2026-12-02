@@ -68,6 +68,11 @@ pub trait StripeSubscriptionStore: Send + Sync {
         false
     }
 
+    /// Whether the ordinary user update operation can persist the customer field.
+    fn supports_stripe_customer_user_updates(&self) -> bool {
+        false
+    }
+
     async fn stripe_customer_id(
         &self,
         _reference_id: &str,

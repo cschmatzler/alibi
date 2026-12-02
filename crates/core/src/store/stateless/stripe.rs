@@ -15,6 +15,10 @@ impl StripeSubscriptionStore for StatelessStore {
         true
     }
 
+    fn supports_stripe_customer_user_updates(&self) -> bool {
+        true
+    }
+
     async fn stripe_customer_id(
         &self,
         reference_id: &str,

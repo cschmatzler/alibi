@@ -140,7 +140,7 @@ impl AuthConfig {
                         .unwrap_or_else(|| if loopback(host) { "http" } else { "https" }),
                 };
                 let base = format!("{protocol}://{host}");
-                validate_base_url(&base)?;
+                _ = validate_base_url(&base)?;
                 base
             } else {
                 let fallback = dynamic.fallback.as_ref().filter(|fallback| !fallback.is_empty()).ok_or_else(|| {

@@ -16,6 +16,21 @@
   ],
   "contracts": [
     {
+      "id": "stripe-user-customer-signup",
+      "claim": "Signup protects customer metadata, reuses an eligible customer, and runs before and after user update hooks before the ready callback. A rejected update skips linking and notification, and a rejected ready callback leaves the link durable.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "StripeOptions.createCustomerOnSignUp" },
+        { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "StripeOptions.getCustomerCreateParams" },
+        { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "StripeOptions.onCustomerCreate" }
+      ],
+      "scenarios": ["Stripe signup runs user update hooks before notifying the customer callback"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:74333:74397",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:75181:75236",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:75747:75778"
+      ]
+    },
+    {
       "id": "core-dynamic-base-url-fallback-path",
       "claim": "Direct API calls use the configured auth path on an accepted authority and keep the explicit mount of a fallback URL. Invalid allowed authorities fail before hooks and writes.",
       "upstream": [

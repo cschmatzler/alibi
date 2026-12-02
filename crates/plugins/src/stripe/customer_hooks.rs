@@ -146,13 +146,13 @@ impl UserCustomerSync {
             }
         };
         let id = customer_id(&customer).map_err(customer_error)?;
-        if let Some(store) = store {
+        if let Some(store) = store.filter(|store| !store.supports_stripe_customer_user_updates()) {
             store.link_stripe_customer(&user.id, false, id).await?;
+            if let Err(error) = sync_email(api, id, user.email.as_deref()).await {
+                tracing::error!(%error, "Stripe customer email synchronization failed");
+            }
         } else {
-            let _ = database.update_user(&user.id, customer_update(id)).await?;
-        }
-        if let Err(error) = sync_email(api, id, user.email.as_deref()).await {
-            tracing::error!(%error, "Stripe customer email synchronization failed");
+            let _ = database.update_user_record(&user.id, customer_update(id)).await?;
         }
         if let Some(hooks) = &self.hooks {
             _ = user

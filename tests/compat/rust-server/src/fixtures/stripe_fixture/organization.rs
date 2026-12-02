@@ -423,7 +423,7 @@ async fn probe_checkout<S: AuthSchema>(
     })))
 }
 
-async fn signup<S: AuthSchema>(
+pub(super) async fn signup<S: AuthSchema>(
     auth: &Alibi<S>,
     name: &str,
     email: &str,
@@ -464,7 +464,7 @@ async fn post<S: AuthSchema>(
     Ok((response, result))
 }
 
-fn field<'a>(value: &'a Value, key: &str) -> AuthResult<&'a str> {
+pub(super) fn field<'a>(value: &'a Value, key: &str) -> AuthResult<&'a str> {
     value[key]
         .as_str()
         .ok_or_else(|| AuthError::internal(format!("Fixture omitted {key}")))

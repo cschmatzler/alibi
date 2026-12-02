@@ -100,6 +100,11 @@ where
         true
     }
 
+    fn supports_stripe_customer_user_updates(&self) -> bool {
+        let (_, _, field) = self.stripe_customer_model(false);
+        S::User::COLUMNS.iter().any(|column| column.name == field)
+    }
+
     async fn stripe_customer_id(
         &self,
         reference: &str,

@@ -112,6 +112,10 @@ impl StripeSubscriptionStore for MongoAdapter {
         true
     }
 
+    fn supports_stripe_customer_user_updates(&self) -> bool {
+        true
+    }
+
     async fn stripe_customer_id(&self, id: &str, organization: bool) -> AuthResult<Option<String>> {
         let filter = [MongoPredicate::equal("id", id)];
         let row = self

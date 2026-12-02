@@ -71,6 +71,12 @@ where
         true
     }
 
+    fn supports_stripe_customer_user_updates(&self) -> bool {
+        let field = self.configured_customer_field();
+        S::User::list_users_column(field).is_some()
+            || <S::User as SeaOrmUserModel>::Column::iter().any(|column| column.as_str() == field)
+    }
+
     async fn stripe_customer_id(
         &self,
         reference: &str,
