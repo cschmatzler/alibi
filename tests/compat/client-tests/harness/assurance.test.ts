@@ -28,7 +28,7 @@ import {
   type Mutation,
   planMutationScenarios,
 } from "../support/assurance/mutations";
-import type { SuiteResult } from "../support/assurance/processes";
+import { mergeBaselineShards, type SuiteResult } from "../support/assurance/processes";
 import { assuranceReport, assuranceReportForRuns } from "../support/assurance/report";
 
 test("upstream inventory discovers undeclared options, test templates and unmeasured decisions", () => {
@@ -319,6 +319,33 @@ function suite(): SuiteResult {
     errors: [],
   };
 }
+
+test("baseline shards preserve scenario evidence and reject duplicate or stale receipts", () => {
+  const first = { ...suite(), shard: "1/2" };
+  const second: SuiteResult = {
+    ...suite(),
+    shard: "2/2",
+    registered: ["second"],
+    outcomes: [{ name: "second", status: "passed", coverage: {} }],
+  };
+  const merged = mergeBaselineShards(first, [second]);
+  expect(merged.complete).toBe(true);
+  expect(merged.registered).toEqual(["owner", "second"]);
+  expect(merged.outcomes).toEqual([...first.outcomes, ...second.outcomes]);
+
+  const duplicate = mergeBaselineShards(first, [{ ...first, shard: "2/2" }]);
+  expect(duplicate.complete).toBe(false);
+  expect(duplicate.errors[0]).toContain("registered in multiple");
+
+  for (const receipt of [
+    { ...second, shard: "2/3" },
+    { ...second, runId: "stale" },
+  ]) {
+    const invalid = mergeBaselineShards(first, [receipt]);
+    expect(invalid.complete).toBe(false);
+    expect(invalid.errors[0]).toContain("execution fingerprints");
+  }
+});
 
 const mutation: Mutation = {
   id: "drop-result",

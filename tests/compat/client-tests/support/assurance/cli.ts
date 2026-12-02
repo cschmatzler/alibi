@@ -30,7 +30,9 @@ import {
   buildRustExecutable,
   fixtureEnvironmentSchema,
   type ManagedFixture,
+  mergeBaselineShards,
   runSuite,
+  suiteSchema,
   startFixture,
 } from "./processes";
 import {
@@ -39,6 +41,7 @@ import {
   executionSchema,
   missingRoutesSchema,
   policySchema,
+  shardedExecutionSchema,
 } from "./report";
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -61,6 +64,7 @@ const { positionals, values } = parseArgs({
     "fixture-env": { type: "string" },
     budget: { type: "string", default: "12" },
     jobs: { type: "string" },
+    "suite-jobs": { type: "string", default: "1" },
     mutation: { type: "string", multiple: true },
     "reference-only": { type: "boolean", default: false },
     "report-only": { type: "boolean", default: false },
@@ -85,6 +89,7 @@ if (values.help) {
   --scenario NAME         With --tests, repeat to run exact scenario names
   --budget N              Mutation/reduction budget; untested work stays unresolved
   --jobs N                Independent mutation workers (default: 1)
+  --suite-jobs N          Independent fixture pairs for run --skip-mutations (default: 1)
   --mutation ID           Repeat to select exact mutation IDs from inventory/baseline
   --reference-only        Two upstream fixtures for harness validation; never Rust evidence
   --report-only           Allow coverage gaps; execution errors still fail
@@ -116,6 +121,13 @@ if (values.scenario?.some((name) => !name.trim())) {
 
 const budget = Number(values.budget);
 const jobs = Number(values.jobs ?? "1");
+const suiteJobs = Number(values["suite-jobs"]);
+if (!Number.isInteger(suiteJobs) || suiteJobs < 1 || suiteJobs > 32) {
+  throw new Error("Suite jobs must be an integer from 1 to 32");
+}
+if (suiteJobs > 1 && (verb !== "run" || !values["skip-mutations"] || values.scenario)) {
+  throw new Error("--suite-jobs requires run --skip-mutations with no scenario filter");
+}
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 32) {
   throw new Error("Jobs must be an integer from 1 to 32");
 }
@@ -138,6 +150,26 @@ if (
   (!["run", "mutate"].includes(verb) || values["skip-mutations"])
 ) {
   throw new Error("--verify-exact-json requires a mutation campaign");
+}
+
+function baselineShardDirectory(directory: string, index: number) {
+  return join(directory, "parity", `shard-${index + 1}`);
+}
+
+async function readExecution(directory: string): Promise<z.infer<typeof executionSchema>> {
+  const artifact = await readJSON(join(directory, "execution.json"));
+  if (!artifact || typeof artifact !== "object" || !("baselineShards" in artifact)) {
+    return executionSchema.parse(artifact);
+  }
+  const { baselineShards, ...metadata } = shardedExecutionSchema.parse(artifact);
+  const [first, ...rest] = await Promise.all(
+    Array.from({ length: baselineShards }, async (_, index) =>
+      suiteSchema.parse(
+        await readJSON(join(baselineShardDirectory(directory, index), "suite.json")),
+      ),
+    ),
+  );
+  return { ...metadata, suite: mergeBaselineShards(first!, rest) };
 }
 
 const runId = crypto.randomUUID();
@@ -189,11 +221,7 @@ if (verb === "generate") {
     }
 
     const directories = [directory, ...(values["include-run"] ?? []).map((path) => resolve(path))];
-    const [primary, ...included] = await Promise.all(
-      directories.map(async (path) =>
-        executionSchema.parse(await readJSON(join(path, "execution.json"))),
-      ),
-    );
+    const [primary, ...included] = await Promise.all(directories.map(readExecution));
     const executions = [primary!, ...included] as const;
     const [harness, source] = await Promise.all([
       harnessDigest(),
@@ -326,15 +354,22 @@ if (verb === "generate") {
         throw new Error("Harness negative controls failed or changed; see harness-controls.log");
       }
 
-      const left = await startFixture({
-        directory,
-        runId,
-        inventoryPath: runtimeInventoryPath,
-        role: "oracle",
-        instrument: true,
-        fixtureEnvironment,
-      });
-      owned.push(left);
+      const parityDirectory = join(directory, "parity");
+      const shardDirectory = (index: number) =>
+        suiteJobs === 1 ? directory : baselineShardDirectory(directory, index);
+      const startOracle = async (directory: string) => {
+        const fixture = await startFixture({
+          directory,
+          runId,
+          inventoryPath: runtimeInventoryPath,
+          role: "oracle",
+          instrument: true,
+          fixtureEnvironment,
+        });
+        owned.push(fixture);
+        return fixture;
+      };
+      const firstOracle = await startOracle(shardDirectory(0));
       let candidate: z.infer<typeof executionSchema>["candidate"];
       if (mode === "parity") {
         const sourceDigest = await candidateSourceDigest();
@@ -368,27 +403,53 @@ ${cliBuild.stderr}`);
           backend,
         };
       }
-      const right = await startFixture({
-        directory,
-        runId,
-        inventoryPath: runtimeInventoryPath,
-        role: "candidate",
-        instrument: mode === "reference-only",
-        rustExecutable: candidate?.executable,
-        rustBackend: candidate?.backend,
-        salesforceControl: candidate ? left.url : undefined,
-        fixtureEnvironment,
+      const runShard = async (index: number) => {
+        const directory = shardDirectory(index);
+        const left = index === 0 ? firstOracle : await startOracle(directory);
+        const right = await startFixture({
+          directory,
+          runId,
+          inventoryPath: runtimeInventoryPath,
+          role: "candidate",
+          instrument: mode === "reference-only",
+          rustExecutable: candidate?.executable,
+          rustBackend: candidate?.backend,
+          salesforceControl: candidate ? left.url : undefined,
+          fixtureEnvironment,
+        });
+        owned.push(right);
+        try {
+          const suite = await runSuite({
+            directory: suiteJobs === 1 ? parityDirectory : directory,
+            runId,
+            inventory,
+            left,
+            right,
+            paths,
+            env,
+            ...(suiteJobs > 1 ? { shard: `${index + 1}/${suiteJobs}` } : {}),
+          });
+          return { left, right, suite };
+        } finally {
+          if (suiteJobs > 1) {
+            await Promise.all([left.stop(), right.stop()]);
+          }
+        }
+      };
+      const completed = await Promise.allSettled(
+        Array.from({ length: suiteJobs }, (_, index) => runShard(index)),
+      );
+      const [first, ...others] = completed.map((result) => {
+        if (result.status === "rejected") throw result.reason;
+        return result.value;
       });
-      owned.push(right);
-      const suite = await runSuite({
-        directory: join(directory, "parity"),
-        runId,
-        inventory,
-        left,
-        right,
-        paths,
-        env,
-      });
+      const { left, right, suite: firstSuite } = first!;
+      const suite = others.length
+        ? mergeBaselineShards(
+            firstSuite,
+            others.map(({ suite }) => suite),
+          )
+        : firstSuite;
 
       if (verb === "shrink") {
         const failed = suite.outcomes.find(
@@ -451,7 +512,9 @@ ${cliBuild.stderr}`);
         );
       } else {
         const executionPath = join(directory, "execution.json");
-        const execution = { suite, mode, candidate, controls };
+        const metadata = { mode, candidate, controls };
+        const execution =
+          suiteJobs === 1 ? { ...metadata, suite } : { ...metadata, baselineShards: suiteJobs };
         const requireCandidateUnchanged = async () => {
           if (
             candidate &&
@@ -503,7 +566,7 @@ ${cliBuild.stderr}`);
             },
           });
           await requireCandidateUnchanged();
-          await writeJSON(executionPath, { ...execution, campaign });
+          await writeJSON(executionPath, { ...metadata, suite, campaign });
         }
 
         const report = assuranceReport(inventory, policy, suite, campaign, mode, {

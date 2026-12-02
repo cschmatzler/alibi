@@ -284,6 +284,7 @@ export type SuiteResult = {
   inventoryDigest: string;
   harnessDigest: string;
   paths: string[];
+  shard?: string;
   code: number;
   timedOut: boolean;
   complete: boolean;
@@ -301,6 +302,10 @@ export const suiteSchema = z
     inventoryDigest: z.string().min(1),
     harnessDigest: z.string().min(1),
     paths: z.array(z.string()).min(1),
+    shard: z
+      .string()
+      .regex(/^\d+\/\d+$/)
+      .optional(),
     code: z.number().int(),
     timedOut: z.boolean(),
     complete: z.boolean(),
@@ -342,6 +347,45 @@ export const suiteSchema = z
   })
   .strict();
 
+export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): SuiteResult {
+  const shards = [first, ...rest];
+  const errors = shards.flatMap(({ errors }, index) =>
+    errors.map((error) => `Shard ${index + 1}: ${error}`),
+  );
+  const paths = JSON.stringify(first.paths);
+  const registered = shards.flatMap((suite) => suite.registered);
+  if (
+    shards.some(
+      (suite, index) =>
+        suite.shard !== `${index + 1}/${shards.length}` ||
+        suite.runId !== first.runId ||
+        suite.inventoryDigest !== first.inventoryDigest ||
+        suite.harnessDigest !== first.harnessDigest ||
+        JSON.stringify(suite.paths) !== paths,
+    )
+  ) {
+    errors.push("Baseline shards have different execution fingerprints, test filters or positions");
+  }
+  if (new Set(registered).size !== registered.length) {
+    errors.push("A compatibility scenario was registered in multiple baseline shards");
+  }
+  return {
+    runId: first.runId,
+    inventoryDigest: first.inventoryDigest,
+    harnessDigest: first.harnessDigest,
+    paths: first.paths,
+    code: shards.find(({ code }) => code !== 0)?.code ?? 0,
+    timedOut: shards.some(({ timedOut }) => timedOut),
+    complete: !errors.length && shards.every(({ complete }) => complete),
+    registered,
+    outcomes: shards.flatMap(({ outcomes }) => outcomes),
+    wireCandidates: shards.flatMap(({ wireCandidates }) => wireCandidates),
+    wireReceipts: shards.flatMap(({ wireReceipts }) => wireReceipts),
+    exactJsonPairs: shards.flatMap(({ exactJsonPairs }) => exactJsonPairs ?? []),
+    errors,
+  };
+}
+
 export async function runSuite(options: {
   directory: string;
   runId: string;
@@ -349,6 +393,7 @@ export async function runSuite(options: {
   left: ManagedFixture;
   right: ManagedFixture;
   paths: string[];
+  shard?: string;
   timeoutMs?: number;
   env?: Record<string, string | undefined>;
 }): Promise<SuiteResult> {
@@ -372,6 +417,7 @@ export async function runSuite(options: {
       "vitest",
       "run",
       "--no-file-parallelism",
+      ...(options.shard ? ["--shard", options.shard] : []),
       ...(instrumentedClient
         ? [`--execArgv=--import=${join(CLIENT_ROOT, "support/assurance/coverage-preload.ts")}`]
         : []),
@@ -506,6 +552,7 @@ export async function runSuite(options: {
     inventoryDigest: options.inventory.digest,
     harnessDigest: before,
     paths: options.paths,
+    ...(options.shard ? { shard: options.shard } : {}),
     code: output.code,
     timedOut: output.timedOut,
     complete: errors.length === 0,

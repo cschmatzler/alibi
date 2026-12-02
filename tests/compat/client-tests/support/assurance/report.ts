@@ -130,6 +130,10 @@ export const executionSchema = z
   })
   .strict();
 
+export const shardedExecutionSchema = executionSchema.omit({ suite: true, campaign: true }).extend({
+  baselineShards: z.number().int().min(2).max(32),
+});
+
 type EvidenceRun = {
   suite: SuiteResult;
   campaign?: Campaign;
