@@ -242,6 +242,51 @@ async function observeOrganization() {
   };
 }
 
+async function observeOrganizationJoins() {
+  const { id: userId } = await db.selectFrom("user").select("id")
+    .where("email", "=", "sql-join-owner@example.test").executeTakeFirstOrThrow();
+  const options = { teams: { enabled: true } };
+  const observe = async (joins) => {
+    const createAuth = (defaultFindManyLimit) => betterAuth({
+      baseURL: "http://fixture.example.test",
+      database: { type: "mssql", db, transaction: true },
+      secret: "local-sql-server-parity-secret-for-verification",
+      logger: { disabled: true },
+      advanced: { database: { generateId: "uuid", defaultFindManyLimit, joins } },
+      plugins: [organization(options)],
+    });
+    const pages = [];
+    for (const limit of [0, 1, 100]) {
+      const adapter = getOrgAdapter(await createAuth(limit).$context, options);
+      pages.push({
+        organizations: (await adapter.listOrganizations(userId)).map(({ id }) => id),
+        teams: (await adapter.listTeamsByUser({ userId })).map(({ id }) => id),
+      });
+    }
+    const auth = createAuth(100);
+    const invitations = await auth.api.listUserInvitations({
+      query: { email: "SQL-JOIN-INVITEE@EXAMPLE.TEST" },
+    });
+    const { internalAdapter } = await auth.$context;
+    const matches = await internalAdapter.findSessions([
+      "join-live-token", "join-expired-token", "join-live-token", "missing-token",
+    ]);
+    const padded = await internalAdapter.findSessions(["join-live-token "]);
+    return {
+      pages,
+      invitationOrganizations: invitations.map(({ organizationName }) => organizationName),
+      sessions: matches.map(({ session }) => session.token).sort(),
+      paddedSessions: padded.length,
+    };
+  };
+  const native = await observe(true);
+  const fallback = await observe(false);
+  if (JSON.stringify(native) !== JSON.stringify(fallback)) {
+    throw new Error("SQL Server native and fallback organization joins returned different results");
+  }
+  return native;
+}
+
 async function observeApiKey() {
   const auth = betterAuth({
     baseURL: "http://fixture.example.test",
@@ -536,6 +581,7 @@ async function observeSsoMigration() {
 try {
   const observed = mode === "verification" ? await observeVerification()
     : mode === "organization" ? await observeOrganization()
+    : mode === "organization-joins" ? await observeOrganizationJoins()
     : mode === "api-key" ? await observeApiKey()
     : mode === "oauth-provider" ? await observeOAuthProvider()
     : mode === "http" ? await observeHttp()

@@ -353,6 +353,10 @@ async fn sql_server_core_schema_and_verification_generations()
             reference("organization").await?,
         );
         assert_eq!(
+            exercise_organization_joins(&store).await?,
+            reference("organization-joins").await?,
+        );
+        assert_eq!(
             exercise_api_key_records(&store, &owner).await?,
             reference("api-key").await?,
         );
@@ -1782,6 +1786,116 @@ async fn exercise_api_key_records(store: &MssqlStore, owner: &str) -> AuthResult
     assert_eq!(store.delete_expired_api_keys().await?, 1);
     assert!(store.get_api_key_by_id(&expired.id).await?.is_none());
     Ok(observed)
+}
+
+async fn exercise_organization_joins(
+    store: &MssqlStore,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    use alibi::plugins::organization::types::ListUserInvitationsQuery;
+    use alibi::{endpoint::EndpointOptions, plugins::OrganizationPlugin};
+
+    const OWNER_EMAIL: &str = "sql-join-owner@example.test";
+    const INVITATION_EMAIL: &str = "sql-join-invitee@example.test";
+    let owner = store
+        .create_user(
+            CreateUser::new()
+                .with_name("Join owner")
+                .with_email(OWNER_EMAIL),
+        )
+        .await?;
+    let database = store.database();
+    let mut connection = database.connect().await?;
+    // VARCHAR foreign keys retain the spaces, and SQL Server pads equality operands.
+    _ = connection.execute(r#"
+        INSERT INTO [organization] ([id], [name], [slug], [createdAt])
+        VALUES ('joined-org', 'Joined organization', 'joined-org', CURRENT_TIMESTAMP);
+        INSERT INTO [member] ([id], [organizationId], [userId], [role], [createdAt])
+        VALUES ('joined-member-a', 'joined-org ', @P1, 'member', CURRENT_TIMESTAMP),
+            ('joined-member-b', 'joined-org  ', @P1, 'member', CURRENT_TIMESTAMP);
+        INSERT INTO [team] ([id], [name], [memberCount], [organizationId], [createdAt])
+        VALUES ('joined-team', 'Joined team', 2, 'joined-org', CURRENT_TIMESTAMP);
+        INSERT INTO [teamMember] ([id], [teamId], [userId], [membershipKey], [createdAt])
+        VALUES ('joined-team-a', 'joined-team ', @P1, 'joined-padded-a', CURRENT_TIMESTAMP),
+            ('joined-team-b', 'joined-team  ', @P1, 'joined-padded-b', CURRENT_TIMESTAMP);
+        INSERT INTO [invitation] ([id], [organizationId], [email], [status], [expiresAt], [inviterId])
+        VALUES ('joined-pending', 'joined-org ', @P2, 'pending', DATEADD(day, -1, CURRENT_TIMESTAMP), @P1),
+            ('joined-accepted', 'joined-org  ', @P2, 'accepted', CURRENT_TIMESTAMP, @P1);
+        INSERT INTO [session] ([id], [token], [userId], [expiresAt], [createdAt], [updatedAt])
+        VALUES ('joined-session-a', 'join-live-token', @P1, DATEADD(day, 1, CURRENT_TIMESTAMP),
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+            ('joined-session-b', 'join-expired-token', @P1, DATEADD(day, -1, CURRENT_TIMESTAMP),
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        "#, &[&owner.id, &INVITATION_EMAIL]).await?;
+    let row = connection
+        .query(
+            "SELECT DATALENGTH([organizationId]) FROM [member] WHERE [id] = 'joined-member-a'",
+            &[],
+        )
+        .await?
+        .into_row()
+        .await?
+        .ok_or("missing padded organization reference")?;
+    assert_eq!(row.try_get::<i32, _>(0_usize)?, Some(11));
+
+    let mut pages = Vec::new();
+    for limit in [0, 1, 100] {
+        let mut config = AuthConfig::new("local-sql-server-parity-secret-for-verification");
+        config.advanced.database.default_find_many_limit = limit;
+        let limited = MssqlStore::new(config, database.clone());
+        let organizations = limited
+            .list_user_organizations(&owner.id)
+            .await?
+            .into_iter()
+            .map(|org| org.id)
+            .collect::<Vec<_>>();
+        let teams = limited
+            .list_user_teams(&owner.id)
+            .await?
+            .into_iter()
+            .map(|team| team.id)
+            .collect::<Vec<_>>();
+        pages.push(json!({"organizations": organizations, "teams": teams}));
+    }
+
+    let config = AuthConfig::new("local-sql-server-parity-secret-for-verification")
+        .base_url("http://fixture.example.test");
+    let auth = Alibi::<MssqlSchema>::new(config.clone())
+        .store(MssqlStore::new(config, database.clone()))
+        .plugin(OrganizationPlugin::new())
+        .build()
+        .await?;
+    let endpoint = OrganizationPlugin::list_user_invitations_endpoint(&ListUserInvitationsQuery {
+        email: Some(INVITATION_EMAIL.to_uppercase()),
+    })?;
+    let invitations = auth
+        .dispatch_endpoint(endpoint, EndpointOptions::default())
+        .await?
+        .decode()?;
+    let invitations = invitations
+        .into_iter()
+        .map(|invitation| json!(invitation.organization_name))
+        .collect::<Vec<_>>();
+    let tokens = [
+        "join-live-token",
+        "join-expired-token",
+        "join-live-token",
+        "missing-token",
+    ]
+    .map(str::to_owned);
+    let mut matched = store
+        .get_sessions_by_tokens(&tokens)
+        .await?
+        .into_iter()
+        .map(|session| session.token)
+        .collect::<Vec<_>>();
+    matched.sort();
+    let padded = store
+        .get_sessions_by_tokens(&["join-live-token ".into()])
+        .await?
+        .len();
+    Ok(
+        json!({"pages": pages, "invitationOrganizations": invitations, "sessions": matched, "paddedSessions": padded}),
+    )
 }
 
 async fn exercise_organization_records(

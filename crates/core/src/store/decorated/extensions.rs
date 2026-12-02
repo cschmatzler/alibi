@@ -221,6 +221,14 @@ impl<S: AuthSchema> InvitationStore for PluginStore<S> {
     async fn list_user_invitations(&self, email: &str) -> AuthResult<Vec<Invitation>> {
         self.inner.list_user_invitations(email).await
     }
+    async fn list_pending_user_invitations_with_organization_names(
+        &self,
+        email: &str,
+    ) -> AuthResult<Option<Vec<(Invitation, Option<String>)>>> {
+        self.inner
+            .list_pending_user_invitations_with_organization_names(email)
+            .await
+    }
     async fn accept_invitation_with_teams(
         &self,
         invitation_id: &str,

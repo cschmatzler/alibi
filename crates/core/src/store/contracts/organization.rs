@@ -240,6 +240,15 @@ pub trait InvitationStore: Send + Sync {
     /// Count still-pending, unexpired invitations for an organization.
     async fn count_pending_organization_invitations(&self, org_id: &str) -> AuthResult<i64>;
     async fn list_user_invitations(&self, email: &str) -> AuthResult<Vec<Invitation>>;
+    /// A native one-to-one projection for the pending items on the user invitation page.
+    /// A store that leaves this unwired uses the organization store's separate lookup.
+    async fn list_pending_user_invitations_with_organization_names(
+        &self,
+        _email: &str,
+    ) -> AuthResult<Option<Vec<(Invitation, Option<String>)>>> {
+        Ok(None)
+    }
+
     /// Claim a pending invitation and persist memberships/session scope in one transition.
     async fn accept_invitation_with_teams(
         &self,

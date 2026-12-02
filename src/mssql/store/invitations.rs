@@ -2,7 +2,10 @@ use super::{
     MssqlStore, default_page, filter, first, relation,
     values::{Bindings, id, iso, optional_text, required, timestamp},
 };
-use crate::mssql::{MssqlComparison as Compare, MssqlConnection, MssqlRelation, Row, ToSql};
+use crate::mssql::{
+    MssqlComparison as Compare, MssqlConnection, MssqlRelation, Row, ToSql,
+    records::{JoinedColumns, ToOneJoin},
+};
 use alibi_core::{
     AuthError, AuthResult, CreateInvitation, CreateMember, Invitation, InvitationStatus, Member,
     store::{InvitationCreateOptions, InvitationStore},
@@ -221,6 +224,39 @@ impl InvitationStore for MssqlStore {
         .into_iter()
         .map(decode)
         .collect()
+    }
+
+    async fn list_pending_user_invitations_with_organization_names(
+        &self,
+        email: &str,
+    ) -> AuthResult<Option<Vec<(Invitation, Option<String>)>>> {
+        const ORGANIZATION_NAME: &str = "__alibi_organization_name";
+        let email = email.to_lowercase();
+        let scoped = [("email", Compare::Equal(&email))];
+        let rows = MODEL
+            .join_page(
+                &mut self.database.connect().await?,
+                filter(&scoped),
+                self.config.advanced.database.find_many_limit(),
+                ToOneJoin {
+                    related: super::organizations::MODEL,
+                    foreign_key: "organizationId",
+                    columns: JoinedColumns::BaseWith {
+                        field: "name",
+                        alias: ORGANIZATION_NAME,
+                    },
+                },
+            )
+            .await?;
+        let mut pending = Vec::new();
+        for row in rows {
+            let name = optional_text(&row, ORGANIZATION_NAME)?;
+            let invitation = decode(row)?;
+            if invitation.status == InvitationStatus::Pending {
+                pending.push((invitation, name));
+            }
+        }
+        Ok(Some(pending))
     }
 
     async fn update_invitation_team_ids(

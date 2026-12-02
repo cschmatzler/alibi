@@ -1,8 +1,11 @@
 use super::{
-    MssqlStore, default_page, filter, first, relation,
+    MssqlStore, filter, first, relation,
     values::{Bindings, additional_fields, id, optional_text, required, timestamp},
 };
-use crate::mssql::{MssqlComparison as Compare, MssqlConnection, MssqlRelation, Row, ToSql};
+use crate::mssql::{
+    MssqlComparison as Compare, MssqlConnection, MssqlRelation, Row, ToSql,
+    records::{JoinedColumns, ToOneJoin},
+};
 use alibi_core::{
     AuthError, AuthResult, CreateOrganization, Organization, UpdateOrganization,
     field_policy::FieldValues,
@@ -56,7 +59,7 @@ async fn apply_fields(bindings: &mut Bindings, mut fields: FieldValues) -> AuthR
     bindings.apply(&mut fields).await
 }
 
-pub(super) async fn related_by_ids(
+async fn related_by_ids(
     model: MssqlRelation<'_>,
     connection: &mut MssqlConnection,
     ids: &[String],
@@ -234,28 +237,21 @@ impl OrganizationStore for MssqlStore {
     }
 
     async fn list_user_organizations(&self, user: &str) -> AuthResult<Vec<Organization>> {
-        let mut connection = self.database.connect().await?;
         let scoped = [("userId", Compare::Equal(&user))];
-        let keys = default_page(
-            self,
-            super::members::MODEL,
-            &mut connection,
-            &["organizationId"],
-            &scoped,
-        )
-        .await?
-        .into_iter()
-        .map(|row| id(&row, "organizationId"))
-        .collect::<AuthResult<Vec<_>>>()?;
-        let organizations = related_by_ids(MODEL, &mut connection, &keys)
+        super::members::MODEL
+            .join_page(
+                &mut self.database.connect().await?,
+                filter(&scoped),
+                self.config.advanced.database.find_many_limit(),
+                ToOneJoin {
+                    related: MODEL,
+                    foreign_key: "organizationId",
+                    columns: JoinedColumns::RelatedRow,
+                },
+            )
             .await?
             .into_iter()
             .map(decode)
-            .map(|row| row.map(|row| (row.id.clone(), row)))
-            .collect::<AuthResult<BTreeMap<_, _>>>()?;
-        Ok(keys
-            .iter()
-            .filter_map(|id| organizations.get(id).cloned())
-            .collect())
+            .collect()
     }
 }

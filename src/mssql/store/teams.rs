@@ -1,7 +1,5 @@
 use super::{
-    MssqlStore, default_page, filter, first,
-    organizations::related_by_ids,
-    relation,
+    MssqlStore, default_page, filter, first, relation,
     values::{
         Bindings, Value, id, iso, optional_integer, optional_text, optional_timestamp, required,
         timestamp,
@@ -10,6 +8,7 @@ use super::{
 use crate::mssql::{
     MssqlComparison as Compare, MssqlConnection, MssqlRelation, Row, lock_transaction_resource,
     query_error,
+    records::{JoinedColumns, ToOneJoin},
 };
 use alibi_core::{
     AuthError, AuthResult,
@@ -18,7 +17,7 @@ use alibi_core::{
 };
 use async_trait::async_trait;
 use chrono::Utc;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(super) const MODEL: MssqlRelation<'_> = relation("team");
 const MEMBER: MssqlRelation<'_> = relation("teamMember");
@@ -400,22 +399,21 @@ impl TeamStore for MssqlStore {
     }
 
     async fn list_user_teams(&self, user: &str) -> AuthResult<Vec<Team>> {
-        let mut connection = self.database.connect().await?;
         let scoped = [("userId", Compare::Equal(&user))];
-        let keys = default_page(self, MEMBER, &mut connection, &["teamId"], &scoped)
-            .await?
-            .into_iter()
-            .map(|row| id(&row, "teamId"))
-            .collect::<AuthResult<Vec<_>>>()?;
-        let teams = related_by_ids(MODEL, &mut connection, &keys)
+        MEMBER
+            .join_page(
+                &mut self.database.connect().await?,
+                filter(&scoped),
+                self.config.advanced.database.find_many_limit(),
+                ToOneJoin {
+                    related: MODEL,
+                    foreign_key: "teamId",
+                    columns: JoinedColumns::RelatedRow,
+                },
+            )
             .await?
             .into_iter()
             .map(decode_team)
-            .map(|row| row.map(|row| (row.id.clone(), row)))
-            .collect::<AuthResult<BTreeMap<_, _>>>()?;
-        Ok(keys
-            .iter()
-            .filter_map(|id| teams.get(id).cloned())
-            .collect())
+            .collect()
     }
 }

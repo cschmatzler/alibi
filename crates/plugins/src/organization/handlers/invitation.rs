@@ -542,30 +542,46 @@ pub(in crate::organization) async fn list_user_invitations_for_email_core(
             "Missing session headers, or email query parameter.",
         ));
     }
-    // The adapter's configured page limit applies before pending-state filtering.
-    let invitations = ctx.database.list_user_invitations(email).await?;
-    let pending = invitations
-        .iter()
-        .filter(|invitation| invitation.status() == &InvitationStatus::Pending)
-        .collect::<Vec<_>>();
-    let organization_ids = pending
-        .iter()
-        .map(|invitation| invitation.organization_id().into_owned())
-        .collect::<Vec<_>>();
-    let organizations_by_id = ctx
+    let joined = ctx
         .database
-        .list_organizations_by_ids(&organization_ids)
-        .await?
+        .list_pending_user_invitations_with_organization_names(email)
+        .await?;
+    let invitations = if let Some(joined) = joined {
+        joined
+    } else {
+        let pending: Vec<_> = ctx
+            .database
+            .list_user_invitations(email)
+            .await?
+            .into_iter()
+            .filter(|invitation| invitation.status() == &InvitationStatus::Pending)
+            .collect();
+        let organization_ids: Vec<_> = pending
+            .iter()
+            .map(|invitation| invitation.organization_id().into_owned())
+            .collect();
+        let organization_names: HashMap<_, _> = ctx
+            .database
+            .list_organizations_by_ids(&organization_ids)
+            .await?
+            .into_iter()
+            .map(|organization| (organization.id, organization.name))
+            .collect();
+        pending
+            .into_iter()
+            .map(|invitation| {
+                let name = organization_names
+                    .get(invitation.organization_id().as_ref())
+                    .cloned();
+                (invitation, name)
+            })
+            .collect()
+    };
+    Ok(invitations
         .into_iter()
-        .map(|organization| (organization.id.clone(), organization))
-        .collect::<HashMap<_, _>>();
-    Ok(pending
-        .into_iter()
-        .map(|invitation| UserInvitationResponse {
-            invitation: ctx.invitation_view(invitation),
-            organization_name: organizations_by_id
-                .get(invitation.organization_id().as_ref())
-                .map(|organization| organization.name().to_owned()),
+        .map(|(invitation, organization_name)| UserInvitationResponse {
+            invitation: ctx.invitation_view(&invitation),
+            organization_name,
         })
         .collect())
 }

@@ -1,6 +1,6 @@
 use super::store::values::Value;
 use super::{MssqlConnection, query_error};
-use alibi_core::{AuthError, AuthResult};
+use alibi_core::{AuthError, AuthResult, config::FindManyLimit};
 use std::fmt::Write as _;
 use tiberius::{Row, ToSql};
 
@@ -40,6 +40,18 @@ pub struct MssqlRelation<'a> {
     pub schema: Option<&'a str>,
     pub table: &'a str,
     pub id: &'a str,
+}
+
+pub(super) enum JoinedColumns<'a> {
+    RelatedRow,
+    BaseRow,
+    BaseWith { field: &'a str, alias: &'a str },
+}
+
+pub(super) struct ToOneJoin<'a> {
+    pub related: MssqlRelation<'a>,
+    pub foreign_key: &'a str,
+    pub columns: JoinedColumns<'a>,
 }
 
 impl MssqlRelation<'_> {
@@ -175,9 +187,8 @@ impl MssqlRelation<'_> {
     ) -> AuthResult<Vec<Row>> {
         let top = limit
             .filter(|_| offset.is_none())
-            .map(|limit| alibi_core::utils::json::JsValue::Number(limit).coerce_string())
-            .transpose()
-            .map_err(AuthError::internal)?;
+            .map(source_top)
+            .transpose()?;
         let bound = if let Some(offset) = offset {
             let fetch = limit
                 .filter(|limit| *limit != 0.0 && !limit.is_nan())
@@ -192,6 +203,52 @@ impl MssqlRelation<'_> {
         self.select(fields, filter, order, top.as_deref(), range, false)
             .all(connection)
             .await
+    }
+
+    // Apply the source model's TOP before adding the one-to-one relation.
+    pub(super) async fn join_page(
+        &self,
+        connection: &mut MssqlConnection,
+        filter: MssqlFilter<'_>,
+        limit: FindManyLimit,
+        join: ToOneJoin<'_>,
+    ) -> AuthResult<Vec<Row>> {
+        let top = match limit {
+            FindManyLimit::Integer(limit) => i64::try_from(limit).unwrap_or(i64::MAX).to_string(),
+            FindManyLimit::Number(limit) => source_top(limit)?,
+        };
+        let key = [join.foreign_key];
+        let (fields, mut statement, clause) = match join.columns {
+            JoinedColumns::RelatedRow => (
+                &key[..],
+                Statement::new("SELECT [related].*"),
+                ") AS [base] INNER JOIN ",
+            ),
+            JoinedColumns::BaseRow => (
+                &[][..],
+                Statement::new("SELECT [base].*"),
+                ") AS [base] INNER JOIN ",
+            ),
+            JoinedColumns::BaseWith { field, alias } => {
+                let mut statement = Statement::new("SELECT [related].");
+                statement.identifier(field);
+                statement.sql.push_str(" AS ");
+                statement.identifier(alias);
+                statement.sql.push_str(", [base].*");
+                (&[][..], statement, ") AS [base] LEFT JOIN ")
+            }
+        };
+        let page = self.select(fields, filter, None, Some(&top), None, false);
+        statement.args = page.args;
+        statement.sql.push_str(" FROM (");
+        statement.sql.push_str(&page.sql);
+        statement.sql.push_str(clause);
+        statement.relation(&join.related);
+        statement.sql.push_str(" AS [related] ON [related].");
+        statement.identifier(join.related.id);
+        statement.sql.push_str(" = [base].");
+        statement.identifier(join.foreign_key);
+        statement.all(connection).await
     }
 
     fn select<'a>(
@@ -382,6 +439,12 @@ impl MssqlRelation<'_> {
         // The outer guard rechecks a row if a preceding writer changed it.
         statement.filter(filter, " AND ");
     }
+}
+
+fn source_top(limit: f64) -> AuthResult<String> {
+    alibi_core::utils::json::JsValue::Number(limit)
+        .coerce_string()
+        .map_err(AuthError::internal)
 }
 
 pub(super) enum ReferenceChange {

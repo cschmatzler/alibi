@@ -4,6 +4,7 @@ use super::{
 };
 use crate::mssql::{
     MssqlComparison as Compare, MssqlConnection, MssqlFilter, MssqlRelation, Row, ToSql,
+    records::{JoinedColumns, ToOneJoin},
 };
 use alibi_core::{
     AuthError, AuthResult, AuthSession, CreateSession, SessionView,
@@ -14,6 +15,7 @@ use alibi_core::{
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use std::collections::HashSet;
 
 pub(super) const MODEL: MssqlRelation<'_> = MssqlRelation {
     table: "session",
@@ -316,15 +318,32 @@ impl SessionStore<MssqlSchema> for MssqlStore {
         if tokens.is_empty() {
             return Ok(Vec::new());
         }
-        let list: Vec<&dyn ToSql> = tokens.iter().map(|token| token as &dyn ToSql).collect();
+        let mut requested = HashSet::new();
+        let list: Vec<&dyn ToSql> = tokens
+            .iter()
+            .filter(|token| requested.insert(token.as_str()))
+            .map(|token| token as &dyn ToSql)
+            .collect();
         let scope = [("token", Compare::In(&list))];
-        let limit = i64::try_from(tokens.len()).unwrap_or(i64::MAX);
-        find(
-            &mut self.database.connect().await?,
-            filter(&scope),
-            Some(limit),
-        )
-        .await
+        let rows = MODEL
+            .join_page(
+                &mut self.database.connect().await?,
+                filter(&scope),
+                FindManyLimit::Integer(list.len()),
+                ToOneJoin {
+                    related: super::users::MODEL,
+                    foreign_key: "userId",
+                    columns: JoinedColumns::BaseRow,
+                },
+            )
+            .await?;
+        let mut sessions = Vec::new();
+        for row in rows {
+            if requested.remove(required::<&str>(&row, "token")?) {
+                sessions.push(decode(row)?);
+            }
+        }
+        Ok(sessions)
     }
 
     async fn get_user_sessions(&self, user: &str) -> AuthResult<Vec<SessionView>> {
