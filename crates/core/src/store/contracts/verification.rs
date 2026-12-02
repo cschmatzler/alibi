@@ -3,6 +3,10 @@ use crate::{AuthError, AuthResult, AuthSchema, CreateVerification};
 use async_trait::async_trait;
 #[async_trait]
 pub trait VerificationStore<S: AuthSchema>: Send + Sync {
+    /// Register indexed fields once application and plugin declarations have been merged.
+    #[doc(hidden)]
+    fn install_verification_field_indexes(&self, _fields: &crate::field_policy::FieldConfigs) {}
+
     /// Encodings used by a store that implements verification field policies.
     fn verification_field_storage(&self) -> Option<crate::field_policy::AdapterFieldStorage> {
         None

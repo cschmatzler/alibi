@@ -4,13 +4,40 @@ use alibi::mongodb::driver::bson::{Document, doc};
 use alibi::mongodb::{MongoAdapter, MongoSchema};
 use alibi::utils::json::JsValue;
 use alibi::verification::{VerificationCreation, VerificationSnapshot};
-use alibi::{Alibi, AuthConfig, AuthError, AuthResult, CreateVerification, UpdateVerification};
+use alibi::{
+    Alibi, AuthConfig, AuthError, AuthPlugin, AuthResult, AuthRoute, CreateVerification, UpdateVerification,
+};
 use chrono::{DateTime, Duration, Utc};
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 const IDENTIFIER: &str = "configured-verification-fields";
+
+struct VerificationFields;
+
+#[async_trait::async_trait]
+impl AuthPlugin<MongoSchema> for VerificationFields {
+    fn name(&self) -> &'static str {
+        "verification-field-probe"
+    }
+
+    fn routes(&self) -> Vec<AuthRoute> {
+        Vec::new()
+    }
+
+    fn verification_fields(&self) -> FieldConfigs {
+        fields()
+    }
+
+    async fn on_request(
+        &self,
+        _request: &alibi::AuthRequest,
+        _context: &alibi::AuthContext<MongoSchema>,
+    ) -> AuthResult<Option<alibi::AuthResponse>> {
+        Ok(None)
+    }
+}
 
 pub(super) fn fields() -> FieldConfigs {
     let output = |value: Option<JsValue>| async move {
@@ -123,14 +150,16 @@ async fn field_indexes(rows: &Collection<Document>) -> Result<Value, Box<dyn std
 
 pub(super) async fn observe(
     adapter: Arc<MongoAdapter>,
+    plugin_fields: bool,
 ) -> Result<Value, Box<dyn std::error::Error>> {
     let mut config = AuthConfig::new("local-mongodb-verification-field-probe-secret");
-    config.verification.additional_fields = fields();
+    if !plugin_fields {
+        config.verification.additional_fields = fields();
+    }
     let rows = adapter.database().collection::<Document>("verifications");
-    let auth = Alibi::<MongoSchema>::new(config)
-        .store_arc(adapter)
-        .build()
-        .await?;
+    let auth = Alibi::<MongoSchema>::new(config).store_arc(adapter);
+    let auth = if plugin_fields { auth.plugin(VerificationFields) } else { auth };
+    let auth = auth.build().await?;
     let service = auth.context().verifications();
     let at = "2099-12-01T04:05:06.789Z".parse()?;
     let created = service.create(creation("older", at, json!({

@@ -67,33 +67,38 @@ fn disposable_database(client: &Client) -> Database {
 async fn mongodb_model_operations_match_the_published_adapter()
 -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::with_uri_str(std::env::var("ALIBI_MONGO_URL")?).await?;
-    for (mode, id_type) in [
-        ("objectId", MongoIdType::ObjectId),
-        ("uuid", MongoIdType::Uuid),
+    for (mode, id_type, plugin_fields) in [
+        ("objectId", MongoIdType::ObjectId, false),
+        ("objectId", MongoIdType::ObjectId, true),
+        ("uuid", MongoIdType::Uuid, false),
+        ("uuid", MongoIdType::Uuid, true),
     ] {
         let candidate = disposable_database(&client);
         let reference = disposable_database(&client);
         let result: Result<(), Box<dyn std::error::Error>> = async {
-            let adapter = std::sync::Arc::new(
-                MongoAdapter::new(
-                    candidate.clone(),
-                    MongoOptions {
-                        id_type,
-                        use_plural: true,
-                        ..Default::default()
-                    },
-                    MongoModel::auth_defaults()
-                        .into_iter()
-                        .chain(MongoModel::security_plugin_defaults()),
-                )?
-                .with_verification_fields(verification::fields()),
-            );
+            let adapter = MongoAdapter::new(
+                candidate.clone(),
+                MongoOptions {
+                    id_type,
+                    use_plural: true,
+                    ..Default::default()
+                },
+                MongoModel::auth_defaults()
+                    .into_iter()
+                    .chain(MongoModel::security_plugin_defaults()),
+            )?;
+            let adapter = std::sync::Arc::new(if plugin_fields {
+                adapter
+            } else {
+                adapter.with_verification_fields(verification::fields())
+            });
             let mut got = observe_mongo_model_operations(&adapter, id_type).await?;
-            got["verificationFields"] = verification::observe(adapter).await?;
+            got["verificationFields"] = verification::observe(adapter, plugin_fields).await?;
             let expected = tokio::process::Command::new("node")
                 .arg("fixtures/mongodb-adapter-probe.mjs")
                 .arg(mode)
                 .arg(reference.name())
+                .arg(if plugin_fields { "plugin" } else { "application" })
                 .current_dir(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/tests/compat/reference-server"
@@ -110,7 +115,7 @@ async fn mongodb_model_operations_match_the_published_adapter()
                 .into());
             }
             let expected: serde_json::Value = serde_json::from_slice(&expected.stdout)?;
-            assert_eq!(got, expected, "{mode}");
+            assert_eq!(got, expected, "{mode}, plugin fields: {plugin_fields}");
             Ok(())
         }
         .await;

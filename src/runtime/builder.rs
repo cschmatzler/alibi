@@ -178,6 +178,9 @@ impl<S: AuthSchema> AuthBuilder<S> {
             .store
             .ok_or_else(|| AuthError::config("Auth store not configured"))?;
 
+        if config.verification.uses_database() && !config.verification.additional_fields.is_empty() {
+            store.install_verification_field_indexes(&config.verification.additional_fields);
+        }
         let mut init_context = AuthInitContext::new(Arc::clone(&config), Arc::clone(&store));
         for plugin in &self.plugins {
             init_context.initialize_plugin(plugin.as_ref()).await?;

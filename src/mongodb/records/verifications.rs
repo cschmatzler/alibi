@@ -272,6 +272,10 @@ impl MongoAdapter {
 
 #[async_trait]
 impl VerificationStore<MongoSchema> for MongoAdapter {
+    fn install_verification_field_indexes(&self, fields: &alibi_core::field_policy::FieldConfigs) {
+        self.register_verification_indexes(fields);
+    }
+
     fn verification_field_storage(&self) -> Option<AdapterFieldStorage> {
         Some(STORAGE)
     }

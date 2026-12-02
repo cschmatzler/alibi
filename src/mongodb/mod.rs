@@ -93,7 +93,7 @@ pub struct MongoAdapter {
     database: Database,
     options: MongoOptions,
     models: BTreeMap<String, RegisteredModel>,
-    field_indexes: Vec<Arc<FieldIndex>>,
+    field_indexes: std::sync::Mutex<Vec<Arc<FieldIndex>>>,
     wallet_ownership: Mutex<()>,
     team_memberships: Mutex<()>,
     sso_mutations: Arc<Mutex<()>>,
@@ -167,7 +167,7 @@ impl MongoAdapter {
             database,
             options,
             models: registered,
-            field_indexes,
+            field_indexes: std::sync::Mutex::new(field_indexes),
             wallet_ownership: Mutex::new(()),
             team_memberships: Mutex::new(()),
             sso_mutations: Arc::default(),
@@ -199,31 +199,41 @@ impl MongoAdapter {
         mut self,
         fields: alibi_core::field_policy::FieldConfigs,
     ) -> Self {
-        if let Some(model) = self.models.get("verification") {
-            for (name, field) in &fields {
-                if matches!(
-                    name.as_str(),
-                    "id" | "identifier" | "value" | "expiresAt" | "createdAt" | "updatedAt"
-                ) {
-                    continue;
-                }
-                if let Some(index) = FieldIndex::for_configured_field(
-                    &model.definition,
-                    &model.collection,
-                    name,
-                    field,
-                ) && !self
-                    .field_indexes
-                    .iter()
-                    .any(|existing| existing.same_definition(&index))
-                {
-                    self.field_indexes.push(index);
-                }
+        self.register_verification_indexes(&fields);
+        self.verification.additional_fields = fields;
+        self
+    }
+
+    fn register_verification_indexes(&self, fields: &alibi_core::field_policy::FieldConfigs) {
+        let Some(model) = self.models.get("verification") else {
+            return;
+        };
+        if fields.is_empty() {
+            return;
+        }
+        let mut indexes = self
+            .field_indexes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (name, field) in fields {
+            if matches!(
+                name.as_str(),
+                "id" | "identifier" | "value" | "expiresAt" | "createdAt" | "updatedAt"
+            ) {
+                continue;
+            }
+            if let Some(index) = FieldIndex::for_configured_field(
+                &model.definition,
+                &model.collection,
+                name,
+                field,
+            ) && !indexes.iter().any(|existing| existing.same_definition(&index))
+            {
+                indexes.push(index);
             }
         }
-        self.verification.additional_fields = fields;
+        drop(indexes);
         self.start_field_indexes();
-        self
     }
 
     /// Create an adapter with the four core auth collections. Override a
@@ -306,10 +316,12 @@ impl MongoAdapter {
     }
 
     fn start_field_indexes(&self) {
-        if !self.field_indexes.is_empty()
-            && let Ok(runtime) = Handle::try_current()
-        {
-            for index in &self.field_indexes {
+        if let Ok(runtime) = Handle::try_current() {
+            let indexes = self
+                .field_indexes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for index in &*indexes {
                 index.start(&runtime);
             }
         }

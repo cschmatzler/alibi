@@ -50,7 +50,7 @@ pub fn append_query_params<K: AsRef<str>, V: AsRef<str>>(
     }
 
     let mut query = form_urlencoded::Serializer::new(String::new());
-    query.extend_pairs(params);
+    _ = query.extend_pairs(params);
     let query = query.finish();
     if query.is_empty() {
         return Ok(input.to_owned());

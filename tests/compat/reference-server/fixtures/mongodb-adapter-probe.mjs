@@ -5,7 +5,12 @@ import { Binary, MongoClient, ObjectId } from "mongodb";
 
 const mode = process.argv[2];
 const database = process.argv[3];
-if ((mode !== "objectId" && mode !== "uuid") || !/^alibi_[0-9a-f]{32}$/.test(database ?? "")) {
+const verificationSource = process.argv[4] ?? "application";
+if (
+  (mode !== "objectId" && mode !== "uuid") ||
+  !/^alibi_[0-9a-f]{32}$/.test(database ?? "") ||
+  !["application", "plugin"].includes(verificationSource)
+) {
   throw new Error("Expected an ID mode and a disposable MongoDB database name");
 }
 
@@ -16,29 +21,37 @@ const time = (date) => date.toISOString();
 const eq = (field, value) => ({ field, value });
 
 async function observe() {
+  const additionalFields = {
+    label: {
+      type: "string", required: false, fieldName: "label_cell", index: true, defaultValue: () => "initial",
+      transform: {
+        input: (value) => `${value}:bound`,
+        output: (stored) => {
+          if (stored === "reject") throw new Error("verification field projection rejected");
+          return { stored };
+        },
+      },
+    },
+    payload: { type: "json", required: false, index: true, transform: { output: (stored) => ({ stored }) } },
+    labels: { type: "string[]", required: false, index: true },
+    flag: { type: "boolean", required: false, unique: true, fieldName: "flag_cell", transform: { output: (stored) => ({ stored }) } },
+    rotated: { type: "string", required: false, onUpdate: () => "renewed" },
+  };
+  const plugins = [passkey()];
+  if (verificationSource === "plugin") {
+    plugins.push({
+      id: "verification-field-probe",
+      schema: { verification: { fields: additionalFields } },
+    });
+  }
   const { adapter, internalAdapter } = await betterAuth({
     database: mongodbAdapter(db, { client, usePlural: true }),
     baseURL: "http://fixture.example.test",
     secret: "local-mongodb-verification-field-probe-secret",
-    plugins: [passkey()],
+    plugins,
+    ...(verificationSource === "application" ? { verification: { additionalFields } } : {}),
     advanced: { database: { joins: true, ...(mode === "uuid" ? { generateId: "uuid" } : {}) } },
     user: { additionalFields: { uses: { type: "number", required: false } } },
-    verification: { additionalFields: {
-      label: {
-        type: "string", required: false, fieldName: "label_cell", index: true, defaultValue: () => "initial",
-        transform: {
-          input: (value) => `${value}:bound`,
-          output: (stored) => {
-            if (stored === "reject") throw new Error("verification field projection rejected");
-            return { stored };
-          },
-        },
-      },
-      payload: { type: "json", required: false, index: true, transform: { output: (stored) => ({ stored }) } },
-      labels: { type: "string[]", required: false, index: true },
-      flag: { type: "boolean", required: false, unique: true, fieldName: "flag_cell", transform: { output: (stored) => ({ stored }) } },
-      rotated: { type: "string", required: false, onUpdate: () => "renewed" },
-    } },
   }).$context;
   const id = (sequence) =>
     mode === "uuid" ? `51bfaaaa-460d-4372-9dc1-240c1b83000${sequence}` : `5c886e4ff47138388e0405e${sequence}`;
