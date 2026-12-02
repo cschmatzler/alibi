@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { getAuthTables } from "@better-auth/core/db";
@@ -9,10 +8,9 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { getTableConfig, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
+import { authOptions, inspectDatabase, runSqliteAuthProbe } from "./sqlite-auth-interop.mjs";
+
 const [file, operation, dates] = process.argv.slice(2);
-const secret = "drizzle-sqlite-fixture-secret-at-least-32-characters";
-const password = "drizzle-fixture-password";
-const baseURL = "http://localhost:3000";
 
 function column(name, definition) {
   let builder;
@@ -87,96 +85,17 @@ function installGeneratedTables(db, schema, options) {
 
 const sqlite = new Database(file, { fileMustExist: true });
 try {
-  const options = {
-    baseURL,
-    secret,
-    emailAndPassword: { enabled: true },
-    rateLimit: { enabled: false },
-  };
+  const options = authOptions;
   const schema = dates === "integer" ? await generatedSchema(options) : schemaFor(options);
   if (dates === "integer" && operation === "seed") installGeneratedTables(sqlite, schema, options);
   const auth = betterAuth({
     ...options,
     database: drizzleAdapter(drizzle(sqlite, { schema }), { provider: "sqlite", schema }),
   });
-  const { adapter } = await auth.$context;
-
-  async function call(path, body, cookie) {
-    const response = await auth.handler(
-      new Request(new URL(`/api/auth/${path}`, baseURL), {
-        method: body === undefined ? "GET" : "POST",
-        headers: {
-          origin: baseURL,
-          "content-type": "application/json",
-          ...(cookie ? { cookie } : {}),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }),
-    );
-    const data = await response.json();
-    if (response.status !== 200 || !data) {
-      throw new Error(`${path}: expected a successful response, received ${response.status}`);
-    }
-    return {
-      data,
-      cookie: response.headers
-        .getSetCookie()
-        .map((entry) => entry.split(";")[0])
-        .join("; "),
-    };
-  }
-
-  if (operation === "seed") {
-    const { data, cookie } = await call("sign-up/email", {
-      name: "Drizzle owner",
-      email: "drizzle-owner@example.test",
-      password,
-    });
-    const expiresAt = new Date("2099-01-02T03:04:05.678Z");
-    const verification = await adapter.create({
-      model: "verification",
-      data: { identifier: "drizzle-proof", value: "drizzle-value", expiresAt },
-    });
-    console.log(
-      JSON.stringify({
-        id: data.user.id,
-        createdAt: data.user.createdAt,
-        cookie,
-        verificationExpiresAt: verification.expiresAt,
-      }),
-    );
-  } else if (operation === "verify") {
-    const input = JSON.parse(readFileSync(0, "utf8"));
-    const { data: session } = await call("get-session", undefined, input.cookie);
-    const { data: signIn } = await call("sign-in/email", {
-      email: "rust-owner@example.test",
-      password,
-    });
-    const account = await adapter.findOne({
-      model: "account",
-      where: [{ field: "id", value: input.accountId }],
-    });
-    const verification = await adapter.findOne({
-      model: "verification",
-      where: [{ field: "identifier", value: "rust-proof" }],
-    });
-    console.log(
-      JSON.stringify({
-        drizzleOwner: { id: session.user.id, name: session.user.name },
-        rustOwner: { id: signIn.user.id, name: signIn.user.name },
-        sessions: sqlite.prepare('SELECT count(*) AS total FROM "session"').get().total,
-        dateKinds: sqlite
-          .prepare(
-            `SELECT DISTINCT typeof(${quote(schema.user.createdAt.name)}) AS kind FROM "user"`,
-          )
-          .all(),
-        verificationExpiresAt: verification.expiresAt,
-        accessTokenExpiresAt: account.accessTokenExpiresAt,
-      }),
-    );
-  } else {
-    throw new Error(`Unknown fixture operation: ${operation}`);
-  }
+  const result = await runSqliteAuthProbe(auth, operation, () =>
+    inspectDatabase(sqlite, schema.user.createdAt.name),
+  );
+  console.log(JSON.stringify(result));
 } finally {
   sqlite.close();
 }

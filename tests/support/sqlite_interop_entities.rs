@@ -5,23 +5,24 @@
 
 // Model the same generated SQLite schema through each adapter's derive.
 macro_rules! auth_model {
-    (sqlx, $module:ident, $name:literal, {$($fields:tt)*}) => {
+    (sqlx, $module:ident, $name:literal, $columns:literal, {$($fields:tt)*}) => {
         pub mod $module {
             #[derive(alibi::sqlx::AuthEntity, Clone, Debug, serde::Serialize, sqlx::FromRow)]
             #[auth(role = $name, table = $name)]
+            #[sqlx(rename_all = $columns)]
             pub struct Model {
                 pub id: String,
                 $($fields)*
             }
         }
     };
-    (seaorm, $module:ident, $name:literal, {$($fields:tt)*}) => {
+    (seaorm, $module:ident, $name:literal, $columns:literal, {$($fields:tt)*}) => {
         pub mod $module {
             use alibi::seaorm::sea_orm::{self, entity::prelude::*};
 
             #[derive(alibi::seaorm::AuthEntity, Clone, Debug, serde::Serialize, DeriveEntityModel)]
             #[auth(role = $name)]
-            #[sea_orm(table_name = $name)]
+            #[sea_orm(table_name = $name, rename_all = $columns)]
             pub struct Model {
                 #[sea_orm(primary_key, auto_increment = false)]
                 pub id: String,
@@ -37,44 +38,44 @@ macro_rules! auth_model {
 }
 
 macro_rules! models {
-    ($backend:ident) => {
-        auth_model!($backend, user, "user", {
+    ($backend:ident, $columns:literal, $date:ty) => {
+        auth_model!($backend, user, "user", $columns, {
             pub name: String,
             pub email: String,
             pub email_verified: bool,
             pub image: Option<String>,
-            pub created_at: i64,
-            pub updated_at: i64,
+            pub created_at: $date,
+            pub updated_at: $date,
         });
-        auth_model!($backend, session, "session", {
-            pub expires_at: i64,
+        auth_model!($backend, session, "session", $columns, {
+            pub expires_at: $date,
             pub token: String,
-            pub created_at: i64,
-            pub updated_at: i64,
+            pub created_at: $date,
+            pub updated_at: $date,
             pub ip_address: Option<String>,
             pub user_agent: Option<String>,
             pub user_id: String,
         });
-        auth_model!($backend, account, "account", {
+        auth_model!($backend, account, "account", $columns, {
             pub account_id: String,
             pub provider_id: String,
             pub user_id: String,
             pub access_token: Option<String>,
             pub refresh_token: Option<String>,
             pub id_token: Option<String>,
-            pub access_token_expires_at: Option<i64>,
-            pub refresh_token_expires_at: Option<i64>,
+            pub access_token_expires_at: Option<$date>,
+            pub refresh_token_expires_at: Option<$date>,
             pub scope: Option<String>,
             pub password: Option<String>,
-            pub created_at: i64,
-            pub updated_at: i64,
+            pub created_at: $date,
+            pub updated_at: $date,
         });
-        auth_model!($backend, verification, "verification", {
+        auth_model!($backend, verification, "verification", $columns, {
             pub identifier: String,
             pub value: String,
-            pub expires_at: i64,
-            pub created_at: i64,
-            pub updated_at: i64,
+            pub expires_at: $date,
+            pub created_at: $date,
+            pub updated_at: $date,
         });
 
         pub struct Schema;
@@ -88,10 +89,30 @@ macro_rules! models {
     };
 }
 
-pub(super) mod sqlx {
-    models!(sqlx);
+pub mod sqlx {
+    models!(sqlx, "snake_case", i64);
 }
 
-pub(super) mod seaorm {
-    models!(seaorm);
+pub mod seaorm {
+    models!(seaorm, "snake_case", i64);
+}
+
+pub mod prisma_sqlx {
+    pub mod integer {
+        models!(sqlx, "camelCase", i64);
+    }
+
+    pub mod text {
+        models!(sqlx, "camelCase", chrono::DateTime<chrono::Utc>);
+    }
+}
+
+pub mod prisma_seaorm {
+    pub mod integer {
+        models!(seaorm, "camelCase", i64);
+    }
+
+    pub mod text {
+        models!(seaorm, "camelCase", chrono::DateTime<chrono::Utc>);
+    }
 }

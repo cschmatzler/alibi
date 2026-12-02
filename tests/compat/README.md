@@ -493,6 +493,20 @@ dependencies first.
 devenv shell -- cargo test --test drizzle_adapter -- --ignored
 ```
 
+The Prisma probes use the pinned CLI to generate the auth schema and Prisma
+7.10.1 to create the SQLite schema and client. They compare both timestamp
+formats supported by Prisma's `better-sqlite3` driver. Install the pinned
+`reference-server` dependencies first, then run these from the repository root.
+
+```bash
+npm --prefix tests/compat/fixtures/prisma-host ci
+npm --prefix tests/compat/fixtures/prisma-host run prepare-probe
+devenv shell -- cargo test --test prisma_adapter -- --ignored
+```
+
+Prisma uses its platform schema engine during preparation. On NixOS, set
+`PRISMA_SCHEMA_ENGINE_BINARY` to the engine matching the pinned Prisma release.
+
 The SQL Server probe compares the Rust catalog against the pinned Kysely
 adapter and compares typed core and JWT key-ring storage against the published
 Better Auth runtime. It also exercises native transactions, `OUTPUT` postimages,

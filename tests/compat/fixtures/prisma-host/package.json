@@ -1,0 +1,14 @@
+{
+  "name": "alibi-prisma-interop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare-probe": "node prepare-schema.mjs && prisma generate && prisma migrate diff --from-empty --to-schema .tmp/schema.prisma --script > .tmp/schema.sql"
+  },
+  "dependencies": {
+    "@prisma/adapter-better-sqlite3": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "better-sqlite3": "12.11.1",
+    "prisma": "7.10.1"
+  }
+}

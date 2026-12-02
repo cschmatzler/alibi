@@ -1,0 +1,226 @@
+#![allow(
+    dead_code,
+    reason = "The standalone adapter tests each instantiate their own schema types"
+)]
+
+#[path = "sqlite_interop_entities.rs"]
+pub(crate) mod entities;
+
+use alibi::middleware::RateLimitConfig;
+use alibi::plugins::{EmailPasswordPlugin, SessionManagementPlugin};
+use alibi::store::AuthStore;
+use alibi::{
+    AuthAccount as _, AuthBuilder, AuthConfig, AuthRequest, AuthSchema, AuthSession as _,
+    AuthUser as _, AuthVerification as _, CreateVerification, HttpMethod, UpdateAccount,
+    UpdateUser,
+};
+use chrono::{DateTime, TimeDelta, Utc};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use tokio::io::AsyncWriteExt as _;
+
+pub(crate) const SECRET: &str = "sqlite-interop-fixture-secret-at-least-32-characters";
+const PASSWORD: &str = "sqlite-interop-fixture-password";
+pub(crate) const ORIGIN: &str = "http://localhost:3000";
+
+pub(crate) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+pub(crate) struct Database(PathBuf);
+
+impl Database {
+    pub(crate) fn new() -> TestResult<Self> {
+        let directory =
+            std::env::temp_dir().join(format!("alibi-drizzle-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory)?;
+        Ok(Self(directory))
+    }
+
+    pub(crate) fn file(&self) -> PathBuf {
+        self.0.join("auth.sqlite")
+    }
+
+    pub(crate) fn url(&self) -> String {
+        format!("sqlite://{}?mode=rwc", self.file().display())
+    }
+}
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) async fn interoperate<S: AuthSchema>(
+    probe: &str,
+    database: &Path,
+    config: Arc<AuthConfig>,
+    store: impl AuthStore<S> + 'static,
+    date_kind: &str,
+) -> TestResult {
+    let seed = reference(probe, database, "seed", date_kind, Value::Null).await?;
+    let id = seed["id"].as_str().unwrap();
+    let auth = AuthBuilder::new((*config).clone())
+        .store(store)
+        .rate_limit(RateLimitConfig::new().enabled(false))
+        .plugin(EmailPasswordPlugin::new().enable_username(false))
+        .plugin(SessionManagementPlugin::new())
+        .build()
+        .await?;
+    let session = auth
+        .handle_request(request("get-session", None, seed["cookie"].as_str()))
+        .await?;
+    assert_eq!(session.status, 200);
+    let session: Value = serde_json::from_slice(&session.body)?;
+    assert_eq!(session["user"]["id"], id);
+    assert_eq!(session["user"]["createdAt"], seed["createdAt"]);
+    let expires_at = date(&session["session"]["expiresAt"])?;
+    let store = auth.store();
+    if date_kind == "integer" {
+        let active = store
+            .find_user_sessions(id, Some(expires_at - TimeDelta::milliseconds(1)), 10)
+            .await?;
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].expires_at(), expires_at);
+        assert!(
+            store
+                .find_user_sessions(id, Some(expires_at), 10)
+                .await?
+                .is_empty()
+        );
+    }
+
+    let updated = store
+        .update_user(
+            id,
+            UpdateUser {
+                name: Some("Renamed by Rust".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert_eq!(updated.name(), Some("Renamed by Rust"));
+    let expiry = date(&seed["verificationExpiresAt"])?;
+    let reference_verification = store
+        .get_latest_verification_by_identifier("reference-proof")
+        .await?
+        .ok_or("Reference verification was not found")?;
+    assert_eq!(reference_verification.expires_at(), expiry);
+    _ = store
+        .create_verification(CreateVerification {
+            identifier: "rust-proof".into(),
+            value: "rust-value".into(),
+            expires_at: expiry,
+        })
+        .await?;
+    let account = store
+        .get_account("credential", &id.into())
+        .await?
+        .ok_or("credential account was not found")?;
+    _ = store
+        .update_account(
+            &account.id(),
+            UpdateAccount {
+                access_token_expires_at: Some(expiry),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let sign_in = auth
+        .handle_request(request(
+            "sign-in/email",
+            Some(json!({"email": "reference-owner@example.test", "password": PASSWORD})),
+            None,
+        ))
+        .await?;
+    assert_eq!(sign_in.status, 200);
+    let cookie = sign_in
+        .headers
+        .get_all("set-cookie")
+        .filter_map(|header| header.split(';').next())
+        .collect::<Vec<_>>()
+        .join("; ");
+    let user = auth
+        .handle_request(request(
+            "sign-up/email",
+            Some(json!({"name": "Rust owner", "email": "rust-owner@example.test", "password": PASSWORD})),
+            None,
+        ))
+        .await?;
+    assert_eq!(user.status, 200);
+    let user: Value = serde_json::from_slice(&user.body)?;
+    let observed = reference(
+        probe,
+        database,
+        "verify",
+        date_kind,
+        json!({"cookie": cookie, "accountId": account.id()}),
+    )
+    .await?;
+    assert_eq!(
+        observed,
+        json!({
+            "referenceOwner": {"id": id, "name": "Renamed by Rust"},
+            "rustOwner": {"id": &user["user"]["id"], "name": "Rust owner"},
+            "sessions": 4,
+            "dateKinds": [{"kind": date_kind}],
+            "verificationExpiresAt": seed["verificationExpiresAt"],
+            "accessTokenExpiresAt": seed["verificationExpiresAt"],
+        })
+    );
+    Ok(())
+}
+
+fn date(value: &Value) -> TestResult<DateTime<Utc>> {
+    Ok(
+        DateTime::parse_from_rfc3339(value.as_str().ok_or("missing date string")?)?
+            .with_timezone(&Utc),
+    )
+}
+
+fn request(path: &str, body: Option<Value>, cookie: Option<&str>) -> AuthRequest {
+    let method = if body.is_some() {
+        HttpMethod::Post
+    } else {
+        HttpMethod::Get
+    };
+    let mut request = AuthRequest::new(method, format!("/api/auth/{path}"));
+    _ = request.headers.insert("origin".into(), ORIGIN.into());
+    _ = request
+        .headers
+        .insert("content-type".into(), "application/json".into());
+    if let Some(cookie) = cookie {
+        _ = request.headers.insert("cookie".into(), cookie.into());
+    }
+    request.body = body.map(|body| body.to_string().into_bytes());
+    request
+}
+
+async fn reference(
+    probe: &str,
+    database: &Path,
+    operation: &str,
+    date_kind: &str,
+    input: Value,
+) -> TestResult<Value> {
+    let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join(probe);
+    let mut child = tokio::process::Command::new("node")
+        .arg(probe)
+        .arg(database)
+        .arg(operation)
+        .arg(date_kind)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("missing fixture input")?;
+    stdin.write_all(input.to_string().as_bytes()).await?;
+    drop(stdin);
+    let output = child.wait_with_output().await?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
