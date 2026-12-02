@@ -4188,6 +4188,140 @@
         "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:2943:2959",
         "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:3030:3072"
       ]
+    },
+    {
+      "id": "managed-secret-configuration",
+      "claim": "Read ordered managed-secret entries, normalize decimal versions, redact malformed environment values, reject repeated versions, and omit the development placeholder from legacy readers.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/context/secret-utils.ts",
+          "kind": "export",
+          "name": "parseSecretsEnv"
+        },
+        {
+          "source": "git:packages/better-auth/src/context/secret-utils.ts",
+          "kind": "export",
+          "name": "validateSecretsArray"
+        },
+        {
+          "source": "git:packages/better-auth/src/context/secret-utils.ts",
+          "kind": "export",
+          "name": "buildSecretConfig"
+        },
+        {
+          "source": "npm:better-auth/dist/context/secret-utils.mjs",
+          "kind": "export",
+          "name": "parseSecretsEnv"
+        },
+        {
+          "source": "npm:better-auth/dist/context/secret-utils.mjs",
+          "kind": "export",
+          "name": "validateSecretsArray"
+        },
+        {
+          "source": "npm:better-auth/dist/context/secret-utils.mjs",
+          "kind": "export",
+          "name": "buildSecretConfig"
+        }
+      ],
+      "scenarios": [
+        "the pinned managed-secret and crypto rotation assertions pass for both runtimes"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/context/secret-utils.mjs#boundary:820:831",
+        "npm:better-auth/dist/context/secret-utils.mjs#negate-condition:1030:1036",
+        "npm:better-auth/dist/context/secret-utils.mjs#negate-condition:1232:1252",
+        "npm:better-auth/dist/context/secret-utils.mjs#negate-condition:1459:1548",
+        "npm:better-auth/dist/context/secret-utils.mjs#negate-condition:1671:1679",
+        "npm:better-auth/dist/context/secret-utils.mjs#negate-condition:1775:1792",
+        "npm:better-auth/dist/context/secret-utils.mjs#negate-condition:2568:2642",
+        "npm:better-auth/dist/context/secret-utils.mjs#negate-condition:436:445",
+        "npm:better-auth/dist/context/secret-utils.mjs#negate-condition:581:596",
+        "npm:better-auth/dist/context/secret-utils.mjs#negate-condition:790:831"
+      ]
+    },
+    {
+      "id": "managed-secret-ciphertext-rotation",
+      "claim": "Read authenticated ciphertext with its versioned key or an explicit legacy secret. Keep retired versions rejected, preserve JWE key binding, and write new ciphertext with the current version.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/crypto/index.ts",
+          "kind": "export",
+          "name": "parseEnvelope"
+        },
+        {
+          "source": "git:packages/better-auth/src/crypto/index.ts",
+          "kind": "export",
+          "name": "formatEnvelope"
+        },
+        {
+          "source": "git:packages/better-auth/src/crypto/index.ts",
+          "kind": "export",
+          "name": "symmetricEncrypt"
+        },
+        {
+          "source": "git:packages/better-auth/src/crypto/index.ts",
+          "kind": "export",
+          "name": "symmetricDecrypt"
+        },
+        {
+          "source": "npm:better-auth/dist/crypto/index.mjs",
+          "kind": "export",
+          "name": "parseEnvelope"
+        },
+        {
+          "source": "npm:better-auth/dist/crypto/index.mjs",
+          "kind": "export",
+          "name": "formatEnvelope"
+        },
+        {
+          "source": "npm:better-auth/dist/crypto/index.mjs",
+          "kind": "export",
+          "name": "symmetricEncrypt"
+        },
+        {
+          "source": "npm:better-auth/dist/crypto/index.mjs",
+          "kind": "export",
+          "name": "symmetricDecrypt"
+        },
+        {
+          "source": "git:packages/better-auth/src/crypto/jwt.ts",
+          "kind": "export",
+          "name": "symmetricEncodeJWT"
+        },
+        {
+          "source": "git:packages/better-auth/src/crypto/jwt.ts",
+          "kind": "export",
+          "name": "symmetricDecodeJWT"
+        },
+        {
+          "source": "npm:better-auth/dist/crypto/jwt.mjs",
+          "kind": "export",
+          "name": "symmetricEncodeJWT"
+        },
+        {
+          "source": "npm:better-auth/dist/crypto/jwt.mjs",
+          "kind": "export",
+          "name": "symmetricDecodeJWT"
+        }
+      ],
+      "scenarios": [
+        "the pinned managed-secret and crypto rotation assertions pass for both runtimes"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/crypto/index.mjs#boundary:918:929",
+        "npm:better-auth/dist/crypto/index.mjs#negate-condition:1730:1753",
+        "npm:better-auth/dist/crypto/index.mjs#negate-condition:1840:1847",
+        "npm:better-auth/dist/crypto/index.mjs#negate-condition:666:699",
+        "npm:better-auth/dist/crypto/index.mjs#negate-condition:788:804",
+        "npm:better-auth/dist/crypto/index.mjs#negate-condition:888:929",
+        "npm:better-auth/dist/crypto/jwt.mjs#negate-condition:1172:1198",
+        "npm:better-auth/dist/crypto/jwt.mjs#negate-condition:1275:1281",
+        "npm:better-auth/dist/crypto/jwt.mjs#negate-condition:1416:1442",
+        "npm:better-auth/dist/crypto/jwt.mjs#negate-condition:1597:1672",
+        "npm:better-auth/dist/crypto/jwt.mjs#negate-condition:2428:2434",
+        "npm:better-auth/dist/crypto/jwt.mjs#negate-condition:2855:2973"
+      ]
     }
   ]
 }

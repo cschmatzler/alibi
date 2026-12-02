@@ -399,6 +399,12 @@ impl AuthConfig {
         )
     }
 
+    /// Keys eligible to read encrypted data, including an explicit legacy fallback.
+    pub fn encryption_readers(&self) -> impl Iterator<Item = &str> {
+        self.managed_secrets.as_ref().map(ManagedSecrets::encryption_readers)
+            .into_iter().flatten().chain(self.managed_secrets.is_none().then_some(self.secret.as_str()))
+    }
+
     /// Enable managed encryption with an explicit current version and readers.
     #[must_use]
     pub fn managed_secrets(mut self, secrets: ManagedSecrets) -> Self {
@@ -534,7 +540,7 @@ impl AuthConfig {
             return Ok(());
         }
         if node_environment.as_deref() == Some("production")
-            && self.secret == "better-auth-secret-12345678901234567890"
+            && self.secret == secrets::DEFAULT_SECRET
         {
             return Err(AuthError::config(
                 "You are using the default secret. Please set `BETTER_AUTH_SECRET` in your environment variables or pass `secret` in your auth config.",

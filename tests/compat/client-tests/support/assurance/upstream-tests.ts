@@ -268,6 +268,25 @@ function literalStrings(node: unknown, values: Set<string>) {
 function pureData(value: unknown, constants: ReadonlySet<string>): boolean {
   if (!value || typeof value !== "object" || !("type" in value)) return false;
   switch (value.type) {
+    case "TSAsExpression":
+    case "TSSatisfiesExpression":
+      return "expression" in value && pureData(value.expression, constants);
+    case "ArrowFunctionExpression":
+      return (
+        "async" in value &&
+        !value.async &&
+        "params" in value &&
+        Array.isArray(value.params) &&
+        value.params.length === 0 &&
+        "body" in value &&
+        typeof value.body === "object" &&
+        value.body !== null &&
+        "type" in value.body &&
+        value.body.type === "BlockStatement" &&
+        "body" in value.body &&
+        Array.isArray(value.body.body) &&
+        value.body.body.length === 0
+      );
     case "StringLiteral":
     case "NumericLiteral":
     case "BooleanLiteral":

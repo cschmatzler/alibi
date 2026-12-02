@@ -74,7 +74,7 @@ pub(crate) fn encrypt_with_config_for_purpose(
 ) -> AuthResult<String> {
     let encrypted = encrypt_for_purpose(plain, config.current_secret(), purpose)?;
     match &config.managed_secrets {
-        Some(keys) => Ok(format!("$ba${}${encrypted}", keys.current_version())),
+        Some(keys) => Ok(format_envelope(keys.current_version(), &encrypted)),
         None => Ok(encrypted),
     }
 }
@@ -100,13 +100,12 @@ pub(crate) fn encrypt_with_config(
 ) -> AuthResult<String> {
     let encrypted = encrypt(plain, config.current_secret())?;
     match &config.managed_secrets {
-        Some(keys) => Ok(format!("$ba${}${encrypted}", keys.current_version())),
+        Some(keys) => Ok(format_envelope(keys.current_version(), &encrypted)),
         None => Ok(encrypted),
     }
 }
 
-/// Resolve a versioned reader without trying unrelated keys. Managed persistence
-/// data requires an authenticated versioned envelope.
+/// Resolve the exact reader for versioned or explicitly enabled legacy ciphertext.
 pub(crate) fn decrypt_with_config(
     stored: &str,
     config: &alibi_core::AuthConfig,
@@ -131,29 +130,27 @@ pub(crate) fn decryption_key<'a>(
     };
     if let Some((version, _)) = parse_envelope(stored) {
         return keys.key(version).ok_or_else(|| {
-            AuthError::Encryption("Encrypted secret version has been retired".into())
+            AuthError::Encryption(format!(
+                "Secret version {version} not found in keys (key may have been retired)"
+            ))
         });
     }
-    Err(AuthError::Encryption(
-        "Managed ciphertext requires a versioned envelope".into(),
+    keys.legacy_secret().ok_or_else(|| AuthError::Encryption(
+        "Cannot decrypt legacy bare-hex payload: no legacy secret available. Set BETTER_AUTH_SECRET for backwards compatibility.".into(),
     ))
 }
 
-fn parse_envelope(stored: &str) -> Option<(u64, &str)> {
+/// Format the pinned managed persistence envelope.
+#[must_use]
+pub fn format_envelope(version: u64, ciphertext: &str) -> String {
+    format!("$ba${version}${ciphertext}")
+}
+
+/// Parse a managed persistence envelope without authenticating its ciphertext.
+#[must_use]
+pub fn parse_envelope(stored: &str) -> Option<(u64, &str)> {
     let (version, ciphertext) = stored.strip_prefix("$ba$")?.split_once('$')?;
-    // The installed runtime uses parseInt(version, 10): leading whitespace,
-    // a plus sign and a numeric prefix are accepted; a negative value is not.
-    let version = version.trim_start_matches(alibi_core::utils::javascript::is_whitespace);
-    let (negative, version) = if let Some(version) = version.strip_prefix('-') {
-        (true, version)
-    } else {
-        (false, version.strip_prefix('+').unwrap_or(version))
-    };
-    let length = version.bytes().take_while(u8::is_ascii_digit).count();
-    let version: u64 = version.get(..length)?.parse().ok()?;
-    if negative && version != 0 {
-        return None;
-    }
+    let version = alibi_core::utils::javascript::parse_nonnegative_decimal_prefix(version)?;
     Some((version, ciphertext))
 }
 
@@ -184,6 +181,9 @@ pub(crate) fn decrypt(stored: &str, secret: &str) -> AuthResult<String> {
         .0
         .iter()
         .map(|chunk| {
+            if !chunk.iter().all(u8::is_ascii_hexdigit) {
+                return Err(AuthError::Encryption("Invalid encrypted token".into()));
+            }
             let value = std::str::from_utf8(chunk)
                 .map_err(|_error| AuthError::Encryption("Invalid encrypted token".into()))?;
             u8::from_str_radix(value, 16)
@@ -201,8 +201,11 @@ pub(crate) fn decrypt(stored: &str, secret: &str) -> AuthResult<String> {
             ciphertext,
         )
         .map_err(|_error| AuthError::Encryption("token decryption failed".into()))?;
-    String::from_utf8(plain)
-        .map_err(|_error| AuthError::Encryption("Invalid encrypted token".into()))
+    let plain = String::from_utf8_lossy(&plain);
+    Ok(match plain.strip_prefix('\u{feff}') {
+        Some(value) => value.to_owned(),
+        None => plain.into_owned(),
+    })
 }
 
 // LCOV_EXCL_START

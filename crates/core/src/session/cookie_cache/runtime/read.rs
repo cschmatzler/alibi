@@ -91,7 +91,7 @@ async fn read_cache<S: AuthSchema>(
         }
         crate::CookieCacheStrategy::Jwe => ctx
             .config
-            .verification_secrets()
+            .encryption_readers()
             .find_map(|secret| {
                 crate::utils::jwe::decode_native(secret, "better-auth-session", &value).ok()
             })

@@ -165,3 +165,16 @@ pub fn radix_number(digits: &str, radix: u32, bits_per_digit: usize) -> Option<f
     }
     Some(mantissa as f64 * 2.0f64.powi((bit_length - 53) as i32))
 }
+
+/// Parse the nonnegative decimal prefix accepted by JavaScript `parseInt(value, 10)`.
+#[must_use]
+pub fn parse_nonnegative_decimal_prefix(value: &str) -> Option<u64> {
+    let value = value.trim_start_matches(is_whitespace);
+    let (negative, digits) = match value.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, value.strip_prefix('+').unwrap_or(value)),
+    };
+    let length = digits.bytes().take_while(u8::is_ascii_digit).count();
+    let parsed = digits.get(..length)?.parse::<u64>().ok()?;
+    (!negative || parsed == 0).then_some(parsed)
+}

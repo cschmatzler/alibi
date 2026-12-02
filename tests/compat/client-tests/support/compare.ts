@@ -918,9 +918,22 @@ export function compareValues(
             return [];
           }
 
-          return [{ a, b, left, right, path: a.path.split("?")[0]! }];
+          return [{ a, b, left, right, index, path: a.path.split("?")[0]! }];
         })
       : [];
+
+  const rotationTraceActors = new Map(
+    tracePairs
+      .filter(
+        ({ a, b, path }) =>
+          path === "/api/auth/__test/secret-rotation" &&
+          a.method === "POST" &&
+          a.actor === b.actor &&
+          a.responseStatus === 200 &&
+          b.responseStatus === 200,
+      )
+      .map(({ a, index }) => [String(index), a.actor]),
+  );
 
   const applicationApiKeys = new Map<string, { left: string; right: string }>();
   const apiKeyOwner = (a: Record<string, unknown>, b: Record<string, unknown>) =>
@@ -4842,6 +4855,38 @@ export function compareValues(
     owners: readonly string[] = [],
     literalClaims = false,
   ) {
+    const rotationIndex = /^traces\.(\d+)\.responseBody\.0$/.exec(path)?.[1];
+    const rotationActor =
+      rotationIndex === undefined ? undefined : rotationTraceActors.get(rotationIndex);
+    if (typeof a === "string" && typeof b === "string") {
+      // The rotation scenario authenticates each issued value with the published reader.
+      if (rotationActor === "secret-rotation-encrypt") {
+        const envelope = /^(\$ba\$\d+\$)?((?:[0-9a-f]{2}){40,})$/;
+        const left = envelope.exec(a);
+        const right = envelope.exec(b);
+        if (!left || !right || left[1] !== right[1] || left[2]?.length !== right[2]?.length) {
+          fail(path, "symmetric ciphertext envelope or length differs");
+        } else {
+          identity(a, b, path, "rotation-ciphertext");
+        }
+        return;
+      }
+      if (rotationActor === "secret-rotation-encryptJwe") {
+        const left = a.split(".");
+        const right = b.split(".");
+        if (
+          left.length !== 5 ||
+          right.length !== 5 ||
+          left[0] !== right[0] ||
+          left.some((part, index) => part.length !== right[index]?.length)
+        ) {
+          fail(path, "encrypted JWT header or compact part lengths differ");
+        } else {
+          identity(a, b, path, "rotation-jwe");
+        }
+        return;
+      }
+    }
     const multiTrace = /^traces\.(\d+)\.responseCookies$/.exec(path);
 
     if (multiTrace && record(a) && record(b) && context.sessionCookieSecret) {
@@ -6387,11 +6432,17 @@ export function compareValues(
         ["id", "expiresAt", "createdAt", "updatedAt"].every(
           (field) => Object.hasOwn(a, field) && Object.hasOwn(b, field),
         );
+      const rotationClaims =
+        rotationActor === "secret-rotation-decryptJwe" &&
+        typeof a.iat === "number" &&
+        typeof b.iat === "number" &&
+        typeof a.exp === "number" &&
+        typeof b.exp === "number";
       const jwtClaims =
         !applicationData &&
         typeof a.exp === "number" &&
         typeof b.exp === "number" &&
-        (jwtPayload || ("iss" in a && "iss" in b && "aud" in a && "aud" in b));
+        (jwtPayload || rotationClaims || ("iss" in a && "iss" in b && "aud" in a && "aud" in b));
       const inApplicationData =
         applicationData ||
         jwtPayload ||
@@ -6529,7 +6580,7 @@ export function compareValues(
           } else {
             identity(a.kid, b.kid, childPath, "entity");
           }
-        } else if (childKey === "jti" && encryptedClaims) {
+        } else if (childKey === "jti" && (encryptedClaims || rotationClaims)) {
           const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
           if (
             typeof a.jti !== "string" ||

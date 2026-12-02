@@ -410,7 +410,7 @@ pub(super) fn decode_account_cookie_value(
     token: &str,
 ) -> AuthResult<AccountCookiePayload> {
     config
-        .verification_secrets()
+        .encryption_readers()
         .find_map(|secret| super::account_cookie::decode(secret, token).ok())
         .ok_or_else(|| AuthError::bad_request("Account not found"))
 }

@@ -122,6 +122,7 @@ pub(crate) mod server_error_fixture;
 pub(crate) mod oauth_provider_fixture;
 pub(crate) mod oauth_authorization_urls_fixture;
 pub(crate) mod oauth_request_values_fixture;
+pub(crate) mod secret_rotation_fixture;
 
 pub(crate) mod sso_fixture;
 pub(crate) mod sso_memory_fixture;

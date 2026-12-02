@@ -101,6 +101,7 @@ import { oauthMemoryFixture } from "./fixtures/oauth-memory-fixture";
 import { baseUrlUtilities } from "./fixtures/base-url-utilities";
 import { oauthAuthorizationUrls } from "./fixtures/oauth-authorization-urls";
 import { oauthRequestValues } from "./fixtures/oauth-request-values";
+import { secretRotation } from "./fixtures/secret-rotation";
 import { oauthPopupFixture } from "./fixtures/oauth-popup-fixture";
 import { oauthProviderDiscovery } from "./fixtures/oauth-provider-fixture";
 import { oauthProxyFixture } from "./fixtures/oauth-proxy-fixture";
@@ -3624,6 +3625,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/oauth-authorization-urls" && request.method === "POST") {
         return oauthAuthorizationUrls(request);
+      }
+      if (url.pathname === "/api/auth/__test/secret-rotation" && request.method === "POST") {
+        return secretRotation(request);
       }
       if (url.pathname === "/api/auth/__test/oauth-request-values" && request.method === "POST") {
         return oauthRequestValues(request);

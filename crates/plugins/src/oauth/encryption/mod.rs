@@ -5,6 +5,7 @@
 //! decrypted transparently on read.
 
 use alibi_core::{AuthConfig, AuthError};
+pub use crate::token_crypto::{format_envelope, parse_envelope};
 
 /// A set of OAuth tokens (access, refresh, id) after conditional encryption.
 pub struct EncryptedTokenSet {
