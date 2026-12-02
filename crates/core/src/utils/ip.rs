@@ -1,7 +1,7 @@
 //! IP normalization and trusted proxy selection.
 
 use super::javascript::trim;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 struct Address {
     bytes: Vec<u8>,
@@ -16,7 +16,7 @@ impl Address {
                 ipv6_groups: None,
             }),
             IpAddr::V6(ip) => {
-                if let Some(mapped) = ip.to_ipv4_mapped() {
+                if let Some(mapped) = mapped_ipv4(value, ip) {
                     return Some(Self {
                         bytes: mapped.octets().to_vec(),
                         ipv6_groups: None,
@@ -57,6 +57,25 @@ impl Address {
             .collect::<Vec<_>>()
             .join(":")
     }
+}
+
+fn mapped_ipv4(value: &str, ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    // The pinned parser accepts two dotted forms before comparing expanded hex groups.
+    if let Some((head, tail)) = value.rsplit_once(':')
+        && let Ok(ip) = tail.parse::<Ipv4Addr>()
+        && (head.eq_ignore_ascii_case("::ffff")
+            || (head.split(':').count() == 6
+                && head
+                    .rsplit(':')
+                    .next()
+                    .is_some_and(|group| group.eq_ignore_ascii_case("ffff"))))
+    {
+        return Some(ip);
+    }
+    if value.contains(":ffff:") {
+        return ip.to_ipv4_mapped();
+    }
+    None
 }
 
 pub(crate) struct Network {

@@ -196,10 +196,12 @@
         { "source": "npm:@better-auth/core/dist/utils/ip.mjs", "kind": "export", "name": "getIPFromHeader" },
         { "source": "npm:@better-auth/core/dist/utils/ip.mjs", "kind": "export", "name": "findInvalidTrustedProxies" }
       ],
-      "scenarios": ["the pinned IP utility assertions pass for both runtimes"],
+      "scenarios": ["the pinned IP and proxy assertions pass for both runtimes"],
       "mutations": [
         "npm:@better-auth/core/dist/utils/ip.mjs#negate-condition:2826:2871",
-        "npm:@better-auth/core/dist/utils/ip.mjs#negate-condition:7108:7133"
+        "npm:@better-auth/core/dist/utils/ip.mjs#negate-condition:7108:7133",
+        "npm:@better-auth/core/dist/utils/ip.mjs#negate-condition:715:771",
+        "npm:@better-auth/core/dist/utils/ip.mjs#negate-condition:963:1152"
       ]
     },
     {

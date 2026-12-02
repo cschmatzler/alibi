@@ -17,9 +17,14 @@ function bindings(observe: (probe: Probe) => unknown, assertions: typeof expect)
     isValidIP: (value: string) => observe({ operation: "valid", value }) as boolean,
     normalizeIP: (value: string, options?: { ipv6Subnet?: number }) =>
       observe({ operation: "normalize", value, prefix: options?.ipv6Subnet }) as string,
-    getIPFromHeader: (value: string, options?: { ipv6Subnet?: number; trustedProxies?: string[] }) =>
+    getIPFromHeader: (
+      value: string,
+      options?: { ipv6Subnet?: number; trustedProxies?: string[] },
+    ) =>
       observe({
-        operation: "header", value, prefix: options?.ipv6Subnet,
+        operation: "header",
+        value,
+        prefix: options?.ipv6Subnet,
         trustedProxies: options?.trustedProxies ?? [],
       }) as string | null,
     findInvalidTrustedProxies: (entries: string[]) =>
@@ -32,23 +37,68 @@ function bindings(observe: (probe: Probe) => unknown, assertions: typeof expect)
 const suite = await pinnedPureTests(
   "packages/core/src/utils/ip.test.ts",
   "3b60a79296161db792c2e90f8c54e646a3aced46e69a12ab522f3254796adcf5",
-  { "./ip": ["createRateLimitKey", "findInvalidTrustedProxies", "getIPFromHeader", "isValidIP", "normalizeIP"] },
+  {
+    "./ip": [
+      "createRateLimitKey",
+      "findInvalidTrustedProxies",
+      "getIPFromHeader",
+      "isValidIP",
+      "normalizeIP",
+    ],
+  },
 );
 
-const ignore: typeof expect = new Proxy((() => ignore) as unknown as typeof expect, { get: () => ignore });
-const probes = new Map<string, Probe>();
-suite.run(bindings((probe) => {
-  probes.set(JSON.stringify(probe), probe);
+const ignore: typeof expect = new Proxy((() => ignore) as unknown as typeof expect, {
+  get: () => ignore,
+});
+function evaluatePinned(probe: Probe) {
   switch (probe.operation) {
-    case "valid": return upstream.isValidIP(probe.value);
-    case "normalize": return upstream.normalizeIP(probe.value, { ipv6Subnet: probe.prefix });
-    case "header": return upstream.getIPFromHeader(probe.value, {
-      ipv6Subnet: probe.prefix, trustedProxies: probe.trustedProxies,
-    });
-    case "invalidProxies": return upstream.findInvalidTrustedProxies(probe.entries);
-    case "rateKey": return upstream.createRateLimitKey(probe.ip, probe.path);
+    case "valid":
+      return upstream.isValidIP(probe.value);
+    case "normalize":
+      return upstream.normalizeIP(probe.value, { ipv6Subnet: probe.prefix });
+    case "header":
+      return upstream.getIPFromHeader(probe.value, {
+        ipv6Subnet: probe.prefix,
+        trustedProxies: probe.trustedProxies,
+      });
+    case "invalidProxies":
+      return upstream.findInvalidTrustedProxies(probe.entries);
+    case "rateKey":
+      return upstream.createRateLimitKey(probe.ip, probe.path);
   }
-}, ignore), { record: false });
+}
+
+const mappedProbes: Probe[] = [];
+for (let variant = 0; variant < 16; variant++) {
+  const marker = Array.from({ length: 4 }, (_, index) => (variant & (1 << index) ? "F" : "f")).join(
+    "",
+  );
+  for (const head of ["::", "0::", "0:0:0:0:0:", "2001:db8:0:0:0:"]) {
+    for (const tail of ["c633:6407", "198.51.100.7"]) {
+      const value = `${head}${marker}:${tail}`;
+      for (const prefix of [undefined, 0, 32, 64, 96, 128]) {
+        mappedProbes.push({ operation: "normalize", value, prefix });
+      }
+      for (const network of ["198.51.100.0/24", "::FFFF:0:0/96"]) {
+        mappedProbes.push({
+          operation: "header",
+          value: `203.0.113.8, ${value}`,
+          trustedProxies: [network],
+        });
+      }
+    }
+  }
+}
+
+const probes = new Map(mappedProbes.map((probe) => [JSON.stringify(probe), probe]));
+suite.run(
+  bindings((probe) => {
+    probes.set(JSON.stringify(probe), probe);
+    return evaluatePinned(probe);
+  }, ignore),
+  { record: false },
+);
 
 compatScenario("the pinned IP and proxy assertions pass for both runtimes", async (ctx) => {
   const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/ip-utilities`, {
@@ -59,11 +109,14 @@ compatScenario("the pinned IP and proxy assertions pass for both runtimes", asyn
   expect(response.status).toBe(200);
   const observations = (await response.json()) as unknown[];
   expect(observations).toHaveLength(probes.size);
+  expect(observations.slice(0, mappedProbes.length)).toEqual(mappedProbes.map(evaluatePinned));
   const observed = new Map([...probes.keys()].map((key, index) => [key, observations[index]]));
-  suite.run(bindings((probe) => {
-    const key = JSON.stringify(probe);
-    if (!observed.has(key)) throw new Error(`The pinned IP case did not request ${key}`);
-    return observed.get(key);
-  }, expect));
+  suite.run(
+    bindings((probe) => {
+      const key = JSON.stringify(probe);
+      if (!observed.has(key)) throw new Error(`The pinned IP case did not request ${key}`);
+      return observed.get(key);
+    }, expect),
+  );
   return observations;
 });
