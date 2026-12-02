@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
 import { getMigrations } from "../reference-server/node_modules/better-auth/dist/db/get-migration.mjs";
 import { config } from "../reference-server/probes/schema-parity.mjs";
@@ -34,7 +35,7 @@ try {
       snapshots: winners.map(row => ({ id: row.id, value: row.value, expiresAt: row.expiresAt })), stored });
   }
   assert.equal(cases.length, 6);
-  await writeFile(new URL("../../fixtures/mysql-verification-claims.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", cases }) + "\n");
+  await writeFile(new URL("../../fixtures/mysql-verification-claims.json", import.meta.url), JSON.stringify({ better_auth: pin.version, cases }) + "\n");
   console.log(`${cases.length} actual MySQL guarded verification claims including an eight-call race`);
 } finally {
   await database.close();

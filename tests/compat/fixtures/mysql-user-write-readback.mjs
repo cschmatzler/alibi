@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import { kyselyAdapter } from "../reference-server/node_modules/@better-auth/kysely-adapter/dist/index.mjs";
 import { createMysqlDatabase } from "./support/mysql-database.mjs";
 
@@ -23,7 +24,7 @@ try {
     assert.equal(old === null, Boolean(replacement));
     cases.push({ id, replacement, created: row, updated });
   }
-  await writeFile(new URL("../../fixtures/mysql-user-write-readback.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", cases }) + "\n");
+  await writeFile(new URL("../../fixtures/mysql-user-write-readback.json", import.meta.url), JSON.stringify({ better_auth: pin.version, cases }) + "\n");
   console.log(`${cases.length} actual MySQL user insert and changed-ID update readbacks`);
 } finally {
   await database.close();

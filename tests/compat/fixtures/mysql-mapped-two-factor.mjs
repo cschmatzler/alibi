@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
 import { getMigrations } from "../reference-server/node_modules/better-auth/dist/db/get-migration.mjs";
 import { twoFactor } from "../reference-server/node_modules/better-auth/dist/plugins/index.mjs";
@@ -43,7 +44,7 @@ try {
   assert.equal(remaining[0].total, 0);
   assert.equal(cases.length, 5);
   await writeFile(new URL("../../fixtures/mysql-mapped-factor-schema.sql", import.meta.url), sql + "\n");
-  await writeFile(new URL("../../fixtures/mysql-mapped-factor.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", fields, cases }) + "\n");
+  await writeFile(new URL("../../fixtures/mysql-mapped-factor.json", import.meta.url), JSON.stringify({ better_auth: pin.version, fields, cases }) + "\n");
   console.log(`${cases.length} actual MySQL HTTP responses with mapped two-factor storage`);
 } finally {
   await database.close();

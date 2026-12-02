@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import pg from "../reference-server/node_modules/pg/lib/index.js";
 import { Kysely, PostgresDialect, SqliteDialect } from "../reference-server/node_modules/kysely/dist/index.js";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
@@ -125,7 +126,7 @@ try {
   for (const clock of updateClocks) assert.deepEqual(clock, updateClocks[0]);
   for (const clock of sessionClocks) assert.deepEqual(clock, sessionClocks[0]);
   for (const cases of accountClocks) assert.deepEqual(cases, accountClocks[0]);
-  const common = { better_auth: "1.7.27", backends: profiles.map(profile => profile.backend) };
+  const common = { better_auth: pin.version, backends: profiles.map(profile => profile.backend) };
   const outputs = [
     ["organization-metadata-phases", { ...common, cases: profiles[0].cases }],
     ["user-creation-clock", { ...common, clock: userClocks[0] }],

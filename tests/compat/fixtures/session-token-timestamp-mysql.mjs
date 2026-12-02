@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
 import { getMigrations } from "../reference-server/node_modules/better-auth/dist/db/get-migration.mjs";
 import { createMysqlDatabase } from "./support/mysql-database.mjs";
@@ -49,6 +50,6 @@ try {
     assert.equal(rows.length, 1);
     cases.push({ change_token: changeToken, token, input, callback_result: callbackResult, events: [...events], returned_token: session.token, expiresAt: session.expiresAt, old_exists: old !== null, new_exists: updated !== null, rows });
   }
-  await writeFile(new URL("../../fixtures/session-token-timestamp-mysql.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", backend: "mysql", mysql: mysql.mysqlVersion, mysql2: mysql.mysql2Version, schema_sql: schemaSql, cases }) + "\n");
+  await writeFile(new URL("../../fixtures/session-token-timestamp-mysql.json", import.meta.url), JSON.stringify({ better_auth: pin.version, backend: "mysql", mysql: mysql.mysqlVersion, mysql2: mysql.mysql2Version, schema_sql: schemaSql, cases }) + "\n");
   console.log("Two actual MySQL session token/timestamp update cases");
 } finally { await mysql.close(); }

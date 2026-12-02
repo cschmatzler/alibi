@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import { kyselyAdapter } from "../reference-server/node_modules/@better-auth/kysely-adapter/dist/index.mjs";
 import { passkey } from "../reference-server/node_modules/@better-auth/passkey/dist/index.mjs";
 import { createMysqlDatabase } from "./support/mysql-database.mjs";
@@ -42,5 +43,5 @@ try {
 }
 assert.equal(cases.length, 48);
 assert.equal(cases.filter(row => row.error).length, 15);
-await writeFile(new URL("../../../crates/core/src/store/passkey_mysql_raw_cases.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", mysql: mysqlVersion, mysql2: mysql2Version, cases }) + "\n");
+await writeFile(new URL("../../../crates/core/src/store/passkey_mysql_raw_cases.json", import.meta.url), JSON.stringify({ better_auth: pin.version, mysql: mysqlVersion, mysql2: mysql2Version, cases }) + "\n");
 console.log(`${cases.length} actual MySQL passkey raw-value cases (mysql2 ${mysql2Version})`);

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import pg from "../reference-server/node_modules/pg/lib/index.js";
 import { Kysely, PostgresDialect, SqliteDialect } from "../reference-server/node_modules/kysely/dist/index.js";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
@@ -11,9 +12,6 @@ import { getMigrations } from "../reference-server/node_modules/better-auth/dist
 const nullInput = process.argv[2] === "--null";
 assert.ok(process.argv[2] === undefined || nullInput, "unknown builtin clock mode");
 
-const pin = JSON.parse(await readFile(new URL("../upstream-source.json", import.meta.url)));
-assert.equal(pin.version, "1.7.27");
-assert.equal(pin.commit, "9faf6f6a1155a6cdaf8ba2d25ce53e4f5a3fda72");
 for (const name of ["better-auth", "@better-auth/core", "@better-auth/kysely-adapter"]) {
   assert.equal(JSON.parse(await readFile(new URL(`../reference-server/node_modules/${name}/package.json`, import.meta.url))).version, pin.version);
 }

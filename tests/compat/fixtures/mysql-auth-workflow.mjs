@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
 import { getMigrations } from "../reference-server/node_modules/better-auth/dist/db/get-migration.mjs";
 import { username, twoFactor } from "../reference-server/node_modules/better-auth/dist/plugins/index.mjs";
@@ -96,7 +97,7 @@ try {
   assert.equal(passkeys.length, 0);
   assert.equal(cases.length, 13);
   await writeFile(new URL("../../fixtures/mysql-source-schema.sql", import.meta.url), sql + "\n");
-  await writeFile(new URL("../../fixtures/mysql-auth-workflow.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", mysql: database.mysqlVersion, cases }) + "\n");
+  await writeFile(new URL("../../fixtures/mysql-auth-workflow.json", import.meta.url), JSON.stringify({ better_auth: pin.version, mysql: database.mysqlVersion, cases }) + "\n");
   console.log(`${cases.length} actual MySQL HTTP workflow responses and final physical state`);
 } finally {
   await database.close();

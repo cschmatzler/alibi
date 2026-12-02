@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import pg from "../reference-server/node_modules/pg/lib/index.js";
 import { Kysely, PostgresDialect, SqliteDialect } from "../reference-server/node_modules/kysely/dist/index.js";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
@@ -11,11 +12,8 @@ const omitResult = process.argv[2] === "--hooks-omit";
 const stringResult = process.argv[2] === "--hooks-string";
 const hooks = process.argv[2] === "--hooks" || omitResult || stringResult;
 assert.ok(process.argv[2] === undefined || hooks, "unknown fixture output mode");
-const pin = JSON.parse(await readFile(new URL("../upstream-source.json", import.meta.url)));
-assert.equal(pin.commit, "9faf6f6a1155a6cdaf8ba2d25ce53e4f5a3fda72");
-assert.equal(pin.version, "1.7.27");
 for (const name of ["better-auth", "@better-auth/core", "@better-auth/kysely-adapter"]) {
-  assert.equal(JSON.parse(await readFile(new URL(`../reference-server/node_modules/${name}/package.json`, import.meta.url))).version, "1.7.27");
+  assert.equal(JSON.parse(await readFile(new URL(`../reference-server/node_modules/${name}/package.json`, import.meta.url))).version, pin.version);
 }
 assert.ok(process.env.BETTER_AUTH_TEST_POSTGRES_URL, "requires a disposable PostgreSQL database URL");
 const sqlite = new DatabaseSync(":memory:");
@@ -86,7 +84,7 @@ try {
     profiles.push({ backend, cases });
   }
   const filename = stringResult ? "account-timestamp-hooks-string" : omitResult ? "account-timestamp-hooks-omit" : hooks ? "account-timestamp-hooks" : "account-timestamp-parameters";
-  await writeFile(new URL(`../../fixtures/${filename}.json`, import.meta.url), JSON.stringify({ better_auth: "1.7.27", profiles }) + "\n");
+  await writeFile(new URL(`../../fixtures/${filename}.json`, import.meta.url), JSON.stringify({ better_auth: pin.version, profiles }) + "\n");
   console.log(`${profiles.reduce((count, profile) => count + profile.cases.length, 0)} actual SQLite/PostgreSQL account timestamp parameter cases`);
 } finally {
   await sqliteDb.destroy();

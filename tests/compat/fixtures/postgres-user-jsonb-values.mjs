@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import pg from "../reference-server/node_modules/pg/lib/index.js";
 import { Kysely, PostgresDialect } from "../reference-server/node_modules/kysely/dist/index.js";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
 import { getMigrations } from "../reference-server/node_modules/better-auth/dist/db/get-migration.mjs";
 
-const pin = JSON.parse(await readFile(new URL("../upstream-source.json", import.meta.url)));
-assert.equal(pin.commit, "9faf6f6a1155a6cdaf8ba2d25ce53e4f5a3fda72");
-assert.equal(pin.version, "1.7.27");
 for (const name of ["better-auth", "@better-auth/core", "@better-auth/kysely-adapter"]) {
-  assert.equal(JSON.parse(await readFile(new URL(`../reference-server/node_modules/${name}/package.json`, import.meta.url))).version, "1.7.27");
+  assert.equal(JSON.parse(await readFile(new URL(`../reference-server/node_modules/${name}/package.json`, import.meta.url))).version, pin.version);
 }
 assert.ok(process.env.BETTER_AUTH_TEST_POSTGRES_URL, "requires a disposable PostgreSQL database URL");
 const schema = `user_jsonb_values_${randomBytes(8).toString("hex")}`;
@@ -87,7 +85,7 @@ try {
   }
   assert.equal(cases.length, 12);
   const filename = operation === "create" ? "postgres-user-jsonb-values.json" : operation === "update" ? "postgres-user-jsonb-updates.json" : "postgres-user-jsonb-signup.json";
-  await writeFile(new URL(`../../fixtures/${filename}`, import.meta.url), JSON.stringify({ better_auth: "1.7.27", physical_type: "jsonb", schema_sql: schemaSql, cases }) + "\n");
+  await writeFile(new URL(`../../fixtures/${filename}`, import.meta.url), JSON.stringify({ better_auth: pin.version, physical_type: "jsonb", schema_sql: schemaSql, cases }) + "\n");
   console.log(`${cases.length} actual PostgreSQL JSONB user metadata ${operation} parameter and rejection cases`);
 } finally {
   await db.destroy();

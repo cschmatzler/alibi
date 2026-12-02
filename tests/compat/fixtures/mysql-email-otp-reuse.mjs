@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
 import { getMigrations } from "../reference-server/node_modules/better-auth/dist/db/get-migration.mjs";
 import { emailOTP } from "../reference-server/node_modules/better-auth/dist/plugins/index.mjs";
@@ -76,5 +77,5 @@ for (const strategy of [null, "uuid"]) {
     await database.close();
   }
 }
-await writeFile(new URL("../../fixtures/mysql-email-otp-reuse.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", profiles }) + "\n");
+await writeFile(new URL("../../fixtures/mysql-email-otp-reuse.json", import.meta.url), JSON.stringify({ better_auth: pin.version, profiles }) + "\n");
 console.log("12 actual MySQL email OTP cases across default and UUID ID strategies");

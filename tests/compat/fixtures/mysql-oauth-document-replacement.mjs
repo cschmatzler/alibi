@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
+import { pin } from "./support/pinned-upstream.mjs";
 import { betterAuth } from "../reference-server/node_modules/better-auth/dist/index.mjs";
 import { getMigrations } from "../reference-server/node_modules/better-auth/dist/db/get-migration.mjs";
 import { oauthProvider } from "../reference-server/node_modules/@better-auth/oauth-provider/dist/index.mjs";
@@ -7,7 +8,7 @@ import { registerClientMetadataDocument } from "../reference-server/node_modules
 import { config } from "../reference-server/probes/schema-parity.mjs";
 import { createMysqlDatabase } from "./support/mysql-database.mjs";
 
-assert.equal(JSON.parse(await readFile(new URL("../reference-server/node_modules/@better-auth/oauth-provider/package.json", import.meta.url))).version, "1.7.27");
+assert.equal(JSON.parse(await readFile(new URL("../reference-server/node_modules/@better-auth/oauth-provider/package.json", import.meta.url))).version, pin.version);
 const database = await createMysqlDatabase();
 const cases = [];
 try {
@@ -48,7 +49,7 @@ try {
     cases.push({ action, output, error, stored });
   }
   assert.equal(cases.length, 5);
-  await writeFile(new URL("../../fixtures/mysql-oauth-document-replacement.json", import.meta.url), JSON.stringify({ better_auth: "1.7.27", cases }) + "\n");
+  await writeFile(new URL("../../fixtures/mysql-oauth-document-replacement.json", import.meta.url), JSON.stringify({ better_auth: pin.version, cases }) + "\n");
   console.log(`${cases.length} actual MySQL client-document registration, replacement and rollback cases`);
 } finally {
   await database.close();
