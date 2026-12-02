@@ -44,6 +44,7 @@ export function stripeFixture(options: BetterAuthOptions) {
       cancelAtPeriodEnd?: boolean;
       seats?: number;
       trialEnd?: Date;
+      endedAt?: Date;
     }[],
   };
   const requireFixture = (condition: unknown, message: string) => {
@@ -107,7 +108,38 @@ export function stripeFixture(options: BetterAuthOptions) {
     },
     checkout: {
       sessions: {
-        create: async (params: Stripe.Checkout.SessionCreateParams) => {
+        create: async (
+          params: Stripe.Checkout.SessionCreateParams,
+          requestOptions?: Stripe.RequestOptions,
+        ) => {
+          if (params.metadata?.matrix === "callback") {
+            return {
+              id: "cs_checkout_options",
+              customer: params.customer,
+              customerEmail: params.customer_email ?? null,
+              customerUpdate: params.customer_update ?? null,
+              successUrl: params.success_url,
+              cancelUrl: params.cancel_url,
+              locale: params.locale,
+              mode: params.mode,
+              items: params.line_items,
+              clientReferenceMatches: params.client_reference_id === params.metadata.referenceId,
+              subscriptionMetadataMatches:
+                params.metadata.subscriptionId ===
+                params.subscription_data?.metadata?.subscriptionId,
+              label: params.metadata.label,
+              subscriptionLabel: params.subscription_data?.metadata?.label,
+              trial: params.subscription_data?.trial_period_days,
+              trialSettings: params.subscription_data?.trial_settings,
+              promotionCodes: params.allow_promotion_codes,
+              billingAddressCollection: params.billing_address_collection,
+              idempotencyKey: requestOptions?.idempotencyKey,
+              stripeAccount: requestOptions?.stripeAccount,
+              stripeContext: requestOptions?.stripeContext,
+              apiVersion: requestOptions?.apiVersion,
+              timeout: requestOptions?.timeout,
+            };
+          }
           requireFixture(
             params.mode === "subscription" &&
               params.customer === "cus_upgrade_new" &&
@@ -136,11 +168,12 @@ export function stripeFixture(options: BetterAuthOptions) {
           };
         },
         retrieve: async (id: string) => {
-          if (id !== "cs_fixture") throw new Error("Unknown fixture checkout");
+          if (id !== "cs_fixture" && id !== "cs_unpaid")
+            throw new Error("Unknown fixture checkout");
           return {
             metadata: { subscriptionId: "pending" },
             subscription: { id: "sub_checkout" },
-            payment_status: "paid",
+            payment_status: id === "cs_unpaid" ? "unpaid" : "paid",
           };
         },
       },
@@ -187,13 +220,14 @@ export function stripeFixture(options: BetterAuthOptions) {
             cancel_at_period_end: false,
             trial_start: 1735689600,
             trial_end: 1738368000,
+            ended_at: 1704067200,
             items: {
               data: [
                 {
                   price: { id: "price_yearly", recurring: { interval: "year" } },
-                  current_period_start: 1735689600,
+                  current_period_start: 0,
                   current_period_end: 1767225600,
-                  quantity: 2,
+                  quantity: 2.5,
                 },
               ],
             },
@@ -325,6 +359,7 @@ export function stripeFixture(options: BetterAuthOptions) {
                   plan: "Standard",
                   status: "incomplete",
                   billingInterval: "month",
+                  endedAt: new Date("2023-01-01T00:00:00.000Z"),
                 },
               );
             }
@@ -379,14 +414,42 @@ export function stripeFixture(options: BetterAuthOptions) {
               prorationBehavior: "always_invoice",
             },
           ],
-          getCheckoutSessionParams: () => ({
-            params: {
+          getCheckoutSessionParams: (_input, _request, ctx) => {
+            const metadata = ctx.body.metadata as Record<string, unknown> | undefined;
+            const params: Partial<Stripe.Checkout.SessionCreateParams> = {
               mode: "payment",
               locale: "en",
               metadata: { label: "checkout", referenceId: "spoof" },
               subscription_data: { metadata: { label: "subscription", subscriptionId: "spoof" } },
-            },
-          }),
+            };
+            if (metadata?.matrix !== "callback") return { params };
+            return {
+              params: {
+                ...params,
+                customer: "cus_callback",
+                customer_email: "callback@stripe-fixture.test",
+                customer_update: metadata.variant === "override" ? { name: "never" } : undefined,
+                success_url: "https://callback.stripe-fixture.test/success",
+                cancel_url: "https://callback.stripe-fixture.test/cancel",
+                line_items: [{ price: "price_callback", quantity: 99 }],
+                client_reference_id: "callback_reference",
+                locale: "de",
+                allow_promotion_codes: true,
+                billing_address_collection: "required",
+                subscription_data: {
+                  ...params.subscription_data,
+                  trial_settings: { end_behavior: { missing_payment_method: "cancel" } },
+                },
+              },
+              options: {
+                idempotencyKey: "checkout-matrix",
+                stripeAccount: "acct_checkout",
+                stripeContext: "acct_parent",
+                apiVersion: "2026-11-18.endive",
+                timeout: 1250,
+              },
+            };
+          },
           onSubscriptionComplete: async ({ subscription, stripeSubscription }) => {
             subscriptionHook("CheckoutCompleted", subscription, stripeSubscription.id);
             const stored = data.user.find((record) => record.id === subscription.referenceId);

@@ -6,9 +6,8 @@ use super::params::{post_with_options, price};
 use super::stripe_error;
 use super::subscriptions::{
     CUSTOMER_TYPE, StripePlan, StripeReference, StripeSubscription, StripeSubscriptionLookup,
-    StripeSubscriptions,
+    StripeSubscriptions, resolve_plan_item, subscription_items,
 };
-use super::success::matches_price;
 use crate::authentication_helpers::{JsonField, JsonFieldKind};
 use alibi_core::endpoint::{EndpointCall, EndpointResponse, ServerEndpoint};
 use alibi_core::utils::javascript::encode_uri_component;
@@ -221,17 +220,12 @@ impl StripeSubscriptions {
                 .iter()
                 .find(|row| row["id"] == stripe_id && active(row))
         });
-        let plan_item = if let Some(remote) = remote_subscription {
-            let plans = self.plans().await?;
-            let items = remote["items"]["data"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice);
-            items
-                .iter()
-                .find(|item| plans.iter().any(|plan| matches_price(plan, &item["price"])))
-                .or_else(|| (items.len() == 1).then(|| &items[0]))
-        } else {
+        let items = remote_subscription.map_or(&[][..], subscription_items);
+        let plan_item = if items.is_empty() {
             None
+        } else {
+            let plans = self.plans().await?;
+            resolve_plan_item(items, &plans).map(|(item, _)| item)
         };
 
         let (price_id, metered) = resolve_price(client, &plan, body.annual).await?;

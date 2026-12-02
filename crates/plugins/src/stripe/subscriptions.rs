@@ -40,6 +40,54 @@ pub struct StripePlan {
     pub proration_behavior: Option<String>,
 }
 
+pub(super) fn subscription_items(subscription: &Value) -> &[Value] {
+    subscription["items"]["data"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
+pub(super) fn resolve_plan_item<'item, 'plan>(
+    items: &'item [Value],
+    plans: &'plan [StripePlan],
+) -> Option<(&'item Value, Option<&'plan StripePlan>)> {
+    items
+        .iter()
+        .find_map(|item| {
+            let price = &item["price"];
+            let id = price["id"].as_str();
+            let lookup = price["lookup_key"].as_str().filter(|key| !key.is_empty());
+            plans
+                .iter()
+                .find(|plan| {
+                    id.is_some_and(|id| {
+                        plan.price_id.as_deref() == Some(id)
+                            || plan.annual_discount_price_id.as_deref() == Some(id)
+                    }) || lookup.is_some_and(|key| {
+                        plan.lookup_key.as_deref() == Some(key)
+                            || plan.annual_discount_lookup_key.as_deref() == Some(key)
+                    })
+                })
+                .map(|plan| (item, Some(plan)))
+        })
+        .or(match items {
+            [only] => Some((only, None)),
+            _ => None,
+        })
+}
+
+pub(super) fn subscription_quantity(items: &[Value], item: &Value, plan: &StripePlan) -> Value {
+    let seat_item = plan
+        .seat_price_id
+        .as_deref()
+        .and_then(|id| items.iter().find(|item| item["price"]["id"] == id));
+    seat_item
+        .unwrap_or(item)
+        .get("quantity")
+        .filter(|value| !value.is_null())
+        .cloned()
+        .unwrap_or_else(|| Value::from(1))
+}
+
 /// Load the configured plans. Implement this for plans provided dynamically.
 #[async_trait::async_trait]
 pub trait StripePlanSource: Send + Sync {

@@ -271,8 +271,17 @@ pub(super) fn active(subscription: &Value) -> bool {
 }
 
 pub(super) fn timestamp(value: &Value) -> Option<Value> {
+    if value.as_i64()? == 0 {
+        return None;
+    }
+    period_timestamp(value)
+}
+
+pub(super) fn period_timestamp(value: &Value) -> Option<Value> {
     let seconds = value.as_i64()?.checked_mul(1000)?;
-    (seconds != 0).then(|| json!(alibi_core::utils::datetime::json_date_millis(seconds)))
+    Some(json!(alibi_core::utils::datetime::json_date_millis(
+        seconds
+    )))
 }
 
 pub(super) fn cancel_fields(subscription: &Value) -> Map<String, Value> {

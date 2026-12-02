@@ -62,6 +62,20 @@ compatScenario(
       status: 400,
       data: { code: "SUBSCRIPTION_NOT_PENDING_CHANGE" },
     });
+    const missing = await request("success?callbackURL=%2Fcompleted");
+    const failed = await request("success?checkoutSessionId=cs_unknown&callbackURL=%2Fcompleted");
+    const unpaid = await request(
+      "success?checkoutSessionId=cs_unpaid&callbackURL=%2Fcompleted%3Fx%3D%7BCHECKOUT_SESSION_ID%7D%26y%3D%7BCHECKOUT_SESSION_ID%7D",
+    );
+    expect(missing).toEqual({ status: 302, location: `${ctx.baseURL}/completed`, data: null });
+    expect(failed).toEqual(missing);
+    expect(unpaid).toEqual({
+      status: 302,
+      location: `${ctx.baseURL}/completed?x=cs_unpaid&y=cs_unpaid`,
+      data: null,
+    });
+    const before = await request("list");
+    expect(before.data).toMatchObject([{ id: "lifecycle" }]);
     const done = await request(
       "success?checkoutSessionId=cs_fixture&callbackURL=%2Fcompleted%3Fsession%3D%7BCHECKOUT_SESSION_ID%7D",
     );
@@ -79,16 +93,29 @@ compatScenario(
           id: "pending",
           plan: "standard",
           status: "active",
-          seats: 2,
+          seats: 2.5,
           stripeSubscriptionId: "sub_checkout",
-          periodStart: "2025-01-01T00:00:00.000Z",
+          periodStart: "1970-01-01T00:00:00.000Z",
           periodEnd: "2026-01-01T00:00:00.000Z",
           trialStart: "2025-01-01T00:00:00.000Z",
           trialEnd: "2025-02-01T00:00:00.000Z",
+          endedAt: "2023-01-01T00:00:00.000Z",
           priceId: "price_yearly",
         },
       ],
     });
-    return { portal, cancel, denied, restored, repeated, done, subscriptions };
+    return {
+      portal,
+      cancel,
+      denied,
+      restored,
+      repeated,
+      missing,
+      failed,
+      unpaid,
+      before,
+      done,
+      subscriptions,
+    };
   },
 );

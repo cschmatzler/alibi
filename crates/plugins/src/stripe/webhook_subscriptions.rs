@@ -1,11 +1,10 @@
 use super::client::StripeApi;
-use super::lifecycle::{cancel_fields, stripe_bad_request, timestamp};
+use super::lifecycle::{cancel_fields, period_timestamp, stripe_bad_request, timestamp};
 use super::params::expandable_id;
 use super::subscriptions::{
     StripePlan, StripeSubscription, StripeSubscriptionLookup, StripeSubscriptionStore,
-    StripeSubscriptions,
+    StripeSubscriptions, resolve_plan_item, subscription_items, subscription_quantity,
 };
-use super::success::matches_price;
 use alibi_core::endpoint::EndpointCall;
 use alibi_core::store::StripeCustomerReference;
 use alibi_core::utils::json::JsValue;
@@ -122,8 +121,8 @@ impl StripeSubscriptions {
                     .await
                     .map_err(stripe_bad_request)?;
                 let plans = self.plans().await?;
-                let items = stripe_items(&stripe);
-                let Some((item, Some(plan))) = resolve_item(items, &plans) else {
+                let items = subscription_items(&stripe);
+                let Some((item, Some(plan))) = resolve_plan_item(items, &plans) else {
                     return Ok(());
                 };
                 let has_reference = text(&object["client_reference_id"])
@@ -173,8 +172,8 @@ impl StripeSubscriptions {
                     return Ok(());
                 };
                 let plans = self.plans().await?;
-                let items = stripe_items(&object);
-                let Some((item, Some(plan))) = resolve_item(items, &plans) else {
+                let items = subscription_items(&object);
+                let Some((item, Some(plan))) = resolve_plan_item(items, &plans) else {
                     return Ok(());
                 };
                 let Some(status) = text(&object["status"]) else {
@@ -210,8 +209,8 @@ impl StripeSubscriptions {
             }
             "customer.subscription.updated" => {
                 let plans = self.plans().await?;
-                let items = stripe_items(&object);
-                let Some((item, plan)) = resolve_item(items, &plans) else {
+                let items = subscription_items(&object);
+                let Some((item, plan)) = resolve_plan_item(items, &plans) else {
                     return Ok(());
                 };
                 let Some(lookup) = event_lookup(&object) else {
@@ -373,30 +372,6 @@ fn event_lookup(object: &Value) -> Option<StripeSubscriptionLookup<'_>> {
         .or_else(|| text(&object["id"]).map(StripeSubscriptionLookup::StripeId))
 }
 
-fn stripe_items(stripe: &Value) -> &[Value] {
-    stripe["items"]["data"]
-        .as_array()
-        .map_or(&[], Vec::as_slice)
-}
-
-fn resolve_item<'a, 'b>(
-    items: &'a [Value],
-    plans: &'b [StripePlan],
-) -> Option<(&'a Value, Option<&'b StripePlan>)> {
-    items
-        .iter()
-        .find_map(|item| {
-            plans
-                .iter()
-                .find(|plan| matches_price(plan, &item["price"]))
-                .map(|plan| (item, Some(plan)))
-        })
-        .or_else(|| match items {
-            [only] => Some((only, None)),
-            _ => None,
-        })
-}
-
 fn stripe_termination_fields(stripe: &Value) -> Map<String, Value> {
     let mut fields = cancel_fields(stripe);
     _ = fields.insert(
@@ -417,11 +392,11 @@ fn stripe_fields(stripe: &Value, item: &Value) -> Map<String, Value> {
     fields.extend([
         (
             "periodStart".into(),
-            timestamp(&item["current_period_start"]).unwrap_or(Value::Null),
+            period_timestamp(&item["current_period_start"]).unwrap_or(Value::Null),
         ),
         (
             "periodEnd".into(),
-            timestamp(&item["current_period_end"]).unwrap_or(Value::Null),
+            period_timestamp(&item["current_period_end"]).unwrap_or(Value::Null),
         ),
     ]);
     for (key, value) in [
@@ -441,18 +416,8 @@ fn stripe_fields(stripe: &Value, item: &Value) -> Map<String, Value> {
 }
 
 fn apply_plan(fields: &mut Map<String, Value>, items: &[Value], item: &Value, plan: &StripePlan) {
-    let seat_item = plan
-        .seat_price_id
-        .as_deref()
-        .and_then(|id| items.iter().find(|item| item["price"]["id"] == id));
-    let seats = seat_item
-        .unwrap_or(item)
-        .get("quantity")
-        .filter(|value| !value.is_null())
-        .cloned()
-        .unwrap_or_else(|| json!(1));
     fields.extend([
         ("plan".into(), json!(plan.name.to_lowercase())),
-        ("seats".into(), seats),
+        ("seats".into(), subscription_quantity(items, item, plan)),
     ]);
 }

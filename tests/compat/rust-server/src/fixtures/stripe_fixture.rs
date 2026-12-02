@@ -4,9 +4,9 @@ use alibi::middleware::RateLimitConfig;
 use alibi::plugins::{
     EmailPasswordPlugin, StripeApi, StripeApiError, StripeCheckoutOptions,
     StripeCheckoutParameters, StripeCustomerReference, StripeEventHandler, StripePlan,
-    StripePlugin, StripeSubscription, StripeSubscriptionEvent, StripeSubscriptionEventHandler,
-    StripeSubscriptionEventKind, StripeSubscriptionLookup, StripeSubscriptionStore,
-    StripeSubscriptions,
+    StripePlugin, StripeRequestOptions, StripeSubscription, StripeSubscriptionEvent,
+    StripeSubscriptionEventHandler, StripeSubscriptionEventKind, StripeSubscriptionLookup,
+    StripeSubscriptionStore, StripeSubscriptions,
 };
 use alibi::seaorm::DatabaseConnection;
 use alibi::store::{AdapterAfterHook, AdapterEvent, StatelessSchema};
@@ -107,6 +107,9 @@ impl AdapterAfterHook<StatelessSchema> for FixtureSubscriptions {
             }
             if *id == "previous-trial" {
                 fields.insert("trialEnd".into(), json!("2026-01-01T00:00:00.000Z"));
+            }
+            if *id == "pending" {
+                fields.insert("endedAt".into(), json!("2023-01-01T00:00:00.000Z"));
             }
             if *id == "webhook-pending" {
                 fields.insert("stripeCustomerId".into(), json!("cus_webhook_fixture"));
@@ -355,9 +358,10 @@ impl StripeCheckoutParameters for CheckoutParameters {
         _session: &alibi::SessionView,
         _plan: &StripePlan,
         _subscription: &StripeSubscription,
-        _call: &alibi::endpoint::EndpointCall,
+        call: &alibi::endpoint::EndpointCall,
     ) -> AuthResult<StripeCheckoutOptions> {
-        Ok(StripeCheckoutOptions {
+        let metadata = call.body().and_then(|body| body.get("metadata"));
+        let mut options = StripeCheckoutOptions {
             params: Map::from_iter([
                 ("mode".into(), json!("payment")),
                 ("locale".into(), json!("en")),
@@ -371,12 +375,130 @@ impl StripeCheckoutParameters for CheckoutParameters {
                 ),
             ]),
             ..Default::default()
-        })
+        };
+        if metadata
+            .and_then(|metadata| metadata.get("matrix"))
+            .and_then(JsValue::as_str)
+            != Some("callback")
+        {
+            return Ok(options);
+        }
+        options.params.extend([
+            ("customer".into(), json!("cus_callback")),
+            (
+                "customer_email".into(),
+                json!("callback@stripe-fixture.test"),
+            ),
+            (
+                "success_url".into(),
+                json!("https://callback.stripe-fixture.test/success"),
+            ),
+            (
+                "cancel_url".into(),
+                json!("https://callback.stripe-fixture.test/cancel"),
+            ),
+            (
+                "line_items".into(),
+                json!([{"price": "price_callback", "quantity": 99}]),
+            ),
+            ("client_reference_id".into(), json!("callback_reference")),
+            ("locale".into(), json!("de")),
+            ("allow_promotion_codes".into(), json!(true)),
+            ("billing_address_collection".into(), json!("required")),
+            (
+                "subscription_data".into(),
+                json!({
+                    "metadata": {"label": "subscription", "subscriptionId": "spoof"},
+                    "trial_settings": {"end_behavior": {"missing_payment_method": "cancel"}}
+                }),
+            ),
+        ]);
+        if metadata
+            .and_then(|metadata| metadata.get("variant"))
+            .and_then(JsValue::as_str)
+            == Some("override")
+        {
+            _ = options
+                .params
+                .insert("customer_update".into(), json!({"name": "never"}));
+        }
+        options.request_options = StripeRequestOptions {
+            idempotency_key: Some("checkout-matrix".into()),
+            stripe_account: Some("acct_checkout".into()),
+            stripe_context: Some("acct_parent".into()),
+            api_version: Some("2026-11-18.endive".into()),
+            timeout: Some(std::time::Duration::from_millis(1250)),
+        };
+        Ok(options)
     }
 }
 
 #[async_trait::async_trait]
 impl StripeApi for FixtureStripeApi {
+    async fn request_with_options(
+        &self,
+        method: HttpMethod,
+        path: &[&str],
+        parameters: &[(&str, &str)],
+        options: &StripeRequestOptions,
+    ) -> Result<Value, StripeApiError> {
+        let parameter = |name: &str| {
+            parameters
+                .iter()
+                .find(|(field, _)| *field == name)
+                .map(|(_, value)| *value)
+        };
+        if method != HttpMethod::Post
+            || path != ["checkout", "sessions"]
+            || parameter("metadata[matrix]") != Some("callback")
+        {
+            return self.request(method, path, parameters).await;
+        }
+        let customer_update = [
+            ("name", parameter("customer_update[name]")),
+            ("address", parameter("customer_update[address]")),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| (name.into(), json!(value))))
+        .collect::<Map<_, _>>();
+        let items: Vec<_> = (0..)
+            .map_while(|index| {
+                let price = parameter(&format!("line_items[{index}][price]"))?;
+                let mut item = json!({ "price": price });
+                if let Some(quantity) = parameter(&format!("line_items[{index}][quantity]"))
+                    .and_then(|quantity| quantity.parse::<f64>().ok())
+                {
+                    item["quantity"] = json!(quantity);
+                }
+                Some(item)
+            })
+            .collect();
+        Ok(json!({
+            "id": "cs_checkout_options",
+            "customer": parameter("customer"),
+            "customerEmail": parameter("customer_email"),
+            "customerUpdate": customer_update,
+            "successUrl": parameter("success_url"),
+            "cancelUrl": parameter("cancel_url"),
+            "locale": parameter("locale"),
+            "mode": parameter("mode"),
+            "items": items,
+            "clientReferenceMatches": parameter("client_reference_id").is_some_and(|id| Some(id) == parameter("metadata[referenceId]")),
+            "subscriptionMetadataMatches": parameter("metadata[subscriptionId]").is_some_and(|id| Some(id) == parameter("subscription_data[metadata][subscriptionId]")),
+            "label": parameter("metadata[label]"),
+            "subscriptionLabel": parameter("subscription_data[metadata][label]"),
+            "trial": parameter("subscription_data[trial_period_days]").and_then(|days| days.parse::<u32>().ok()),
+            "trialSettings": {"end_behavior": {"missing_payment_method": parameter("subscription_data[trial_settings][end_behavior][missing_payment_method]")}},
+            "promotionCodes": parameter("allow_promotion_codes").and_then(|value| value.parse::<bool>().ok()),
+            "billingAddressCollection": parameter("billing_address_collection"),
+            "idempotencyKey": options.idempotency_key,
+            "stripeAccount": options.stripe_account,
+            "stripeContext": options.stripe_context,
+            "apiVersion": options.api_version,
+            "timeout": options.timeout.map(|duration| duration.as_millis()),
+        }))
+    }
+
     async fn request(
         &self,
         method: HttpMethod,
@@ -507,14 +629,15 @@ impl StripeApi for FixtureStripeApi {
                     "id": "sub_fixture", "status": "active", "cancel_at_period_end": false,
                 }))
             }
-            (HttpMethod::Get, ["checkout", "sessions", "cs_fixture"]) => Ok(json!({
+            (HttpMethod::Get, ["checkout", "sessions", id @ ("cs_fixture" | "cs_unpaid")]) => Ok(json!({
                 "metadata": { "subscriptionId": "pending" },
-                "subscription": { "id": "sub_checkout" }, "payment_status": "paid",
+                "subscription": { "id": "sub_checkout" },
+                "payment_status": if *id == "cs_unpaid" { "unpaid" } else { "paid" },
             })),
             (HttpMethod::Get, ["subscriptions", "sub_checkout"]) => Ok(json!({
                 "id": "sub_checkout", "status": "active", "cancel_at_period_end": false,
-                "trial_start": 1735689600, "trial_end": 1738368000, "items": { "data": [
-                    { "price": { "id": "price_yearly", "recurring": { "interval": "year" } }, "current_period_start": 1735689600, "current_period_end": 1767225600, "quantity": 2 },
+                "trial_start": 1735689600, "trial_end": 1738368000, "ended_at": 1704067200, "items": { "data": [
+                    { "price": { "id": "price_yearly", "recurring": { "interval": "year" } }, "current_period_start": 0, "current_period_end": 1767225600, "quantity": 2.5 },
                 ] },
             })),
             _ => Err(StripeApiError {
@@ -574,25 +697,27 @@ pub(crate) async fn router(
 ) -> AuthResult<(Router, StripeFixtureReset)> {
     let organization_config = config.clone();
     let user_config = config.clone();
-    let mut router = Router::new().route(
-        "/api/auth/__test/stripe-organization",
-        axum::routing::get(
-            move |axum::extract::Query(query): axum::extract::Query<
-                std::collections::BTreeMap<String, String>,
-            >| {
-                let memory = query
-                    .get("storage")
-                    .is_some_and(|storage| storage == "memory");
-                let checkout = query
-                    .get("scenario")
-                    .is_some_and(|scenario| scenario == "customer");
-                organization::probe(organization_config.clone(), memory, checkout)
-            },
-        ),
-    ).route(
-        "/api/auth/__test/stripe-user-customers",
-        axum::routing::get(move || user_customers::probe(user_config.clone())),
-    );
+    let mut router = Router::new()
+        .route(
+            "/api/auth/__test/stripe-organization",
+            axum::routing::get(
+                move |axum::extract::Query(query): axum::extract::Query<
+                    std::collections::BTreeMap<String, String>,
+                >| {
+                    let memory = query
+                        .get("storage")
+                        .is_some_and(|storage| storage == "memory");
+                    let checkout = query
+                        .get("scenario")
+                        .is_some_and(|scenario| scenario == "customer");
+                    organization::probe(organization_config.clone(), memory, checkout)
+                },
+            ),
+        )
+        .route(
+            "/api/auth/__test/stripe-user-customers",
+            axum::routing::get(move || user_customers::probe(user_config.clone())),
+        );
     for (name, secret) in [("stripe", "whsec_compat_fixture"), ("stripe-no-secret", "")] {
         let path = format!("/__test/profiles/{name}/api/auth");
         let config = config.clone().base_path(path.clone());

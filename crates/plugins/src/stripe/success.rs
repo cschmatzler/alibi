@@ -1,7 +1,10 @@
 use super::billing::{absolute_url, check_callback_url};
 use super::client::StripeApi;
-use super::lifecycle::{cancel_fields, timestamp};
-use super::subscriptions::{StripePlan, StripeSubscriptionLookup, StripeSubscriptions};
+use super::lifecycle::{cancel_fields, period_timestamp, timestamp};
+use super::subscriptions::{
+    StripeSubscriptionLookup, StripeSubscriptions, resolve_plan_item, subscription_items,
+    subscription_quantity,
+};
 use crate::authentication_helpers::JsonField;
 use alibi_core::endpoint::{EndpointCall, EndpointResponse, ServerEndpoint};
 use alibi_core::{AuthContext, AuthResult, AuthSchema, HttpMethod};
@@ -90,30 +93,24 @@ impl StripeSubscriptions {
         else {
             return Ok(redirect);
         };
-        let Some(items) = subscription["items"]["data"].as_array() else {
+        let items = subscription_items(&subscription);
+        if items.is_empty() {
             return Ok(redirect);
-        };
+        }
         let plans = self.plans().await?;
-        let Some((item, plan)) = items.iter().find_map(|item| {
-            plans
-                .iter()
-                .find(|plan| matches_price(plan, &item["price"]))
-                .map(|plan| (item, plan))
-        }) else {
+        let Some((item, Some(plan))) = resolve_plan_item(items, &plans) else {
             return Ok(redirect);
         };
 
-        let seat_item = plan
-            .seat_price_id
-            .as_deref()
-            .and_then(|id| items.iter().find(|item| item["price"]["id"] == id));
-        let seats = seat_item.unwrap_or(item)["quantity"]
-            .as_i64()
-            .filter(|qty| *qty != 0)
-            .unwrap_or(1);
+        let seats = subscription_quantity(items, item, plan);
+        let seats = if seats.as_f64() == Some(0.0) {
+            Value::from(1)
+        } else {
+            seats
+        };
         let mut update = cancel_fields(&subscription);
         _ = update.insert("plan".into(), json!(plan.name.to_lowercase()));
-        _ = update.insert("seats".into(), json!(seats));
+        _ = update.insert("seats".into(), seats);
         for (key, value) in [
             ("status", subscription.get("status")),
             ("stripeSubscriptionId", subscription.get("id")),
@@ -128,11 +125,11 @@ impl StripeSubscriptions {
         }
         _ = update.insert(
             "periodStart".into(),
-            timestamp(&item["current_period_start"]).unwrap_or(Value::Null),
+            period_timestamp(&item["current_period_start"]).unwrap_or(Value::Null),
         );
         _ = update.insert(
             "periodEnd".into(),
-            timestamp(&item["current_period_end"]).unwrap_or(Value::Null),
+            period_timestamp(&item["current_period_end"]).unwrap_or(Value::Null),
         );
         if let (Some(start), Some(end)) = (
             timestamp(&subscription["trial_start"]),
@@ -144,18 +141,6 @@ impl StripeSubscriptions {
         store.update_subscription(&local.id, update).await?;
         Ok(redirect)
     }
-}
-
-pub(super) fn matches_price(plan: &StripePlan, price: &Value) -> bool {
-    price["id"].as_str().is_some_and(|id| {
-        plan.price_id.as_deref() == Some(id) || plan.annual_discount_price_id.as_deref() == Some(id)
-    }) || price["lookup_key"]
-        .as_str()
-        .filter(|key| !key.is_empty())
-        .is_some_and(|key| {
-            plan.lookup_key.as_deref() == Some(key)
-                || plan.annual_discount_lookup_key.as_deref() == Some(key)
-        })
 }
 
 impl super::StripePlugin {

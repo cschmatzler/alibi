@@ -2962,7 +2962,7 @@
     },
     {
       "id": "stripe-subscription-management",
-      "claim": "An authorized subscriber can open the billing and cancellation portals, restore a pending cancellation once, and persist the completed checkout subscription.",
+      "claim": "An authorized subscriber can open the billing and cancellation portals, restore a pending cancellation once, and reconcile a paid Checkout session using its own subscription. Missing or unpaid Checkout sessions leave local state unchanged. Reconciliation preserves an existing end date.",
       "upstream": [
         { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "createBillingPortal" },
         { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "cancelSubscription" },
@@ -2974,6 +2974,7 @@
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:63456:63467",
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:49583:49645",
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:52898:52936",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:59219:59287",
         "npm:@better-auth/stripe/dist/index.mjs#omit-effect:60223:61281"
       ]
     },
@@ -3279,6 +3280,21 @@
         "wire:ff6e216a02cebf9240e668eb",
         "wire:d7bc1f35398d8b16987ff9a7",
         "wire:6e97992f9c349b9984ae4a7f"
+      ]
+    },
+    {
+      "id": "stripe-checkout-callback-options",
+      "claim": "Checkout protects library-owned routing and IDs while forwarding application UX and Stripe request options. A requested locale overrides the application locale, and customer update settings can replace the default. Trial days and nested application settings can coexist.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "SubscriptionOptions.getCheckoutSessionParams" },
+        { "source": "npm:@better-auth/stripe/dist/index-CEnreyM7.d.mts", "kind": "option", "name": "SubscriptionOptions.getCheckoutSessionParams" }
+      ],
+      "scenarios": ["Stripe combines Checkout callback options with protected routing and request fields"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:45013:45095",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:45519:45529",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:45649:45672",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:46124:46139"
       ]
     },
     {

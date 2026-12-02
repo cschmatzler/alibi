@@ -92,6 +92,62 @@ compatScenario(
 );
 
 compatScenario(
+  "Stripe combines Checkout callback options with protected routing and request fields",
+  async (ctx) => {
+    const owner = ctx.actor("stripe-checkout-options", profile);
+    const signup = await owner.client.signUp.email({
+      name: "Stripe Checkout Options",
+      email: ctx.uniqueEmail("stripe-checkout-options"),
+      password: "password123",
+    });
+    expect(signup.error).toBeNull();
+    const expected = {
+      id: "cs_checkout_options",
+      customer: "cus_upgrade_new",
+      customerEmail: null,
+      successUrl: `${ctx.baseURL}${subscriptionPath}/success?callbackURL=%2F&checkoutSessionId={CHECKOUT_SESSION_ID}`,
+      cancelUrl: `${ctx.baseURL}/`,
+      mode: "subscription",
+      items: [{ price: "price_monthly", quantity: 3 }, { price: "price_shared" }],
+      clientReferenceMatches: true,
+      subscriptionMetadataMatches: true,
+      label: "checkout",
+      subscriptionLabel: "subscription",
+      trial: 7,
+      trialSettings: { end_behavior: { missing_payment_method: "cancel" } },
+      promotionCodes: true,
+      billingAddressCollection: "required",
+      idempotencyKey: "checkout-matrix",
+      stripeAccount: "acct_checkout",
+      stripeContext: "acct_parent",
+      apiVersion: "2026-11-18.endive",
+      timeout: 1250,
+      redirect: true,
+    };
+    const override = await upgrade(owner.fetch, ctx.baseURL, {
+      plan: "standard",
+      seats: 3,
+      locale: "fr",
+      metadata: { matrix: "callback", variant: "override", label: "request" },
+    });
+    expect(override).toEqual({
+      status: 200,
+      data: { ...expected, locale: "fr", customerUpdate: { name: "never" } },
+    });
+    const defaults = await upgrade(owner.fetch, ctx.baseURL, {
+      plan: "standard",
+      seats: 3,
+      metadata: { matrix: "callback", variant: "defaults" },
+    });
+    expect(defaults).toEqual({
+      status: 200,
+      data: { ...expected, locale: "de", customerUpdate: { address: "auto", name: "auto" } },
+    });
+    return { override, defaults };
+  },
+);
+
+compatScenario(
   "Stripe upgrades active subscriptions through a portal, a schedule, and prorated item changes",
   async (ctx) => {
     const owner = ctx.actor("stripe-upgrade-active", profile);
