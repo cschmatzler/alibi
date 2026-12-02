@@ -5,7 +5,7 @@ import {
   assertExactJsonResponses,
   exactJsonDetections,
 } from "../support/assurance/exact-json";
-import { mutateJsonBody } from "../support/assurance/json-wire";
+import { hasJsonBodyChange, mutateJsonBody } from "../support/assurance/json-wire";
 import type { WireMutation } from "../support/assurance/wire";
 
 describe("complete JSON response mutation proof", () => {
@@ -77,6 +77,41 @@ describe("complete JSON response mutation proof", () => {
     expect(mutateJsonBody(doc, { operator: "drop-field", pointer: mutations[0]!.pointer })).toEqual(
       { changed: true, value: { paths: { "/test": [{ enabled: true }] } } },
     );
+  });
+
+  it("applies the same edit rules to exact assertions and physical replay", () => {
+    const data = JSON.parse('{"items":[{"__proto__":"observed"},1e100],"enabled":true}');
+    const edits = [
+      { operator: "change-value", pointer: ["items", "0", "__proto__"] },
+      { operator: "drop-field", pointer: ["items", "0"] },
+      { operator: "change-value", pointer: ["items", "1"] },
+      { operator: "drop-field", pointer: ["items", "length"] },
+      { operator: "change-value", pointer: ["missing"] },
+      { operator: "drop-field", pointer: [] },
+    ] as const;
+    expect(edits.map((edit) => hasJsonBodyChange(data, edit))).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(edits.map((edit) => mutateJsonBody(data, edit).changed)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    const result = mutateJsonBody(data, edits[0]);
+    expect(result).toEqual({
+      changed: true,
+      value: JSON.parse(
+        '{"items":[{"__proto__":"observed__assurance_mutation"},1e100],"enabled":true}',
+      ),
+    });
   });
 
   it("compares the JSON response to the independent document embedded in the reference page", async () => {

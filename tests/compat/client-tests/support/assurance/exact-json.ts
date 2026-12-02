@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { assuranceEvent, assurancePhase } from "./evidence";
-import { mutateJsonBody } from "./json-wire";
+import { hasJsonBodyChange } from "./json-wire";
 import type { WireMutation } from "./wire";
 
 const receipt = {
@@ -154,10 +154,9 @@ export function exactJsonDetections(
     const mutations = mutationsByRequest.get(requestKey(pair.method, pair.route)) ?? [];
     for (const { id, operator, pointer } of mutations) {
       if (operator !== "drop-field" && operator !== "change-value") continue;
-      const altered = mutateJsonBody(pair.actual, { operator, pointer });
-      if (altered.changed && !isDeepStrictEqual(altered.value, pair.actual)) {
-        // The baseline assertion established that actual equals expected.
-        // Comparing with actual lets the equality check skip shared subtrees.
+      if (hasJsonBodyChange(pair.actual, { operator, pointer })) {
+        // The clean assertion established that actual equals expected. A changed
+        // JSON leaf or a removed field is sufficient to falsify that equality.
         const owners = detections.get(id) ?? new Set<string>();
         owners.add(pair.scenario);
         detections.set(id, owners);
