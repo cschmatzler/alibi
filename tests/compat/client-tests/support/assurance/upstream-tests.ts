@@ -237,14 +237,14 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
       const proof = proofFor(path, sha256, text, name, caseNode);
       return {
         name,
-        async run(bindings: Bindings) {
+        async run(bindings: Bindings, options: { record?: boolean } = {}) {
           const values = Object.entries(bindings);
           const invoke = new Function(
             ...values.map(([key]) => key),
             `"use strict"; ${code}\nreturn runPinned();`,
           );
           await invoke(...values.map(([, value]) => value));
-          recordPinnedTest(proof);
+          if (options.record !== false) recordPinnedTest(proof);
         },
       };
     }),
@@ -314,12 +314,12 @@ function pureData(value: unknown, constants: ReadonlySet<string>): boolean {
   }
 }
 
-/** Reuse a nested suite with synchronous functions and data-only setup. */
+/** Reuse a nested suite with data-only setup and explicitly named source helpers. */
 export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
   path: string,
   sha256: string,
   allowedImports: Readonly<Record<string, readonly string[]>>,
-  moduleHelpers: readonly string[] = [],
+  sourceHelpers: readonly string[] = [],
   select: (parts: readonly string[]) => boolean = () => true,
   fixtureHelpers: readonly string[] = [],
 ) {
@@ -376,11 +376,9 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
         continue;
       }
       if (
-        suites.length === 0 &&
         statement.type === "FunctionDeclaration" &&
         statement.id &&
-        moduleHelpers.includes(statement.id.name) &&
-        !statement.async &&
+        sourceHelpers.includes(statement.id.name) &&
         !statement.generator &&
         statement.start != null &&
         statement.end != null

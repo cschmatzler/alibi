@@ -16,6 +16,40 @@
   ],
   "contracts": [
     {
+      "id": "access-control-resource-connectors",
+      "claim": "Roles preserve ordered resource diagnostics, deny empty action lists, and support independent AND and OR connectors for a resource's actions and for the complete request.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/plugins/access/access.ts", "kind": "export", "name": "AuthorizeResponse" },
+        { "source": "git:packages/better-auth/src/plugins/access/access.ts", "kind": "export", "name": "role" },
+        { "source": "git:packages/better-auth/src/plugins/access/access.ts", "kind": "export", "name": "createAccessControl" }
+      ],
+      "scenarios": ["pinned access control and ordered permission combinations match both runtimes"],
+      "mutations": [
+        "npm:better-auth/dist/plugins/access/access.mjs#negate-condition:1287:1307",
+        "npm:better-auth/dist/plugins/access/access.mjs#negate-condition:1328:1346",
+        "npm:better-auth/dist/plugins/access/access.mjs#negate-condition:1804:1819",
+        "npm:better-auth/dist/plugins/access/access.mjs#negate-condition:2090:2124",
+        "npm:better-auth/dist/plugins/access/access.mjs#negate-condition:2160:2196"
+      ]
+    },
+    {
+      "id": "cookie-header-parsing",
+      "claim": "Cookie headers preserve token names, quoted values, valid URI escapes and duplicate-name handling. Rewriting a request cookie encodes its semantic value and preserves existing order. Chunk reconstruction uses the base value when present and otherwise joins canonical chunks in numeric order.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/cookies/cookie-utils.ts", "kind": "export", "name": "parseCookies" },
+        { "source": "git:packages/better-auth/src/cookies/cookie-utils.ts", "kind": "export", "name": "setRequestCookie" },
+        { "source": "git:packages/better-auth/src/cookies/session-store.ts", "kind": "export", "name": "getChunkedCookie" }
+      ],
+      "scenarios": ["pinned cookie parsing and chunk reconstruction match both runtimes"],
+      "mutations": [
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#boundary:4981:4998",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:62:85",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:5773:5799",
+        "npm:better-auth/dist/cookies/session-store.mjs#negate-condition:4678:4683",
+        "npm:better-auth/dist/cookies/session-store.mjs#negate-condition:4922:4936"
+      ]
+    },
+    {
       "id": "api-key-legacy-metadata-repair",
       "claim": "API key get, update and verification re-encode legacy metadata in the database. List repairs only its selected page. Read repairs preserve the key timestamp, and malformed legacy text becomes null.",
       "upstream": [

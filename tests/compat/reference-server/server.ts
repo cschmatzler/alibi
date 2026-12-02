@@ -3403,6 +3403,45 @@ const server = await serveFixture({
           snake: toSnakeCase(input),
         })));
       }
+      if (url.pathname === "/api/auth/__test/access-utilities" && request.method === "POST") {
+        const { createAccessControl, role } = await import("better-auth/plugins/access");
+        type Connector = "AND" | "OR";
+        type Actions = string[] | { actions: string[]; connector: Connector };
+        type Probe = {
+          declared?: Record<string, string[]>;
+          grants: Record<string, string[]>;
+          request: [string, Actions][];
+          connector?: Connector;
+        };
+        const probes = (await request.json()) as Probe[];
+        return Response.json(probes.map(({ declared, grants, request, connector }) => {
+          const configured = declared ? createAccessControl(declared).newRole(grants) : role(grants);
+          return configured.authorize(Object.fromEntries(request), connector);
+        }));
+      }
+      if (url.pathname === "/api/auth/__test/cookie-utilities" && request.method === "POST") {
+        const { getChunkedCookie, parseCookies, setRequestCookie } = await import("better-auth/cookies");
+        const { parseCookies: parseEndpointCookies } = await import("better-call");
+        type Probe =
+          | { operation: "parse"; header: string }
+          | { operation: "chunked"; header: string | null; name: string }
+          | { operation: "set"; header: string | null; name: string; value: string };
+        const probes = (await request.json()) as Probe[];
+        return Response.json(probes.map((probe) => {
+          if (probe.operation === "parse") return [...parseCookies(probe.header)];
+          const headers = new Headers(probe.header === null ? {} : { cookie: probe.header });
+          if (probe.operation === "set") {
+            setRequestCookie(headers, probe.name, probe.value);
+            return headers.get("cookie");
+          }
+          const base = parseEndpointCookies(headers.get("cookie") ?? "");
+          const context = {
+            headers,
+            getCookie: (name: string) => base.get(name) || null,
+          } as Parameters<typeof getChunkedCookie>[0];
+          return getChunkedCookie(context, probe.name);
+        }));
+      }
       if (url.pathname === "/api/auth/__test/url-utilities" && request.method === "POST") {
         const { appendQueryParams, isSafeUrlScheme, normalizePathname } =
           await import("@better-auth/core/utils/url");

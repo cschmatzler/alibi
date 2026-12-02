@@ -1,6 +1,6 @@
 use crate::AuthConfig;
 use crate::session::cookie_cache as cache;
-use crate::utils::cookie_utils::{related_cookie_name, verify_cookie_value};
+use crate::utils::cookie_utils::{decode_cookie_value, related_cookie_name, verify_cookie_value};
 use crate::{AuthError, AuthResult};
 use indexmap::IndexMap;
 // Better Call reads the first base cookie. Better Auth's session-store reader
@@ -35,10 +35,9 @@ pub(in crate::session::cookie_cache::runtime) fn cookie_values<H: std::hash::Bui
                     value.get(1..value.len() - 1).unwrap_or(value)
                 };
             }
-            let decoded = percent_encoding::percent_decode_str(value)
-                .decode_utf8()
-                .map_or_else(|_| value.to_owned(), std::borrow::Cow::into_owned);
-            _ = values.entry(name.to_owned()).or_insert(decoded);
+            _ = values
+                .entry(name.to_owned())
+                .or_insert_with(|| decode_cookie_value(value).into_owned());
         }
     }
     values

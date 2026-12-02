@@ -1,6 +1,10 @@
+import { Buffer } from "node:buffer";
+
+import { scryptAsync } from "@noble/hashes/scrypt.js";
 import { beforeAll, expect } from "vitest";
 import { z } from "zod";
 
+import { pinnedPureTests } from "../../../support/assurance/upstream-tests";
 import { RUST_BASE_URL, requireHealthy, TS_BASE_URL } from "../../../support/config";
 import { compatScenario } from "../../../support/scenario";
 
@@ -10,6 +14,51 @@ const replacementPassword = "replacement-pässword🔐123";
 const hashFormat = /^[a-f0-9]{32}:[a-f0-9]{128}$/;
 const sourceHashes = new Map<string, { imported: string; replacement: string }>();
 const credential = z.object({ userId: z.string(), accountId: z.string(), hash: z.string() });
+
+const pinnedHashing = await pinnedPureTests(
+  "packages/better-auth/src/crypto/password.test.ts",
+  "d4e0e35b10d9e90e1ce2c1b37eb8d87d7b93bcd6fab9945ba8116d5a78d40779",
+  {
+    "@better-auth/utils/hex": ["hex"],
+    "@noble/hashes/scrypt.js": ["scryptAsync"],
+    "./password": ["hashPassword", "verifyPassword"],
+  },
+  ["legacyHashPassword"],
+);
+
+compatScenario(
+  "pinned password hashing and legacy scrypt assertions pass on both runtimes",
+  async (ctx) => {
+    const validity: boolean[] = [];
+    async function observe(input: unknown) {
+      const result = await ctx.rawRequest({
+        path: "/__test/password",
+        method: "POST",
+        json: input,
+      });
+      expect(result.status).toBe(200);
+      return result.body;
+    }
+    await pinnedHashing.runAsync({
+      expect,
+      hex: { encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("hex") },
+      scryptAsync,
+      async hashPassword(password: string) {
+        return z
+          .object({ hash: z.string().regex(hashFormat) })
+          .parse(await observe({ operation: "hash", password })).hash;
+      },
+      async verifyPassword(input: { hash: string; password: string }) {
+        const { valid } = z
+          .object({ valid: z.boolean() })
+          .parse(await observe({ operation: "verify", ...input }));
+        validity.push(valid);
+        return valid;
+      },
+    });
+    return validity;
+  },
+);
 
 async function passwordControl(baseURL: string, body: unknown) {
   const response = await fetch(`${baseURL}/__test/password`, {

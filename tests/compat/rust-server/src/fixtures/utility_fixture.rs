@@ -1,5 +1,8 @@
 use alibi::AuthError;
+use alibi::plugins::access::{self, ActionRequest, AuthorizeResponse, Connector};
+use alibi::session::cookie_cache::runtime::chunked_cookie_value;
 use alibi::utils::{
+    cookie_utils::{parse_cookie_header, set_request_cookie},
     email::create_placeholder_email,
     fetch_metadata::is_browser_fetch_request,
     host::{classify_host, is_loopback_host, is_loopback_ip, is_public_routable_host},
@@ -195,6 +198,104 @@ async fn observe_url(Json(probes): Json<Vec<UrlProbe>>) -> Json<Vec<Value>> {
     )
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "operation", rename_all = "camelCase")]
+enum CookieProbe {
+    Parse { header: String },
+    Chunked { header: Option<String>, name: String },
+    Set { header: Option<String>, name: String, value: String },
+}
+
+async fn observe_cookie(Json(probes): Json<Vec<CookieProbe>>) -> Json<Vec<Value>> {
+    Json(
+        probes
+            .into_iter()
+            .map(|probe| match probe {
+                CookieProbe::Parse { header } => {
+                    json!(parse_cookie_header(&header).into_iter().collect::<Vec<_>>())
+                }
+                CookieProbe::Set { header, name, value } => {
+                    json!(set_request_cookie(header.as_deref().unwrap_or(""), &name, &value))
+                }
+                CookieProbe::Chunked { header, name } => {
+                    let mut headers = std::collections::HashMap::new();
+                    if let Some(header) = header {
+                        headers.insert("cookie".to_owned(), header);
+                    }
+                    json!(chunked_cookie_value(&headers, &name))
+                }
+            })
+            .collect(),
+    )
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+enum RequestedConnector {
+    And,
+    Or,
+}
+
+impl From<RequestedConnector> for Connector {
+    fn from(value: RequestedConnector) -> Self {
+        match value {
+            RequestedConnector::And => Self::And,
+            RequestedConnector::Or => Self::Or,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RequestedActions {
+    Plain(Vec<String>),
+    Rule {
+        actions: Vec<String>,
+        connector: RequestedConnector,
+    },
+}
+
+#[derive(Deserialize)]
+struct AccessProbe {
+    declared: Option<access::Statements>,
+    grants: access::Statements,
+    request: Vec<(String, RequestedActions)>,
+    connector: Option<RequestedConnector>,
+}
+
+async fn observe_access(Json(probes): Json<Vec<AccessProbe>>) -> Json<Vec<Value>> {
+    Json(
+        probes
+            .into_iter()
+            .map(|probe| {
+                let role = if let Some(declared) = probe.declared {
+                    access::create_access_control(declared).new_role(probe.grants)
+                } else {
+                    access::role(probe.grants)
+                };
+                let request = probe.request.into_iter().map(|(name, actions)| {
+                    let actions = match actions {
+                        RequestedActions::Plain(actions) => ActionRequest::Actions(actions),
+                        RequestedActions::Rule { actions, connector } => ActionRequest::Rule {
+                            actions,
+                            connector: connector.into(),
+                        },
+                    };
+                    (name, actions)
+                }).collect();
+                let response = match probe.connector {
+                    Some(connector) => role.authorize_with_connector(&request, connector.into()),
+                    None => role.authorize(&request),
+                };
+                match response {
+                    AuthorizeResponse::Success => json!({ "success": true }),
+                    AuthorizeResponse::Denied(error) => json!({ "success": false, "error": error }),
+                }
+            })
+            .collect(),
+    )
+}
+
 pub(crate) fn router() -> Router {
     Router::new()
         .route("/api/auth/__test/ip-utilities", post(observe_ip))
@@ -208,5 +309,7 @@ pub(crate) fn router() -> Router {
         )
         .route("/api/auth/__test/host-classification", post(observe_host))
         .route("/api/auth/__test/string-casing", post(observe_casing))
+        .route("/api/auth/__test/cookie-utilities", post(observe_cookie))
+        .route("/api/auth/__test/access-utilities", post(observe_access))
         .route("/api/auth/__test/url-utilities", post(observe_url))
 }

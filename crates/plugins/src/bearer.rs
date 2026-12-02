@@ -3,7 +3,7 @@
 use alibi_core::endpoint::{
     BeforeEndpointAction, EndpointCall, EndpointContextPatch, EndpointHook, EndpointResponse,
 };
-use alibi_core::utils::cookie_utils::sign_cookie_value;
+use alibi_core::utils::cookie_utils::{set_request_cookie, sign_cookie_value};
 use alibi_core::{
     AuthContext, AuthPlugin, AuthRequest, AuthResponse, AuthResult, AuthRoute, AuthSchema,
     BeforeRequestAction,
@@ -14,7 +14,6 @@ use base64::{
     engine::{GeneralPurpose, GeneralPurposeConfig},
 };
 use hmac::{Hmac, KeyInit, Mac};
-use indexmap::IndexMap;
 use sha2::Sha256;
 use std::collections::HashMap;
 
@@ -53,7 +52,7 @@ impl BearerPlugin {
             .iter()
             .find_map(|(key, value)| key.eq_ignore_ascii_case("cookie").then_some(value.as_str()))
             .unwrap_or("");
-        let cookie = replace_cookie(existing, cookie_name, &token);
+        let cookie = set_request_cookie(existing, cookie_name, &token);
         let mut headers = existing_headers.clone();
         headers.retain(|key, _| !key.eq_ignore_ascii_case("cookie"));
         _ = headers.insert("cookie".to_owned(), cookie);
@@ -116,43 +115,6 @@ fn try_decode(value: &str) -> String {
         }
     }
     urlencoding::decode(value).map_or_else(|_| value.to_owned(), std::borrow::Cow::into_owned)
-}
-
-fn replace_cookie(header: &str, name: &str, value: &str) -> String {
-    let mut cookies = IndexMap::<String, String>::new();
-    for item in header.split(';') {
-        let Some((key, value)) = item.split_once('=') else {
-            continue;
-        };
-        let key = key.trim_matches([' ', '\t']);
-        let value = value.trim_matches([' ', '\t']);
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .unwrap_or(value);
-        if key.is_empty()
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-            || !value
-                .bytes()
-                .all(|b| matches!(b, 0x20..=0x21 | 0x23..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
-        {
-            continue;
-        }
-        _ = cookies.insert(key.to_owned(), try_decode(value));
-    }
-    _ = cookies.insert(name.to_owned(), value.to_owned());
-    cookies
-        .into_iter()
-        .map(|(key, value)| {
-            format!(
-                "{key}={}",
-                alibi_core::utils::javascript::encode_uri_component(&value)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
 }
 
 #[async_trait]

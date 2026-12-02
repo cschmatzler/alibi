@@ -1,12 +1,34 @@
 //! Shared utilities for Cookie and `Set-Cookie` headers.
 
 use crate::config::{AuthConfig, CookieAttributes, SameSite};
-use crate::utils::javascript::{URI_COMPONENT, number_from_i64};
+use crate::utils::javascript::{URI_COMPONENT, encode_uri_component, number_from_i64};
 use crate::{AuthError, AuthResult};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
+use std::borrow::Cow;
 use std::fmt::Write as _;
+
+pub(crate) fn decode_cookie_value(value: &str) -> Cow<'_, str> {
+    if value.match_indices('%').any(|(offset, _)| {
+        !value
+            .as_bytes()
+            .get(offset + 1..offset + 3)
+            .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
+    }) {
+        return Cow::Borrowed(value);
+    }
+    percent_encoding::percent_decode_str(value)
+        .decode_utf8()
+        .unwrap_or(Cow::Borrowed(value))
+}
+
+fn valid_cookie_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+        })
+}
 
 /// Parse a Better Auth Cookie header, keeping the last valid value per name.
 #[must_use]
@@ -22,26 +44,28 @@ pub fn parse_cookie_header(header: &str) -> indexmap::IndexMap<String, String> {
             .strip_prefix('"')
             .and_then(|inner| inner.strip_suffix('"'))
             .unwrap_or(value);
-        if name.is_empty() || !name.bytes().all(|byte|
-            matches!(byte, b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'0'..=b'9' | b'A'..=b'Z' | b'^' | b'_' | b'`' | b'a'..=b'z' | b'|' | b'~'))
-            || !value.bytes().all(|byte| matches!(byte, 0x20..=0x21 | 0x23..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e)) {
+        if !valid_cookie_name(name)
+            || !value.bytes().all(|byte| matches!(byte, 0x20..=0x21 | 0x23..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
+        {
             continue;
         }
-        let decoded = if value.match_indices('%').all(|(offset, _)| {
-            value
-                .as_bytes()
-                .get(offset + 1..offset + 3)
-                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
-        }) {
-            percent_encoding::percent_decode_str(value)
-                .decode_utf8()
-                .unwrap_or(std::borrow::Cow::Borrowed(value))
-        } else {
-            std::borrow::Cow::Borrowed(value)
-        };
-        _ = cookies.insert(name.to_owned(), decoded.into_owned());
+        _ = cookies.insert(name.to_owned(), decode_cookie_value(value).into_owned());
     }
     cookies
+}
+
+/// Add or replace a cookie in a request header, encoding its semantic value.
+#[must_use]
+pub fn set_request_cookie(header: &str, name: &str, value: &str) -> String {
+    let mut cookies = parse_cookie_header(header);
+    if valid_cookie_name(name) {
+        _ = cookies.insert(name.to_owned(), value.to_owned());
+    }
+    cookies
+        .into_iter()
+        .map(|(name, value)| format!("{name}={}", encode_uri_component(&value)))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Build a `Set-Cookie` header value for an arbitrary cookie using the auth
