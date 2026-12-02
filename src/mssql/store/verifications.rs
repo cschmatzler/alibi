@@ -3,8 +3,9 @@ use super::{
     values::{id, iso, required, timestamp},
 };
 use crate::mssql::{
-    MssqlComparison as Compare, MssqlConnection, MssqlFilter, MssqlOrder, MssqlRelation, Row,
-    ToSql, lock_transaction_resource,
+    MssqlComparison as Compare, MssqlConnection, MssqlFilter, MssqlOrder, Row, ToSql,
+    lock_transaction_resource,
+    verification_layout::{TABLE, VerificationLayout},
 };
 use alibi_core::{
     AuthError, AuthResult, CreateVerification, UpdateVerification, VerificationView,
@@ -14,38 +15,45 @@ use alibi_core::{
 use async_trait::async_trait;
 use chrono::Utc;
 
-const MODEL: MssqlRelation<'_> = MssqlRelation {
-    table: "verification",
-    schema: None,
-    id: "id",
-};
-const NEWEST: MssqlOrder<'_> = MssqlOrder {
-    column: "createdAt",
-    descending: true,
-};
+impl<'a> VerificationLayout<'a> {
+    fn newest_order(self) -> MssqlOrder<'a> {
+        MssqlOrder {
+            column: self.column("createdAt"),
+            descending: true,
+        }
+    }
 
-fn decode(row: Row) -> AuthResult<VerificationView> {
-    Ok(VerificationView {
-        id: id(&row, "id")?,
-        identifier: required::<&str>(&row, "identifier")?.to_owned(),
-        value: required::<&str>(&row, "value")?.to_owned(),
-        expires_at: timestamp(&row, "expiresAt")?,
-        created_at: timestamp(&row, "createdAt")?,
-        updated_at: timestamp(&row, "updatedAt")?,
-    })
-}
+    fn decode(self, row: Row) -> AuthResult<VerificationView> {
+        Ok(VerificationView {
+            id: id(&row, self.column("id"))?,
+            identifier: required::<&str>(&row, self.column("identifier"))?.to_owned(),
+            value: required::<&str>(&row, self.column("value"))?.to_owned(),
+            expires_at: timestamp(&row, self.column("expiresAt"))?,
+            created_at: timestamp(&row, self.column("createdAt"))?,
+            updated_at: timestamp(&row, self.column("updatedAt"))?,
+        })
+    }
 
-async fn newest(
-    connection: &mut MssqlConnection,
-    filter: MssqlFilter<'_>,
-) -> AuthResult<Option<VerificationView>> {
-    MODEL
-        .find_many(connection, &[], filter, Some(NEWEST), Some(1), None)
-        .await?
-        .into_iter()
-        .next()
-        .map(decode)
-        .transpose()
+    async fn newest(
+        self,
+        connection: &mut MssqlConnection,
+        filter: MssqlFilter<'_>,
+    ) -> AuthResult<Option<VerificationView>> {
+        self.relation()
+            .find_many(
+                connection,
+                &[],
+                filter,
+                Some(self.newest_order()),
+                Some(1),
+                None,
+            )
+            .await?
+            .into_iter()
+            .next()
+            .map(|row| self.decode(row))
+            .transpose()
+    }
 }
 
 impl MssqlStore {
@@ -54,24 +62,26 @@ impl MssqlStore {
         connection: &mut MssqlConnection,
         data: VerificationCreation,
     ) -> AuthResult<VerificationView> {
+        let layout = self.verification_layout();
+        let model = layout.relation();
         let expiry = iso(data.expires_at);
         let created = iso(data.created_at);
         let updated = iso(data.updated_at);
         let mut columns: Vec<(&str, &dyn ToSql)> = vec![
-            ("identifier", &data.identifier),
-            ("value", &data.value),
-            ("expiresAt", &expiry),
-            ("createdAt", &created),
-            ("updatedAt", &updated),
+            (layout.column("identifier"), &data.identifier),
+            (layout.column("value"), &data.value),
+            (layout.column("expiresAt"), &expiry),
+            (layout.column("createdAt"), &created),
+            (layout.column("updatedAt"), &updated),
         ];
         let id = match data.id {
             Some(id) => Some(id),
-            None => self.new_id(MODEL.table)?,
+            None => self.new_id(TABLE)?,
         };
         if let Some(id) = &id {
-            columns.push((MODEL.id, id));
+            columns.push((model.id, id));
         }
-        decode(MODEL.insert(connection, &columns).await?)
+        layout.decode(model.insert(connection, &columns).await?)
     }
 
     async fn consume_generation(
@@ -93,30 +103,32 @@ impl MssqlStore {
         identifier: &str,
         expected: Option<&str>,
     ) -> AuthResult<Option<VerificationView>> {
+        let layout = self.verification_layout();
+        let model = layout.relation();
         let (key, _) = verification_reservation_key(identifier);
         lock_transaction_resource(connection, &format!("Alibi verification consumption {key}"))
             .await?;
-        let scope = [("identifier", Compare::Equal(&identifier))];
-        let Some(row) = newest(connection, filter(&scope)).await? else {
+        let scope = [(layout.column("identifier"), Compare::Equal(&identifier))];
+        let Some(row) = layout.newest(connection, filter(&scope)).await? else {
             return Ok(None);
         };
         if expected.is_some_and(|expected| expected != row.value) {
             return Ok(None);
         }
         let claim = [
-            (MODEL.id, Compare::Equal(&row.id)),
-            ("value", Compare::Equal(&row.value)),
+            (model.id, Compare::Equal(&row.id)),
+            (layout.column("value"), Compare::Equal(&row.value)),
         ];
-        let Some(claimed) = MODEL.consume_one(connection, filter(&claim)).await? else {
+        let Some(claimed) = model.consume_one(connection, filter(&claim)).await? else {
             return Ok(None);
         };
         let cutoff = iso(row.created_at);
         let siblings = [
-            ("identifier", Compare::Equal(&identifier)),
-            ("createdAt", Compare::LessOrEqual(&cutoff)),
+            (layout.column("identifier"), Compare::Equal(&identifier)),
+            (layout.column("createdAt"), Compare::LessOrEqual(&cutoff)),
         ];
-        _ = MODEL.delete_many(connection, filter(&siblings)).await?;
-        Ok(Some(decode(claimed)?))
+        _ = model.delete_many(connection, filter(&siblings)).await?;
+        Ok(Some(layout.decode(claimed)?))
     }
 }
 
@@ -149,42 +161,54 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         identifier: &str,
         value: &str,
     ) -> AuthResult<Option<VerificationView>> {
+        let layout = self.verification_layout();
         let now = iso(Utc::now());
         let scope = [
-            ("identifier", Compare::Equal(&identifier)),
-            ("value", Compare::Equal(&value)),
-            ("expiresAt", Compare::GreaterOrEqual(&now)),
+            (layout.column("identifier"), Compare::Equal(&identifier)),
+            (layout.column("value"), Compare::Equal(&value)),
+            (layout.column("expiresAt"), Compare::GreaterOrEqual(&now)),
         ];
-        newest(&mut self.database.connect().await?, filter(&scope)).await
+        layout
+            .newest(&mut self.database.connect().await?, filter(&scope))
+            .await
     }
 
     async fn get_verification_by_value(&self, value: &str) -> AuthResult<Option<VerificationView>> {
+        let layout = self.verification_layout();
         let now = iso(Utc::now());
         let scope = [
-            ("value", Compare::Equal(&value)),
-            ("expiresAt", Compare::GreaterOrEqual(&now)),
+            (layout.column("value"), Compare::Equal(&value)),
+            (layout.column("expiresAt"), Compare::GreaterOrEqual(&now)),
         ];
-        newest(&mut self.database.connect().await?, filter(&scope)).await
+        layout
+            .newest(&mut self.database.connect().await?, filter(&scope))
+            .await
     }
 
     async fn get_verification_by_identifier(
         &self,
         identifier: &str,
     ) -> AuthResult<Option<VerificationView>> {
+        let layout = self.verification_layout();
         let now = iso(Utc::now());
         let scope = [
-            ("identifier", Compare::Equal(&identifier)),
-            ("expiresAt", Compare::GreaterOrEqual(&now)),
+            (layout.column("identifier"), Compare::Equal(&identifier)),
+            (layout.column("expiresAt"), Compare::GreaterOrEqual(&now)),
         ];
-        newest(&mut self.database.connect().await?, filter(&scope)).await
+        layout
+            .newest(&mut self.database.connect().await?, filter(&scope))
+            .await
     }
 
     async fn get_latest_verification_by_identifier(
         &self,
         identifier: &str,
     ) -> AuthResult<Option<VerificationView>> {
-        let scope = [("identifier", Compare::Equal(&identifier))];
-        newest(&mut self.database.connect().await?, filter(&scope)).await
+        let layout = self.verification_layout();
+        let scope = [(layout.column("identifier"), Compare::Equal(&identifier))];
+        layout
+            .newest(&mut self.database.connect().await?, filter(&scope))
+            .await
     }
 
     async fn list_verifications_by_identifier(
@@ -196,19 +220,21 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let scope = [("identifier", Compare::Equal(&identifier))];
-        MODEL
+        let layout = self.verification_layout();
+        let scope = [(layout.column("identifier"), Compare::Equal(&identifier))];
+        layout
+            .relation()
             .find_many(
                 &mut self.database.connect().await?,
                 &[],
                 filter(&scope),
-                Some(NEWEST),
+                Some(layout.newest_order()),
                 Some(i64::from(limit)),
                 Some(i64::from(offset)),
             )
             .await?
             .into_iter()
-            .map(decode)
+            .map(|row| layout.decode(row))
             .collect()
     }
 
@@ -245,24 +271,26 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         identifier: &str,
         data: UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
+        let layout = self.verification_layout();
         let updated = iso(Utc::now());
         let expiry = data.expires_at.map(iso);
-        let mut columns: Vec<(&str, &dyn ToSql)> = vec![("updatedAt", &updated)];
+        let mut columns: Vec<(&str, &dyn ToSql)> = vec![(layout.column("updatedAt"), &updated)];
         if let Some(value) = &data.value {
-            columns.push(("value", value));
+            columns.push((layout.column("value"), value));
         }
         if let Some(expiry) = &expiry {
-            columns.push(("expiresAt", expiry));
+            columns.push((layout.column("expiresAt"), expiry));
         }
-        let scope = [("identifier", Compare::Equal(&identifier))];
-        let row = MODEL
+        let scope = [(layout.column("identifier"), Compare::Equal(&identifier))];
+        let row = layout
+            .relation()
             .update(
                 &mut self.database.connect().await?,
                 filter(&scope),
                 &columns,
             )
             .await?
-            .map(decode)
+            .map(|row| layout.decode(row))
             .transpose()?;
         Ok(row.as_ref().map(VerificationSnapshot::from_model))
     }
@@ -274,18 +302,20 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         value: &str,
         expires_at: chrono::DateTime<Utc>,
     ) -> AuthResult<bool> {
+        let layout = self.verification_layout();
+        let model = layout.relation();
         let expiry = iso(expires_at);
         let updated = iso(Utc::now());
         let scope = [
-            (MODEL.id, Compare::Equal(&id)),
-            ("value", Compare::Equal(&expected_value)),
+            (model.id, Compare::Equal(&id)),
+            (layout.column("value"), Compare::Equal(&expected_value)),
         ];
         let patch: [(&str, &dyn ToSql); 3] = [
-            ("value", &value),
-            ("expiresAt", &expiry),
-            ("updatedAt", &updated),
+            (layout.column("value"), &value),
+            (layout.column("expiresAt"), &expiry),
+            (layout.column("updatedAt"), &updated),
         ];
-        Ok(MODEL
+        Ok(model
             .update(&mut self.database.connect().await?, filter(&scope), &patch)
             .await?
             .is_some())
@@ -306,8 +336,9 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         match self.insert_verification(&mut connection, input).await {
             Ok(row) => Ok(Some(row)),
             Err(error) => {
-                let scope = [(MODEL.id, Compare::Equal(&id))];
-                if MODEL
+                let model = self.verification_layout().relation();
+                let scope = [(model.id, Compare::Equal(&id))];
+                if model
                     .count(&mut self.database.connect().await?, filter(&scope))
                     .await?
                     > 0
@@ -329,24 +360,28 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
     }
 
     async fn delete_verification(&self, id: &str) -> AuthResult<()> {
-        let scope = [(MODEL.id, Compare::Equal(&id))];
-        _ = MODEL
+        let model = self.verification_layout().relation();
+        let scope = [(model.id, Compare::Equal(&id))];
+        _ = model
             .delete_many(&mut self.database.connect().await?, filter(&scope))
             .await?;
         Ok(())
     }
 
     async fn delete_verifications_by_identifier(&self, identifier: &str) -> AuthResult<()> {
-        let scope = [("identifier", Compare::Equal(&identifier))];
-        _ = MODEL
+        let layout = self.verification_layout();
+        let scope = [(layout.column("identifier"), Compare::Equal(&identifier))];
+        _ = layout
+            .relation()
             .delete_many(&mut self.database.connect().await?, filter(&scope))
             .await?;
         Ok(())
     }
 
     async fn delete_expired_verifications(&self) -> AuthResult<usize> {
+        let layout = self.verification_layout();
         let now = iso(Utc::now());
-        let scope = [("expiresAt", Compare::Less(&now))];
+        let scope = [(layout.column("expiresAt"), Compare::Less(&now))];
         delete_expired(self, filter(&scope)).await
     }
 
@@ -354,17 +389,20 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         &self,
         identifier: &str,
     ) -> AuthResult<usize> {
+        let layout = self.verification_layout();
         let now = iso(Utc::now());
         let scope = [
-            ("identifier", Compare::Equal(&identifier)),
-            ("expiresAt", Compare::Less(&now)),
+            (layout.column("identifier"), Compare::Equal(&identifier)),
+            (layout.column("expiresAt"), Compare::Less(&now)),
         ];
         delete_expired(self, filter(&scope)).await
     }
 }
 
 async fn delete_expired(store: &MssqlStore, filter: MssqlFilter<'_>) -> AuthResult<usize> {
-    let affected = MODEL
+    let affected = store
+        .verification_layout()
+        .relation()
         .delete_many(&mut store.database.connect().await?, filter)
         .await?;
     usize::try_from(affected).map_err(|_| AuthError::internal("Affected row count exceeds usize"))

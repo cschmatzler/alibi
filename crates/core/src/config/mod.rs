@@ -16,7 +16,7 @@ pub use advanced::{
 #[doc(hidden)]
 pub use id::serial_id_statements;
 pub use id::{DatabaseIdGenerator, DatabaseIdStrategy};
-pub use identity::{PasswordConfig, UserConfig, VerificationConfig};
+pub use identity::{PasswordConfig, UserConfig, VerificationConfig, VerificationDatabaseConfig};
 pub use origin::{
     BaseUrlProtocol, DynamicBaseUrl, TrustedOriginsResolver, TrustedProvidersResolver,
 };

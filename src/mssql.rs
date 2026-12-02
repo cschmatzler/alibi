@@ -4,6 +4,7 @@ mod metadata;
 mod migrations;
 mod records;
 mod store;
+mod verification_layout;
 
 use alibi_core::{AuthError, AuthResult, DatabaseError};
 pub use metadata::{MssqlColumn, MssqlExpectedTable, MssqlIndex, MssqlIndexColumn, MssqlTable};

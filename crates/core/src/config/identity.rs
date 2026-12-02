@@ -4,9 +4,19 @@ pub struct UserConfig {
     pub additional_fields: crate::field_policy::FieldConfigs,
 }
 
+/// Physical layout for SQL Server verification records.
+#[derive(Clone, Debug)]
+pub struct VerificationDatabaseConfig {
+    pub table_name: String,
+    /// Map Better Auth field names such as `identifier` or `expiresAt` to columns. The primary key remains `id`.
+    pub columns: std::collections::HashMap<String, String>,
+}
+
 /// Initialized identifier, persistence and cleanup policy for verification values.
 #[derive(Clone, Default)]
 pub struct VerificationConfig {
+    /// Override the default SQL Server table and column names.
+    pub database: Option<VerificationDatabaseConfig>,
     /// Keep globally expired verification rows during lookup. Default: false.
     /// An atomic consume still invalidates an expired proof it selects.
     pub disable_cleanup: bool,
@@ -23,6 +33,7 @@ pub struct VerificationConfig {
 impl std::fmt::Debug for VerificationConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VerificationConfig")
+            .field("database", &self.database)
             .field("disable_cleanup", &self.disable_cleanup)
             .field("store_in_database", &self.store_in_database)
             .field("store_identifier", &self.store_identifier)

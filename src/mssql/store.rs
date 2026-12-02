@@ -20,6 +20,7 @@ pub(super) mod values;
 mod verifications;
 mod wallets;
 
+use super::verification_layout::VerificationLayout;
 use super::{MssqlComparison, MssqlConnection, MssqlDatabase, MssqlFilter, MssqlRelation, Row};
 pub use accounts::MssqlAccount;
 use alibi_core::{
@@ -71,6 +72,10 @@ impl MssqlStore {
     /// Install core tables and declared fields using this store's ID strategy.
     pub async fn migrate_core(&self) -> alibi_core::AuthResult<()> {
         self.database.migrate_configured_core(&self.config).await
+    }
+
+    fn verification_layout(&self) -> VerificationLayout<'_> {
+        VerificationLayout(self.config.verification.database.as_ref())
     }
 
     fn new_id(&self, model: &str) -> AuthResult<Option<String>> {

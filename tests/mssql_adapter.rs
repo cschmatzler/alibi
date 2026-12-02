@@ -43,6 +43,9 @@ use std::sync::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "mssql_adapter/mapped_verification.rs"]
+mod mapped_verification;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TestConfig {
@@ -264,6 +267,7 @@ async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error
         "twoFactor",
         "walletAddress",
         "jwks",
+        "verificationMappedFixture",
         "verification",
         "account",
         "session",
@@ -421,6 +425,10 @@ async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error
             "session": exercise_sessions(&store, &owner, expiry).await?,
         });
         assert_eq!(observed, reference("verification").await?);
+        assert_eq!(
+            Box::pin(mapped_verification::exercise_upgrade(&store)).await?,
+            reference("mapped-verification").await?,
+        );
         Ok(())
     }
     .await;
@@ -445,6 +453,7 @@ async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error
         "oauthConsent",
         "oauthClientAssertion",
         "oauthClient",
+        "verificationMappedFixture",
         "verification",
         "account",
         "session",
@@ -1566,8 +1575,10 @@ async fn exercise_serial_plugin_schemas(database: &MssqlDatabase) -> AuthResult<
     );
     config.advanced.database.generate_id = Some(alibi::config::DatabaseIdStrategy::Serial);
     config.advanced.database.two_factor = Some(factor_fixture_mapping());
+    config.verification.database = Some(mapped_verification::mapping());
     let store = MssqlStore::new(config, database.clone());
     store.migrate_core().await?;
+    mapped_verification::exercise_serial(&store).await?;
     store.migrate_sso(false).await?;
     let owner = store
         .create_user(

@@ -2,7 +2,10 @@ use super::{COUNT, LOCK, MssqlStore, TABLE, canonical_factor_column};
 use crate::mssql::{
     MssqlConnection, lock_transaction_resource,
     migrations::{
-        mapping::{ColumnLayout, MigrationTable, execute, find_table, valid_identifier},
+        mapping::{
+            ColumnLayout, MigrationTable, ensure_column_index, execute, find_table,
+            valid_identifier,
+        },
         quote_identifier as quote, require_empty_for_column,
     },
     query_error,
@@ -140,7 +143,7 @@ impl MssqlStore {
                     table
                 };
                 for name in ["secret", "user_id"] {
-                    ensure_factor_index(connection, &table, self.factor_column(name)).await?;
+                    ensure_column_index(connection, &table, self.factor_column(name)).await?;
                 }
                 Ok(())
             })
@@ -167,41 +170,4 @@ fn factor_definition(
         "lockedUntil" => "datetime2(3) NULL".into(),
         _ => return Err(AuthError::internal("Unknown SQL Server Two Factor field")),
     })
-}
-
-fn field_index_name(table: &str, column: &str) -> String {
-    let name = format!("{table}_{column}_idx");
-    if name.len() <= 63 {
-        return name;
-    }
-    let hash = name.encode_utf16().fold(0x811c_9dc5_u32, |hash, unit| {
-        (hash ^ u32::from(unit)).wrapping_mul(0x0100_0193)
-    });
-    let boundary = name.floor_char_boundary(50);
-    format!("{}_{hash:08x}_idx", &name[..boundary])
-}
-
-async fn ensure_factor_index(
-    connection: &mut MssqlConnection,
-    table: &MigrationTable,
-    column: &str,
-) -> AuthResult<()> {
-    let name = field_index_name(&table.name, column);
-    _ = connection.execute(
-        format!(r#"
-        IF NOT EXISTS (
-            SELECT 1 FROM sys.indexes AS i INNER JOIN sys.tables AS t ON i.object_id = t.object_id
-            INNER JOIN sys.schemas AS s ON s.schema_id = t.schema_id
-            WHERE s.name = @P1 AND t.name = @P2 AND (i.name = @P3 OR
-                (i.is_disabled = 0 AND i.is_hypothetical = 0 AND i.has_filter = 0
-                    AND EXISTS (SELECT 1 FROM sys.index_columns AS ic
-                        INNER JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-                        WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal = 1 AND c.name = @P4)
-                    AND NOT EXISTS (SELECT 1 FROM sys.index_columns AS ic
-                        WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 1)))
-        ) CREATE INDEX {} ON {} ({})
-        "#, quote(&name), table.sql(), quote(column)),
-        &[&table.schema, &table.name, &name, &column],
-    ).await.map_err(query_error)?;
-    Ok(())
 }

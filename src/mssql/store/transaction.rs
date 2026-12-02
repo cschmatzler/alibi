@@ -132,7 +132,7 @@ impl TransactionStore<MssqlSchema> for MssqlStore {
                 EntityRole::Account,
                 Some(&self.config.account.additional_fields),
             ),
-            expected_table(EntityRole::Verification, None),
+            self.verification_layout().expected_table(),
         ];
         expected.extend(plugin_tables.iter().cloned());
         let expected = merge_expected_tables(expected);

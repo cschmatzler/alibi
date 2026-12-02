@@ -1,6 +1,7 @@
 mod core;
 pub(super) mod fields;
 pub(super) mod mapping;
+mod verification;
 
 use super::{
     MssqlConnection, MssqlDatabase, lock_transaction_resource, metadata::default_schema,

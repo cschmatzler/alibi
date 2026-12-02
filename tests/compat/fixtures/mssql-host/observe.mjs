@@ -696,8 +696,64 @@ async function observeSsoMigration() {
   }
 }
 
+async function observeMappedVerification() {
+  const schema = await getMssqlSchema(db);
+  const names = {
+    user: "sourceMappedVerificationUser", session: "sourceMappedVerificationSession",
+    account: "sourceMappedVerificationAccount", verification: "sourceMappedVerification",
+  };
+  const options = {
+    baseURL: "http://fixture.example.test",
+    database: { type: "mssql", db, transaction: true },
+    secret: "local-sql-server-mapped-verification-secret",
+    logger: { disabled: true },
+    advanced: { database: { generateId: "uuid" } },
+    user: { modelName: names.user },
+    session: { modelName: names.session },
+    account: { modelName: names.account },
+    verification: { modelName: names.verification, fields: {
+      identifier: "challengeKey", value: "secretValue", expiresAt: "deadline at",
+      createdAt: "issuedAt", updatedAt: "changedAt",
+    } },
+  };
+  try {
+    await (await getMigrations(options)).runMigrations();
+    const { adapter, internalAdapter } = await betterAuth(options).$context;
+    const identifier = "mapped-challenge";
+    const expiresAt = new Date("2099-12-01T04:05:06.789Z");
+    for (const [value, second] of [["older", 1], ["latest", 2]]) {
+      const date = new Date(expiresAt);
+      date.setUTCSeconds(second);
+      await internalAdapter.createVerificationValue({ identifier, value, expiresAt, createdAt: date, updatedAt: date });
+    }
+    const filter = [{ field: "identifier", value: identifier }];
+    const before = (await adapter.findMany({
+      model: "verification", where: filter, sortBy: { field: "createdAt", direction: "desc" }, limit: 2,
+    })).map((row) => row.value);
+    await adapter.incrementOne({
+      model: "verification", where: [...filter, { field: "value", value: "latest" }],
+      increment: {}, set: { value: "claimed" },
+    });
+    const winners = (await Promise.all([
+      internalAdapter.consumeVerificationValue(identifier),
+      internalAdapter.consumeVerificationValue(identifier),
+    ])).filter(Boolean).map((row) => row.value);
+    const missing = await adapter.count({ model: "verification", where: filter }) === 0;
+    const table = (await db.introspection.getTables())
+      .find((table) => table.name === names.verification && table.schema === schema);
+    const columns = Object.fromEntries(table.columns.map(({ name, dataType, isNullable, hasDefaultValue }) =>
+      [name, [dataType, isNullable, hasDefaultValue]]));
+    return { before, winners, missing, columns };
+  } finally {
+    for (const model of ["account", "session", "verification", "user"]) {
+      await db.withSchema(schema).schema.dropTable(names[model]).ifExists().execute();
+    }
+  }
+}
+
 try {
   const observed = mode === "verification" ? await observeVerification()
+    : mode === "mapped-verification" ? await observeMappedVerification()
     : mode === "core-fields" ? await observeCoreFields()
     : mode === "organization" ? await observeOrganization()
     : mode === "organization-joins" ? await observeOrganizationJoins()
