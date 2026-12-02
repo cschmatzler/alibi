@@ -98,6 +98,7 @@ pub struct MongoAdapter {
     team_memberships: Mutex<()>,
     sso_mutations: Arc<Mutex<()>>,
     sso_fields: alibi_core::field_policy::SessionFields,
+    verification: alibi_core::config::VerificationConfig,
 }
 
 struct RegisteredModel {
@@ -171,6 +172,7 @@ impl MongoAdapter {
             team_memberships: Mutex::new(()),
             sso_mutations: Arc::default(),
             sso_fields: Default::default(),
+            verification: Default::default(),
         };
         adapter.start_field_indexes();
         Ok(adapter)
@@ -188,6 +190,16 @@ impl MongoAdapter {
         fields: alibi_core::field_policy::SessionFields,
     ) -> Self {
         self.sso_fields = fields;
+        self
+    }
+
+    /// Configure typed verification fields and their BSON input and output policies.
+    #[must_use]
+    pub fn with_verification_fields(
+        mut self,
+        fields: alibi_core::field_policy::FieldConfigs,
+    ) -> Self {
+        self.verification.additional_fields = fields;
         self
     }
 

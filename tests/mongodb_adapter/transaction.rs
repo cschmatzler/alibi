@@ -142,10 +142,17 @@ async fn mongodb_commit_recovery_matches_the_published_adapter() -> TestResult<(
 }
 
 async fn observe(admin: &Database, db: &Database, app_name: &str) -> TestResult<Value> {
+    db.create_collection("user").await?;
+    let models = MongoModel::auth_defaults().map(|mut model| {
+        // Keep index builds out of the failpoint window so only the injected
+        // command changes the callback count.
+        model.disable_migrations = true;
+        model
+    });
     let adapter = Arc::new(MongoAdapter::new(
         db.clone(),
         MongoOptions::default(),
-        MongoModel::auth_defaults(),
+        models,
     )?);
     let publications = Publications::default();
     let auth = Alibi::<MongoSchema>::new(AuthConfig::new("mongodb transaction probe secret"))

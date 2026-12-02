@@ -10,13 +10,23 @@ const client = new MongoClient(process.env.ALIBI_MONGO_FAILPOINT_URL, { appName 
 const adminClient = new MongoClient(process.env.ALIBI_MONGO_FAILPOINT_URL);
 const db = client.db(database);
 const admin = adminClient.db("admin");
-const adapter = mongodbAdapter(db, { client })({});
 const email = "transaction@example.test";
 const where = [{ field: "email", value: email }];
 const date = new Date();
 
 async function observe() {
   await db.createCollection("user", { writeConcern: { w: "majority" } });
+  // Settle catalog writes before the failpoint starts measuring callback retries.
+  await Promise.all([
+    db.collection("user").createIndex({ email: 1 }, { name: "user_email_uidx", unique: true }),
+    db.collection("session").createIndexes([
+      { key: { token: 1 }, name: "session_token_uidx", unique: true },
+      { key: { userId: 1 }, name: "session_userId_idx" },
+    ]),
+    db.collection("account").createIndex({ userId: 1 }, { name: "account_userId_idx" }),
+    db.collection("verification").createIndex({ identifier: 1 }, { name: "verification_identifier_idx" }),
+  ]);
+  const adapter = mongodbAdapter(db, { client })({});
   await adapter.create({
     model: "user", data: { name: "Original", email, emailVerified: false, createdAt: date, updatedAt: date },
   });

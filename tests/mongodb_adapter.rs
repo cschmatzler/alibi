@@ -52,6 +52,8 @@ use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
 #[path = "mongodb_adapter/transaction.rs"]
 mod transaction;
+#[path = "mongodb_adapter/verification.rs"]
+mod verification;
 
 fn disposable_database(client: &Client) -> Database {
     client.database(&format!(
@@ -72,18 +74,22 @@ async fn mongodb_model_operations_match_the_published_adapter()
         let candidate = disposable_database(&client);
         let reference = disposable_database(&client);
         let result: Result<(), Box<dyn std::error::Error>> = async {
-            let adapter = MongoAdapter::new(
-                candidate.clone(),
-                MongoOptions {
-                    id_type,
-                    use_plural: true,
-                    ..Default::default()
-                },
-                MongoModel::auth_defaults()
-                    .into_iter()
-                    .chain(MongoModel::security_plugin_defaults()),
-            )?;
-            let got = observe_mongo_model_operations(&adapter, id_type).await?;
+            let adapter = std::sync::Arc::new(
+                MongoAdapter::new(
+                    candidate.clone(),
+                    MongoOptions {
+                        id_type,
+                        use_plural: true,
+                        ..Default::default()
+                    },
+                    MongoModel::auth_defaults()
+                        .into_iter()
+                        .chain(MongoModel::security_plugin_defaults()),
+                )?
+                .with_verification_fields(verification::fields()),
+            );
+            let mut got = observe_mongo_model_operations(&adapter, id_type).await?;
+            got["verificationFields"] = verification::observe(adapter).await?;
             let expected = tokio::process::Command::new("node")
                 .arg("fixtures/mongodb-adapter-probe.mjs")
                 .arg(mode)
@@ -97,8 +103,9 @@ async fn mongodb_model_operations_match_the_published_adapter()
                 .await?;
             if !expected.status.success() {
                 return Err(format!(
-                    "The published MongoDB adapter probe failed for {mode} ({})",
-                    expected.status
+                    "The published MongoDB adapter probe failed for {mode} ({}): {}",
+                    expected.status,
+                    String::from_utf8_lossy(&expected.stderr)
                 )
                 .into());
             }

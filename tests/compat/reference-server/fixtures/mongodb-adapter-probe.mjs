@@ -1,5 +1,6 @@
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { passkey } from "@better-auth/passkey";
+import { betterAuth } from "better-auth";
 import { Binary, MongoClient, ObjectId } from "mongodb";
 
 const mode = process.argv[2];
@@ -15,11 +16,30 @@ const time = (date) => date.toISOString();
 const eq = (field, value) => ({ field, value });
 
 async function observe() {
-  const adapter = mongodbAdapter(db, { client, usePlural: true })({
+  const { adapter, internalAdapter } = await betterAuth({
+    database: mongodbAdapter(db, { client, usePlural: true }),
+    baseURL: "http://fixture.example.test",
+    secret: "local-mongodb-verification-field-probe-secret",
     plugins: [passkey()],
     advanced: { database: { joins: true, ...(mode === "uuid" ? { generateId: "uuid" } : {}) } },
     user: { additionalFields: { uses: { type: "number", required: false } } },
-  });
+    verification: { additionalFields: {
+      label: {
+        type: "string", required: false, fieldName: "label_cell", defaultValue: () => "initial",
+        transform: {
+          input: (value) => `${value}:bound`,
+          output: (stored) => {
+            if (stored === "reject") throw new Error("verification field projection rejected");
+            return { stored };
+          },
+        },
+      },
+      payload: { type: "json", required: false, transform: { output: (stored) => ({ stored }) } },
+      labels: { type: "string[]", required: false },
+      flag: { type: "boolean", required: false, transform: { output: (stored) => ({ stored }) } },
+      rotated: { type: "string", required: false, onUpdate: () => "renewed" },
+    } },
+  }).$context;
   const id = (sequence) =>
     mode === "uuid" ? `51bfaaaa-460d-4372-9dc1-240c1b83000${sequence}` : `5c886e4ff47138388e0405e${sequence}`;
   for (const [sequence, name, email] of [
@@ -96,6 +116,40 @@ async function observe() {
   const projectSession = (session) => ({
     id: session.id, token: session.token, userId: session.userId, expiresAt: time(session.expiresAt),
   });
+
+  const identifier = "configured-verification-fields";
+  const rows = db.collection("verifications");
+  const selected = ({ value, label, payload, labels, flag, rotated }) => ({ value, label, payload, labels, flag, rotated });
+  const createVerification = (value, second, fields) => {
+    const at = new Date(Date.parse("2099-12-01T04:05:06.789Z") + second * 1000);
+    return internalAdapter.createVerificationValue({
+      identifier, value, ...fields, createdAt: at, updatedAt: at, expiresAt: new Date(+at + 86_400_000),
+    });
+  };
+  const created = await createVerification("older", 0, {
+    payload: { z: 1, a: [true, null] }, labels: ["a", "b"], flag: true, ignored: "unknown",
+  });
+  await createVerification("newer", 1, { label: "latest" });
+  const raw = await rows.findOne({ identifier, value: "older" });
+  const physical = { label: raw.label_cell, payload: raw.payload, flag: raw.flag, hasRotated: Object.hasOwn(raw, "rotated") };
+  const updated = await internalAdapter.updateVerificationByIdentifier(identifier, { label: "changed", payload: null, flag: false });
+  const found = await internalAdapter.findVerificationValue(identifier);
+  await rows.updateOne({ identifier, value: "newer" }, { $set: { label_cell: "reject" } });
+  let rejected = false;
+  try {
+    await internalAdapter.consumeVerificationValue(identifier);
+  } catch (error) {
+    if (error.message !== "verification field projection rejected") throw error;
+    rejected = true;
+  }
+  const afterRejection = await rows.countDocuments({ identifier });
+  await rows.updateOne({ identifier, value: "newer" }, { $set: { label_cell: "recovered" } });
+  const verification = await internalAdapter.consumeVerificationValue(identifier);
+  const verificationFields = {
+    created: selected(created), updated: selected(updated), found: selected(found),
+    physical, rejected, afterRejection, consumed: selected(verification),
+    missing: await internalAdapter.findVerificationValue(identifier) === null,
+  };
   return {
     users,
     joined: joined.session.map(projectSession),
@@ -110,6 +164,7 @@ async function observe() {
       stored: optionalPasskeyFields(storedPasskey),
     },
     uuidForms,
+    verificationFields,
     wire: { id: wireId(rawUser._id), owner: wireId(rawSession.userId), date: time(rawSession.expiresAt) },
   };
 }

@@ -61,7 +61,7 @@ pub trait VerificationStore<S: AuthSchema>: Send + Sync {
             .await
             .map(Some)
     }
-    /// Update every physical match, with one actual adapter result snapshot.
+    /// Update by identifier and return the adapter's actual postimage.
     async fn update_verification_by_identifier(
         &self,
         _identifier: &str,

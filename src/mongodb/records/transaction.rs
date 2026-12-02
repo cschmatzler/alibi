@@ -51,7 +51,7 @@ struct AfterCommit {
 /// the driver returns so it keeps its Rust and HTTP representation.
 struct TypedCallbackError(std::sync::Mutex<Option<AuthError>>);
 
-fn into_driver_error(error: AuthError) -> ::mongodb::error::Error {
+pub(super) fn into_driver_error(error: AuthError) -> ::mongodb::error::Error {
     let error = match error {
         AuthError::Database(DatabaseError::RetryableTransaction { error, driver }) => {
             match driver.downcast::<::mongodb::error::Error>() {
@@ -66,7 +66,7 @@ fn into_driver_error(error: AuthError) -> ::mongodb::error::Error {
     ::mongodb::error::Error::custom(TypedCallbackError(std::sync::Mutex::new(Some(error))))
 }
 
-fn replay_error(error: MongoError) -> AuthError {
+pub(super) fn replay_error(error: MongoError) -> AuthError {
     if let MongoError::Driver(driver) = &error
         && let Some(original) = driver.get_custom::<TypedCallbackError>()
         && let Ok(mut original) = original.0.lock()
@@ -767,12 +767,11 @@ impl AuthTransaction<MongoSchema> for MongoTransaction<'_> {
     }
 
     async fn create_verification(&self, data: CreateVerification) -> AuthResult<VerificationView> {
-        Ok(self
-            .operations
+        self.operations
             .lock()
             .await
             .insert_verification(data.into())
-            .await?)
+            .await
     }
 
     async fn create_verification_record(
@@ -781,14 +780,11 @@ impl AuthTransaction<MongoSchema> for MongoTransaction<'_> {
         publication: VerificationPublication,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         let snapshot = if publication.store_in_database {
-            VerificationSnapshot::from_model(
-                &self
-                    .operations
-                    .lock()
-                    .await
-                    .insert_verification(data)
-                    .await?,
-            )
+            self.operations
+                .lock()
+                .await
+                .insert_verification_snapshot(data)
+                .await?
         } else {
             data.snapshot()
         };
@@ -800,12 +796,26 @@ impl AuthTransaction<MongoSchema> for MongoTransaction<'_> {
         &self,
         identifier: &str,
     ) -> AuthResult<Option<VerificationView>> {
+        self.operations
+            .lock()
+            .await
+            .consume_verification_generation(identifier, None)
+            .await
+    }
+
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &alibi_core::config::VerificationConfig,
+        _storage: Option<alibi_core::field_policy::AdapterFieldStorage>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
         Ok(self
             .operations
             .lock()
             .await
-            .consume_verification_generation(identifier, None)
-            .await?)
+            .claim_verification(identifier, None, Some(config))
+            .await?
+            .and_then(|(_, snapshot)| snapshot))
     }
 
     async fn create_passkey(&self, data: CreatePasskey) -> AuthResult<Passkey> {

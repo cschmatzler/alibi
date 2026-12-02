@@ -1,10 +1,14 @@
-use super::{MongoSchema, bson_date, compare, date, text};
+use super::{
+    MongoSchema, apply_fields, bson_date, compare, date, js_object, text,
+    transaction::{into_driver_error, replay_error},
+};
 use crate::mongodb::{
-    MongoAdapter, MongoIdType, MongoOperations, MongoOperator, MongoPredicate, MongoQuery,
-    MongoResult, MongoSort,
+    MongoAdapter, MongoError, MongoIdType, MongoOperations, MongoOperator, MongoPredicate,
+    MongoQuery, MongoResult, MongoSort,
 };
 use ::mongodb::bson::{Document, doc};
-use alibi_core::config::{AdvancedDatabaseConfig, DatabaseIdStrategy};
+use alibi_core::config::{AdvancedDatabaseConfig, DatabaseIdStrategy, VerificationConfig};
+use alibi_core::field_policy::{AdapterFieldStorage, FieldValues};
 use alibi_core::store::{VerificationStore, verification_reservation_id};
 use alibi_core::verification::{
     VerificationCreation, VerificationPublication, VerificationSnapshot,
@@ -17,6 +21,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use tokio::sync::Mutex as AsyncMutex;
 
 const MODEL: &str = "verification";
+const STORAGE: AdapterFieldStorage = AdapterFieldStorage::with_native_json(false);
 const NEWEST: MongoSort<'_> = MongoSort {
     field: "createdAt",
     descending: true,
@@ -38,18 +43,32 @@ fn consumption_lock(identifier: &str) -> AuthResult<Arc<AsyncMutex<()>>> {
     Ok(lock)
 }
 
-fn decode(row: Document) -> MongoResult<VerificationView> {
+fn decode(row: &Document) -> MongoResult<VerificationView> {
     Ok(VerificationView {
-        id: text(&row, "id")?,
-        identifier: text(&row, "identifier")?,
-        value: text(&row, "value")?,
-        expires_at: date(&row, "expiresAt")?,
-        created_at: date(&row, "createdAt")?,
-        updated_at: date(&row, "updatedAt")?,
+        id: text(row, "id")?,
+        identifier: text(row, "identifier")?,
+        value: text(row, "value")?,
+        expires_at: date(row, "expiresAt")?,
+        created_at: date(row, "createdAt")?,
+        updated_at: date(row, "updatedAt")?,
     })
 }
 
-fn patch(data: UpdateVerification) -> Document {
+pub(super) async fn project(
+    row: Document,
+    config: &VerificationConfig,
+) -> AuthResult<VerificationSnapshot> {
+    let model = decode(&row)?;
+    let mut snapshot = VerificationSnapshot::from_model(&model);
+    if !config.additional_fields.is_empty() {
+        snapshot
+            .project_physical_fields(js_object(row), config, STORAGE)
+            .await?;
+    }
+    Ok(snapshot)
+}
+
+async fn patch(config: &VerificationConfig, data: UpdateVerification) -> AuthResult<Document> {
     let mut fields = doc! { "updatedAt": bson_date(Utc::now()) };
     if let Some(value) = data.value {
         _ = fields.insert("value", value);
@@ -57,14 +76,36 @@ fn patch(data: UpdateVerification) -> Document {
     if let Some(expiry) = data.expires_at {
         _ = fields.insert("expiresAt", bson_date(expiry));
     }
-    fields
+    bind_fields(config, &mut fields, data.additional_fields, false).await?;
+    Ok(fields)
+}
+
+async fn bind_fields(
+    config: &VerificationConfig,
+    row: &mut Document,
+    fields: FieldValues,
+    create: bool,
+) -> AuthResult<()> {
+    let fields = config
+        .prepare_additional_fields(fields, create, STORAGE)
+        .await?;
+    apply_fields(row, &fields);
+    Ok(())
 }
 
 impl MongoOperations<'_> {
     pub(super) async fn insert_verification(
         &mut self,
         data: VerificationCreation,
-    ) -> MongoResult<VerificationView> {
+    ) -> AuthResult<VerificationView> {
+        let row = self.insert_verification_document(data).await?;
+        Ok(decode(&row)?)
+    }
+
+    async fn insert_verification_document(
+        &mut self,
+        data: VerificationCreation,
+    ) -> AuthResult<Document> {
         let mut row = doc! {
             "identifier": data.identifier,
             "value": data.value,
@@ -75,40 +116,84 @@ impl MongoOperations<'_> {
         if let Some(id) = data.id {
             _ = row.insert("id", id);
         }
-        decode(self.create(MODEL, row).await?)
+        bind_fields(
+            &self.adapter.verification,
+            &mut row,
+            data.additional_fields,
+            true,
+        )
+        .await?;
+        Ok(self.create(MODEL, row).await?)
+    }
+
+    pub(super) async fn insert_verification_snapshot(
+        &mut self,
+        data: VerificationCreation,
+    ) -> AuthResult<VerificationSnapshot> {
+        let row = self.insert_verification_document(data).await?;
+        project(row, &self.adapter.verification).await
     }
 
     async fn newest_verification(
         &mut self,
         filter: &[MongoPredicate],
     ) -> MongoResult<Option<VerificationView>> {
-        self.find_many(
-            MODEL,
-            MongoQuery {
-                filter,
-                sort: Some(NEWEST),
-                limit: Some(1.0),
-                ..Default::default()
-            },
-        )
-        .await?
-        .into_iter()
-        .next()
-        .map(decode)
-        .transpose()
+        self.newest_verification_document(filter)
+            .await?
+            .as_ref()
+            .map(decode)
+            .transpose()
+    }
+
+    async fn newest_verification_document(
+        &mut self,
+        filter: &[MongoPredicate],
+    ) -> MongoResult<Option<Document>> {
+        Ok(self
+            .find_many(
+                MODEL,
+                MongoQuery {
+                    filter,
+                    sort: Some(NEWEST),
+                    limit: Some(1.0),
+                    ..Default::default()
+                },
+            )
+            .await?
+            .into_iter()
+            .next())
     }
 
     pub(super) async fn consume_verification_generation(
         &mut self,
         identifier: &str,
         expected: Option<&str>,
-    ) -> MongoResult<Option<VerificationView>> {
+    ) -> AuthResult<Option<VerificationView>> {
+        Ok(self
+            .claim_verification(identifier, expected, None)
+            .await?
+            .map(|(model, _)| model))
+    }
+
+    pub(super) async fn claim_verification(
+        &mut self,
+        identifier: &str,
+        expected: Option<&str>,
+        config: Option<&VerificationConfig>,
+    ) -> AuthResult<Option<(VerificationView, Option<VerificationSnapshot>)>> {
         let key = MongoPredicate::equal("identifier", identifier);
-        let Some(latest) = self.newest_verification(std::slice::from_ref(&key)).await? else {
+        let Some(row) = self
+            .newest_verification_document(std::slice::from_ref(&key))
+            .await?
+        else {
             return Ok(None);
         };
+        let latest = decode(&row)?;
         if expected.is_some_and(|expected| expected != latest.value) {
             return Ok(None);
+        }
+        if let Some(config) = config.filter(|config| !config.additional_fields.is_empty()) {
+            _ = project(row, config).await?;
         }
         // Remove stale siblings first so a racing standalone adapter cannot
         // claim an older row. Keep rows created after the observed generation.
@@ -130,10 +215,15 @@ impl MongoOperations<'_> {
         if let Some(expected) = expected {
             claim.push(MongoPredicate::equal("value", expected));
         }
-        self.consume_one(MODEL, &claim)
-            .await?
-            .map(decode)
-            .transpose()
+        let Some(row) = self.consume_one(MODEL, &claim).await? else {
+            return Ok(None);
+        };
+        let model = decode(&row)?;
+        let snapshot = match config {
+            Some(config) => Some(project(row, config).await?),
+            None => None,
+        };
+        Ok(Some((model, snapshot)))
     }
 }
 
@@ -143,33 +233,78 @@ impl MongoAdapter {
         identifier: &str,
         expected: Option<&str>,
     ) -> AuthResult<Option<VerificationView>> {
+        Ok(self
+            .claim_verification_transaction(identifier, expected, None)
+            .await?
+            .map(|(model, _)| model))
+    }
+
+    async fn claim_verification_transaction(
+        &self,
+        identifier: &str,
+        expected: Option<&str>,
+        config: Option<&VerificationConfig>,
+    ) -> AuthResult<Option<(VerificationView, Option<VerificationSnapshot>)>> {
         let lock = consumption_lock(identifier)?;
         let _held = lock.lock().await;
         let identifier = identifier.to_owned();
         let expected = expected.map(str::to_owned);
-        Ok(self
-            .transaction(move |mut operations| {
-                let identifier = identifier.clone();
-                let expected = expected.clone();
-                Box::pin(async move {
-                    operations
-                        .consume_verification_generation(&identifier, expected.as_deref())
-                        .await
-                })
+        let config = config.cloned();
+        self.transaction(move |mut operations| {
+            let identifier = identifier.clone();
+            let expected = expected.clone();
+            let config = config.clone();
+            Box::pin(async move {
+                operations
+                    .claim_verification(&identifier, expected.as_deref(), config.as_ref())
+                    .await
+                    .map_err(|error| MongoError::Driver(into_driver_error(error)))
             })
-            .await?)
+        })
+        .await
+        .map_err(replay_error)
     }
 }
 
 #[async_trait]
 impl VerificationStore<MongoSchema> for MongoAdapter {
+    fn verification_field_storage(&self) -> Option<AdapterFieldStorage> {
+        Some(STORAGE)
+    }
+
+    async fn get_latest_verification_record(
+        &self,
+        identifier: &str,
+        config: &VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let row = self
+            .operations()
+            .newest_verification_document(&[MongoPredicate::equal("identifier", identifier)])
+            .await?;
+        match row {
+            Some(row) => project(row, config).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        Ok(self
+            .claim_verification_transaction(identifier, None, Some(config))
+            .await?
+            .and_then(|(_, snapshot)| snapshot))
+    }
+
     async fn create_verification_record(
         &self,
         data: VerificationCreation,
         publication: VerificationPublication,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         let snapshot = if publication.store_in_database {
-            VerificationSnapshot::from_model(&self.operations().insert_verification(data).await?)
+            self.operations().insert_verification_snapshot(data).await?
         } else {
             data.snapshot()
         };
@@ -178,7 +313,7 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
     }
 
     async fn create_verification(&self, data: CreateVerification) -> AuthResult<VerificationView> {
-        Ok(self.operations().insert_verification(data.into()).await?)
+        self.operations().insert_verification(data.into()).await
     }
 
     async fn get_verification(
@@ -263,7 +398,7 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
             )
             .await?
             .into_iter()
-            .map(|row| decode(row).map_err(AuthError::from))
+            .map(|row| decode(&row).map_err(AuthError::from))
             .collect()
     }
 
@@ -308,8 +443,12 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
         let mut data = VerificationCreation::from(data);
         data.id = Some(id.clone());
         let mut operations = self.operations();
-        match operations.insert_verification(data).await {
-            Ok(row) => Ok(Some(row)),
+        match operations.insert_verification_document(data).await {
+            Ok(row) => {
+                let model = decode(&row)?;
+                _ = project(row, &self.verification).await?;
+                Ok(Some(model))
+            }
             Err(error) => {
                 let existing = operations
                     .find_one(
@@ -323,7 +462,7 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
                 if existing.is_some() {
                     Ok(None)
                 } else {
-                    Err(error.into())
+                    Err(error)
                 }
             }
         }
@@ -352,11 +491,15 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
                     MongoPredicate::equal("id", id),
                     MongoPredicate::equal("value", expected_value),
                 ],
-                patch(UpdateVerification {
-                    additional_fields: Default::default(),
-                    value: Some(value.to_owned()),
-                    expires_at: Some(expires_at),
-                }),
+                patch(
+                    &self.verification,
+                    UpdateVerification {
+                        additional_fields: Default::default(),
+                        value: Some(value.to_owned()),
+                        expires_at: Some(expires_at),
+                    },
+                )
+                .await?,
             )
             .await?;
         Ok(result.is_some())
@@ -367,21 +510,19 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
         identifier: &str,
         data: UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
-        let mut operations = self.operations();
-        let filter = [MongoPredicate::equal("identifier", identifier)];
-        _ = operations.update_many(MODEL, &filter, patch(data)).await?;
-        let row = operations
-            .find_one(
+        let patch = patch(&self.verification, data).await?;
+        let row = self
+            .operations()
+            .update(
                 MODEL,
-                MongoQuery {
-                    filter: &filter,
-                    ..Default::default()
-                },
+                &[MongoPredicate::equal("identifier", identifier)],
+                patch,
             )
-            .await?
-            .map(decode)
-            .transpose()?;
-        Ok(row.as_ref().map(VerificationSnapshot::from_model))
+            .await?;
+        match row {
+            Some(row) => project(row, &self.verification).await.map(Some),
+            None => Ok(None),
+        }
     }
 
     async fn delete_verification(&self, id: &str) -> AuthResult<()> {
