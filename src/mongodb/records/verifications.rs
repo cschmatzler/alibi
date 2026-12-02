@@ -438,6 +438,17 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
         identifier: &str,
         data: CreateVerification,
     ) -> AuthResult<Option<VerificationView>> {
+        self.reserve_verification_with_fields(identifier, data, FieldValues::new())
+            .await
+    }
+
+    async fn reserve_verification_with_fields(
+        &self,
+        identifier: &str,
+        data: CreateVerification,
+        fields: FieldValues,
+    ) -> AuthResult<Option<VerificationView>> {
+        let config = self.verification.adapter_config_for(&fields);
         let database = AdvancedDatabaseConfig {
             generate_id: (self.options.id_type == MongoIdType::Uuid)
                 .then_some(DatabaseIdStrategy::Uuid),
@@ -446,11 +457,12 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
         let (id, _) = verification_reservation_id(identifier, &database);
         let mut data = VerificationCreation::from(data);
         data.id = Some(id.clone());
+        data.additional_fields = fields;
         let mut operations = self.operations();
         match operations.insert_verification_document(data).await {
             Ok(row) => {
                 let model = decode(&row)?;
-                _ = project(row, &self.verification).await?;
+                _ = project(row, &config).await?;
                 Ok(Some(model))
             }
             Err(error) => {

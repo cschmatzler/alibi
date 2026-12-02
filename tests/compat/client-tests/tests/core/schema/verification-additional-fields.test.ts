@@ -63,6 +63,18 @@ compatScenario(
     expect(await call("physical")).toMatchObject({ label_cell: "reject" });
     expect(await call("replace-label", { label: "recovered" })).toEqual({ rows: 1 });
     expect(await call("consume")).toMatchObject({ label: { stored: "recovered" } });
+
+    expect(await call("reserve")).toBe(true);
+    expect(await call("reserve")).toBe(false);
+    expect(await call("physical")).toMatchObject({
+      label_cell: "initial:bound",
+      marker_cell: "plugin-default",
+    });
+    expect(await call("consume")).toMatchObject({
+      identifier,
+      label: { stored: "initial:bound" },
+      pluginMarker: "PLUGIN-DEFAULT",
+    });
   },
 );
 

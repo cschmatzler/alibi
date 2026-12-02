@@ -646,6 +646,7 @@ async fn verification_operation<S: alibi::AuthSchema>(
     };
     let snapshot = match input["operation"].as_str() {
         Some("create") => service.create(candidate()?).await?,
+        Some("reserve") => return Ok(Json(json!(service.reserve(candidate()?.data()).await?))),
         Some("transaction-create" | "transaction-rollback") => {
             let store = auth.store().clone();
             let candidate = candidate()?;

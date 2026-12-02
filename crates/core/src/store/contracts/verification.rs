@@ -102,6 +102,16 @@ pub trait VerificationStore<S: AuthSchema>: Send + Sync {
             "Configured verification reservation is not supported by this store".into(),
         ))
     }
+    /// Apply the initialized verification field policy when reserving a record.
+    async fn reserve_verification_with_fields(
+        &self,
+        logical_identifier: &str,
+        data: CreateVerification,
+        _fields: crate::field_policy::FieldValues,
+    ) -> AuthResult<Option<S::Verification>> {
+        self.reserve_verification_record(logical_identifier, data)
+            .await
+    }
     async fn create_verification(
         &self,
         verification: CreateVerification,

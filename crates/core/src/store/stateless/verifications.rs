@@ -213,9 +213,21 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         logical_identifier: &str,
         data: CreateVerification,
     ) -> AuthResult<Option<VerificationView>> {
+        self.reserve_verification_with_fields(logical_identifier, data, FieldValues::new())
+            .await
+    }
+
+    async fn reserve_verification_with_fields(
+        &self,
+        logical_identifier: &str,
+        data: CreateVerification,
+        fields: FieldValues,
+    ) -> AuthResult<Option<VerificationView>> {
         let (id, _) = crate::store::verification_reservation_key(logical_identifier);
+        let config = self.verification.adapter_config_for(&fields);
         let mut data = VerificationCreation::from(data);
         data.id = Some(id.clone());
+        data.additional_fields = fields;
         let row = self.verification_row(data).await?;
         {
             let mut state = self.lock()?;
@@ -224,7 +236,7 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
             };
             _ = entry.insert(row.clone());
         }
-        _ = row.project(&self.verification).await?;
+        _ = row.project(&config).await?;
         Ok(Some(row.model))
     }
 

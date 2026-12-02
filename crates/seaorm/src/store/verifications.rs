@@ -687,24 +687,28 @@ where
         logical_identifier: &str,
         verification: CreateVerification,
     ) -> AuthResult<Option<S::Verification>> {
+        self.reserve_verification_with_fields(logical_identifier, verification, FieldValues::new())
+            .await
+    }
+
+    async fn reserve_verification_with_fields(
+        &self,
+        logical_identifier: &str,
+        verification: CreateVerification,
+        fields: FieldValues,
+    ) -> AuthResult<Option<S::Verification>> {
+        let config = self.config().verification.adapter_config_for(&fields);
         let (encoded, digest) =
             verification_reservation_id(logical_identifier, &self.config().advanced.database);
         let id = S::Verification::parse_reservation_id(&encoded, digest)?;
         let mut active = S::Verification::new_active(Some(id.clone()), verification, Utc::now());
         _ = self
-            .stage_verification_fields(
-                self.scoped_connection(),
-                &mut active,
-                FieldValues::new(),
-                true,
-            )
+            .stage_verification_fields(self.scoped_connection(), &mut active, fields, true)
             .await?;
         let insert = active.insert(self.scoped_connection()).await;
         match insert {
             Ok(model) => {
-                _ = self
-                    .verification_snapshot(&model, &self.config().verification)
-                    .await?;
+                _ = self.verification_snapshot(&model, &config).await?;
                 Ok(Some(model))
             }
             Err(error) => {

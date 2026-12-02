@@ -99,9 +99,22 @@ impl<S: AuthSchema> VerificationStore<S> for PluginStore<S> {
         logical_identifier: &str,
         data: CreateVerification,
     ) -> AuthResult<Option<S::Verification>> {
+        self.reserve_verification_with_fields(
+            logical_identifier,
+            data,
+            crate::field_policy::FieldValues::new(),
+        )
+        .await
+    }
+    async fn reserve_verification_with_fields(
+        &self,
+        logical_identifier: &str,
+        data: CreateVerification,
+        fields: crate::field_policy::FieldValues,
+    ) -> AuthResult<Option<S::Verification>> {
         let created = self
             .inner
-            .reserve_verification_record(logical_identifier, data)
+            .reserve_verification_with_fields(logical_identifier, data, fields)
             .await?;
         if let Some(record) = &created {
             self.observe_verification_creation(record.identifier(), record.value());

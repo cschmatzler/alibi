@@ -865,9 +865,11 @@ impl<S: AuthSchema> VerificationService<'_, S> {
                 "reserveVerificationValue requires database-backed verification storage. Set verification.storeInDatabase to true for flows that reserve verification values.",
             ));
         }
+        let mut fields = FieldValues::new();
+        self.config.attach_adapter_policy(&mut fields, true);
         let Some(model) = self
             .database
-            .reserve_verification_record(&logical, data)
+            .reserve_verification_with_fields(&logical, data, fields)
             .await?
         else {
             return Ok(false);

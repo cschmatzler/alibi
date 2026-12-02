@@ -449,10 +449,21 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         logical_identifier: &str,
         data: CreateVerification,
     ) -> AuthResult<Option<VerificationView>> {
+        self.reserve_verification_with_fields(logical_identifier, data, FieldValues::new())
+            .await
+    }
+
+    async fn reserve_verification_with_fields(
+        &self,
+        logical_identifier: &str,
+        data: CreateVerification,
+        fields: FieldValues,
+    ) -> AuthResult<Option<VerificationView>> {
+        let config = self.config.verification.adapter_config_for(&fields);
         let (id, _) =
             verification_reservation_id(logical_identifier, &self.config.advanced.database);
         let input = VerificationCreation {
-            additional_fields: Default::default(),
+            additional_fields: fields,
             id: Some(id.clone()),
             ..data.into()
         };
@@ -460,7 +471,7 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         match self.insert_verification_row(&mut connection, input).await {
             Ok(row) => {
                 let layout = self.verification_layout();
-                _ = layout.project(&row, &self.config.verification).await?;
+                _ = layout.project(&row, &config).await?;
                 Ok(Some(layout.decode(&row)?))
             }
             Err(error) => {

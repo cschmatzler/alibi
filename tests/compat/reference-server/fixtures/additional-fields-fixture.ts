@@ -700,6 +700,14 @@ export async function additionalFieldsFixture(base: BetterAuthOptions) {
         switch (operation) {
           case "create":
             return Response.json(await create());
+          case "reserve":
+            return Response.json(
+              await adapter.reserveVerificationValue({
+                identifier,
+                value: "proof",
+                expiresAt: new Date(Date.now() + 120_000),
+              }),
+            );
           case "transaction-create":
             return Response.json(await runWithTransaction(context.adapter, create));
           case "transaction-rollback": {
