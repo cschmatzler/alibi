@@ -1503,6 +1503,10 @@ impl<S: AuthSchema> SqlxStore<S> {
 /// the `SeaORM` adapter also records.
 #[async_trait]
 impl<S: AuthSchema> SchemaMigrator for SqlxStore<S> {
+    async fn migrate_stripe_customer_columns(&self, organizations: bool) -> AuthResult<()> {
+        SqlxStore::migrate_stripe_customer_columns(self, organizations).await
+    }
+
     async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
         SqlxStore::migrate_stripe(self, organizations).await
     }

@@ -355,6 +355,16 @@ impl<S: AuthSchema> ApiKeyStore for PluginStore<S> {
     async fn update_api_key(&self, id: &str, update: UpdateApiKey) -> AuthResult<ApiKey> {
         self.inner.update_api_key(id, update).await
     }
+    async fn repair_api_key_metadata(
+        &self,
+        id: &str,
+        encoded: &str,
+        normalized: &str,
+    ) -> AuthResult<()> {
+        self.inner
+            .repair_api_key_metadata(id, encoded, normalized)
+            .await
+    }
     async fn delete_api_key(&self, id: &str) -> AuthResult<()> {
         self.inner.delete_api_key(id).await
     }

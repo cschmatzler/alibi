@@ -804,6 +804,10 @@ impl<S: AuthSchema> SeaOrmStore<S> {
 
 #[async_trait]
 impl<S: AuthSchema> SchemaMigrator for SeaOrmStore<S> {
+    async fn migrate_stripe_customer_columns(&self, organizations: bool) -> AuthResult<()> {
+        SeaOrmStore::migrate_stripe_customer_columns(self, organizations).await
+    }
+
     async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
         SeaOrmStore::migrate_stripe(self, organizations).await
     }

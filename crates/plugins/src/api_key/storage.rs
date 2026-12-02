@@ -1,5 +1,7 @@
 use super::{ApiKeyConfig, ApiKeyPlugin};
-use alibi_core::store::CacheAdapter;
+use alibi_core::store::{ApiKeyStore, CacheAdapter};
+use alibi_core::utils::json::{JsValue, parse_value};
+use alibi_core::wire::ApiKeyView;
 use alibi_core::{
     ApiKey, AuthContext, AuthError, AuthResult, AuthSchema, CreateApiKey, UpdateApiKey,
 };
@@ -7,6 +9,86 @@ use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
+
+fn legacy_metadata(key: &ApiKey, view: &ApiKeyView) -> Option<(String, String)> {
+    let encoded = key.metadata.as_ref()?;
+    if !encoded.trim_start().starts_with('"')
+        || !matches!(parse_value(encoded), Ok(JsValue::String(_)))
+    {
+        return None;
+    }
+    let normalized = view
+        .metadata
+        .as_ref()
+        .map_or_else(|| "null".into(), ToString::to_string);
+    Some((encoded.clone(), normalized))
+}
+
+async fn repair_metadata(
+    database: &(impl ApiKeyStore + ?Sized),
+    id: &str,
+    encoded: &str,
+    normalized: &str,
+) {
+    if let Err(error) = database
+        .repair_api_key_metadata(id, encoded, normalized)
+        .await
+    {
+        tracing::warn!(%error, id, "Failed to migrate double-stringified API key metadata");
+    }
+}
+
+pub(super) async fn key_view(
+    ctx: &AuthContext<impl AuthSchema>,
+    config: &ApiKeyConfig,
+    key: &ApiKey,
+) -> ApiKeyView {
+    let view = ApiKeyView::from(key);
+    if config.uses_database()
+        && let Some((encoded, normalized)) = legacy_metadata(key, &view)
+    {
+        repair_metadata(ctx.database.as_ref(), &key.id, &encoded, &normalized).await;
+    }
+    view
+}
+
+pub(super) async fn key_list_views(
+    ctx: &AuthContext<impl AuthSchema>,
+    keys: Vec<&ApiKey>,
+    repair: bool,
+) -> Vec<ApiKeyView> {
+    let views: Vec<_> = keys.iter().copied().map(ApiKeyView::from).collect();
+    if repair {
+        let repairs: Vec<_> = keys
+            .into_iter()
+            .zip(&views)
+            .filter_map(|(key, view)| {
+                let (encoded, normalized) = legacy_metadata(key, view)?;
+                Some((key.id.clone(), encoded, normalized))
+            })
+            .collect();
+        let db = Arc::clone(&ctx.database);
+        let work = async move {
+            _ = futures_util::future::join_all(repairs.iter().map(|(id, encoded, normalized)| {
+                repair_metadata(db.as_ref(), id, encoded, normalized)
+            }))
+            .await;
+            Ok(())
+        };
+        let result = if let Some(handler) = &ctx.config.background_tasks {
+            match alibi_core::start_background_task(work).await {
+                Ok(completion) => handler.handle(completion),
+                Err(error) => Err(error),
+            }
+        } else {
+            work.await
+        };
+        if let Err(error) = result {
+            tracing::error!(%error, "Failed to run background API key metadata repair");
+        }
+    }
+    views
+}
 
 /// API-key persistence policy. Secondary-only admission is a non-atomic merge;
 /// use database fallback for durable, guarded quota and rate-limit admission.

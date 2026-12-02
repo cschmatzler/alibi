@@ -454,6 +454,19 @@ impl ApiKeyStore for MssqlStore {
             .ok_or_else(missing_key)
     }
 
+    async fn repair_api_key_metadata(
+        &self,
+        id: &str,
+        encoded: &str,
+        normalized: &str,
+    ) -> AuthResult<()> {
+        _ = self.database.connect().await?.execute(
+            "UPDATE [apikey] SET [metadata] = @P1 WHERE [id] = @P2 AND CONVERT(varbinary(max), [metadata]) = CONVERT(varbinary(max), CONVERT(varchar(max), @P3))",
+            &[&normalized, &id, &encoded],
+        ).await.map_err(crate::mssql::query_error)?;
+        Ok(())
+    }
+
     async fn delete_api_key(&self, id: &str) -> AuthResult<()> {
         _ = MODEL
             .delete_many(

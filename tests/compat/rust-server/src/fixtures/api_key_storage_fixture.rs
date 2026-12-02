@@ -686,6 +686,7 @@ pub(crate) async fn router(
                                     "refillAmount" => "refillAmount",
                                     "refillInterval" => "refillInterval",
                                     "name" => "name",
+                                    "metadata" => "metadata",
                                     _ => panic!("supported application column required"),
                                 };
                                 let value = if value.is_null() {

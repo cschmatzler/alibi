@@ -222,13 +222,16 @@ impl StripeOrganizationCustomerHooks for OrganizationStripe {
     }
 }
 
-pub(super) async fn probe(
-    config: AuthConfig,
-    memory: bool,
-    checkout: bool,
-) -> AuthResult<Json<Value>> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Checkout,
+    Organization,
+    Subscription,
+}
+
+pub(super) async fn probe(config: AuthConfig, memory: bool, mode: Mode) -> AuthResult<Json<Value>> {
     if memory {
-        return Box::pin(probe_store(AuthBuilder::in_memory(config), checkout)).await;
+        return Box::pin(probe_store(AuthBuilder::in_memory(config), mode)).await;
     }
     let database = Database::connect(crate::sqlite_fixture::options())
         .await
@@ -237,17 +240,21 @@ pub(super) async fn probe(
         .await
         .map_err(|error| AuthError::internal(error.to_string()))?;
     let store = crate::backend::store::<TestSchema>(config.clone(), database);
-    store.migrate_stripe(true).await?;
+    if mode == Mode::Organization {
+        store.migrate_stripe_customer_columns(true).await?;
+    } else {
+        store.migrate_stripe(true).await?;
+    }
     Box::pin(probe_store(
         AuthBuilder::<TestSchema>::new(config).store(store),
-        checkout,
+        mode,
     ))
     .await
 }
 
 async fn probe_store<S: AuthSchema>(
     builder: AuthBuilder<S>,
-    checkout: bool,
+    mode: Mode,
 ) -> AuthResult<Json<Value>> {
     let remote = OrganizationStripe(Arc::new(Mutex::new(RemoteState {
         quantity: 1,
@@ -255,26 +262,27 @@ async fn probe_store<S: AuthSchema>(
         organization_id: None,
         customer_parameters: None,
     })));
+    let mut stripe = StripePlugin::new("whsec_compat_fixture")
+        .api(remote.clone())
+        .organizations(true);
+    if mode != Mode::Organization {
+        stripe = stripe.subscriptions(
+            StripeSubscriptions::using_auth_store(vec![StripePlan {
+                name: "Standard".into(),
+                price_id: Some("price_monthly".into()),
+                seat_price_id: Some("price_seat".into()),
+                proration_behavior: Some("always_invoice".into()),
+                ..Default::default()
+            }])
+            .authorize_reference(remote.clone())
+            .organization_customer_hooks(remote.clone()),
+        );
+    }
     let auth = builder
         .rate_limit(RateLimitConfig::new().enabled(false))
         .plugin(EmailPasswordPlugin::new().enable_username(false))
         .plugin(OrganizationPlugin::new())
-        .plugin(
-            StripePlugin::new("whsec_compat_fixture")
-                .api(remote.clone())
-                .subscriptions(
-                    StripeSubscriptions::using_auth_store(vec![StripePlan {
-                        name: "Standard".into(),
-                        price_id: Some("price_monthly".into()),
-                        seat_price_id: Some("price_seat".into()),
-                        proration_behavior: Some("always_invoice".into()),
-                        ..Default::default()
-                    }])
-                    .organizations(true)
-                    .authorize_reference(remote.clone())
-                    .organization_customer_hooks(remote.clone()),
-                ),
-        )
+        .plugin(stripe)
         .build()
         .await?;
     let owner = signup(&auth, "Owner", "owner@stripe-fixture.test").await?;
@@ -296,7 +304,7 @@ async fn probe_store<S: AuthSchema>(
     )
     .await?;
     let organization_id = field(&created, "id")?;
-    if checkout {
+    if mode == Mode::Checkout {
         return probe_checkout(&auth, &remote, organization_id, &cookie).await;
     }
     let database = &auth.context().database;
@@ -306,18 +314,23 @@ async fn probe_store<S: AuthSchema>(
     subscriptions
         .link_stripe_customer(organization_id, true, "cus_org")
         .await?;
-    let subscription = subscriptions
-        .create_subscription(None, organization_id, "standard", "cus_org", json!(1))
-        .await?;
-    subscriptions
-        .update_subscription(
-            &subscription.id,
-            Map::from_iter([
-                ("status".into(), json!("active")),
-                ("stripeSubscriptionId".into(), json!("sub_org")),
-            ]),
-        )
-        .await?;
+    let subscription = if mode == Mode::Organization {
+        None
+    } else {
+        let subscription = subscriptions
+            .create_subscription(None, organization_id, "standard", "cus_org", json!(1))
+            .await?;
+        subscriptions
+            .update_subscription(
+                &subscription.id,
+                Map::from_iter([
+                    ("status".into(), json!("active")),
+                    ("stripeSubscriptionId".into(), json!("sub_org")),
+                ]),
+            )
+            .await?;
+        Some(subscription)
+    };
     let (_, renamed) = post(
         &auth,
         "organization/update",
@@ -337,6 +350,9 @@ async fn probe_store<S: AuthSchema>(
     .into_response()?;
     let member: Value = serde_json::from_slice(&added.body)?;
     let seats = || async {
+        let Some(subscription) = &subscription else {
+            return Ok(Value::Null);
+        };
         let row = subscriptions
             .find_subscription(StripeSubscriptionLookup::LocalId(&subscription.id))
             .await?
@@ -372,14 +388,22 @@ async fn probe_store<S: AuthSchema>(
         .0
         .lock()
         .map_err(|_| AuthError::internal("Fixture lock failed"))?;
-    Ok(Json(json!({
+    let mut observation = json!({
         "name": renamed["name"],
         "seatsAfterAdd": seats_after_add,
         "seatsAfterRemove": seats_after_remove,
         "blocked": blocked,
         "organizationStillExists": retained,
         "calls": state.calls,
-    })))
+    });
+    if mode == Mode::Organization {
+        observation["subscriptionRoutesPresent"] = json!(
+            auth.routes()
+                .iter()
+                .any(|(path, _)| path.starts_with("/subscription/"))
+        );
+    }
+    Ok(Json(observation))
 }
 
 async fn probe_checkout<S: AuthSchema>(

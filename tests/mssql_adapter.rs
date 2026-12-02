@@ -319,9 +319,15 @@ async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error
                 .field_name("billing customer"),
         );
         let mapped = MssqlStore::new(mapped, database.clone());
-        mapped.migrate_stripe(false).await?;
-        mapped.migrate_stripe(false).await?;
+        mapped.migrate_stripe_customer_columns(false).await?;
+        mapped.migrate_stripe_customer_columns(false).await?;
         let tables = database.tables(false).await?;
+        assert!(
+            !tables
+                .iter()
+                .any(|table| table.name == "subscription"
+                    && table.schema.as_deref() == Some(&schema))
+        );
         let columns = &tables
             .iter()
             .find(|table| table.name == "user" && table.schema.as_deref() == Some(&schema))

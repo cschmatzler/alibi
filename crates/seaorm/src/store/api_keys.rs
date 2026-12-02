@@ -159,6 +159,29 @@ where
             .map_err(map_db_err)
     }
 
+    async fn repair_api_key_metadata(
+        &self,
+        id: &str,
+        encoded: &str,
+        normalized: &str,
+    ) -> AuthResult<()> {
+        use sea_orm::sea_query::Expr;
+        let db = self.scoped_connection();
+        let mut query = Entity::update_many()
+            .col_expr(Column::Metadata, Expr::value(normalized))
+            .filter(Column::Id.eq(id));
+        if db.get_database_backend() == sea_orm::DbBackend::MySql {
+            query = query.filter(Expr::cust_with_values(
+                "CAST(metadata AS BINARY) = CAST(? AS BINARY)",
+                [encoded],
+            ));
+        } else {
+            query = query.filter(Column::Metadata.eq(encoded));
+        }
+        _ = query.exec(db).await.map_err(map_db_err)?;
+        Ok(())
+    }
+
     #[expect(
         clippy::as_conversions,
         clippy::cast_precision_loss,

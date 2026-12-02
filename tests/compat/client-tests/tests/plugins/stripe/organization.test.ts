@@ -44,6 +44,34 @@ for (const [title, query] of [
 }
 
 compatScenario(
+  "Stripe organization billing runs without installing subscription routes",
+  async (ctx) => {
+    const response = await ctx.rawRequest({
+      path: "/api/auth/__test/stripe-organization?scenario=organization-only",
+    });
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      name: "Renamed",
+      seatsAfterAdd: null,
+      seatsAfterRemove: null,
+      blocked: {
+        code: "ORGANIZATION_HAS_ACTIVE_SUBSCRIPTION",
+        message: "Cannot delete organization with active subscription",
+      },
+      organizationStillExists: true,
+      subscriptionRoutesPresent: false,
+      calls: [
+        "customer:read",
+        "customer:rename",
+        "subscription:list:first",
+        "subscription:list:next",
+      ],
+    });
+    return response.body;
+  },
+);
+
+compatScenario(
   "Stripe organization customer callbacks preserve defaults and defer linking until accepted",
   async (ctx) => {
     return assertExactJsonModel(

@@ -81,8 +81,8 @@ async fn stripe_migration_uses_the_mapped_user_table_on_both_sqlite_adapters() -
         _ = db
             .execute(r#"CREATE TABLE "user" (id text primary key)"#, &[])
             .await?;
-        store.migrate_stripe(false).await?;
-        store.migrate_stripe(false).await?;
+        store.migrate_stripe_customer_columns(false).await?;
+        store.migrate_stripe_customer_columns(false).await?;
         assert_eq!(
             db.text(r#"SELECT name FROM pragma_table_info('applicationUser') WHERE name = 'billing_customer'"#, &[]).await?.as_deref(),
             Some("billing_customer")
@@ -94,6 +94,24 @@ async fn stripe_migration_uses_the_mapped_user_table_on_both_sqlite_adapters() -
             )
             .await?,
             None
+        );
+        assert_eq!(
+            db.text(
+                r#"SELECT name FROM sqlite_schema WHERE name = 'subscription'"#,
+                &[]
+            )
+            .await?,
+            None
+        );
+        store.migrate_stripe(false).await?;
+        assert_eq!(
+            db.text(
+                r#"SELECT name FROM sqlite_schema WHERE name = 'subscription'"#,
+                &[]
+            )
+            .await?
+            .as_deref(),
+            Some("subscription")
         );
         Ok(())
     }

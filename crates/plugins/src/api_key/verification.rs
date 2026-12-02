@@ -6,7 +6,7 @@ use alibi_core::entity::AuthUser;
 use alibi_core::store::ConsumeApiKeyResult;
 use alibi_core::wire::{ApiKeyView, SessionView};
 use alibi_core::{
-    AuthContext, AuthError, AuthRequest, AuthResponse, AuthResult, BeforeRequestAction,
+    ApiKey, AuthContext, AuthError, AuthRequest, AuthResponse, AuthResult, BeforeRequestAction,
 };
 use serde::Serialize;
 
@@ -193,16 +193,14 @@ impl ApiKeyPlugin {
         request: Option<&AuthRequest>,
         ctx: &AuthContext<impl alibi_core::AuthSchema>,
     ) -> Result<ApiKeyView, ApiKeyVerificationError> {
-        let view = self
+        let key = self
             .verify_api_key_checked(input, request, ctx, true)
             .await?;
-        if self
-            .resolve_configuration(Some(&view.config_id))?
-            .defer_updates
-        {
+        let config = self.resolve_configuration(Some(&key.config_id))?;
+        if config.defer_updates {
             self.register_expired_cleanup(ctx).await?;
         }
-        Ok(view)
+        Ok(super::storage::key_view(ctx, config, &key).await)
     }
 
     pub(super) async fn verify_api_key_checked(
@@ -211,7 +209,7 @@ impl ApiKeyPlugin {
         request: Option<&AuthRequest>,
         ctx: &AuthContext<impl alibi_core::AuthSchema>,
         server_operation: bool,
-    ) -> Result<ApiKeyView, ApiKeyVerificationError> {
+    ) -> Result<ApiKey, ApiKeyVerificationError> {
         let lookup_config = self
             .resolve_configuration(input.config_id)
             .map_err(|_error| ApiKeyErrorCode::NoDefaultConfiguration)?;
@@ -300,8 +298,9 @@ impl ApiKeyPlugin {
         }
 
         if !config.uses_database() {
-            let updated = Self::consume_secondary_usage(&api_key, config, ctx).await?;
-            return Ok(ApiKeyView::from(&updated));
+            return Self::consume_secondary_usage(&api_key, config, ctx)
+                .await
+                .map_err(Into::into);
         }
         let updated = match ctx
             .database
@@ -319,7 +318,7 @@ impl ApiKeyPlugin {
             }
         };
         config.cache_key(updated.as_ref()).await?;
-        Ok(ApiKeyView::from(updated.as_ref()))
+        Ok(*updated)
     }
 
     async fn delete_rejected_key(
@@ -487,7 +486,7 @@ impl ApiKeyPlugin {
             .verify_api_key_checked(&input, Some(req), ctx, false)
             .await
         {
-            Ok(view) => view,
+            Ok(key) => ApiKeyView::from(&key),
             Err(ApiKeyVerificationError::Validation(error)) => {
                 return Ok(Some(BeforeRequestAction::Respond(error.response()?)));
             }

@@ -715,7 +715,7 @@ impl<S: AuthSchema> EndpointHook<S> for ApiKeyPlugin {
             .verify_api_key_checked(&input, call.request(), ctx, false)
             .await
         {
-            Ok(view) => view,
+            Ok(key) => ApiKeyView::from(&key),
             Err(ApiKeyVerificationError::Validation(error)) => {
                 return Ok(Some(BeforeEndpointAction::Reject(rejection(&error, None)?)));
             }

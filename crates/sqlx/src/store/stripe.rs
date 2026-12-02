@@ -20,9 +20,28 @@ impl<S: AuthSchema> SqlxStore<S> {
     /// # Errors
     /// Returns database errors and leaves the transaction unapplied.
     pub async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
+        self.migrate_stripe_schema(organizations, true).await
+    }
+
+    /// Install Stripe customer columns for a plugin without subscriptions.
+    ///
+    /// # Errors
+    /// Returns a database error if the customer columns cannot be installed.
+    pub async fn migrate_stripe_customer_columns(&self, organizations: bool) -> AuthResult<()> {
+        self.migrate_stripe_schema(organizations, false).await
+    }
+
+    async fn migrate_stripe_schema(
+        &self,
+        organizations: bool,
+        subscriptions: bool,
+    ) -> AuthResult<()> {
         let organization = &self.organization_models.organization;
         let targets = [
-            (S::User::storage_table_name(), self.configured_customer_field()),
+            (
+                S::User::storage_table_name(),
+                self.configured_customer_field(),
+            ),
             (
                 organization.table(),
                 organization.physical(CUSTOMER).unwrap_or(CUSTOMER),
@@ -32,7 +51,10 @@ impl<S: AuthSchema> SqlxStore<S> {
         #[cfg(feature = "d1")]
         if let crate::SqlxPool::D1(pool) = self.pool() {
             let exec = self.exec();
-            let statements = stripe_migration_statements(exec, targets).await?;
+            let statements = stripe_migration_statements(exec, targets, subscriptions).await?;
+            if statements.is_empty() {
+                return Ok(());
+            }
             if let Err(error) = exec.execute_d1_batch(pool, statements).await {
                 if !error
                     .to_string()
@@ -42,14 +64,16 @@ impl<S: AuthSchema> SqlxStore<S> {
                     return Err(error);
                 }
                 // Another installer may have added a column between introspection and the batch.
-                let statements = stripe_migration_statements(exec, targets).await?;
-                _ = exec.execute_d1_batch(pool, statements).await?;
+                let statements = stripe_migration_statements(exec, targets, subscriptions).await?;
+                if !statements.is_empty() {
+                    _ = exec.execute_d1_batch(pool, statements).await?;
+                }
             }
             return Ok(());
         }
         self.in_transaction(true, async move |tx| {
             let exec = Exec::tx(tx);
-            for statement in stripe_migration_statements(exec, targets).await? {
+            for statement in stripe_migration_statements(exec, targets, subscriptions).await? {
                 _ = exec.execute(statement).await?;
             }
             Ok(())
@@ -70,11 +94,8 @@ impl<S: AuthSchema> SqlxStore<S> {
 async fn stripe_migration_statements(
     exec: Exec<'_>,
     targets: &[(&str, &str)],
+    subscriptions: bool,
 ) -> AuthResult<Vec<Sql>> {
-    let schema = match exec.engine() {
-        Engine::Sqlite => alibi_schema_registry::SQLITE_STRIPE_SCHEMA,
-        Engine::Postgres => alibi_schema_registry::POSTGRES_STRIPE_SCHEMA,
-    };
     let mut statements = Vec::new();
     for &(table, column) in targets {
         if !super::migrator::has_column(exec, table, column).await? {
@@ -86,8 +107,14 @@ async fn stripe_migration_statements(
             statements.push(sql);
         }
     }
-    let schema = schema.replacen("create table ", "create table if not exists ", 1);
-    statements.push(Sql::with(exec.engine(), &schema));
+    if subscriptions {
+        let schema = match exec.engine() {
+            Engine::Sqlite => alibi_schema_registry::SQLITE_STRIPE_SCHEMA,
+            Engine::Postgres => alibi_schema_registry::POSTGRES_STRIPE_SCHEMA,
+        };
+        let schema = schema.replacen("create table ", "create table if not exists ", 1);
+        statements.push(Sql::with(exec.engine(), &schema));
+    }
     Ok(statements)
 }
 

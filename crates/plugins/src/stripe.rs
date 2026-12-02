@@ -107,6 +107,7 @@ pub struct StripePlugin {
     webhook_secret: String,
     on_event: Option<Arc<dyn StripeEventHandler>>,
     subscriptions: Option<StripeSubscriptions>,
+    organization_billing: Option<bool>,
     api: Option<Arc<dyn StripeApi>>,
     create_customer_on_signup: bool,
     user_customer_hooks: Option<Arc<dyn StripeUserCustomerHooks>>,
@@ -119,6 +120,7 @@ impl StripePlugin {
             webhook_secret: webhook_secret.into(),
             on_event: None,
             subscriptions: None,
+            organization_billing: None,
             api: None,
             create_customer_on_signup: false,
             user_customer_hooks: None,
@@ -139,9 +141,30 @@ impl StripePlugin {
 
     /// Enable subscription routes using the application's subscription store.
     #[must_use]
-    pub fn subscriptions(mut self, subscriptions: StripeSubscriptions) -> Self {
+    pub fn subscriptions(mut self, mut subscriptions: StripeSubscriptions) -> Self {
+        if let Some(enabled) = self.organization_billing {
+            subscriptions.organizations = enabled;
+        }
         self.subscriptions = Some(subscriptions);
         self
+    }
+
+    /// Enable organization customer hooks with or without subscription endpoints.
+    #[must_use]
+    pub fn organizations(mut self, enabled: bool) -> Self {
+        self.organization_billing = Some(enabled);
+        if let Some(subscriptions) = &mut self.subscriptions {
+            subscriptions.organizations = enabled;
+        }
+        self
+    }
+
+    fn organizations_enabled(&self) -> bool {
+        self.organization_billing.unwrap_or_else(|| {
+            self.subscriptions
+                .as_ref()
+                .is_some_and(|options| options.organizations)
+        })
     }
 
     /// Enable subscription operations that call Stripe's API.
@@ -313,13 +336,9 @@ impl<S: AuthSchema> AuthPlugin<S> for StripePlugin {
                 create_on_signup: self.create_customer_on_signup,
                 hooks: self.user_customer_hooks.clone(),
             }));
-            if let Some(subscriptions) = self
-                .subscriptions
-                .as_ref()
-                .filter(|config| config.organizations)
-            {
+            if self.organizations_enabled() {
                 ctx.extensions.insert(organization::OrganizationBilling {
-                    subscriptions: subscriptions.clone(),
+                    subscriptions: self.subscriptions.clone(),
                     api: Arc::clone(api),
                 });
             }
@@ -346,10 +365,7 @@ impl<S: AuthSchema> AuthPlugin<S> for StripePlugin {
             crate::metadata::plugin_metadata("stripe", &<Self as AuthPlugin<S>>::routes(self));
         metadata.models.retain(|model| match model.name.as_str() {
             "Subscription" => self.subscriptions.is_some(),
-            "Organization" => self
-                .subscriptions
-                .as_ref()
-                .is_some_and(|options| options.organizations),
+            "Organization" => self.organizations_enabled(),
             _ => true,
         });
         metadata

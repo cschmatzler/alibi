@@ -707,10 +707,12 @@ pub(crate) async fn router(
                     let memory = query
                         .get("storage")
                         .is_some_and(|storage| storage == "memory");
-                    let checkout = query
-                        .get("scenario")
-                        .is_some_and(|scenario| scenario == "customer");
-                    organization::probe(organization_config.clone(), memory, checkout)
+                    let mode = match query.get("scenario").map(String::as_str) {
+                        Some("customer") => organization::Mode::Checkout,
+                        Some("organization-only") => organization::Mode::Organization,
+                        _ => organization::Mode::Subscription,
+                    };
+                    organization::probe(organization_config.clone(), memory, mode)
                 },
             ),
         )

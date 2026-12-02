@@ -348,7 +348,7 @@ pub(crate) async fn get_key_core(
     let config = plugin.resolve_configuration(config_id)?;
     let api_key = helpers::get_owned_api_key(ctx, config, id, user_id.as_ref(), "read").await?;
     plugin.maybe_delete_expired(ctx).await?;
-    Ok(ApiKeyView::from(&api_key))
+    Ok(super::storage::key_view(ctx, config, &api_key).await)
 }
 
 pub(crate) async fn list_keys_core(
@@ -396,7 +396,7 @@ pub(crate) async fn list_keys_core(
             )
             .await?
     };
-    let mut views: Vec<ApiKeyView> = keys
+    let mut page: Vec<_> = keys
         .iter()
         .filter(|key| {
             let key_references = plugin
@@ -409,19 +409,23 @@ pub(crate) async fn list_keys_core(
                 && key_references == references
                 && config_id.is_none_or(|id| super::config_id_matches(&key.config_id, id))
         })
-        .map(ApiKeyView::from)
         .collect();
 
-    let total = views.len();
+    let total = page.len();
     if let Some(offset) = query.offset {
-        views = views.split_off(offset.min(views.len()));
+        page = page.split_off(offset.min(page.len()));
     }
     if let Some(limit) = query.limit {
-        views.truncate(limit);
+        page.truncate(limit);
     }
     plugin.maybe_delete_expired(ctx).await?;
+    let repair = plugin
+        .configurations
+        .iter()
+        .any(super::ApiKeyConfig::uses_database);
+    let api_keys = super::storage::key_list_views(ctx, page, repair).await;
     Ok(ListKeysResponse {
-        api_keys: views,
+        api_keys,
         total,
         limit: query.limit,
         offset: query.offset,
@@ -657,7 +661,7 @@ pub(super) async fn update_key_for_user(
     };
     let updated = config.update_stored_key(ctx, &body.key_id, update).await?;
     plugin.maybe_delete_expired(ctx).await?;
-    Ok(ApiKeyView::from(&updated))
+    Ok(super::storage::key_view(ctx, config, &updated).await)
 }
 
 pub(crate) async fn delete_key_core(

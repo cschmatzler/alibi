@@ -16,6 +16,21 @@
   ],
   "contracts": [
     {
+      "id": "api-key-legacy-metadata-repair",
+      "claim": "API key get, update and verification re-encode legacy metadata in the database. List repairs only its selected page. Read repairs preserve the key timestamp, and malformed legacy text becomes null.",
+      "upstream": [
+        { "source": "git:packages/api-key/src/adapter.ts", "kind": "export", "name": "parseDoubleStringifiedMetadata" },
+        { "source": "git:packages/api-key/src/adapter.ts", "kind": "export", "name": "batchMigrateLegacyMetadata" },
+        { "source": "git:packages/api-key/src/adapter.ts", "kind": "export", "name": "migrateDoubleStringifiedMetadata" }
+      ],
+      "scenarios": ["API key reads repair only the selected legacy database metadata and preserve timestamps"],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:1542:1570",
+        "npm:@better-auth/api-key/dist/index.mjs#omit-effect:2351:2507",
+        "npm:@better-auth/api-key/dist/index.mjs#omit-effect:3270:3419"
+      ]
+    },
+    {
       "id": "stripe-user-customer-signup",
       "claim": "Signup protects customer metadata, reuses an eligible customer, and runs before and after user update hooks before the ready callback. A rejected update skips linking and notification, and a rejected ready callback leaves the link durable.",
       "upstream": [
@@ -3280,6 +3295,21 @@
         "wire:ff6e216a02cebf9240e668eb",
         "wire:d7bc1f35398d8b16987ff9a7",
         "wire:6e97992f9c349b9984ae4a7f"
+      ]
+    },
+    {
+      "id": "stripe-organization-only-billing",
+      "claim": "Stripe can synchronize an organization customer name and guard deletion against remote subscriptions while subscription endpoints and seat synchronization are disabled.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "StripeOptions.organization.enabled" },
+        { "source": "npm:@better-auth/stripe/dist/index-CEnreyM7.d.mts", "kind": "option", "name": "StripeOptions.organization.enabled" }
+      ],
+      "scenarios": ["Stripe organization billing runs without installing subscription routes"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:68571:68600",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:69300:69329",
+        "npm:@better-auth/stripe/dist/index.mjs#omit-effect:70065:70154",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:70774:70869"
       ]
     },
     {

@@ -371,6 +371,7 @@ export async function apiKeyStorageFixture(
                   "refillAmount",
                   "refillInterval",
                   "name",
+                  "metadata",
                 ].includes(field)
               ) {
                 throw new Error("supported application column required");

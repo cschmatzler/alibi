@@ -97,6 +97,19 @@ impl ApiKeyStore for StatelessStore {
         row.updated_at = Utc::now().to_rfc3339();
         Ok(row.clone())
     }
+    async fn repair_api_key_metadata(
+        &self,
+        id: &str,
+        encoded: &str,
+        normalized: &str,
+    ) -> AuthResult<()> {
+        if let Some(key) = self.lock()?.api_keys.get_mut(id)
+            && key.metadata.as_deref() == Some(encoded)
+        {
+            key.metadata = Some(normalized.into());
+        }
+        Ok(())
+    }
     async fn delete_api_key(&self, id: &str) -> AuthResult<()> {
         _ = self.lock()?.api_keys.shift_remove(id);
         Ok(())

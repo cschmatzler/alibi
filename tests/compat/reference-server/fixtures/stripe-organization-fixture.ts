@@ -8,6 +8,7 @@ export async function stripeOrganizationFixture(
   options: BetterAuthOptions,
   baseURL: string,
   checkoutScenario: boolean,
+  organizationOnly: boolean,
 ) {
   const data = {
     user: [],
@@ -159,19 +160,23 @@ export async function stripeOrganizationFixture(
             throw new Error("Fixture customer callback rejected the first link");
           },
         },
-        subscription: {
-          enabled: true,
-          authorizeReference: async ({ referenceId, action }) =>
-            referenceId === organizationId && action === "upgrade-subscription",
-          plans: [
-            {
-              name: "Standard",
-              priceId: "price_monthly",
-              seatPriceId: "price_seat",
-              prorationBehavior: "always_invoice",
-            },
-          ],
-        },
+        ...(organizationOnly
+          ? {}
+          : {
+              subscription: {
+                enabled: true as const,
+                authorizeReference: async ({ referenceId, action }) =>
+                  referenceId === organizationId && action === "upgrade-subscription",
+                plans: [
+                  {
+                    name: "Standard",
+                    priceId: "price_monthly",
+                    seatPriceId: "price_seat",
+                    prorationBehavior: "always_invoice",
+                  },
+                ],
+              },
+            }),
       }),
     ],
   });
@@ -240,15 +245,17 @@ export async function stripeOrganizationFixture(
     });
   }
   org.stripeCustomerId = "cus_org";
-  data.subscription.push({
-    id: "org-subscription",
-    referenceId: organizationId,
-    plan: "standard",
-    status: "active",
-    stripeCustomerId: "cus_org",
-    stripeSubscriptionId: "sub_org",
-    seats: 1,
-  });
+  if (!organizationOnly) {
+    data.subscription.push({
+      id: "org-subscription",
+      referenceId: organizationId,
+      plan: "standard",
+      status: "active",
+      stripeCustomerId: "cus_org",
+      stripeSubscriptionId: "sub_org",
+      seats: 1,
+    });
+  }
   const { result: renamed } = await post(
     "organization/update",
     {
@@ -266,10 +273,13 @@ export async function stripeOrganizationFixture(
   const { result: blocked } = await post("organization/delete", { organizationId }, cookie, 400);
   return Response.json({
     name: renamed.name,
-    seatsAfterAdd,
-    seatsAfterRemove,
+    seatsAfterAdd: seatsAfterAdd ?? null,
+    seatsAfterRemove: seatsAfterRemove ?? null,
     blocked,
     organizationStillExists: data.organization.some((row) => row.id === organizationId),
+    ...(organizationOnly
+      ? { subscriptionRoutesPresent: "listActiveSubscriptions" in auth.api }
+      : {}),
     calls,
   });
 }

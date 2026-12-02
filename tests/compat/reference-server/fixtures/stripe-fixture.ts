@@ -481,6 +481,7 @@ export function stripeFixture(options: BetterAuthOptions) {
         options,
         url.origin,
         url.searchParams.get("scenario") === "customer",
+        url.searchParams.get("scenario") === "organization-only",
       );
     }
     if (pathname.startsWith(`${path}/`)) return active.handler(request);

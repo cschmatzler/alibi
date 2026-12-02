@@ -15,6 +15,16 @@ pub trait SchemaMigrator: Send + Sync {
     /// Returns the database error. A failed migration is not recorded.
     async fn migrate(&self) -> AuthResult<()>;
 
+    /// Install Stripe customer columns for a plugin without subscription storage.
+    ///
+    /// # Errors
+    /// Returns a migration error if the database cannot add the customer columns.
+    async fn migrate_stripe_customer_columns(&self, _organizations: bool) -> AuthResult<()> {
+        Err(crate::AuthError::not_implemented(
+            "Stripe customer schema migration is unavailable",
+        ))
+    }
+
     /// Install the default Stripe model after the bundled auth schema.
     ///
     /// # Errors

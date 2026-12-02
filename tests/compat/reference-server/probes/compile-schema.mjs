@@ -13,12 +13,12 @@ if (!["sqlite", "postgres"].includes(kind)) throw new Error(`Unknown dialect ${k
 const mode = process.argv[3];
 const inspect = mode === "inspect";
 const plugins = [...config.plugins];
-if (mode === "stripe") {
+if (mode === "stripe" || mode === "stripe-customer") {
   plugins.push(
     stripe({
       stripeClient: {},
       stripeWebhookSecret: "whsec_schema_fixture",
-      subscription: { enabled: true, plans: [] },
+      ...(mode === "stripe" ? { subscription: { enabled: true, plans: [] } } : {}),
       organization: { enabled: true },
     }),
   );

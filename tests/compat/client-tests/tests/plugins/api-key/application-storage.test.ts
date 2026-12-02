@@ -1462,3 +1462,90 @@ compatScenario(
     };
   },
 );
+
+compatScenario(
+  "API key reads repair only the selected legacy database metadata and preserve timestamps",
+  async (ctx) => {
+    const s = await setup(ctx, "api-key-storage-fallback");
+    const keys = new Map<string, { id: string; key: string }>();
+    const legacy = { source: "legacy", date: "2025-01-02T03:04:05Z" };
+    const normalized = { ...legacy, date: "2025-01-02T03:04:05.000Z" };
+    const sdkMetadata = { ...normalized, date: new Date(normalized.date) };
+    const raw = JSON.stringify(JSON.stringify(legacy));
+    const malformed = JSON.stringify("invalid legacy JSON");
+    for (const name of ["a-get", "b-list", "c-malformed", "d-update", "e-verify"]) {
+      const issued = await s.owner.apiKey.create({ name });
+      expect(issued.error).toBeNull();
+      const key = issued.data!;
+      keys.set(name, key);
+      await control(ctx, {
+        action: "patch",
+        keyId: key.id,
+        cache: false,
+        database: true,
+        patch: { metadata: name === "c-malformed" ? malformed : raw },
+      });
+    }
+    await control(ctx, { action: "clear" });
+    const read = async () => {
+      const { database } = await snapshot(ctx);
+      return Object.fromEntries(
+        [...keys].map(([name, key]) => {
+          const row = database.find((entry) => entry.id === key.id)!;
+          return [name, { metadata: row.metadataText, timestamp: row.updatedAt }];
+        }),
+      );
+    };
+    const before = await read();
+    const get = await s.owner.apiKey.get({ query: { id: keys.get("a-get")!.id } });
+    expect(get.error).toBeNull();
+    expect(get.data!.metadata).toEqual(sdkMetadata);
+    const afterGet = await read();
+    expect(afterGet["a-get"]).toEqual({
+      metadata: JSON.stringify(normalized),
+      timestamp: before["a-get"]!.timestamp,
+    });
+
+    const list = await s.owner.apiKey.list({
+      query: { sortBy: "name", offset: 1, limit: 1 },
+    });
+    expect(list.error).toBeNull();
+    expect(list.data!.apiKeys.map(({ name, metadata }) => ({ name, metadata }))).toEqual([
+      { name: "b-list", metadata: sdkMetadata },
+    ]);
+    await control(ctx, { action: "drain" });
+    const afterList = await read();
+    expect(afterList).toEqual({
+      ...afterGet,
+      "b-list": { metadata: JSON.stringify(normalized), timestamp: before["b-list"]!.timestamp },
+    });
+
+    const invalid = await s.owner.apiKey.get({ query: { id: keys.get("c-malformed")!.id } });
+    expect(invalid.error).toBeNull();
+    expect(invalid.data!.metadata).toBeNull();
+    const update = await s.owner.apiKey.update({
+      keyId: keys.get("d-update")!.id,
+      name: "updated",
+    });
+    expect(update.error).toBeNull();
+    expect(update.data!.metadata).toEqual(sdkMetadata);
+    const verified = await s.verify(keys.get("e-verify")!.key);
+    expect(verified.body).toMatchObject({ valid: true, key: { metadata: normalized } });
+    const after = await read();
+    expect(after["c-malformed"]).toEqual({
+      metadata: "null",
+      timestamp: before["c-malformed"]!.timestamp,
+    });
+    const metadata = Object.fromEntries(
+      Object.entries(after).map(([name, entry]) => [name, entry.metadata]),
+    );
+    expect(metadata).toEqual({
+      "a-get": JSON.stringify(normalized),
+      "b-list": JSON.stringify(normalized),
+      "c-malformed": "null",
+      "d-update": JSON.stringify(normalized),
+      "e-verify": JSON.stringify(normalized),
+    });
+    return { metadata, selectedPage: list.data!.apiKeys.map((key) => key.name) };
+  },
+);

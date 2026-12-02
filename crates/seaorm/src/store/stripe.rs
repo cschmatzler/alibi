@@ -11,7 +11,7 @@ use alibi_core::store::{
 use alibi_core::{AuthError, AuthResult, AuthSchema, AuthUser};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityName, EntityTrait,
-    ExprTrait, IdenStatic, Iterable, QueryFilter, QuerySelect, Set,
+    ExprTrait, IdenStatic, Iterable, QueryFilter, Set,
     sea_query::{Alias, Expr, Query},
 };
 use serde_json::{Map, Value};
@@ -25,6 +25,22 @@ impl<S: AuthSchema> SeaOrmStore<S> {
     /// # Errors
     /// Returns migration or connection errors.
     pub async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
+        self.migrate_stripe_schema(organizations, true).await
+    }
+
+    /// Install Stripe customer columns for a plugin without subscriptions.
+    ///
+    /// # Errors
+    /// Returns a database error if the customer columns cannot be installed.
+    pub async fn migrate_stripe_customer_columns(&self, organizations: bool) -> AuthResult<()> {
+        self.migrate_stripe_schema(organizations, false).await
+    }
+
+    async fn migrate_stripe_schema(
+        &self,
+        organizations: bool,
+        subscriptions: bool,
+    ) -> AuthResult<()> {
         let tx = self.scoped_connection().begin_immediate().await?;
         let (schema, quote) = match tx.get_database_backend() {
             DbBackend::Sqlite => (alibi_schema_registry::SQLITE_STRIPE_SCHEMA, '"'),
@@ -33,7 +49,10 @@ impl<S: AuthSchema> SeaOrmStore<S> {
             _ => return Err(AuthError::config("Unsupported Stripe migration dialect")),
         };
         for (table, column) in [
-            (S::User::storage_table_name(), self.configured_customer_field()),
+            (
+                S::User::storage_table_name(),
+                self.configured_customer_field(),
+            ),
             ("organization", CUSTOMER),
         ]
         .into_iter()
@@ -48,8 +67,10 @@ impl<S: AuthSchema> SeaOrmStore<S> {
                 let _ = tx.execute_unprepared(&sql).await.map_err(map_db_err)?;
             }
         }
-        let schema = schema.replacen("create table ", "create table if not exists ", 1);
-        let _ = tx.execute_unprepared(&schema).await.map_err(map_db_err)?;
+        if subscriptions {
+            let schema = schema.replacen("create table ", "create table if not exists ", 1);
+            _ = tx.execute_unprepared(&schema).await.map_err(map_db_err)?;
+        }
         tx.commit().await.map_err(map_db_err)
     }
 

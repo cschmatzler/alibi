@@ -444,6 +444,20 @@ impl ApiKeyStore for MongoAdapter {
             .ok_or_else(missing_key)
     }
 
+    async fn repair_api_key_metadata(
+        &self,
+        id: &str,
+        encoded: &str,
+        normalized: &str,
+    ) -> AuthResult<()> {
+        let scope = [id_filter(id), MongoPredicate::equal("metadata", encoded)];
+        _ = self
+            .operations()
+            .write_api_key(&scope, Document::new(), doc! { "metadata": normalized })
+            .await?;
+        Ok(())
+    }
+
     async fn delete_api_key(&self, id: &str) -> AuthResult<()> {
         Ok(self.operations().delete(MODEL, &[id_filter(id)]).await?)
     }

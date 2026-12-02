@@ -74,11 +74,29 @@ fn bindings(fields: impl IntoIterator<Item = (String, Value)>) -> AuthResult<Bin
 impl MssqlStore {
     /// Install the SQL Server Stripe model and customer reference columns.
     pub async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
+        self.migrate_stripe_schema(organizations, true).await
+    }
+
+    /// Install Stripe customer columns for a plugin without subscriptions.
+    ///
+    /// # Errors
+    /// Returns a database error if the customer columns cannot be installed.
+    pub async fn migrate_stripe_customer_columns(&self, organizations: bool) -> AuthResult<()> {
+        self.migrate_stripe_schema(organizations, false).await
+    }
+
+    async fn migrate_stripe_schema(
+        &self,
+        organizations: bool,
+        subscriptions: bool,
+    ) -> AuthResult<()> {
         const USER_COLUMN: &str = r#"alter table "user" add "stripeCustomerId" varchar(8000);"#;
-        let artifact = if self.config.advanced.database.serial_ids() {
-            MSSQL_STRIPE_SERIAL_SCHEMA
+        let mut artifact = if !subscriptions {
+            std::borrow::Cow::Owned(format!("-- Stripe customer columns.\n\n{USER_COLUMN}"))
+        } else if self.config.advanced.database.serial_ids() {
+            std::borrow::Cow::Borrowed(MSSQL_STRIPE_SERIAL_SCHEMA)
         } else {
-            MSSQL_STRIPE_SCHEMA
+            std::borrow::Cow::Borrowed(MSSQL_STRIPE_SCHEMA)
         };
         let column = self.physical_user_field(CUSTOMER);
         let mapped = column != CUSTOMER;
@@ -87,7 +105,6 @@ impl MssqlStore {
                 "Invalid SQL Server Stripe customer column",
             ));
         }
-        let mut artifact = std::borrow::Cow::Borrowed(artifact);
         if mapped {
             artifact = std::borrow::Cow::Owned(artifact.replacen(USER_COLUMN, "", 1));
         }

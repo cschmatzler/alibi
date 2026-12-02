@@ -219,6 +219,25 @@ where
         result
     }
 
+    async fn repair_api_key_metadata(
+        &self,
+        id: &str,
+        encoded: &str,
+        normalized: &str,
+    ) -> AuthResult<()> {
+        let exec = self.exec();
+        let mut sql = crate::sql::Sql::with(exec.engine(), "UPDATE ");
+        sql.ident(Model::TABLE);
+        sql.push(" SET ");
+        sql.assign("metadata", normalized);
+        sql.push(" WHERE ");
+        sql.compare(Model::TABLE, "id", " = ", id);
+        sql.push(" AND ");
+        sql.compare(Model::TABLE, "metadata", " = ", encoded);
+        _ = exec.execute(sql).await?;
+        Ok(())
+    }
+
     async fn delete_api_key(&self, id: &str) -> AuthResult<()> {
         self.exec()
             .execute(model::delete_by_id::<Model>(self.exec(), id))

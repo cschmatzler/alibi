@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(super) struct OrganizationBilling {
-    pub subscriptions: StripeSubscriptions,
+    pub subscriptions: Option<StripeSubscriptions>,
     pub api: Arc<dyn StripeApi>,
 }
 
@@ -60,8 +60,11 @@ impl OrganizationBilling {
         {
             return Ok(Some(id.into()));
         }
-        let store = self.subscriptions.store(ctx)?;
-        if store.supports_stripe_customer_links() {
+        let store = match &self.subscriptions {
+            Some(subscriptions) => Some(subscriptions.store(ctx)?),
+            None => ctx.database.stripe_subscriptions(),
+        };
+        if let Some(store) = store.filter(|store| store.supports_stripe_customer_links()) {
             return Ok(store
                 .stripe_customer_id(&organization.id, true)
                 .await?
@@ -153,6 +156,9 @@ impl OrganizationBilling {
         ctx: &AuthContext<S>,
         organization_id: &str,
     ) -> AuthResult<()> {
+        let Some(subscriptions) = &self.subscriptions else {
+            return Ok(());
+        };
         let Some(organization) = ctx.database.get_organization_by_id(organization_id).await? else {
             return Ok(());
         };
@@ -163,11 +169,11 @@ impl OrganizationBilling {
             .database
             .count_organization_members(organization_id)
             .await?;
-        let plans = self.subscriptions.plans().await?;
+        let plans = subscriptions.plans().await?;
         if !plans.iter().any(|plan| plan.seat_price_id.is_some()) {
             return Ok(());
         }
-        let store = self.subscriptions.store(ctx)?;
+        let store = subscriptions.store(ctx)?;
         let local = store.list_active_subscriptions(organization_id, 1).await?;
         let Some(local) = local
             .first()

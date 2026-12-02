@@ -278,6 +278,14 @@ async fn cloudflare_d1_guards_combined_usage_and_batches_stripe_schema()
             pool.clone(),
         );
         store.migrate().await?;
+        store.migrate_stripe_customer_columns(true).await?;
+        store.migrate_stripe_customer_columns(true).await?;
+        let subscription = binding
+            .query(D1Statement::new(
+                "SELECT name FROM sqlite_schema WHERE name = 'subscription'",
+            ))
+            .await?;
+        assert!(subscription.results.is_empty());
         let (first, second) = tokio::join!(store.migrate_stripe(true), store.migrate_stripe(true));
         first?;
         second?;

@@ -21,6 +21,18 @@ pub trait ApiKeyStore: Send + Sync {
         Ok(Some(limit.collect(rows.into_iter())))
     }
     async fn update_api_key(&self, id: &str, update: UpdateApiKey) -> AuthResult<ApiKey>;
+    /// Re-encode legacy metadata if the stored bytes still match the value read.
+    /// This does not update the key timestamp or any secondary storage.
+    async fn repair_api_key_metadata(
+        &self,
+        _id: &str,
+        _encoded: &str,
+        _normalized: &str,
+    ) -> AuthResult<()> {
+        Err(AuthError::not_implemented(
+            "API key metadata repair is unavailable",
+        ))
+    }
     async fn delete_api_key(&self, id: &str) -> AuthResult<()>;
     async fn delete_expired_api_keys(&self) -> AuthResult<usize>;
 
