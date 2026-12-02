@@ -373,7 +373,7 @@ impl OAuthClientStore for MongoAdapter {
         {
             Ok(_) => Ok(true),
             Err(MongoError::Driver(error))
-                if matches!(server_failure(&error), Some((11000, _))) =>
+                if matches!(server_failure(&error), Some((11000 | 11001, _))) =>
             {
                 Ok(false)
             }

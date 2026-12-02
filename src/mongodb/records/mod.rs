@@ -47,7 +47,9 @@ impl From<MongoError> for AuthError {
         let database = match error {
             MongoError::Driver(driver) => {
                 let error = match server_failure(&driver) {
-                    Some((11000, _)) => DatabaseError::Constraint("duplicate MongoDB key".into()),
+                    Some((11000 | 11001, _)) => {
+                        DatabaseError::Constraint("duplicate key in MongoDB".into())
+                    }
                     Some((code, _)) => {
                         DatabaseError::Query(format!("MongoDB command failed ({code})"))
                     }
@@ -167,4 +169,29 @@ fn decode_record<T: DeserializeOwned>(row: Document) -> alibi_core::AuthResult<T
     let mut fields = js_object(row);
     fields.retain(|_, value| !value.is_undefined());
     Ok(T::deserialize(JsValue::Object(fields))?)
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+    use ::mongodb::bson::{deserialize_from_document, doc};
+    use ::mongodb::error::{CommandError, ErrorKind};
+
+    #[test]
+    fn duplicate_key_detection_uses_the_driver_code() {
+        for (code, message, unique) in [
+            (11000, "insert failed", true),
+            (11001, "update failed", true),
+            (
+                121,
+                "document failed validation for field duplicate key",
+                false,
+            ),
+        ] {
+            let command: CommandError =
+                deserialize_from_document(doc! { "code": code, "errmsg": message }).unwrap();
+            let error = AuthError::from(MongoError::Driver(ErrorKind::Command(command).into()));
+            assert_eq!(error.is_unique_violation(), unique, "MongoDB code {code}");
+        }
+    }
 }

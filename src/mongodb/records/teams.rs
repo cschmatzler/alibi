@@ -181,7 +181,7 @@ impl MongoOperations<'_> {
             Ok(member) => decode_member(member).map(|row| Some(AddTeamMemberResult::Added(row))),
             Err(error) if standalone => {
                 self.release_team_seats(team, 1).await?;
-                if matches!(&error, MongoError::Driver(driver) if matches!(server_failure(driver), Some((11000, _))))
+                if matches!(&error, MongoError::Driver(driver) if matches!(server_failure(driver), Some((11000 | 11001, _))))
                     && let Some(member) = self.find_team_membership(team, user, key).await?
                 {
                     return Ok(Some(AddTeamMemberResult::Existing(member)));
