@@ -70,6 +70,11 @@ pub(super) async fn start() -> Peer {
                         && form.get("client_assertion").is_some_and(|assertion| {
                             verify_client_assertion(assertion, &format!("{issuer}/token-jwt"))
                         })
+                } else if uri.path() == "/token-basic" {
+                    authorization
+                        == Some(
+                            "Basic ZW50ZXJwcmlzZS1jbGllbnQ6cCU0MHNzK3dvcmQrJTNBKyVGMCU5RiU5NCU5MSUyQiUyMSo=",
+                        )
                 } else {
                     authorization == Some("Basic ZW50ZXJwcmlzZS1jbGllbnQ6c3RvcmVkLXNlY3JldA==")
                         || (uri.path() == "/oauth/token"
@@ -171,7 +176,8 @@ pub(super) async fn start() -> Peer {
         .route("/oauth/authorize", authorize_handler)
         .route("/token", token_handler.clone())
         .route("/oauth/token", token_handler.clone())
-        .route("/token-jwt", token_handler)
+        .route("/token-jwt", token_handler.clone())
+        .route("/token-basic", token_handler)
         .route("/userinfo", userinfo_handler.clone())
         .route("/api/v4/user", userinfo_handler)
         .route(

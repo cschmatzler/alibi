@@ -2,7 +2,14 @@ import { Cookie } from "tough-cookie";
 import { expect } from "vitest";
 
 import { compatScenario } from "../../../support/scenario";
-for (const mode of ["default", "shared", "default-pkce", "discovery", "runtime-discovery"]) {
+for (const mode of [
+  "default",
+  "shared",
+  "default-pkce",
+  "discovery",
+  "runtime-discovery",
+  "form-basic",
+]) {
   compatScenario(
     `SSO ${mode} callback redeems a real PKCE code and creates a usable session`,
     async (ctx) => {
@@ -39,14 +46,14 @@ for (const mode of ["default", "shared", "default-pkce", "discovery", "runtime-d
           domain: "example.test",
           oidcConfig: {
             clientId: "enterprise-client",
-            clientSecret: "stored-secret",
+            clientSecret: mode === "form-basic" ? "p@ss word : 🔑+!*" : "stored-secret",
             skipDiscovery: true,
             ...(mode === "default-pkce" || mode === "discovery" || mode === "runtime-discovery"
               ? {}
               : { pkce: true }),
             scopes: ["openid", "email"],
             authorizationEndpoint: `${idp.base}/authorize`,
-            tokenEndpoint: `${idp.base}/token`,
+            tokenEndpoint: `${idp.base}/${mode === "form-basic" ? "token-basic" : "token"}`,
             userInfoEndpoint: `${idp.base}/userinfo`,
             jwksEndpoint: `${idp.base}/jwks`,
           },
@@ -263,7 +270,11 @@ for (const mode of ["default", "shared", "default-pkce", "discovery", "runtime-d
           ? `${ctx.baseURL}/api/auth/sso/callback`
           : `${ctx.baseURL}/api/auth/sso/callback/callback-provider`,
       );
-      expect(exchanges[0].authorization).toBe("Basic ZW50ZXJwcmlzZS1jbGllbnQ6c3RvcmVkLXNlY3JldA==");
+      expect(exchanges[0].authorization).toBe(
+        mode === "form-basic"
+          ? "Basic ZW50ZXJwcmlzZS1jbGllbnQ6cCU0MHNzK3dvcmQrJTNBKyVGMCU5RiU5NCU5MSUyQiUyMSo="
+          : "Basic ZW50ZXJwcmlzZS1jbGllbnQ6c3RvcmVkLXNlY3JldA==",
+      );
       const replay = await control(input);
       expect(replay.status).toBe(302);
       expect(replay.headers.get("location")).toContain("error=state_mismatch");

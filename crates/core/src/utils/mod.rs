@@ -10,6 +10,7 @@ pub mod ip;
 pub mod javascript;
 pub mod json;
 pub mod jwe;
+pub mod oauth_basic;
 pub mod password;
 pub mod redirect_uri;
 pub mod sessions;

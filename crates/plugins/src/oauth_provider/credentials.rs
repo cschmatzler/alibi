@@ -2,6 +2,7 @@
 use alibi_core::endpoint::EndpointResponse;
 use alibi_core::session::SessionRequest;
 use alibi_core::store::{OAuthClient, OAuthTokenKind};
+use alibi_core::utils::oauth_basic::decode_basic_credentials;
 use alibi_core::{AuthContext, AuthResult, AuthSchema};
 use serde_json::Value;
 pub(super) struct Credentials {
@@ -209,9 +210,7 @@ fn from_normalized(
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("Basic"))
             && header.as_bytes().get(5) == Some(&b' ')
         {
-            let Some((id, value)) =
-                decode_basic(header.get(6..).unwrap_or_default().trim_start_matches(' '))
-            else {
+            let Ok((id, value)) = decode_basic_credentials(header) else {
                 return header_denial(
                     401,
                     "invalid_client",
@@ -282,39 +281,6 @@ fn authorization_scheme(header: &str) -> Option<&str> {
         return None;
     }
     Some(scheme)
-}
-fn decode_basic(encoded: &str) -> Option<(String, String)> {
-    // Match @better-auth/utils: select the alphabet from the whole input, stop
-    // at the first padding character, and discard leftover bits without checks.
-    let alphabet = if encoded.contains('-') || encoded.contains('_') {
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-    } else {
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    };
-    let mut buffer = 0_u32;
-    let mut bits = 0_u8;
-    let mut bytes = Vec::new();
-    for byte in encoded.bytes().take_while(|byte| *byte != b'=') {
-        let value = alphabet.iter().position(|candidate| *candidate == byte)?;
-        buffer = (buffer << 6) | u32::try_from(value).ok()?;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            bytes.push(u8::try_from((buffer >> bits) & 255).ok()?);
-        }
-    }
-    let decoded = String::from_utf8_lossy(&bytes);
-    let decoded = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
-    let (id, secret) = decoded.split_once(':')?;
-    if id.is_empty() || secret.is_empty() {
-        return None;
-    }
-    Some((decode_form_value(id)?, decode_form_value(secret)?))
-}
-fn decode_form_value(raw: &str) -> Option<String> {
-    url::form_urlencoded::parse(format!("v={raw}").as_bytes())
-        .next()
-        .map(|(_, value)| value.into_owned())
 }
 
 impl Credentials {

@@ -134,3 +134,56 @@ compatScenario(
     return observed;
   },
 );
+
+const basicCredentials = await pinnedPureTests(
+  "packages/core/src/oauth2/basic-credentials.test.ts",
+  "9f202118cd9a6e85f5133624e2b226ad2ba42593de5ac688516d7d70dd026ecb",
+  { "./basic-credentials": ["encodeBasicCredentials", "decodeBasicCredentials"] },
+);
+
+function basicBindings(observe: (probe: OAuthRequestProbe) => unknown) {
+  return {
+    expect,
+    encodeBasicCredentials: (id: string, secret: string) =>
+      observe({ operation: "encodeBasic", id, secret }) as string,
+    decodeBasicCredentials(header: string) {
+      const result = observe({ operation: "decodeBasic", header }) as
+        | { clientId: string; clientSecret: string }
+        | { error: string };
+      if ("error" in result) throw new Error(result.error);
+      return result;
+    },
+  };
+}
+
+const basicProbes = new Map<string, OAuthRequestProbe>();
+const basicEdgeCases = ["Basic YTpi=\n", "Basic YTpi=‑", "Basic ×", "Basic 77u/YTpi"] as const;
+
+beforeAll(async () => {
+  const published = await publishedOAuthRequestValues();
+  const collect = (probe: OAuthRequestProbe) => {
+    basicProbes.set(JSON.stringify(probe), probe);
+    return published(probe);
+  };
+  for (const header of basicEdgeCases) collect({ operation: "decodeBasic", header });
+  basicCredentials.run(basicBindings(collect), { record: false });
+});
+
+compatScenario("the pinned Basic credential assertions pass for both runtimes", async (ctx) => {
+  const response = await ctx.rawRequest({
+    path: "/api/auth/__test/oauth-request-values",
+    method: "POST",
+    json: [...basicProbes.values()],
+  });
+  expect(response.status).toBe(200);
+  const results = response.body as unknown[];
+  expect(results).toHaveLength(basicProbes.size);
+  const observations = new Map([...basicProbes.keys()].map((key, index) => [key, results[index]]));
+  const observe = (probe: OAuthRequestProbe) => {
+    const key = JSON.stringify(probe);
+    if (!observations.has(key)) throw new Error("Missing batched Basic credential observation");
+    return observations.get(key);
+  };
+  basicCredentials.run(basicBindings(observe));
+  return results;
+});

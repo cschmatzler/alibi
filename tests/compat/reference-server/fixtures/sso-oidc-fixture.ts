@@ -103,6 +103,7 @@ export async function ssoOidcFixture() {
       if (
         url.pathname === "/token" ||
         url.pathname === "/token-jwt" ||
+        url.pathname === "/token-basic" ||
         url.pathname === "/oauth/token"
       ) {
         const form = Object.fromEntries(new URLSearchParams(await request.text()));
@@ -117,11 +118,14 @@ export async function ssoOidcFixture() {
               form.client_assertion_type ===
                 "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" &&
               (await verifyClientAssertion(form.client_assertion!, url.toString()))
-            : request.headers.get("authorization") ===
-                "Basic ZW50ZXJwcmlzZS1jbGllbnQ6c3RvcmVkLXNlY3JldA==" ||
-              (url.pathname === "/oauth/token" &&
-                form.client_id === "enterprise-client" &&
-                form.client_secret === "stored-secret");
+            : url.pathname === "/token-basic"
+              ? request.headers.get("authorization") ===
+                "Basic ZW50ZXJwcmlzZS1jbGllbnQ6cCU0MHNzK3dvcmQrJTNBKyVGMCU5RiU5NCU5MSUyQiUyMSo="
+              : request.headers.get("authorization") ===
+                  "Basic ZW50ZXJwcmlzZS1jbGllbnQ6c3RvcmVkLXNlY3JldA==" ||
+                (url.pathname === "/oauth/token" &&
+                  form.client_id === "enterprise-client" &&
+                  form.client_secret === "stored-secret");
         if (
           !authenticated ||
           !stored ||

@@ -3986,6 +3986,56 @@
         "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:17410:17416",
         "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:17469:17506"
       ]
+    },
+    {
+      "id": "oauth-basic-credentials",
+      "claim": "Basic client credentials independently form-encode the ID and secret before Base64. The decoder accepts ASCII scheme casing and spaces, splits at the first colon, and reports malformed input.",
+      "upstream": [
+        {
+          "source": "git:packages/core/src/oauth2/basic-credentials.ts",
+          "kind": "export",
+          "name": "encodeBasicCredentials"
+        },
+        {
+          "source": "git:packages/core/src/oauth2/basic-credentials.ts",
+          "kind": "export",
+          "name": "decodeBasicCredentials"
+        },
+        {
+          "source": "git:packages/core/src/oauth2/basic-credentials.ts",
+          "kind": "source-file",
+          "name": "packages/core/src/oauth2/basic-credentials.ts"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/oauth2/basic-credentials.mjs",
+          "kind": "export",
+          "name": "encodeBasicCredentials"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/oauth2/basic-credentials.mjs",
+          "kind": "export",
+          "name": "decodeBasicCredentials"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/oauth2/basic-credentials.d.mts",
+          "kind": "export",
+          "name": "encodeBasicCredentials"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/oauth2/basic-credentials.d.mts",
+          "kind": "export",
+          "name": "decodeBasicCredentials"
+        }
+      ],
+      "scenarios": [
+        "the pinned Basic credential assertions pass for both runtimes"
+      ],
+      "mutations": [
+        "npm:@better-auth/core/dist/oauth2/basic-credentials.mjs#negate-condition:2185:2191",
+        "npm:@better-auth/core/dist/oauth2/basic-credentials.mjs#negate-condition:2411:2432",
+        "npm:@better-auth/core/dist/oauth2/basic-credentials.mjs#negate-condition:2633:2665",
+        "npm:@better-auth/core/dist/oauth2/basic-credentials.mjs#negate-condition:778:794"
+      ]
     }
   ]
 }

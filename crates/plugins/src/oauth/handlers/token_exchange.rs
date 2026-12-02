@@ -7,6 +7,7 @@ use crate::oauth::providers::OAuthUserInfoRequest;
 use crate::oauth::providers::OAuthUserInfoResponse;
 use alibi_core::AuthError;
 use alibi_core::AuthResult;
+use alibi_core::utils::oauth_basic::encode_basic_credentials;
 use base64::Engine;
 use chrono::Utc;
 pub(in crate::oauth) async fn refresh_tokens_via_provider(
@@ -262,21 +263,12 @@ pub(in crate::oauth::handlers) async fn provider_token_request(
                         "client_secret_basic token endpoint authentication cannot be combined with client_secret body parameters",
                     ));
                 }
-                let encode = |value: &str| {
-                    url::form_urlencoded::Serializer::new(String::new())
-                        .append_key_only(value)
-                        .finish()
-                };
-                let credentials = base64::engine::general_purpose::STANDARD.encode(format!(
-                    "{}:{}",
-                    encode(&provider.client_id),
-                    encode(&provider.client_secret)
-                ));
+                let credentials =
+                    encode_basic_credentials(&provider.client_id, &provider.client_secret);
                 let mut value =
-                    reqwest::header::HeaderValue::from_str(&format!("Basic {credentials}"))
-                        .map_err(|error| {
-                            AuthError::config(format!("Invalid client credentials: {error}"))
-                        })?;
+                    reqwest::header::HeaderValue::from_str(&credentials).map_err(|error| {
+                        AuthError::config(format!("Invalid client credentials: {error}"))
+                    })?;
                 value.set_sensitive(true);
                 // Replace, rather than append to, a configured Authorization header.
                 let mut headers = reqwest::header::HeaderMap::new();

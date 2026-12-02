@@ -4,6 +4,7 @@ use alibi::plugins::oauth_provider::request_values::{
     search_params_to_query, signed_query_issued_at,
 };
 use alibi::utils::json::JsValue;
+use alibi::utils::oauth_basic::{decode_basic_credentials, encode_basic_credentials};
 use axum::{Json, Router, routing::post};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -59,6 +60,13 @@ enum Probe {
     AuthTime {
         value: ClockInput,
     },
+    EncodeBasic {
+        id: String,
+        secret: String,
+    },
+    DecodeBasic {
+        header: String,
+    },
 }
 
 fn observe(probe: Probe) -> Value {
@@ -85,6 +93,11 @@ fn observe(probe: Probe) -> Value {
         }
         Probe::Normalize { value } => json!(normalize_timestamp_millis(&JsValue::from(value))),
         Probe::AuthTime { value } => json!(resolve_session_auth_time_millis(&JsValue::from(value))),
+        Probe::EncodeBasic { id, secret } => json!(encode_basic_credentials(&id, &secret)),
+        Probe::DecodeBasic { header } => match decode_basic_credentials(&header) {
+            Ok((id, secret)) => json!({"clientId": id, "clientSecret": secret}),
+            Err(error) => json!({"error": error}),
+        },
     }
 }
 

@@ -11,6 +11,7 @@ use crate::oauth::{
 };
 use alibi_core::utils::{
     cookie_utils::{create_clear_cookie, verify_cookie_value},
+    oauth_basic::encode_basic_credentials,
     url::append_query_params,
 };
 use alibi_core::{OAuthStateStrategy, RequestMeta, session::SessionRequest};
@@ -263,7 +264,12 @@ impl SsoPlugin {
                 form.push(("client_id".into(), client_id.into()));
                 form.push(("client_secret".into(), secret.into()));
             } else {
-                grant = grant.basic_auth(client_id, Some(secret));
+                let mut credentials = reqwest::header::HeaderValue::from_str(
+                    &encode_basic_credentials(client_id, secret),
+                )
+                .map_err(|error| AuthError::internal(error.to_string()))?;
+                credentials.set_sensitive(true);
+                grant = grant.header(reqwest::header::AUTHORIZATION, credentials);
             }
             let raw = grant
                 .form(&form)

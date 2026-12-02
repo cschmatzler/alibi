@@ -1,3 +1,5 @@
+import { decodeBasicCredentials, encodeBasicCredentials } from "@better-auth/core/oauth2";
+
 export type ClockInput =
   | { kind: "undefined" | "nan" }
   | { kind: "date"; millis: number }
@@ -9,7 +11,9 @@ export type OAuthRequestProbe =
   | { operation: "removePrompt"; pairs: Pairs; prompt: string }
   | { operation: "issuedAt"; query: string }
   | { operation: "fresh"; value: ClockInput; issuedAt: number | null }
-  | { operation: "normalize" | "authTime"; value: ClockInput };
+  | { operation: "normalize" | "authTime"; value: ClockInput }
+  | { operation: "encodeBasic"; id: string; secret: string }
+  | { operation: "decodeBasic"; header: string };
 
 function fromClock(input: ClockInput) {
   switch (input.kind) {
@@ -72,6 +76,14 @@ export async function publishedOAuthRequestValues() {
         return clockResult(normalizeTimestampValue(fromClock(probe.value)));
       case "authTime":
         return clockResult(resolveSessionAuthTime(fromClock(probe.value)));
+      case "encodeBasic":
+        return encodeBasicCredentials(probe.id, probe.secret);
+      case "decodeBasic":
+        try {
+          return decodeBasicCredentials(probe.header);
+        } catch (error) {
+          return { error: (error as Error).message };
+        }
     }
   };
 }
