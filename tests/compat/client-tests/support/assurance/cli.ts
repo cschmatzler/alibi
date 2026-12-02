@@ -450,6 +450,20 @@ ${cliBuild.stderr}`);
           `Reduced ${original.actions.length} actions to ${reduced.actions.length}; ${reduced.attempts} attempts${reduced.exhausted ? " (budget exhausted)" : ""}`,
         );
       } else {
+        const executionPath = join(directory, "execution.json");
+        const execution = { suite, mode, candidate, controls };
+        const requireCandidateUnchanged = async () => {
+          if (
+            candidate &&
+            ((await fileDigest(candidate.executable)) !== candidate.sha256 ||
+              (await candidateSourceDigest()) !== candidate.sourceDigest)
+          ) {
+            throw new Error("Rust build inputs or executable changed during execution");
+          }
+        };
+        await requireCandidateUnchanged();
+        await writeJSON(executionPath, execution);
+
         let campaign: Campaign | undefined;
 
         if (
@@ -457,6 +471,7 @@ ${cliBuild.stderr}`);
           !values["skip-mutations"] &&
           cleanSuite(suite)
         ) {
+          console.log("Baseline evidence saved. Starting mutation replay...");
           const owners = new Map(
             [
               ...Map.groupBy(
@@ -487,6 +502,8 @@ ${cliBuild.stderr}`);
               COMPAT_ASSURANCE_EXACT_JSON: values["verify-exact-json"] ? "1" : undefined,
             },
           });
+          await requireCandidateUnchanged();
+          await writeJSON(executionPath, { ...execution, campaign });
         }
 
         const report = assuranceReport(inventory, policy, suite, campaign, mode, {
@@ -495,21 +512,6 @@ ${cliBuild.stderr}`);
           candidateBuiltByRun: candidate?.builtByRun ?? false,
         });
 
-        if (
-          candidate &&
-          ((await fileDigest(candidate.executable)) !== candidate.sha256 ||
-            (await candidateSourceDigest()) !== candidate.sourceDigest)
-        ) {
-          throw new Error("Rust build inputs or executable changed during execution");
-        }
-
-        await writeJSON(join(directory, "execution.json"), {
-          suite,
-          campaign,
-          mode,
-          candidate,
-          controls,
-        });
         Object.assign(report, { candidate });
         await writeJSON(join(directory, "report.json"), report);
         console.log(
