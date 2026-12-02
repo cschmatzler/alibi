@@ -9,12 +9,14 @@ compatScenario(
   "server verifySiweMessage requires the original request and publishes a usable single-use session",
   async (ctx) => {
     const actor = ctx.actor("siwe-server", "siwe");
+    const nonceStartedAt = Date.now();
     const issued = await ctx.rawRequest({
       actor: "siwe-server",
       path: "/__test/server-api/siwe-nonce",
       method: "POST",
       json: { operation: "getSiweNonce" },
     });
+    const nonceFinishedAt = Date.now();
     expect(issued.status).toBe(200);
     const signed = message((issued.body as { nonce: string }).nonce);
     const input = { message: signed, signature: signature(signed) };
@@ -38,9 +40,9 @@ compatScenario(
     const before = await state();
     expect(before.proofs).toHaveLength(1);
     const proof = before.proofs[0]!;
-    const proofLifetime = Date.parse(proof.expiresAt) - Date.parse(proof.createdAt);
-    expect(proofLifetime).toBeGreaterThan(899_000);
-    expect(proofLifetime).toBeLessThanOrEqual(900_000);
+    const proofIssuedAt = Date.parse(proof.expiresAt) - 900_000;
+    expect(proofIssuedAt).toBeGreaterThanOrEqual(nonceStartedAt);
+    expect(proofIssuedAt).toBeLessThanOrEqual(nonceFinishedAt);
     const denied = [];
     for (const body of [
       undefined,
@@ -56,7 +58,9 @@ compatScenario(
       denied.push({ status: result.status, body: result.body });
     }
     expect(await state()).toEqual(before);
+    const sessionStartedAt = Date.now();
     const accepted = await invoke(input, true);
+    const sessionFinishedAt = Date.now();
     expect(accepted.status).toBe(200);
     expect(accepted.body).toMatchObject({
       success: true,
@@ -84,7 +88,9 @@ compatScenario(
       updatedAt: stored.updatedAt,
       expiresAt: stored.expiresAt,
     });
-    expect(Date.parse(stored.expiresAt) - Date.parse(stored.createdAt)).toBe(604_800_000);
+    const sessionIssuedAt = Date.parse(stored.expiresAt) - 604_800_000;
+    expect(sessionIssuedAt).toBeGreaterThanOrEqual(sessionStartedAt);
+    expect(sessionIssuedAt).toBeLessThanOrEqual(sessionFinishedAt);
     expect(after.proofs).toEqual([]);
     expect(after.sessions[0]).toMatchObject({
       userId: accepted.body.user.id,

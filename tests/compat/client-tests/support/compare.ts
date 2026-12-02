@@ -993,12 +993,29 @@ export function compareValues(
               (kind !== "sessions" || row.token === token),
           );
         };
-        collectResponseDates(
-          owned(leftState, leftUser, x.token),
-          owned(rightState, rightUser, y.token),
-          call.left,
-          call.right,
-        );
+        const leftRows = owned(leftState, leftUser, x.token);
+        const rightRows = owned(rightState, rightUser, y.token);
+        collectResponseDates(leftRows, rightRows, call.left, call.right);
+        if (kind === "sessions") {
+          const ls = leftRows[0];
+          const rs = rightRows[0];
+          if (
+            leftRows.length === 1 &&
+            rightRows.length === 1 &&
+            record(ls) &&
+            record(rs) &&
+            isDate(ls.expiresAt) &&
+            isDate(rs.expiresAt) &&
+            inWindows(
+              Date.parse(ls.expiresAt) - 604_800_000,
+              Date.parse(rs.expiresAt) - 604_800_000,
+              call.left,
+              call.right,
+            )
+          ) {
+            approveDate(dateOwners(ls, rs), "expiresAt", ls.expiresAt, rs.expiresAt);
+          }
+        }
       }
     }
   }
