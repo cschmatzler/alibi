@@ -2019,6 +2019,16 @@
       ]
     },
     {
+      "id": "cimd-metadata-response-decoding",
+      "claim": "CIMD decodes JSON as UTF-8 before metadata validation. The media type gate uses JavaScript whitespace and ASCII suffix rules and reports the original header value when it rejects the document.",
+      "upstream": [
+        { "id": "npm:@better-auth/cimd/dist/index.mjs#branch:95:0" },
+        { "id": "npm:@better-auth/cimd/dist/index.mjs#branch:95:1" }
+      ],
+      "scenarios": ["CIMD decodes metadata like Fetch before validating and storing it"],
+      "mutations": ["npm:@better-auth/cimd/dist/index.mjs#negate-condition:15457:15496"]
+    },
+    {
       "id": "password-reset-delivery",
       "claim": "A reset request delivers the real token, follows the callback and changes persisted credentials.",
       "upstream": [

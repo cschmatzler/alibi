@@ -1,4 +1,7 @@
-use super::super::client_jwks::{FetchFailure as TransportKind, transport_failure};
+use super::super::client_jwks::{
+    FetchFailure as TransportKind, json_content_type, parse_json_response, response_header,
+    transport_failure,
+};
 use super::{CimdOptions, validate_cimd_metadata, validate_client_id_url};
 use crate::oauth_provider::{OAuthClientMetadata, OAuthClientMetadataFetchOptions};
 use alibi_core::utils::{datetime::parse_date_millis, javascript::trim};
@@ -8,7 +11,6 @@ use futures_util::FutureExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::{HashMap, HashSet},
-    sync::LazyLock,
     time::Duration,
 };
 
@@ -84,22 +86,8 @@ impl CacheHeaders {
     fn read(headers: &reqwest::header::HeaderMap) -> Self {
         let mut result = Headers::new();
         for name in CACHE_HEADERS {
-            let mut values = headers.get_all(name).iter().map(|value| {
-                value
-                    .as_bytes()
-                    .iter()
-                    .copied()
-                    .map(char::from)
-                    .collect::<String>()
-            });
-            if let Some(first) = values.next() {
-                let http_whitespace = [' ', '\t', '\r', '\n'];
-                let mut joined = first.trim_matches(http_whitespace).to_owned();
-                for value in values {
-                    joined.push_str(", ");
-                    joined.push_str(value.trim_matches(http_whitespace));
-                }
-                result.append(name, joined);
+            if let Some(value) = response_header(headers, name) {
+                result.append(name, value);
             }
         }
         Self(result)
@@ -333,21 +321,12 @@ async fn read_response(
             ));
         }
     }
-    static JSON_CONTENT_TYPE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        #[expect(clippy::expect_used, reason = "constant CIMD content-type grammar")]
-        regex::Regex::new(r"(?i)^application/(?:[-\w.]+\+)?json\s*(?:;|$)")
-            .expect("valid media type grammar")
-    });
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if !JSON_CONTENT_TYPE.is_match(content_type) {
+    let content_type = response_header(response.headers(), "content-type").unwrap_or_default();
+    if !json_content_type(&content_type) {
         let label = if content_type.is_empty() {
             "(none)"
         } else {
-            content_type
+            &content_type
         };
         return Err(FetchFailure::rejected(format!(
             "Metadata document must be JSON (got Content-Type \"{label}\")"
@@ -368,7 +347,7 @@ async fn read_response(
         }
         body.extend_from_slice(&chunk);
     }
-    let raw = serde_json::from_slice(&body)
+    let raw = parse_json_response(&body)
         .map_err(|_| FetchFailure::rejected("Metadata document is not valid JSON"))?;
     let verified = validate_cimd_metadata(client_id, &raw, &options.validation)
         .map_err(FetchFailure::rejected)?;

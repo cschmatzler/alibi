@@ -203,6 +203,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "http",
+ "hyper",
  "icu_collator",
  "indexmap 2.14.2",
  "jsonwebtoken",

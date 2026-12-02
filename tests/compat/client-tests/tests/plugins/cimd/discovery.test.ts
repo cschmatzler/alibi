@@ -9,21 +9,25 @@ const lastModified = "Tue, 02 Jan 2024 00:00:00 GMT";
 
 type CacheReply = { status?: number; headers: Record<string, string> };
 
-function freshnessClient(baseURL: string, origin: string, replies: CacheReply[], mount = provider) {
-  const plan = Buffer.from(JSON.stringify(replies)).toString("base64url");
-  const id = `${origin}/freshness/${plan}`;
+function authorizationURL(baseURL: string, clientId: string, mount = provider) {
   const query = new URLSearchParams({
     response_type: "code",
-    client_id: id,
+    client_id: clientId,
     redirect_uri: redirect,
     scope: "openid",
     code_challenge: "a".repeat(43),
     code_challenge_method: "S256",
   });
+  return `${baseURL}${mount}/oauth2/authorize?${query}`;
+}
+
+function freshnessClient(baseURL: string, origin: string, replies: CacheReply[], mount = provider) {
+  const plan = Buffer.from(JSON.stringify(replies)).toString("base64url");
+  const id = `${origin}/freshness/${plan}`;
   return {
     id,
     authorize: () =>
-      fetch(`${baseURL}${mount}/oauth2/authorize?${query}`, {
+      fetch(authorizationURL(baseURL, id, mount), {
         redirect: "manual",
         headers: { accept: "application/json" },
       }),
@@ -225,15 +229,7 @@ compatScenario("CIMD applies metadata fetch policy and the declared size limit",
     ["policy-denied", "client_id URL is not permitted by the server's fetch policy"],
   ] as const) {
     const clientId = `${origin}/${kind}`;
-    const query = new URLSearchParams({
-      response_type: "code",
-      client_id: clientId,
-      redirect_uri: redirect,
-      scope: "openid",
-      code_challenge: "a".repeat(43),
-      code_challenge_method: "S256",
-    });
-    const response = await fetchRequest(`${ctx.baseURL}${provider}/oauth2/authorize?${query}`, {
+    const response = await fetchRequest(authorizationURL(ctx.baseURL, clientId), {
       redirect: "manual",
       headers: { accept: "application/json" },
     });
@@ -257,6 +253,54 @@ compatScenario("CIMD applies metadata fetch policy and the declared size limit",
       requests: kind === "policy-denied" ? [] : [{ etag: null, redirect: "manual" }],
     });
   }
+});
+
+compatScenario("CIMD decodes metadata like Fetch before validating and storing it", async (ctx) => {
+  const actor = ctx.actor("cimd-response-decoding");
+  const cases = [
+    { path: "bom", name: "CIMD App" },
+    { path: "invalid-utf8", name: "broken \ufffd" },
+    { path: "nonfinite", name: "CIMD App" },
+    { path: "suffix", name: "CIMD App" },
+    { path: "malformed", error: "Metadata document is not valid JSON" },
+    { path: "non-ascii-suffix", contentType: "application/caf\xe9+json" },
+    { path: "non-whitespace", contentType: "application/json\x85" },
+    { path: "duplicate-type", contentType: "application/json, application/json" },
+  ];
+  const observed = [];
+  for (const [index, fixture] of cases.entries()) {
+    const origin = `https://${index}-${ctx.uniqueToken("decode")}.cimd-client.example`;
+    const id = `${origin}/parse-${fixture.path}`;
+    const response = await actor.fetch(authorizationURL(ctx.baseURL, id), {
+      redirect: "manual",
+      headers: { accept: "application/json" },
+    });
+    const result = await response.json();
+    let error = fixture.error;
+    if (fixture.contentType) {
+      error = `Metadata document must be JSON (got Content-Type "${fixture.contentType}")`;
+    }
+    expect(response.status, fixture.path).toBe(error ? 400 : 200);
+    if (error) {
+      expect(result, fixture.path).toEqual({ error: "invalid_client", error_description: error });
+    } else {
+      expect(result.redirect).toBe(true);
+      expect(new URL(result.url, ctx.baseURL).searchParams.get("client_id")).toBe(id);
+    }
+    const state = await actor.fetch(
+      `${ctx.baseURL}/__test/cimd/discovery-state?clientId=${encodeURIComponent(id)}`,
+    );
+    expect(state.status).toBe(200);
+    const snapshot = await state.json();
+    expect(snapshot, fixture.path).toEqual({
+      stored: !error,
+      requests: [{ etag: null, redirect: "manual" }],
+      events: error ? [] : ["created"],
+      clientName: fixture.name ?? null,
+    });
+    observed.push({ path: fixture.path, status: response.status, error: result.error, snapshot });
+  }
+  return observed;
 });
 
 compatScenario(

@@ -350,10 +350,14 @@ pub(super) async fn refetch(
         .await?
         .ok())
 }
-struct AbortTimer(tokio::task::JoinHandle<()>);
+struct AbortTimer {
+    task: tokio::task::JoinHandle<()>,
+    sender: watch::Sender<bool>,
+}
 impl Drop for AbortTimer {
     fn drop(&mut self) {
-        self.0.abort();
+        _ = self.sender.send(true);
+        self.task.abort();
     }
 }
 async fn fetch(
@@ -361,10 +365,12 @@ async fn fetch(
     transport: Option<Arc<dyn OAuthClientMetadataResourceFetch>>,
 ) -> FetchResult {
     let (signal, sender) = metadata_fetch_abort_signal();
-    let _timer = AbortTimer(tokio::spawn(async move {
+    let deadline = sender.clone();
+    let task = tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        _ = sender.send(true);
-    }));
+        _ = deadline.send(true);
+    });
+    let _timer = AbortTimer { task, sender };
     let mut response = if let Some(transport) = transport {
         let mut headers = Headers::new();
         _ = headers.insert("accept", "application/json");
@@ -405,13 +411,13 @@ async fn fetch(
     if status != 200 {
         return Err(FetchFailure::Rejected);
     }
-    let Some(content_type) = header(&response.response, "content-type") else {
+    let Some(content_type) = response_header(response.response.headers(), "content-type") else {
         return Err(FetchFailure::Rejected);
     };
     if !json_content_type(&content_type) {
         return Err(FetchFailure::Rejected);
     }
-    if header(&response.response, "content-length")
+    if response_header(response.response.headers(), "content-length")
         .as_deref()
         .and_then(alibi_core::utils::javascript::string_to_number)
         .is_some_and(|length| length.is_finite() && length > 65_536.0)
@@ -419,22 +425,22 @@ async fn fetch(
         return Err(FetchFailure::Rejected);
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .response
-        .chunk()
-        .await
-        .map_err(|error| transport_failure(&error, signal.aborted()))?
-    {
+    loop {
+        let chunk = tokio::select! {
+            biased;
+            () = signal.cancelled() => return Err(FetchFailure::Transient),
+            chunk = response.response.chunk() => chunk,
+        };
+        let Some(chunk) = chunk.map_err(|error| transport_failure(&error, signal.aborted()))?
+        else {
+            break;
+        };
         if bytes.len().saturating_add(chunk.len()) > MAX_BYTES {
             return Err(FetchFailure::Rejected);
         }
         bytes.extend_from_slice(&chunk);
     }
-    let text = String::from_utf8_lossy(&bytes);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let Ok(parsed) =
-        alibi_core::utils::json::parse_value(text).and_then(|value| value.to_json_value())
-    else {
+    let Ok(parsed) = parse_json_response(&bytes) else {
         return Err(FetchFailure::Invalid);
     };
     let valid = parsed
@@ -453,6 +459,9 @@ pub(super) fn transport_failure(
         if error
             .downcast_ref::<reqwest::Error>()
             .is_some_and(reqwest::Error::is_timeout)
+            || error
+                .downcast_ref::<hyper::Error>()
+                .is_some_and(hyper::Error::is_incomplete_message)
             || error.downcast_ref::<std::io::Error>().is_some_and(|error| {
                 use std::io::ErrorKind;
                 matches!(
@@ -497,32 +506,22 @@ pub(super) fn transport_failure(
     }
     FetchFailure::Transport
 }
-fn header(response: &reqwest::Response, name: &str) -> Option<String> {
-    let values = response
-        .headers()
+pub(super) fn response_header(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
+    let values = headers
         .get_all(name)
         .iter()
         .map(|value| {
-            value.to_str().map_or_else(
-                |_| {
-                    value
-                        .as_bytes()
-                        .iter()
-                        .map(|byte| char::from(*byte))
-                        .collect()
-                },
-                str::to_owned,
-            )
+            let value: String = value
+                .as_bytes()
+                .iter()
+                .map(|&byte| char::from(byte))
+                .collect();
+            value.trim_matches([' ', '\t', '\r', '\n']).to_owned()
         })
         .collect::<Vec<_>>();
-    (!values.is_empty()).then(|| {
-        values
-            .join(", ")
-            .trim_matches([' ', '\t', '\r', '\n'])
-            .to_owned()
-    })
+    (!values.is_empty()).then(|| values.join(", "))
 }
-fn json_content_type(value: &str) -> bool {
+pub(super) fn json_content_type(value: &str) -> bool {
     let value = value.to_ascii_lowercase();
     let Some(subtype) = value.strip_prefix("application/") else {
         return false;
@@ -539,4 +538,99 @@ fn json_content_type(value: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
         })
+}
+
+pub(super) fn parse_json_response(body: &[u8]) -> Result<Value, serde_json::Error> {
+    let text = String::from_utf8_lossy(body);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    alibi_core::utils::json::parse_value(text)?.to_json_value()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[derive(Debug)]
+    struct LocalTransport;
+
+    #[async_trait]
+    impl OAuthClientMetadataResourceFetch for LocalTransport {
+        async fn fetch(
+            &self,
+            uri: &str,
+            _options: OAuthClientMetadataFetchOptions,
+        ) -> AuthResult<OAuthClientMetadataFetchResponse> {
+            let response = reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
+                .get(uri)
+                .send()
+                .await
+                .unwrap();
+            Ok(OAuthClientMetadataFetchResponse {
+                response,
+                redirected: false,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stalled_response_body_is_a_transient_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(client.read_u8().await.unwrap());
+            }
+            client
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 128\r\n\r\n{")
+                .await
+                .unwrap();
+            assert_eq!(client.read(&mut [0_u8; 1]).await.unwrap(), 0);
+        });
+        let uri = format!("http://{address}/jwks");
+        let result = tokio::time::timeout(
+            Duration::from_secs(8),
+            fetch(&uri, Some(Arc::new(LocalTransport))),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(result, Err(FetchFailure::Transient)));
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_connection_closed_before_headers_is_transient() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(client.read_u8().await.unwrap());
+            }
+        });
+        let error = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://{address}/jwks"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            transport_failure(&error, false),
+            FetchFailure::Transient
+        ));
+        server.await.unwrap();
+    }
 }

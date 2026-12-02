@@ -102,6 +102,7 @@ impl OAuthClientMetadataResourceFetch for Fixture {
 
         let url = url::Url::parse(id).map_err(|error| AuthError::internal(error.to_string()))?;
         let lease_document = url.path().starts_with("/lease-");
+        let parse_case = url.path().strip_prefix("/parse-");
         let plan = url
             .path()
             .strip_prefix("/freshness/")
@@ -158,7 +159,7 @@ impl OAuthClientMetadataResourceFetch for Fixture {
         } else {
             200
         };
-        let body = if status == 200 {
+        let mut body = if status == 200 {
             let client_name = if lease_document {
                 format!("Lease revision {count}")
             } else {
@@ -174,9 +175,30 @@ impl OAuthClientMetadataResourceFetch for Fixture {
         } else {
             Vec::new()
         };
-        let mut response = axum::http::Response::builder()
-            .status(status)
-            .header("content-type", "application/json");
+        let mut response = axum::http::Response::builder().status(status);
+        let content_type: &[u8] = match parse_case {
+            Some("suffix") => b"Application/x._-v+JsOn\xa0; charset=utf-8",
+            Some("non-ascii-suffix") => b"application/caf\xe9+json",
+            Some("non-whitespace") => b"application/json\x85",
+            _ => b"application/json",
+        };
+        response = response.header("content-type", content_type);
+        match parse_case {
+            Some("bom") => drop(body.splice(..0, [0xef, 0xbb, 0xbf])),
+            Some("invalid-utf8") => {
+                _ = body.pop();
+                body.extend_from_slice(b",\"client_name\":\"broken \xff\"}");
+            }
+            Some("nonfinite") => {
+                _ = body.pop();
+                body.extend_from_slice(b",\"ignored\":1e400}");
+            }
+            Some("malformed") => body.truncate(body.len().saturating_sub(1)),
+            Some("duplicate-type") => {
+                response = response.header("content-type", "application/json")
+            }
+            _ => {}
+        }
         if let Some(reply) = reply {
             for (name, value) in &reply.headers {
                 response = response.header(name.as_str(), value.as_str());
@@ -316,6 +338,8 @@ pub(crate) async fn router(
                 if id.contains("/lease-") {
                     observation["policyWaiting"] =
                         json!(fixture.pending.lock().unwrap().contains_key(&id));
+                }
+                if id.contains("/lease-") || id.contains("/parse-") {
                     observation["clientName"] = client
                         .and_then(|client| client.metadata.get("client_name").cloned())
                         .unwrap_or_default();

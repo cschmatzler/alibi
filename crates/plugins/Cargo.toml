@@ -74,6 +74,7 @@ tracing = { workspace = true }
 
 # HTTP client
 http = { workspace = true }
+hyper = { version = "1", default-features = false }
 reqwest = { workspace = true }
 
 # URL

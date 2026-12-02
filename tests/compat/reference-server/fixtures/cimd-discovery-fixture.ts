@@ -119,17 +119,46 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
             if (reply?.status || (etag && id.endsWith("/revalidated"))) {
               return new Response(null, { status: reply?.status ?? 304, headers });
             }
-            return Response.json(
-              {
-                client_id:
-                  id.endsWith("/invalid") || terminal ? "https://wrong.example/client" : id,
-                client_name: leaseDocument ? `Lease revision ${trail.length}` : "CIMD App",
-                redirect_uris: [redirect],
-                token_endpoint_auth_method: "none",
-                scope: "openid",
-              },
-              { headers },
-            );
+            const document = {
+              client_id: id.endsWith("/invalid") || terminal ? "https://wrong.example/client" : id,
+              client_name: leaseDocument ? `Lease revision ${trail.length}` : "CIMD App",
+              redirect_uris: [redirect],
+              token_endpoint_auth_method: "none",
+              scope: "openid",
+            };
+            if (!path.startsWith("/parse-")) return Response.json(document, { headers });
+            let body = Buffer.from(JSON.stringify(document));
+            headers.set("Content-Type", "application/json");
+            switch (path) {
+              case "/parse-bom":
+                body = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body]);
+                break;
+              case "/parse-invalid-utf8":
+                body = Buffer.concat([
+                  body.subarray(0, -1),
+                  Buffer.from(',"client_name":"broken \xff"}', "latin1"),
+                ]);
+                break;
+              case "/parse-nonfinite":
+                body = Buffer.concat([body.subarray(0, -1), Buffer.from(',"ignored":1e400}')]);
+                break;
+              case "/parse-malformed":
+                body = body.subarray(0, -1);
+                break;
+              case "/parse-suffix":
+                headers.set("Content-Type", "Application/x._-v+JsOn\xa0; charset=utf-8");
+                break;
+              case "/parse-non-ascii-suffix":
+                headers.set("Content-Type", "application/caf\xe9+json");
+                break;
+              case "/parse-non-whitespace":
+                headers.set("Content-Type", "application/json\x85");
+                break;
+              case "/parse-duplicate-type":
+                headers.append("Content-Type", "application/json");
+                break;
+            }
+            return new Response(body, { headers });
           },
           onClientCreated: ({ clientMetadataDocument }) =>
             record(clientMetadataDocument.client_id, "created"),
@@ -165,12 +194,14 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
       model: "oauthClient",
       where: [{ field: "clientId", value: id }],
     });
+    const path = new URL(id).pathname;
     return Response.json({
       stored: row !== null,
       requests: requests.get(id) ?? [],
       events: events.get(id) ?? [],
-      ...(new URL(id).pathname.startsWith("/lease-")
-        ? { policyWaiting: pending.has(id), clientName: row?.name ?? null }
+      ...(path.startsWith("/lease-") ? { policyWaiting: pending.has(id) } : {}),
+      ...(path.startsWith("/lease-") || path.startsWith("/parse-")
+        ? { clientName: row?.name ?? null }
         : {}),
     });
   };
