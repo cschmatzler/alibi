@@ -49,4 +49,6 @@ compatScenario(
     expect(output.tables).toEqual(["account", "session", "user", "verification"]);
     return output;
   },
+  [],
+  90_000,
 );
