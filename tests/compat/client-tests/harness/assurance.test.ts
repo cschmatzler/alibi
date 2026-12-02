@@ -625,6 +625,7 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
     'it.each([["a"], ["b"]])("matrix %s", (argument) => {});',
     'it.each(["a", "b", "c"])("scalar %s", (argument) => {});',
     'it.each([new URLSearchParams({error: "one"}), new URLSearchParams()])("params %s", (argument) => {});',
+    'it.for([["a", true], ["b", false]] as const)("row %s", async ([label, value]) => {});',
     'const label = "fixed";',
     'it.each([{ label }, { label: "literal" }])("object $label", ({ label }) => {});',
   ].join("\n");
@@ -663,6 +664,7 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
     ["scalar %s", 3],
     ["params %s", 2],
     ["object $label", 2],
+    ["row %s", 2],
   ] as const) {
     const proof = nativeSuite.outcomes[0]!.pinnedTests.find((proof) => proof.id.endsWith(title))!;
     expect(proof.rows).toBe(rows);

@@ -557,9 +557,5 @@ fn custom_parts(value: &str, wildcard_pattern: bool) -> Option<(String, String, 
     } else {
         format!("/{}", segments.join("/"))
     };
-    Some((
-        scheme.to_ascii_lowercase(),
-        authority.to_ascii_lowercase(),
-        path,
-    ))
+    Some((scheme.to_ascii_lowercase(), authority.to_lowercase(), path))
 }

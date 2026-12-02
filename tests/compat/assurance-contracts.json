@@ -2019,6 +2019,21 @@
       ]
     },
     {
+      "id": "trusted-origin-pattern-admission",
+      "claim": "Trusted origins distinguish exact authorities, host and scheme wildcards, Unicode custom-scheme authorities, and normalized path boundaries. Relative paths require an explicit opt-in and retain separator checks.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/auth/trusted-origins.ts", "kind": "export", "name": "matchesOriginPattern" },
+        { "id": "npm:better-auth/dist/auth/trusted-origins.mjs#export:5599:5619:matchesOriginPattern" }
+      ],
+      "scenarios": ["Pinned trusted-origin assertions and Unicode authority patterns match"],
+      "mutations": [
+        "npm:better-auth/dist/auth/trusted-origins.mjs#negate-condition:5365:5436",
+        "npm:better-auth/dist/auth/trusted-origins.mjs#negate-condition:5104:5254",
+        "npm:better-auth/dist/auth/trusted-origins.mjs#negate-condition:1432:1448",
+        "npm:better-auth/dist/auth/trusted-origins.mjs#negate-condition:3503:3544"
+      ]
+    },
+    {
       "id": "cimd-metadata-response-decoding",
       "claim": "CIMD decodes JSON as UTF-8 before metadata validation. The media type gate uses JavaScript whitespace and ASCII suffix rules and reports the original header value when it rejects the document.",
       "upstream": [

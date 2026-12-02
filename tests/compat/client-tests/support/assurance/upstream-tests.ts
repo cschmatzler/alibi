@@ -321,6 +321,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
   allowedImports: Readonly<Record<string, readonly string[]>>,
   moduleHelpers: readonly string[] = [],
   select: (parts: readonly string[]) => boolean = () => true,
+  fixtureHelpers: readonly string[] = [],
 ) {
   const text = await readPinnedSourceFile(path, sha256);
   const parsed = parse(text, { sourceType: "module", plugins: ["typescript"] });
@@ -355,14 +356,24 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
           statement.specifiers.length &&
           statement.specifiers.every(
             (specifier) =>
-              specifier.type === "ImportSpecifier" &&
-              specifier.imported.type === "Identifier" &&
-              specifier.imported.name === specifier.local.name &&
-              allowed.includes(specifier.local.name),
+              (specifier.type === "ImportSpecifier" &&
+                specifier.imported.type === "Identifier" &&
+                specifier.imported.name === specifier.local.name &&
+                allowed.includes(specifier.local.name)) ||
+              (specifier.type === "ImportNamespaceSpecifier" &&
+                allowed.includes(`* as ${specifier.local.name}`)),
           )
         )
           continue;
         throw new Error(`Unsupported pure-suite import in ${path}`);
+      }
+      if (
+        suites.length === 0 &&
+        statement.type === "FunctionDeclaration" &&
+        statement.id &&
+        fixtureHelpers.includes(statement.id.name)
+      ) {
+        continue;
       }
       if (
         suites.length === 0 &&
@@ -431,12 +442,19 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
         callee.callee.object.type === "Identifier" &&
         callee.callee.object.name === "it" &&
         callee.callee.property.type === "Identifier" &&
-        callee.callee.property.name === "each" &&
-        callee.arguments[0]?.type === "ArrayExpression" &&
-        callee.arguments[0].elements.length > 0
+        ["each", "for"].includes(callee.callee.property.name)
       ) {
-        rows = callee.arguments[0].elements.map((row) => {
-          const args = row?.type === "ArrayExpression" ? row.elements : [row];
+        const spreadRow = callee.callee.property.name === "each";
+        const input = callee.arguments[0];
+        const matrix =
+          input?.type === "TSAsExpression" || input?.type === "TSSatisfiesExpression"
+            ? input.expression
+            : input;
+        if (matrix?.type !== "ArrayExpression" || !matrix.elements.length) {
+          throw new Error(`Unsupported pure-suite matrix for ${name} in ${path}`);
+        }
+        rows = matrix.elements.map((row) => {
+          const args = spreadRow && row?.type === "ArrayExpression" ? row.elements : [row];
           if (args.length !== body.params.length) {
             throw new Error(`Unsupported pure-suite row for ${name} in ${path}`);
           }

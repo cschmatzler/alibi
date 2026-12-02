@@ -175,13 +175,14 @@ function literalRowCount(call: Node): number | undefined {
   const { callee, arguments: args } = call;
   if (!node(callee) || callee.type !== "CallExpression" || !Array.isArray(args)) return;
   const member = callee.callee;
+  const method = node(member) && named(member.property);
   if (
     !node(member) ||
     member.type !== "MemberExpression" ||
     member.computed ||
     !node(member.object) ||
     member.object.type !== "Identifier" ||
-    named(member.property) !== "each" ||
+    (method !== "each" && method !== "for") ||
     !Array.isArray(callee.arguments) ||
     callee.arguments.length !== 1 ||
     args.length !== 2 ||
@@ -189,14 +190,17 @@ function literalRowCount(call: Node): number | undefined {
   ) {
     return;
   }
-  const [matrix] = callee.arguments;
+  const [input] = callee.arguments;
+  const matrix =
+    input?.type === "TSAsExpression" || input?.type === "TSSatisfiesExpression"
+      ? input.expression
+      : input;
   const callback = args[1];
   if (
     matrix?.type !== "ArrayExpression" ||
     !Array.isArray(matrix.elements) ||
     !matrix.elements.length ||
     callback?.type !== "ArrowFunctionExpression" ||
-    callback.async ||
     !Array.isArray(callback.params) ||
     !callback.params.length ||
     !callback.params.every(
@@ -210,7 +214,7 @@ function literalRowCount(call: Node): number | undefined {
   if (
     matrix.elements.every((row: unknown) => {
       if (!node(row) || row.type === "SpreadElement") return false;
-      const values = row.type === "ArrayExpression" ? row.elements : [row];
+      const values = method === "each" && row.type === "ArrayExpression" ? row.elements : [row];
       return (
         Array.isArray(values) &&
         values.length === width &&

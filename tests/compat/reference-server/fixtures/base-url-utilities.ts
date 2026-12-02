@@ -8,6 +8,7 @@ export type RequestSource = { url: string; headers: [string, string][] };
 export type BaseUrlProbe =
   | { operation: "trim"; value: string }
   | { operation: "matches"; host: string; pattern: string }
+  | { operation: "trusted"; url: string; patterns: string[]; allowRelativePaths: boolean }
   | { operation: "host"; source: RequestSource; trustProxy: boolean }
   | { operation: "protocol"; source: RequestSource; protocol?: Protocol; trustProxy: boolean }
   | {
@@ -67,6 +68,14 @@ export async function publishedBaseUrlUtilities() {
     ): string;
     trimTrailingSlashes(value: string): string;
   };
+  const originModule = new URL("./auth/trusted-origins.mjs", entry).href;
+  const { matchesOriginPattern } = (await import(/* @vite-ignore */ originModule)) as {
+    matchesOriginPattern(
+      url: string,
+      pattern: string,
+      settings: { allowRelativePaths: boolean },
+    ): boolean;
+  };
   return (probe: BaseUrlProbe) => {
     try {
       switch (probe.operation) {
@@ -74,6 +83,12 @@ export async function publishedBaseUrlUtilities() {
           return trimTrailingSlashes(probe.value);
         case "matches":
           return matchesHostPattern(probe.host, probe.pattern);
+        case "trusted":
+          return ["http://localhost:3000", ...probe.patterns].some((pattern) =>
+            matchesOriginPattern(probe.url, pattern, {
+              allowRelativePaths: probe.allowRelativePaths,
+            }),
+          );
         case "host":
           return getHostFromSource(request(probe.source)!, probe.trustProxy);
         case "protocol":

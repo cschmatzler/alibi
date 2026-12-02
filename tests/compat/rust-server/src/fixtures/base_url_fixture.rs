@@ -2,7 +2,7 @@ use alibi::config::{
     BaseUrlProtocol, DynamicBaseUrl, matches_base_host_pattern, request_base_host,
     request_base_protocol, resolve_static_base_url,
 };
-use alibi::{AuthError, AuthRequest, AuthResult, HttpMethod};
+use alibi::{AuthConfig, AuthError, AuthRequest, AuthResult, HttpMethod};
 use axum::{Json, Router, routing::post};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -78,6 +78,11 @@ enum Probe {
         host: String,
         pattern: String,
     },
+    Trusted {
+        url: String,
+        patterns: Vec<String>,
+        allow_relative_paths: bool,
+    },
     Host {
         source: RequestSource,
         trust_proxy: bool,
@@ -107,6 +112,21 @@ fn resolve(probe: Probe) -> AuthResult<Value> {
     Ok(match probe {
         Probe::Trim { value } => json!(value.trim_end_matches('/')),
         Probe::Matches { host, pattern } => json!(matches_base_host_pattern(&host, &pattern)),
+        Probe::Trusted {
+            url,
+            patterns,
+            allow_relative_paths,
+        } => {
+            let config = AuthConfig::new("trusted-origin-fixture")
+                .base_url("http://localhost:3000")
+                .trusted_origins(patterns);
+            let trusted = if allow_relative_paths {
+                config.is_redirect_target_trusted(&url)
+            } else {
+                config.is_origin_trusted(&url)
+            };
+            json!(trusted)
+        }
         Probe::Host {
             source,
             trust_proxy,
