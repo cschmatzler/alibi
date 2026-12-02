@@ -134,6 +134,50 @@ async function setup(ctx: ScenarioContext, profile: Profile) {
     other: ctx.snapshot(other),
   };
 }
+
+compatScenario(
+  "API key record IDs follow the configured database generator across storage modes",
+  async (ctx) => {
+    const profile = "api-key-storage-secondary";
+    await setup(ctx, profile);
+    const fetchImpl = ctx.actor("storage-owner", profile).fetch;
+    const randomId = /^[a-zA-Z0-9]{32}$/;
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    const cases = [
+      { profile, name: "default", id: randomId },
+      { profile: "api-key-storage-custom-id", name: "custom", id: /^configured-apikey-record$/ },
+      { profile: "api-key-storage-custom-id", name: "empty", id: randomId },
+      { profile: "api-key-storage-custom-id", name: "false", id: randomId },
+      { profile: "api-key-storage-serial-id", name: "serial", id: randomId },
+      { profile: "api-key-storage-uuid-id", name: "uuid", id: uuid },
+      { profile: "api-key-storage-fallback", name: "database", id: randomId },
+    ];
+    const results = [];
+    for (const { profile, name, id } of cases) {
+      const client = createAuthClient({
+        baseURL: `${ctx.baseURL}/__test/profiles/${profile}/api/auth`,
+        plugins: [apiKeyClient()],
+        fetchOptions: { customFetchImpl: fetchImpl },
+      });
+      const created = await client.apiKey.create({ name });
+      expect(created.error).toBeNull();
+      expect(created.data!.id).toMatch(id);
+      indexes(
+        await snapshot(ctx),
+        "secondary",
+        created.data!,
+        profile === "api-key-storage-fallback",
+      );
+      const retrieved = await client.apiKey.get({ query: { id: created.data!.id } });
+      expect(retrieved.error).toBeNull();
+      expect(retrieved.data).toMatchObject({ id: created.data!.id, name });
+      results.push(ctx.snapshot(retrieved));
+    }
+    return results;
+  },
+  ["POST /api-key/create", "GET /api-key/get"],
+);
+
 for (const profile of profiles) {
   compatScenario(
     `api-key ${profile} application indexes preserve authority, TTL, fallback, SDK deletion, refill, exhaustion and expiry`,

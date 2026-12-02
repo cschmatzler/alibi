@@ -13,7 +13,6 @@ use alibi_core::store::{ApiKeyStore, ConsumeApiKeyResult};
 use alibi_core::types::{ApiKey, CreateApiKey, UpdateApiKey};
 use async_trait::async_trait;
 use chrono::Utc;
-use uuid::Uuid;
 
 #[async_trait]
 impl<S> ApiKeyStore for SqlxStore<S>
@@ -43,7 +42,7 @@ where
             "id",
             self.generated_id(self.exec(), "apikey", "apikey", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("name", input.name);
         active.set("start", start.into_sql_value());

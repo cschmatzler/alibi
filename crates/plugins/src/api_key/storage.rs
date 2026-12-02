@@ -219,8 +219,15 @@ impl ApiKeyConfig {
             ctx.database.create_api_key(input).await?
         } else {
             let now = timestamp();
+            let id = ctx
+                .config
+                .advanced
+                .database
+                .optional_generated_id("apikey")?
+                .filter(|id| !id.is_empty())
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32));
             ApiKey {
-                id: uuid::Uuid::new_v4().to_string(),
+                id,
                 name: input.name,
                 start: input
                     .start

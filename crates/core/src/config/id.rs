@@ -2,7 +2,7 @@
 use crate::{AuthError, AuthResult};
 use std::sync::Arc;
 
-/// A callback returning `None` rejects creation rather than generating a fallback.
+/// A callback returning `None` rejects database-backed creation.
 pub trait DatabaseIdGenerator: Send + Sync {
     fn generate(&self, model: &str, size: Option<usize>) -> AuthResult<Option<String>>;
 }
@@ -38,17 +38,24 @@ impl super::AdvancedDatabaseConfig {
     }
     /// `None` leaves generation to the model or the database's serial allocator.
     pub fn generated_id(&self, model: &str) -> AuthResult<Option<String>> {
+        let id = self.optional_generated_id(model)?;
+        if id.is_none() && matches!(self.generate_id, Some(DatabaseIdStrategy::Custom(_))) {
+            return Err(AuthError::CallbackFailure(Box::new(AuthError::internal(
+                "Application ID generator returned no identifier",
+            ))));
+        }
+        Ok(id)
+    }
+
+    /// Read the configured ID without requiring a custom generator to return one.
+    /// Use this when the caller provides its own fallback.
+    #[doc(hidden)]
+    pub fn optional_generated_id(&self, model: &str) -> AuthResult<Option<String>> {
         match &self.generate_id {
             Some(DatabaseIdStrategy::Uuid) => Ok(Some(uuid::Uuid::new_v4().to_string())),
             Some(DatabaseIdStrategy::Custom(generator)) => generator
                 .generate(model, None)
-                .map_err(crate::store::adapter::callback_error)?
-                .map(Some)
-                .ok_or_else(|| {
-                    AuthError::CallbackFailure(Box::new(AuthError::internal(
-                        "Application ID generator returned no identifier",
-                    )))
-                }),
+                .map_err(crate::store::adapter::callback_error),
             _ => Ok(None),
         }
     }

@@ -1,4 +1,5 @@
 use crate::TestSchema;
+use alibi::config::DatabaseIdStrategy;
 use alibi::integrations::axum::AxumIntegration;
 use alibi::middleware::RateLimitConfig;
 use alibi::plugins::api_key::{
@@ -35,6 +36,7 @@ struct Entry {
 struct State {
     maps: HashMap<String, HashMap<String, Entry>>,
     generated: usize,
+    generated_ids: usize,
     failure: String,
     fail_store: String,
     hold_store: String,
@@ -418,11 +420,36 @@ pub(crate) async fn router(
         ("api-key-storage-deferred", true, false, true),
         ("api-key-storage-fallback-deferred", true, true, true),
         ("api-key-storage-many-groups", false, false, false),
+        ("api-key-storage-custom-id", false, false, false),
+        ("api-key-storage-serial-id", false, false, false),
+        ("api-key-storage-uuid-id", false, false, false),
     ] {
-        let config = base
+        let mut config = base
             .clone()
             .base_path(format!("/__test/profiles/{name}/api/auth"))
             .background_tasks(Arc::new(app.clone()));
+        config.advanced.database.generate_id = match name {
+            "api-key-storage-custom-id" => {
+                let app = app.clone();
+                Some(DatabaseIdStrategy::Custom(Arc::new(
+                    move |model: &str, size: Option<usize>| {
+                        if model != "apikey" || size.is_some() {
+                            return Ok(Some(alibi::utils::id::generate_id(size.unwrap_or(32))));
+                        }
+                        let mut state = app.state.lock().unwrap();
+                        state.generated_ids += 1;
+                        Ok(match state.generated_ids {
+                            1 => Some("configured-apikey-record".into()),
+                            2 => Some(String::new()),
+                            _ => None,
+                        })
+                    },
+                )))
+            }
+            "api-key-storage-serial-id" => Some(DatabaseIdStrategy::Serial),
+            "api-key-storage-uuid-id" => Some(DatabaseIdStrategy::Uuid),
+            _ => config.advanced.database.generate_id,
+        };
         let settings = ApiKeyConfig {
             storage: ApiKeyStorageMode::SecondaryStorage,
             secondary_storage: Some(secondary.clone()),

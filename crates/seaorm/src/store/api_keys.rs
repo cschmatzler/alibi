@@ -12,7 +12,6 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, Iterable, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, Set,
 };
-use uuid::Uuid;
 
 #[async_trait]
 impl<S> ApiKeyStore for SeaOrmStore<S>
@@ -43,7 +42,7 @@ where
             id: Set(self
                 .generated_id(&self.db, "apikey", "apikey", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             name: Set(input.name),
             start: Set(start),
             prefix: Set(input.prefix),

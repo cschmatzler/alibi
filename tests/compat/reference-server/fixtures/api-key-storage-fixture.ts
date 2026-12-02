@@ -1,4 +1,5 @@
 import { apiKey } from "@better-auth/api-key";
+import { generateId } from "@better-auth/core/utils/id";
 import { betterAuth } from "better-auth";
 import { organization, username } from "better-auth/plugins";
 import type { Database } from "better-sqlite3";
@@ -17,6 +18,7 @@ export async function apiKeyStorageFixture(
   ]);
   for (let group = 0; group < 32; group++) maps.set(`group-${group}`, new Map());
   let generated = 0;
+  let generatedIds = 0;
   let failure = "";
   let failStore = "";
   let holdStore = "";
@@ -147,6 +149,24 @@ export async function apiKeyStorageFixture(
   });
   async function buildProfile(name: string, custom: boolean, fallback: boolean, deferred: boolean) {
     const path = `/__test/profiles/${name}/api/auth`;
+    let generateRecordId = options.advanced?.database?.generateId;
+    if (name === "api-key-storage-custom-id") {
+      generateRecordId = ({ model, size }) => {
+        if (model !== "apikey" || size !== undefined) return generateId(size);
+        switch (++generatedIds) {
+          case 1:
+            return "configured-apikey-record";
+          case 2:
+            return "";
+          default:
+            return false;
+        }
+      };
+    } else if (name === "api-key-storage-serial-id") {
+      generateRecordId = "serial";
+    } else if (name === "api-key-storage-uuid-id") {
+      generateRecordId = "uuid";
+    }
     const settings = {
       storage: "secondary-storage" as const,
       fallbackToDatabase: fallback,
@@ -167,6 +187,10 @@ export async function apiKeyStorageFixture(
       session: { ...options.session, storeSessionInDatabase: true },
       advanced: {
         ...options.advanced,
+        database: {
+          ...options.advanced?.database,
+          generateId: generateRecordId,
+        },
         backgroundTasks: {
           handler(completion) {
             completions.add(completion);
@@ -208,6 +232,9 @@ export async function apiKeyStorageFixture(
     ["api-key-storage-deferred", true, false, true],
     ["api-key-storage-fallback-deferred", true, true, true],
     ["api-key-storage-many-groups", false, false, false],
+    ["api-key-storage-custom-id", false, false, false],
+    ["api-key-storage-serial-id", false, false, false],
+    ["api-key-storage-uuid-id", false, false, false],
   ] as const) {
     const [path, auth] = await buildProfile(name, custom, fallback, deferred);
     profiles.set(path, auth);
@@ -261,6 +288,7 @@ export async function apiKeyStorageFixture(
     await drain();
     for (const map of maps.values()) map.clear();
     generated = 0;
+    generatedIds = 0;
     failure = "";
     failStore = "";
     hashReads = 0;
