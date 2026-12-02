@@ -75,6 +75,17 @@ export const policySchema = z
 
 export type Policy = z.infer<typeof policySchema>;
 
+const verdictSchema = z
+  .object({
+    id: z.string(),
+    kind: z.enum(["wire", "source"]),
+    status: z.enum(["killed", "survived", "not-reached", "no-change", "inconclusive"]),
+    killingScenarios: z.array(z.string()),
+    reason: z.string().optional(),
+    execution: suiteSchema.optional(),
+  })
+  .strict();
+
 export const campaignSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -85,22 +96,18 @@ export const campaignSchema = z
     universe: z.array(z.string()),
     selected: z.array(z.string()),
     scenarioOwners: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).optional(),
-    results: z.array(
-      z
-        .object({
-          id: z.string(),
-          kind: z.enum(["wire", "source"]),
-          status: z.enum(["killed", "survived", "not-reached", "no-change", "inconclusive"]),
-          killingScenarios: z.array(z.string()),
-          reason: z.string().optional(),
-          execution: suiteSchema.optional(),
-        })
-        .strict(),
-    ),
+    results: z.array(verdictSchema),
     notRun: z.array(z.string()),
     errors: z.array(z.string()),
   })
   .strict();
+
+export const campaignReceiptSchema = campaignSchema
+  .omit({ baseline: true, confirmation: true, results: true })
+  .extend({
+    confirmation: z.boolean(),
+    results: z.array(verdictSchema.extend({ execution: z.boolean() })),
+  });
 
 export const controlsSchema = z
   .object({
@@ -131,7 +138,8 @@ export const executionSchema = z
   .strict();
 
 export const shardedExecutionSchema = executionSchema.omit({ suite: true, campaign: true }).extend({
-  baselineShards: z.number().int().min(2).max(32),
+  baselineShards: z.number().int().min(1).max(32),
+  campaignReceipt: z.literal(true).optional(),
 });
 
 type EvidenceRun = {

@@ -1,6 +1,8 @@
-import { constants } from "node:fs";
-import { copyFile, mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { constants, createReadStream } from "node:fs";
+import { copyFile, mkdir, open, rm, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout } from "node:timers/promises";
 
 import { z } from "zod";
@@ -347,6 +349,73 @@ export const suiteSchema = z
   })
   .strict();
 
+const suiteJournalFields = {
+  registered: true,
+  outcomes: true,
+  wireCandidates: true,
+  wireReceipts: true,
+  exactJsonPairs: true,
+} as const;
+const suiteReceiptSchema = suiteSchema.omit(suiteJournalFields).extend({
+  journalDigest: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+async function readSuiteJournal(path: string, runId: string) {
+  const input = createReadStream(path);
+  const hash = createHash("sha256");
+  input.on("data", (chunk: Buffer) => hash.update(chunk));
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  const registered: string[] = [];
+  const outcomes: ScenarioOutcome[] = [];
+  const wireCandidates: unknown[] = [];
+  const wireReceipts: unknown[] = [];
+  const exactJsonPairs: unknown[] = [];
+  let foreign = false;
+  for await (const line of lines) {
+    if (!line) continue;
+    const event = JSON.parse(line) as Record<string, unknown>;
+    if (event.runId !== runId) foreign = true;
+    switch (event.event) {
+      case "registered":
+        registered.push(String(event.name));
+        break;
+      case "finished":
+        outcomes.push(event as unknown as ScenarioOutcome);
+        break;
+      case "wire-candidate":
+        wireCandidates.push(event.candidate);
+        break;
+      case "wire-receipt":
+        wireReceipts.push(event);
+        break;
+      case "wire-exact-json":
+        exactJsonPairs.push(event);
+        break;
+    }
+  }
+  return {
+    entries: { registered, outcomes, wireCandidates, wireReceipts, exactJsonPairs },
+    journalDigest: hash.digest("hex"),
+    foreign,
+  };
+}
+
+export async function readSuiteReceipt(directory: string): Promise<SuiteResult> {
+  const raw = await readJSON(join(directory, "suite.json"));
+  if (!raw || typeof raw !== "object" || !("journalDigest" in raw)) {
+    return suiteSchema.parse(raw) as SuiteResult;
+  }
+  const { journalDigest, ...metadata } = suiteReceiptSchema.parse(raw);
+  const journal = await readSuiteJournal(join(directory, "events.jsonl"), metadata.runId);
+  if (journal.journalDigest !== journalDigest) {
+    throw new Error(`Suite journal digest does not match its receipt in ${directory}`);
+  }
+  if (journal.foreign && metadata.complete) {
+    throw new Error(`Complete suite receipt points to foreign events in ${directory}`);
+  }
+  return suiteSchema.parse({ ...metadata, ...journal.entries }) as SuiteResult;
+}
+
 export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): SuiteResult {
   const shards = [first, ...rest];
   const errors = shards.flatMap(({ errors }, index) =>
@@ -449,49 +518,40 @@ export async function runSuite(options: {
     },
   );
   await writeArtifact(join(options.directory, "suite.log"), output.stdout + "\n" + output.stderr);
-  const events = (await readFile(eventsPath, "utf8"))
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const { entries, journalDigest, foreign } = await readSuiteJournal(eventsPath, options.runId);
   const errors: string[] = [];
 
   if ((await harnessDigest()) !== before) {
     errors.push("Harness changed during execution");
   }
 
-  const registered = events
-    .filter((event) => event.event === "registered")
-    .map((event) => String(event.name));
-
+  const { registered, outcomes } = entries;
+  const registeredNames = new Set(registered);
   if (!registered.length) {
     errors.push("No compatibility scenarios were registered");
   }
   if (options.env?.COMPAT_ASSURANCE_SCENARIOS) {
     const requested = z.array(z.string()).parse(JSON.parse(options.env.COMPAT_ASSURANCE_SCENARIOS));
-    const actual = new Set(registered);
-    const missing = requested.filter((name) => !actual.has(name));
-    if (missing.length || actual.size !== requested.length) {
+    const missing = requested.filter((name) => !registeredNames.has(name));
+    if (missing.length || registeredNames.size !== requested.length) {
       errors.push(`Scenario selection did not match the registered suite: ${missing.join(", ")}`);
     }
   }
 
-  if (new Set(registered).size !== registered.length) {
+  if (registeredNames.size !== registered.length) {
     errors.push("Duplicate compatibility scenario names");
   }
 
-  if (events.some((event) => event.runId !== options.runId)) {
+  if (foreign) {
     errors.push("Stale or foreign run evidence");
   }
 
-  const outcomes = events
-    .filter((event) => event.event === "finished")
-    .map((event) => event as unknown as ScenarioOutcome);
   const completed = new Set(outcomes.map((outcome) => outcome.name));
 
   if (
     completed.size !== outcomes.length ||
     registered.some((name) => !completed.has(name)) ||
-    outcomes.some((outcome) => !registered.includes(outcome.name))
+    outcomes.some((outcome) => !registeredNames.has(outcome.name))
   ) {
     errors.push("Scenario execution did not match the registered suite");
   }
@@ -548,7 +608,7 @@ export async function runSuite(options: {
     errors.push("Runner failed outside recorded compatibility scenarios");
   }
 
-  const result: SuiteResult = {
+  const receipt = {
     runId: options.runId,
     inventoryDigest: options.inventory.digest,
     harnessDigest: before,
@@ -557,13 +617,6 @@ export async function runSuite(options: {
     code: output.code,
     timedOut: output.timedOut,
     complete: errors.length === 0,
-    registered,
-    outcomes,
-    wireCandidates: events
-      .filter((event) => event.event === "wire-candidate")
-      .map((event) => event.candidate),
-    wireReceipts: events.filter((event) => event.event === "wire-receipt"),
-    exactJsonPairs: events.filter((event) => event.event === "wire-exact-json"),
     errors,
   };
 
@@ -576,6 +629,6 @@ export async function runSuite(options: {
     }
   }
 
-  await writeJSON(join(options.directory, "suite.json"), result);
-  return result;
+  await writeJSON(join(options.directory, "suite.json"), { ...receipt, journalDigest });
+  return { ...receipt, ...entries };
 }

@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { copyFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -38,6 +39,22 @@ export type Campaign = {
   errors: string[];
 };
 
+export function compactMutationSuite(suite: SuiteResult): SuiteResult {
+  return {
+    ...suite,
+    wireCandidates: [],
+    outcomes: suite.outcomes.map((outcome) => ({
+      ...outcome,
+      coverage: Object.fromEntries(
+        Object.entries(outcome.coverage).map(([role, coverage]) => [
+          role,
+          { ...coverage, hits: {} },
+        ]),
+      ),
+    })),
+  };
+}
+
 export function cleanSuite(suite: SuiteResult): boolean {
   return (
     validSuite(suite) &&
@@ -60,21 +77,23 @@ export function validSuite(suite: SuiteResult): boolean {
 }
 
 export function matchingSuites(left: SuiteResult, right: SuiteResult): boolean {
+  if (
+    left.runId !== right.runId ||
+    left.inventoryDigest !== right.inventoryDigest ||
+    left.harnessDigest !== right.harnessDigest ||
+    left.registered.length !== right.registered.length ||
+    JSON.stringify([...left.registered].sort()) !== JSON.stringify([...right.registered].sort())
+  ) {
+    return false;
+  }
   const leftOutcomes = new Map(left.outcomes.map((outcome) => [outcome.name, outcome]));
-  return (
-    left.runId === right.runId &&
-    left.inventoryDigest === right.inventoryDigest &&
-    left.harnessDigest === right.harnessDigest &&
-    JSON.stringify([...left.registered].sort()) === JSON.stringify([...right.registered].sort()) &&
-    right.outcomes.every(({ name, file, pinnedTests, status }) => {
-      const expected = leftOutcomes.get(name);
-      return (
-        (expected?.file === undefined || file === expected.file) &&
-        (status === "failed" ||
-          JSON.stringify(pinnedTests) === JSON.stringify(expected?.pinnedTests))
-      );
-    })
-  );
+  return right.outcomes.every(({ name, file, pinnedTests, status }) => {
+    const expected = leftOutcomes.get(name);
+    return (
+      (expected?.file === undefined || file === expected.file) &&
+      (status === "failed" || JSON.stringify(pinnedTests) === JSON.stringify(expected?.pinnedTests))
+    );
+  });
 }
 
 /** Use the baseline's actual Vitest file for each owner. Missing provenance keeps the original filters. */
@@ -128,9 +147,25 @@ export function planMutationScenarios(
       }
     }
   }
-  for (const mutation of selected) {
-    if (mutation.kind === "wire" && registered.has(mutation.scenario)) {
-      add(mutation.id, mutation.scenario);
+  const wireMutations = selected.filter((mutation) => mutation.kind === "wire");
+  if (wireMutations.length) {
+    const wireIds = new Set(wireMutations.map(({ id }) => id));
+    for (const { id, scenario } of wireMutations) {
+      if (registered.has(scenario)) add(id, scenario);
+    }
+    // Independent files may observe the same target. Keep their successful
+    // witnesses as well as the one retained in the deduplicated inventory.
+    for (const raw of baseline.wireCandidates) {
+      const receipt = raw as Partial<WireMutation> | null | undefined;
+      if (
+        receipt?.kind === "wire" &&
+        typeof receipt.id === "string" &&
+        wireIds.has(receipt.id) &&
+        typeof receipt.scenario === "string" &&
+        registered.has(receipt.scenario)
+      ) {
+        add(receipt.id, receipt.scenario);
+      }
     }
   }
   for (const { id } of selected) {
@@ -411,25 +446,21 @@ export async function mutationCampaign(options: {
             suite &&
             classifyMutation(mutation, baseline, suite, focusedScenarios).status === "killed"
           ) {
-            await copyFile(join(focusDirectory, "suite.json"), join(directory, "suite.json"));
+            await Promise.all(
+              ["suite.json", "events.jsonl"].map((file) =>
+                copyFile(
+                  join(focusDirectory, file),
+                  join(directory, file),
+                  constants.COPYFILE_FICLONE,
+                ),
+              ),
+            );
           } else {
             suite = await execute(directory);
           }
-          // Preserve the classification inputs. Branch hit maps remain in each suite.json;
-          // the aggregate keeps only the mutation reach counters and failure evidence.
-          const execution = {
-            ...suite,
-            wireCandidates: [],
-            outcomes: suite.outcomes.map((outcome) => ({
-              ...outcome,
-              coverage: Object.fromEntries(
-                Object.entries(outcome.coverage).map(([role, coverage]) => [
-                  role,
-                  { ...coverage, hits: {} },
-                ]),
-              ),
-            })),
-          };
+          // Classification uses mutation counters and failure evidence. Branch
+          // hit maps remain in the journal linked from the suite receipt.
+          const execution = compactMutationSuite(suite);
           return { ...classifyMutation(mutation, baseline, suite, focusedScenarios), execution };
         } catch (error) {
           return {
@@ -502,7 +533,15 @@ export async function mutationCampaign(options: {
       }
     }
 
-    await writeJSON(join(options.directory, "mutations.json"), campaign);
+    const { baseline: _baseline, confirmation, results, ...metadata } = campaign;
+    await writeJSON(join(options.directory, "mutations.json"), {
+      ...metadata,
+      confirmation: confirmation !== undefined,
+      results: results.map(({ execution, ...result }) => ({
+        ...result,
+        execution: execution !== undefined,
+      })),
+    });
     return campaign;
   } finally {
     for (const fixture of owned.reverse()) {

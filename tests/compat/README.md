@@ -286,8 +286,9 @@ mutation replay loads the selected variant from its own manifest.
 After the clean baseline, the runner first replays the selected scenarios named
 by the mutation's contracts. When a mutation has no selected contract scenario,
 the runner can try a few scenarios that reached the upstream source line or
-observed the response field. Focused replays open the files recorded for those
-scenarios by the clean baseline. A focused replay counts only when the scenario
+observed the response field, including witnesses from different files. Focused
+replays open the files recorded for those scenarios by the clean baseline. A
+focused replay counts only when the scenario
 reaches the mutation and fails a behavioral assertion. The runner replays the
 full selected suite when the focused replay does not detect the mutation. Clean
 runs of the full selected suite remain required before and after the campaign.
@@ -305,8 +306,10 @@ Each command owns a fresh directory under `artifacts/assurance/`, containing:
   remain in the branch denominator. Parameterized tests are counted as templates,
   not guessed expanded cases. Optional chains, loops and catches not measured by
   Istanbul are explicit unmeasured obligations.
-- `parity/suite.json` and `events.jsonl`: registered and completed scenarios,
-  per-scenario oracle coverage, run identity and harness fingerprint. Parity runs
+- `execution.json` identifies the baseline receipts and any mutation campaign.
+  Each `suite.json` records the execution fingerprints and SHA-256 digest of
+  its `events.jsonl` journal. The runner streams registered and completed
+  scenarios and their oracle coverage from that journal. Parity runs
   also record the tested Rust executable and build-input fingerprints. A complete
   report requires a fixture built by the assurance command. An executable supplied
   through `COMPAT_RUST_EXECUTABLE` can be used with `--report-only` for exploratory
@@ -315,7 +318,8 @@ Each command owns a fresh directory under `artifacts/assurance/`, containing:
   are cleared before each scenario. Changed inputs, missing acknowledgements and
   incomplete runs fail. Managed server processes use the production SDK fixture
   settings and the oracle's loopback Salesforce transport.
-- `campaign/mutations.json`: reached and detected source/response mutations,
+- `campaign/mutations.json` records verdicts and links them to the suite journals
+  for the pristine executions and mutation attempts. It includes reached and detected source/response mutations,
   survivors, unreachable changes, unchanged targets, inconclusive executions and
   unrun candidates. Source mutations negate conditions, alter comparison boundaries
   or omit persistent/delivery effects during the measured scenario window. Fixture

@@ -22,6 +22,7 @@ import { writeInventory, writeRuntimeInventory } from "./inventory";
 import {
   type Campaign,
   cleanSuite,
+  compactMutationSuite,
   matchingSuites,
   mutationCampaign,
   validSuite,
@@ -31,13 +32,14 @@ import {
   fixtureEnvironmentSchema,
   type ManagedFixture,
   mergeBaselineShards,
+  readSuiteReceipt,
   runSuite,
-  suiteSchema,
   startFixture,
 } from "./processes";
 import {
   assuranceReport,
   assuranceReportForRuns,
+  campaignReceiptSchema,
   executionSchema,
   missingRoutesSchema,
   policySchema,
@@ -156,20 +158,50 @@ function baselineShardDirectory(directory: string, index: number) {
   return join(directory, "parity", `shard-${index + 1}`);
 }
 
+async function readCampaignReceipt(directory: string): Promise<Campaign> {
+  const { confirmation, results, ...metadata } = campaignReceiptSchema.parse(
+    await readJSON(join(directory, "mutations.json")),
+  );
+  const baseline = await readSuiteReceipt(join(directory, "baseline"));
+  const pristine = confirmation
+    ? await readSuiteReceipt(join(directory, "confirmation"))
+    : undefined;
+  const outcomes: Campaign["results"] = [];
+  for (const [index, { execution, ...result }] of results.entries()) {
+    outcomes.push(
+      execution
+        ? {
+            ...result,
+            execution: compactMutationSuite(
+              await readSuiteReceipt(join(directory, `mutation-${index}`)),
+            ),
+          }
+        : result,
+    );
+  }
+  return { ...metadata, baseline, confirmation: pristine, results: outcomes };
+}
+
 async function readExecution(directory: string): Promise<z.infer<typeof executionSchema>> {
   const artifact = await readJSON(join(directory, "execution.json"));
   if (!artifact || typeof artifact !== "object" || !("baselineShards" in artifact)) {
     return executionSchema.parse(artifact);
   }
-  const { baselineShards, ...metadata } = shardedExecutionSchema.parse(artifact);
-  const [first, ...rest] = await Promise.all(
-    Array.from({ length: baselineShards }, async (_, index) =>
-      suiteSchema.parse(
-        await readJSON(join(baselineShardDirectory(directory, index), "suite.json")),
+  const { baselineShards, campaignReceipt, ...metadata } = shardedExecutionSchema.parse(artifact);
+  const shards = [];
+  for (let index = 0; index < baselineShards; index++) {
+    shards.push(
+      await readSuiteReceipt(
+        baselineShards === 1 ? join(directory, "parity") : baselineShardDirectory(directory, index),
       ),
-    ),
-  );
-  return { ...metadata, suite: mergeBaselineShards(first!, rest) };
+    );
+  }
+  const [first, ...rest] = shards;
+  const suite = rest.length ? mergeBaselineShards(first!, rest) : first!;
+  const campaign = campaignReceipt
+    ? await readCampaignReceipt(join(directory, "campaign"))
+    : undefined;
+  return { ...metadata, suite, campaign };
 }
 
 const runId = crypto.randomUUID();
@@ -513,8 +545,7 @@ ${cliBuild.stderr}`);
       } else {
         const executionPath = join(directory, "execution.json");
         const metadata = { mode, candidate, controls };
-        const execution =
-          suiteJobs === 1 ? { ...metadata, suite } : { ...metadata, baselineShards: suiteJobs };
+        const execution = { ...metadata, baselineShards: suiteJobs };
         const requireCandidateUnchanged = async () => {
           if (
             candidate &&
@@ -566,7 +597,7 @@ ${cliBuild.stderr}`);
             },
           });
           await requireCandidateUnchanged();
-          await writeJSON(executionPath, { ...metadata, suite, campaign });
+          await writeJSON(executionPath, { ...execution, campaignReceipt: true });
         }
 
         const report = assuranceReport(inventory, policy, suite, campaign, mode, {

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -28,7 +28,11 @@ import {
   type Mutation,
   planMutationScenarios,
 } from "../support/assurance/mutations";
-import { mergeBaselineShards, type SuiteResult } from "../support/assurance/processes";
+import {
+  mergeBaselineShards,
+  readSuiteReceipt,
+  type SuiteResult,
+} from "../support/assurance/processes";
 import { assuranceReport, assuranceReportForRuns } from "../support/assurance/report";
 
 test("upstream inventory discovers undeclared options, test templates and unmeasured decisions", () => {
@@ -347,6 +351,40 @@ test("baseline shards preserve scenario evidence and reject duplicate or stale r
   }
 });
 
+test("suite receipts restore streamed journals and reject changed bytes", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "alibi-assurance-journal-"));
+  try {
+    const receiptPath = join(directory, "suite.json");
+    const journalPath = join(directory, "events.jsonl");
+    const original = suite();
+    const { registered, outcomes, wireCandidates, wireReceipts, exactJsonPairs, ...metadata } =
+      original;
+    await writeJSON(receiptPath, original);
+    expect(await readSuiteReceipt(directory)).toEqual(original);
+
+    const events = [
+      ...registered.map((name) => ({ event: "registered", runId: original.runId, name })),
+      ...outcomes.map((outcome) => ({ ...outcome, event: "finished", runId: original.runId })),
+    ];
+    const journal = events.map((event) => JSON.stringify(event)).join("\n") + "\n";
+    await writeFile(journalPath, journal);
+    await writeJSON(receiptPath, { ...metadata, journalDigest: digest(journal) });
+    expect(await readSuiteReceipt(directory)).toMatchObject({
+      ...metadata,
+      registered,
+      outcomes,
+      wireCandidates,
+      wireReceipts,
+      exactJsonPairs: exactJsonPairs ?? [],
+    });
+
+    await writeFile(journalPath, journal + "\n");
+    await expect(readSuiteReceipt(directory)).rejects.toThrow("Suite journal digest");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 const mutation: Mutation = {
   id: "drop-result",
   kind: "wire",
@@ -372,6 +410,33 @@ test("focused mutation replay opens only the baseline files of its selected scen
   expect(focusedReplayPaths(baseline, ["owner", "missing"])).toEqual(baseline.paths);
   baseline.outcomes[0]!.file = "../foreign.test.ts";
   expect(focusedReplayPaths(baseline, ["owner"])).toEqual(baseline.paths);
+});
+
+test("wire replays keep multiple registered witnesses across independent files", () => {
+  const baseline = suite();
+  for (const name of ["second", "third", "fourth", "unobserved"]) {
+    baseline.registered.push(name);
+    baseline.outcomes.push({ name, status: "passed", coverage: {} });
+  }
+  baseline.wireCandidates = [
+    { ...mutation, scenario: "unregistered" },
+    { ...mutation, scenario: "owner" },
+    { ...mutation, id: "another-mutation", scenario: "unobserved" },
+    { ...mutation, scenario: "second" },
+    { ...mutation, scenario: "third" },
+    { ...mutation, scenario: "fourth" },
+  ];
+  const inventory: Inventory = {
+    schemaVersion: 1,
+    version: upstreamPin.version,
+    commit: upstreamPin.commit,
+    digest: "inventory",
+    sources: [],
+    surfaces: [],
+    mutations: [],
+  };
+  const plan = planMutationScenarios(inventory, baseline, [mutation]);
+  expect(plan.get(mutation.id)).toEqual(["owner", "second", "third"]);
 });
 
 test("mutation detection requires a reached behavioral failure and clean matching execution", () => {
