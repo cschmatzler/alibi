@@ -10,7 +10,7 @@ export const authOptions = {
   rateLimit: { enabled: false },
 };
 
-export function inspectDatabase(db, createdColumn) {
+export function inspectSqliteDatabase(db, createdColumn) {
   return {
     sessions: db.prepare('SELECT count(*) AS total FROM "session"').get().total,
     dateKinds: db
@@ -21,7 +21,7 @@ export function inspectDatabase(db, createdColumn) {
   };
 }
 
-export async function runSqliteAuthProbe(auth, operation, inspect) {
+export async function runAuthProbe(auth, operation, inspect) {
   const { adapter } = await auth.$context;
 
   async function call(path, body, cookie) {
@@ -84,7 +84,7 @@ export async function runSqliteAuthProbe(auth, operation, inspect) {
     return {
       referenceOwner: { id: session.user.id, name: session.user.name },
       rustOwner: { id: signIn.user.id, name: signIn.user.name },
-      ...inspect(),
+      ...(await inspect()),
       verificationExpiresAt: verification.expiresAt,
       accessTokenExpiresAt: account.accessTokenExpiresAt,
     };

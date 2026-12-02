@@ -3,7 +3,7 @@
     reason = "The standalone adapter tests each instantiate their own schema types"
 )]
 
-#[path = "sqlite_interop_entities.rs"]
+#[path = "auth_interop_entities.rs"]
 pub(crate) mod entities;
 
 use alibi::middleware::RateLimitConfig;
@@ -52,14 +52,36 @@ impl Drop for Database {
     }
 }
 
+pub(crate) enum Target<'a> {
+    Sqlite {
+        file: &'a Path,
+        timestamp: &'a str,
+    },
+    #[cfg(feature = "sqlx-postgres")]
+    Postgres {
+        url: &'a str,
+        schema: &'a str,
+    },
+}
+
+impl Target<'_> {
+    fn date_kind(&self) -> &str {
+        match self {
+            Self::Sqlite { timestamp, .. } => timestamp,
+            #[cfg(feature = "sqlx-postgres")]
+            Self::Postgres { .. } => "timestamp without time zone",
+        }
+    }
+}
+
 pub(crate) async fn interoperate<S: AuthSchema>(
     probe: &str,
-    database: &Path,
+    target: Target<'_>,
     config: Arc<AuthConfig>,
     store: impl AuthStore<S> + 'static,
-    date_kind: &str,
 ) -> TestResult {
-    let seed = reference(probe, database, "seed", date_kind, Value::Null).await?;
+    let date_kind = target.date_kind();
+    let seed = reference(probe, &target, "seed", Value::Null).await?;
     let id = seed["id"].as_str().unwrap();
     let auth = AuthBuilder::new((*config).clone())
         .store(store)
@@ -77,7 +99,7 @@ pub(crate) async fn interoperate<S: AuthSchema>(
     assert_eq!(session["user"]["createdAt"], seed["createdAt"]);
     let expires_at = date(&session["session"]["expiresAt"])?;
     let store = auth.store();
-    if date_kind == "integer" {
+    if date_kind != "text" {
         let active = store
             .find_user_sessions(id, Some(expires_at - TimeDelta::milliseconds(1)), 10)
             .await?;
@@ -152,9 +174,8 @@ pub(crate) async fn interoperate<S: AuthSchema>(
     let user: Value = serde_json::from_slice(&user.body)?;
     let observed = reference(
         probe,
-        database,
+        &target,
         "verify",
-        date_kind,
         json!({"cookie": cookie, "accountId": account.id()}),
     )
     .await?;
@@ -199,17 +220,26 @@ fn request(path: &str, body: Option<Value>, cookie: Option<&str>) -> AuthRequest
 
 async fn reference(
     probe: &str,
-    database: &Path,
+    target: &Target<'_>,
     operation: &str,
-    date_kind: &str,
     input: Value,
 ) -> TestResult<Value> {
     let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join(probe);
-    let mut child = tokio::process::Command::new("node")
-        .arg(probe)
-        .arg(database)
-        .arg(operation)
-        .arg(date_kind)
+    let mut command = tokio::process::Command::new("node");
+    _ = command.arg(probe);
+    match target {
+        Target::Sqlite { file, timestamp } => {
+            _ = command.arg(file).arg(operation).arg(timestamp);
+        }
+        #[cfg(feature = "sqlx-postgres")]
+        Target::Postgres { url, schema } => {
+            _ = command
+                .env("ALIBI_PRISMA_TEST_DATABASE_URL", url)
+                .arg(schema)
+                .arg(operation);
+        }
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -494,14 +494,25 @@ devenv shell -- cargo test --test drizzle_adapter -- --ignored
 ```
 
 The Prisma probes use the pinned CLI to generate the auth schema and Prisma
-7.10.1 to create the SQLite schema and client. They compare both timestamp
-formats supported by Prisma's `better-sqlite3` driver. Install the pinned
-`reference-server` dependencies first, then run these from the repository root.
+7.10.1 to generate the client and migration SQL. The SQLite probes compare
+both timestamp formats supported by the `better-sqlite3` driver. Install the
+pinned `reference-server` dependencies first, then run these from the repository
+root.
 
 ```bash
 npm --prefix tests/compat/fixtures/prisma-host ci
 npm --prefix tests/compat/fixtures/prisma-host run prepare-probe
-devenv shell -- cargo test --test prisma_adapter -- --ignored
+devenv shell -- cargo test --test prisma_adapter prisma_sqlite -- --ignored
+```
+
+The PostgreSQL probes run the same exchanges using the published Prisma adapter
+and its PostgreSQL driver. The generated `TIMESTAMP(3)` fields map to
+`chrono::NaiveDateTime` on the Rust entities. Set `BETTER_AUTH_TEST_POSTGRES_URL`
+to a disposable database where the test user can create and drop schemas.
+
+```bash
+npm --prefix tests/compat/fixtures/prisma-host run prepare-postgres-probe
+devenv shell -- cargo test --test prisma_adapter prisma_postgres -- --ignored
 ```
 
 Prisma uses its platform schema engine during preparation. On NixOS, set

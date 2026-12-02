@@ -3,7 +3,7 @@
     reason = "SeaORM derives public entity associated types inside private test fixtures"
 )]
 
-// Model the same generated SQLite schema through each adapter's derive.
+// Model the generated authentication schemas through each adapter's derive.
 macro_rules! auth_model {
     (sqlx, $module:ident, $name:literal, $columns:literal, {$($fields:tt)*}) => {
         pub mod $module {
@@ -102,6 +102,11 @@ pub mod prisma_sqlx {
         models!(sqlx, "camelCase", i64);
     }
 
+    #[cfg(feature = "sqlx-postgres")]
+    pub mod postgres {
+        models!(sqlx, "camelCase", chrono::NaiveDateTime);
+    }
+
     pub mod text {
         models!(sqlx, "camelCase", chrono::DateTime<chrono::Utc>);
     }
@@ -110,6 +115,11 @@ pub mod prisma_sqlx {
 pub mod prisma_seaorm {
     pub mod integer {
         models!(seaorm, "camelCase", i64);
+    }
+
+    #[cfg(feature = "sqlx-postgres")]
+    pub mod postgres {
+        models!(seaorm, "camelCase", chrono::NaiveDateTime);
     }
 
     pub mod text {

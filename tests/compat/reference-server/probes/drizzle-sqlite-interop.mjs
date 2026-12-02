@@ -8,7 +8,7 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { getTableConfig, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-import { authOptions, inspectDatabase, runSqliteAuthProbe } from "./sqlite-auth-interop.mjs";
+import { authOptions, inspectSqliteDatabase, runAuthProbe } from "./auth-interop.mjs";
 
 const [file, operation, dates] = process.argv.slice(2);
 
@@ -92,8 +92,8 @@ try {
     ...options,
     database: drizzleAdapter(drizzle(sqlite, { schema }), { provider: "sqlite", schema }),
   });
-  const result = await runSqliteAuthProbe(auth, operation, () =>
-    inspectDatabase(sqlite, schema.user.createdAt.name),
+  const result = await runAuthProbe(auth, operation, () =>
+    inspectSqliteDatabase(sqlite, schema.user.createdAt.name),
   );
   console.log(JSON.stringify(result));
 } finally {

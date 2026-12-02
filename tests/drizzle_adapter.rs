@@ -4,12 +4,12 @@
     reason = "Cargo shares dependencies across integration tests"
 )]
 
-#[path = "support/sqlite_interop.rs"]
+#[path = "support/auth_interop.rs"]
 mod shared;
 
 use alibi::AuthConfig;
 use alibi::store::SchemaMigrator as _;
-use shared::{Database, ORIGIN, SECRET, TestResult, entities, interoperate};
+use shared::{Database, ORIGIN, SECRET, Target, TestResult, entities, interoperate};
 use std::sync::Arc;
 
 const PROBE: &str = "tests/compat/reference-server/probes/drizzle-sqlite-interop.mjs";
@@ -25,13 +25,31 @@ async fn drizzle_sqlite_interoperates_with_sqlx() -> TestResult {
     let pool = SqlxPool::connect(&text.url()).await?;
     let store = SqlxStore::<BundledSchema>::new(Arc::clone(&config), pool.clone());
     store.migrate().await?;
-    interoperate(PROBE, &text.file(), Arc::clone(&config), store, "text").await?;
+    interoperate(
+        PROBE,
+        Target::Sqlite {
+            file: &text.file(),
+            timestamp: "text",
+        },
+        Arc::clone(&config),
+        store,
+    )
+    .await?;
     pool.close().await;
 
     let integer = Database::new()?;
     let pool = SqlxPool::connect(&integer.url()).await?;
     let store = SqlxStore::<entities::sqlx::Schema>::new(Arc::clone(&config), pool.clone());
-    interoperate(PROBE, &integer.file(), config, store, "integer").await?;
+    interoperate(
+        PROBE,
+        Target::Sqlite {
+            file: &integer.file(),
+            timestamp: "integer",
+        },
+        config,
+        store,
+    )
+    .await?;
     pool.close().await;
     Ok(())
 }
@@ -47,12 +65,30 @@ async fn drizzle_sqlite_interoperates_with_seaorm() -> TestResult {
     let pool = sea_orm::Database::connect(text.url()).await?;
     let store = SeaOrmStore::<BundledSchema>::new(Arc::clone(&config), pool.clone());
     store.migrate().await?;
-    interoperate(PROBE, &text.file(), Arc::clone(&config), store, "text").await?;
+    interoperate(
+        PROBE,
+        Target::Sqlite {
+            file: &text.file(),
+            timestamp: "text",
+        },
+        Arc::clone(&config),
+        store,
+    )
+    .await?;
     pool.close().await?;
 
     let integer = Database::new()?;
     let pool = sea_orm::Database::connect(integer.url()).await?;
     let store = SeaOrmStore::<entities::seaorm::Schema>::new(Arc::clone(&config), pool.clone());
-    interoperate(PROBE, &integer.file(), config, store, "integer").await?;
+    interoperate(
+        PROBE,
+        Target::Sqlite {
+            file: &integer.file(),
+            timestamp: "integer",
+        },
+        config,
+        store,
+    )
+    .await?;
     Ok(pool.close().await?)
 }
