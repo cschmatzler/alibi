@@ -33,8 +33,10 @@ import {
   type ManagedFixture,
   mergeBaselineShards,
   readSuiteReceipt,
+  readSuiteShards,
   runSuite,
   startFixture,
+  suiteShardDirectory,
 } from "./processes";
 import {
   assuranceReport,
@@ -91,7 +93,7 @@ if (values.help) {
   --scenario NAME         With --tests, repeat to run exact scenario names
   --budget N              Mutation/reduction budget; untested work stays unresolved
   --jobs N                Independent mutation workers (default: 1)
-  --suite-jobs N          Independent fixture pairs for run --skip-mutations (default: 1)
+  --suite-jobs N          Independent fixture pairs for parity and pristine mutation suites (default: 1)
   --mutation ID           Repeat to select exact mutation IDs from inventory/baseline
   --reference-only        Two upstream fixtures for harness validation; never Rust evidence
   --report-only           Allow coverage gaps; execution errors still fail
@@ -127,8 +129,8 @@ const suiteJobs = Number(values["suite-jobs"]);
 if (!Number.isInteger(suiteJobs) || suiteJobs < 1 || suiteJobs > 32) {
   throw new Error("Suite jobs must be an integer from 1 to 32");
 }
-if (suiteJobs > 1 && (verb !== "run" || !values["skip-mutations"] || values.scenario)) {
-  throw new Error("--suite-jobs requires run --skip-mutations with no scenario filter");
+if (suiteJobs > 1 && (!["run", "mutate"].includes(verb) || values.scenario)) {
+  throw new Error("--suite-jobs requires run or mutate with no scenario filter");
 }
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 32) {
   throw new Error("Jobs must be an integer from 1 to 32");
@@ -154,17 +156,13 @@ if (
   throw new Error("--verify-exact-json requires a mutation campaign");
 }
 
-function baselineShardDirectory(directory: string, index: number) {
-  return join(directory, "parity", `shard-${index + 1}`);
-}
-
 async function readCampaignReceipt(directory: string): Promise<Campaign> {
-  const { confirmation, results, ...metadata } = campaignReceiptSchema.parse(
+  const { pristineShards, confirmation, results, ...metadata } = campaignReceiptSchema.parse(
     await readJSON(join(directory, "mutations.json")),
   );
-  const baseline = await readSuiteReceipt(join(directory, "baseline"));
+  const baseline = await readSuiteShards(join(directory, "baseline"), pristineShards);
   const pristine = confirmation
-    ? await readSuiteReceipt(join(directory, "confirmation"))
+    ? await readSuiteShards(join(directory, "confirmation"), pristineShards)
     : undefined;
   const outcomes: Campaign["results"] = [];
   for (const [index, { execution, ...result }] of results.entries()) {
@@ -188,16 +186,7 @@ async function readExecution(directory: string): Promise<z.infer<typeof executio
     return executionSchema.parse(artifact);
   }
   const { baselineShards, campaignReceipt, ...metadata } = shardedExecutionSchema.parse(artifact);
-  const shards = [];
-  for (let index = 0; index < baselineShards; index++) {
-    shards.push(
-      await readSuiteReceipt(
-        baselineShards === 1 ? join(directory, "parity") : baselineShardDirectory(directory, index),
-      ),
-    );
-  }
-  const [first, ...rest] = shards;
-  const suite = rest.length ? mergeBaselineShards(first!, rest) : first!;
+  const suite = await readSuiteShards(join(directory, "parity"), baselineShards);
   const campaign = campaignReceipt
     ? await readCampaignReceipt(join(directory, "campaign"))
     : undefined;
@@ -388,7 +377,7 @@ if (verb === "generate") {
 
       const parityDirectory = join(directory, "parity");
       const shardDirectory = (index: number) =>
-        suiteJobs === 1 ? directory : baselineShardDirectory(directory, index);
+        suiteJobs === 1 ? directory : suiteShardDirectory(parityDirectory, index, suiteJobs);
       const startOracle = async (directory: string) => {
         const fixture = await startFixture({
           directory,
@@ -587,6 +576,7 @@ ${cliBuild.stderr}`);
             paths,
             budget,
             jobs,
+            suiteJobs,
             priority: policy.contracts.flatMap((contract) => contract.mutations),
             owners,
             only: values.mutation,

@@ -8,9 +8,11 @@ import type { Inventory, SourceMutation } from "./inventory";
 import {
   type FixtureEnvironment,
   type ManagedFixture,
+  mergeBaselineShards,
   runSuite,
   type SuiteResult,
   startFixture,
+  suiteShardDirectory,
 } from "./processes";
 import { type WireMutation, wireMutationSchema } from "./wire";
 
@@ -43,15 +45,13 @@ export function compactMutationSuite(suite: SuiteResult): SuiteResult {
   return {
     ...suite,
     wireCandidates: [],
-    outcomes: suite.outcomes.map((outcome) => ({
-      ...outcome,
-      coverage: Object.fromEntries(
-        Object.entries(outcome.coverage).map(([role, coverage]) => [
-          role,
-          { ...coverage, hits: {} },
-        ]),
-      ),
-    })),
+    outcomes: suite.outcomes.map((outcome) => {
+      const peer = outcome.coverage.Rust;
+      return {
+        ...outcome,
+        coverage: peer?.mutationHits ? { Rust: { ...peer, hits: {}, loaded: [] } } : {},
+      };
+    }),
   };
 }
 
@@ -287,6 +287,7 @@ export async function mutationCampaign(options: {
   paths: string[];
   budget: number;
   jobs?: number;
+  suiteJobs: number;
   priority: string[];
   owners: ReadonlyMap<string, readonly string[]>;
   only?: string[];
@@ -294,25 +295,57 @@ export async function mutationCampaign(options: {
   env?: Record<string, string | undefined>;
 }): Promise<Campaign> {
   const owned: ManagedFixture[] = [];
-  const start = async (role: string) => {
+  const start = async (directory: string, role: string) => {
     const fixture = await startFixture({
       ...options,
+      directory,
       role,
       instrument: true,
     });
     owned.push(fixture);
     return fixture;
   };
-  try {
-    const left = await start("oracle");
-    const pristine = await start("baseline");
-    const baseline = await runSuite({
-      ...options,
-      directory: join(options.directory, "baseline"),
-      left,
-      right: pristine,
-      env: { ...options.env, COMPAT_ASSURANCE_DISCOVER_WIRE: "1" },
+  const runPristine = async (phase: "baseline" | "confirmation") => {
+    const discovering = phase === "baseline";
+    const outputs = await Promise.allSettled(
+      Array.from({ length: options.suiteJobs }, async (_, index) => {
+        const directory = suiteShardDirectory(
+          join(options.directory, phase),
+          index,
+          options.suiteJobs,
+        );
+        const [oracle, comparison] = await Promise.allSettled([
+          start(directory, discovering ? "oracle" : "confirmation-oracle"),
+          start(directory, discovering ? "baseline" : "confirmation-baseline"),
+        ]);
+        try {
+          if (oracle.status === "rejected") throw oracle.reason;
+          if (comparison.status === "rejected") throw comparison.reason;
+          return await runSuite({
+            ...options,
+            directory,
+            left: oracle.value,
+            right: comparison.value,
+            ...(options.suiteJobs > 1 && { shard: `${index + 1}/${options.suiteJobs}` }),
+            env: { ...options.env, COMPAT_ASSURANCE_DISCOVER_WIRE: discovering ? "1" : undefined },
+          });
+        } finally {
+          await Promise.all(
+            [oracle, comparison].flatMap((fixture) =>
+              fixture.status === "fulfilled" ? [fixture.value.stop()] : [],
+            ),
+          );
+        }
+      }),
+    );
+    const [first, ...rest] = outputs.map((output) => {
+      if (output.status === "rejected") throw output.reason;
+      return output.value;
     });
+    return rest.length ? mergeBaselineShards(first!, rest) : first!;
+  };
+  try {
+    const baseline = await runPristine("baseline");
     const candidates: Mutation[] = [
       ...options.inventory.mutations.map((mutation) => ({
         ...mutation,
@@ -473,7 +506,6 @@ export async function mutationCampaign(options: {
         }
       };
 
-      await Promise.all([left.stop(), pristine.stop()]);
       const count = Math.min(options.jobs ?? 1, selected.length);
       const completed = new Map<number, Verdict>();
       const worker = async (slot: number) => {
@@ -510,15 +542,7 @@ export async function mutationCampaign(options: {
 
       // Confirm on fresh processes because scenarios can change module-level
       // state that resetting fixture records cannot clear.
-      const confirmationLeft = await start("confirmation-oracle");
-      const confirmationRight = await start("confirmation-baseline");
-      campaign.confirmation = await runSuite({
-        ...options,
-        directory: join(options.directory, "confirmation"),
-        left: confirmationLeft,
-        right: confirmationRight,
-        env: options.env,
-      });
+      campaign.confirmation = await runPristine("confirmation");
       if (!cleanSuite(campaign.confirmation) || !matchingSuites(baseline, campaign.confirmation)) {
         campaign.errors.push("Pristine confirmation failed; apparent detections are inconclusive");
         campaign.results = campaign.results.map((result) =>
@@ -536,6 +560,7 @@ export async function mutationCampaign(options: {
     const { baseline: _baseline, confirmation, results, ...metadata } = campaign;
     await writeJSON(join(options.directory, "mutations.json"), {
       ...metadata,
+      pristineShards: options.suiteJobs,
       confirmation: confirmation !== undefined,
       results: results.map(({ execution, ...result }) => ({
         ...result,

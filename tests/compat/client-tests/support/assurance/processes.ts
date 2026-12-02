@@ -416,6 +416,20 @@ export async function readSuiteReceipt(directory: string): Promise<SuiteResult> 
   return suiteSchema.parse({ ...metadata, ...journal.entries }) as SuiteResult;
 }
 
+export function suiteShardDirectory(directory: string, index: number, count: number) {
+  return count === 1 ? directory : join(directory, `shard-${index + 1}`);
+}
+
+export async function readSuiteShards(directory: string, count: number): Promise<SuiteResult> {
+  const first = await readSuiteReceipt(suiteShardDirectory(directory, 0, count));
+  if (count === 1) return first;
+  const rest: SuiteResult[] = [];
+  for (let index = 1; index < count; index++) {
+    rest.push(await readSuiteReceipt(suiteShardDirectory(directory, index, count)));
+  }
+  return mergeBaselineShards(first, rest);
+}
+
 export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): SuiteResult {
   const shards = [first, ...rest];
   const errors = shards.flatMap(({ errors }, index) =>

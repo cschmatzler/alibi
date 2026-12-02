@@ -105,6 +105,7 @@ export const campaignSchema = z
 export const campaignReceiptSchema = campaignSchema
   .omit({ baseline: true, confirmation: true, results: true })
   .extend({
+    pristineShards: z.number().int().min(1).max(32),
     confirmation: z.boolean(),
     results: z.array(verdictSchema.extend({ execution: z.boolean() })),
   });
