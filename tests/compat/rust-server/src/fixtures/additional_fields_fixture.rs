@@ -595,6 +595,129 @@ impl DatabaseHooks<ApplicationSchema, crate::backend::Backend> for Application {
         Ok(HookControl::Continue)
     }
 }
+async fn verification_operation<S: alibi::AuthSchema>(
+    auth: Arc<alibi::Alibi<S>>,
+    input: Value,
+) -> AuthResult<Json<Value>> {
+    let service = auth.context().verifications();
+    let identifier = input["identifier"].as_str().unwrap_or_default();
+    let additional_fields = || -> AuthResult<alibi::field_policy::FieldValues> {
+        match input.get("fields") {
+            Some(fields) => Ok(serde_json::from_value(fields.clone())?),
+            None => Ok(Default::default()),
+        }
+    };
+    let candidate = || -> AuthResult<alibi::verification::VerificationCreation> {
+        let mut data = alibi::verification::VerificationCreation::from(alibi::CreateVerification {
+            identifier: identifier.into(),
+            value: "proof".into(),
+            expires_at: chrono::Utc::now() + chrono::Duration::minutes(2),
+        });
+        data.id = Some(identifier.into());
+        data.additional_fields = additional_fields()?;
+        Ok(data)
+    };
+    let snapshot = match input["operation"].as_str() {
+        Some("create") => service.create(candidate()?).await?,
+        Some("transaction-create" | "transaction-rollback") => {
+            let store = auth.store().clone();
+            let candidate = candidate()?;
+            let rollback = input["operation"] == "transaction-rollback";
+            let result = alibi::store::transaction(store.as_ref(), move |tx| {
+                Box::pin(async move {
+                    let snapshot = auth
+                        .context()
+                        .verifications()
+                        .create_in_transaction(tx, candidate)
+                        .await?;
+                    if rollback {
+                        return Err(AuthError::bad_request("fixture verification rollback"));
+                    }
+                    Ok(snapshot)
+                })
+            })
+            .await;
+            if matches!(&result, Err(AuthError::BadRequest(message)) if message == "fixture verification rollback")
+            {
+                return Ok(Json(json!({"rolledBack":true})));
+            }
+            result?
+        }
+        Some("update") => {
+            service
+                .update(
+                    identifier,
+                    alibi::UpdateVerification {
+                        additional_fields: additional_fields()?,
+                        ..Default::default()
+                    },
+                )
+                .await?
+        }
+        Some("find") => service.find(identifier).await?,
+        Some("consume") => service.consume(identifier).await?,
+        Some("try-consume") => {
+            return Ok(Json(
+                json!({"rejected":service.consume(identifier).await.is_err()}),
+            ));
+        }
+        _ => return Err(AuthError::bad_request("Unknown verification operation")),
+    };
+    Ok(Json(match snapshot {
+        Some(snapshot) => snapshot.data().to_json_value()?,
+        None => Value::Null,
+    }))
+}
+
+fn verification_fields() -> FieldConfigs {
+    let output = |value: Option<JsValue>| async move {
+        Ok(Some(JsValue::Object(
+            value
+                .into_iter()
+                .map(|value| ("stored".into(), value))
+                .collect(),
+        )))
+    };
+    FieldConfigs::from([
+        (
+            "label".into(),
+            FieldConfig::new(json!({"type":"string"}))
+                .field_name("label_cell")
+                .default_value(JsValue::String("initial".into()))
+                .transform(|value| {
+                    Ok(value
+                        .and_then(JsValue::as_str)
+                        .map(|value| JsValue::String(format!("{value}:bound").into())))
+                })
+                .transform_output(move |value| async move {
+                    if value.as_ref().and_then(JsValue::as_str) == Some("reject") {
+                        return Err(AuthError::internal(
+                            "verification field projection rejected",
+                        ));
+                    }
+                    output(value).await
+                }),
+        ),
+        (
+            "rotated".into(),
+            FieldConfig::new(json!({"type":"string"}))
+                .on_update(|| JsValue::String("renewed".into())),
+        ),
+        (
+            "payload".into(),
+            FieldConfig::new(json!({"type":"json"})).transform_output(output),
+        ),
+        (
+            "labels".into(),
+            FieldConfig::new(json!({"type":"string[]"})),
+        ),
+        (
+            "flag".into(),
+            FieldConfig::new(json!({"type":"boolean"})).transform_output(output),
+        ),
+    ])
+}
+
 async fn application(config: &AuthConfig, mode: &'static str) -> AuthResult<(Router, Application)> {
     let database = Database::connect(crate::sqlite_fixture::options())
         .await
@@ -673,52 +796,7 @@ async fn application(config: &AuthConfig, mode: &'static str) -> AuthResult<(Rou
         &application.drained,
     );
     if mode == "verification" {
-        let output = |value: Option<JsValue>| async move {
-            Ok(Some(JsValue::Object(
-                value
-                    .into_iter()
-                    .map(|value| ("stored".into(), value))
-                    .collect(),
-            )))
-        };
-        settings.verification.additional_fields = FieldConfigs::from([
-            (
-                "label".into(),
-                FieldConfig::new(json!({"type":"string"}))
-                    .field_name("label_cell")
-                    .default_value(JsValue::String("initial".into()))
-                    .transform(|value| {
-                        Ok(value
-                            .and_then(JsValue::as_str)
-                            .map(|value| JsValue::String(format!("{value}:bound").into())))
-                    })
-                    .transform_output(move |value| async move {
-                        if value.as_ref().and_then(JsValue::as_str) == Some("reject") {
-                            return Err(AuthError::internal(
-                                "verification field projection rejected",
-                            ));
-                        }
-                        output(value).await
-                    }),
-            ),
-            (
-                "rotated".into(),
-                FieldConfig::new(json!({"type":"string"}))
-                    .on_update(|| JsValue::String("renewed".into())),
-            ),
-            (
-                "payload".into(),
-                FieldConfig::new(json!({"type":"json"})).transform_output(output),
-            ),
-            (
-                "labels".into(),
-                FieldConfig::new(json!({"type":"string[]"})),
-            ),
-            (
-                "flag".into(),
-                FieldConfig::new(json!({"type":"boolean"})).transform_output(output),
-            ),
-        ]);
+        settings.verification.additional_fields = verification_fields();
     }
     if mode == "cached" {
         settings.session.cookie_cache = Some(alibi::CookieCacheConfig {
@@ -804,45 +882,8 @@ async fn application(config: &AuthConfig, mode: &'static str) -> AuthResult<(Rou
                 let auth = auth.clone();
                 let database = database.clone();
                 async move {
-                    let service = auth.context().verifications();
                     let identifier = input["identifier"].as_str().unwrap_or_default();
-                    let additional_fields = || -> AuthResult<alibi::field_policy::FieldValues> {
-                        match input.get("fields") {
-                            Some(fields) => Ok(serde_json::from_value(fields.clone())?),
-                            None => Ok(Default::default()),
-                        }
-                    };
-                    let snapshot = match input["operation"].as_str() {
-                        Some("create") => {
-                            let mut data = alibi::verification::VerificationCreation::from(
-                                alibi::CreateVerification {
-                                    identifier: identifier.into(),
-                                    value: "proof".into(),
-                                    expires_at: chrono::Utc::now() + chrono::Duration::minutes(2),
-                                },
-                            );
-                            data.id = Some(identifier.into());
-                            data.additional_fields = additional_fields()?;
-                            service.create(data).await?
-                        }
-                        Some("update") => {
-                            service
-                                .update(
-                                    identifier,
-                                    alibi::UpdateVerification {
-                                        additional_fields: additional_fields()?,
-                                        ..Default::default()
-                                    },
-                                )
-                                .await?
-                        }
-                        Some("find") => service.find(identifier).await?,
-                        Some("consume") => service.consume(identifier).await?,
-                        Some("try-consume") => {
-                            return Ok(Json(
-                                json!({"rejected":service.consume(identifier).await.is_err()}),
-                            ));
-                        }
+                    match input["operation"].as_str() {
                         Some("replace-label") => {
                             use alibi::seaorm::sea_orm::Statement;
                             let label = input["fields"]["label"].as_str().unwrap_or_default();
@@ -866,12 +907,8 @@ async fn application(config: &AuthConfig, mode: &'static str) -> AuthResult<(Rou
                             "labels":row.labels,"flag":row.flag.map(u8::from),
                         }))));
                         }
-                        _ => return Err(AuthError::bad_request("Unknown verification operation")),
-                    };
-                    Ok::<_, AuthError>(Json(match snapshot {
-                        Some(snapshot) => snapshot.data().to_json_value()?,
-                        None => Value::Null,
-                    }))
+                        _ => verification_operation(auth, input).await,
+                    }
                 }
             }),
         );
@@ -958,7 +995,15 @@ impl Application {
     }
 }
 pub(crate) async fn router(config: &AuthConfig) -> AuthResult<(Router, Fixture)> {
-    let mut router = Router::new();
+    let mut memory_config = config
+        .clone()
+        .base_path("/__test/profiles/verification-memory/api/auth");
+    memory_config.verification.additional_fields = verification_fields();
+    let memory = Arc::new(AuthBuilder::in_memory(memory_config).build().await?);
+    let mut router = Router::new().route(
+        "/__test/additional-fields/verification-memory",
+        post(move |Json(input): Json<Value>| verification_operation(memory.clone(), input)),
+    );
     let mut applications = Vec::new();
     let mut states = std::collections::HashMap::new();
     for mode in [

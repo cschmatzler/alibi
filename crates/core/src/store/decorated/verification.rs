@@ -26,6 +26,16 @@ impl<S: AuthSchema> VerificationStore<S> for PluginStore<S> {
         self.inner.verification_field_storage()
     }
 
+    async fn get_latest_verification_record(
+        &self,
+        identifier: &str,
+        config: &crate::config::VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.inner
+            .get_latest_verification_record(identifier, config)
+            .await
+    }
+
     async fn create_verification_record(
         &self,
         data: VerificationCreation,

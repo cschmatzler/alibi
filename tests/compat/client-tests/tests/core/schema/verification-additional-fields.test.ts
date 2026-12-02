@@ -93,3 +93,50 @@ compatScenario("secondary-only verification keeps raw application and hook field
   expect(await call("consume")).toEqual(updated);
   expect(await call("find")).toBeNull();
 });
+
+compatScenario(
+  "memory verification fields survive commit with native arrays and booleans",
+  async (ctx) => {
+    const identifier = ctx.uniqueToken("memory-verification-fields");
+    async function call(operation: string, fields?: Record<string, unknown>) {
+      const response = await ctx.rawRequest({
+        path: "/__test/additional-fields/verification-memory",
+        method: "POST",
+        json: { operation, identifier, fields },
+      });
+      expect(response.status).toBe(200);
+      return response.body;
+    }
+
+    expect(await call("transaction-rollback", { label: "discarded" })).toEqual({
+      rolledBack: true,
+    });
+    expect(await call("find")).toBeNull();
+
+    const created = await call("transaction-create", {
+      payload: { z: 1, a: [true, null] },
+      labels: ["a", "b"],
+      flag: true,
+    });
+    expect(created).toMatchObject({
+      id: identifier,
+      label: { stored: "initial:bound" },
+      payload: { stored: '{"z":1,"a":[true,null]}' },
+      labels: ["a", "b"],
+      flag: { stored: true },
+    });
+    expect(created).not.toHaveProperty("rotated");
+    expect(await call("find")).toEqual(created);
+
+    const updated = await call("update", { label: "changed", payload: null, flag: false });
+    expect(updated).toMatchObject({
+      label: { stored: "changed:bound" },
+      rotated: "renewed",
+      payload: { stored: "null" },
+      labels: ["a", "b"],
+      flag: { stored: false },
+    });
+    expect(await call("consume")).toEqual(updated);
+    expect(await call("find")).toBeNull();
+  },
+);

@@ -1,17 +1,55 @@
+use crate::config::VerificationConfig;
+use crate::field_policy::{AdapterFieldStorage, FieldValues};
 use crate::store::VerificationStore;
 use crate::store::stateless::{StatelessSchema, StatelessStore};
+use crate::utils::json::JsObject;
+use crate::verification::{VerificationCreation, VerificationPublication, VerificationSnapshot};
 use crate::{AuthResult, CreateVerification, VerificationView};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-#[async_trait]
-impl VerificationStore<StatelessSchema> for StatelessStore {
-    async fn create_verification_record(
+
+const STORAGE: AdapterFieldStorage = AdapterFieldStorage::with_native_json(false);
+
+#[derive(Clone, serde::Serialize)]
+pub(super) struct MemoryVerification {
+    model: VerificationView,
+    fields: JsObject,
+}
+
+impl MemoryVerification {
+    async fn project(&self, config: &VerificationConfig) -> AuthResult<VerificationSnapshot> {
+        let mut snapshot = VerificationSnapshot::from_model(&self.model);
+        if !config.additional_fields.is_empty() {
+            snapshot
+                .project_fields(self.fields.clone(), &config.adapter_fields(), STORAGE)
+                .await?;
+        }
+        Ok(snapshot)
+    }
+}
+
+impl StatelessStore {
+    async fn prepare_verification_fields(
         &self,
-        data: crate::verification::VerificationCreation,
-        publication: crate::verification::VerificationPublication,
-    ) -> AuthResult<Option<crate::verification::VerificationSnapshot>> {
-        let snapshot = if publication.store_in_database {
-            let model = VerificationView {
+        fields: FieldValues,
+        create: bool,
+    ) -> AuthResult<JsObject> {
+        let fields = self
+            .verification
+            .prepare_additional_fields(fields, create, STORAGE)
+            .await?;
+        Ok(fields
+            .iter()
+            .map(|(name, value)| (fields.binding_name(name).into(), value.clone()))
+            .collect())
+    }
+
+    async fn verification_row(&self, data: VerificationCreation) -> AuthResult<MemoryVerification> {
+        let fields = self
+            .prepare_verification_fields(data.additional_fields, true)
+            .await?;
+        Ok(MemoryVerification {
+            model: VerificationView {
                 id: match data.id {
                     Some(id) => id,
                     None => self.generate_model_id("verification")?,
@@ -21,20 +59,92 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
                 expires_at: data.expires_at,
                 created_at: data.created_at,
                 updated_at: data.updated_at,
-            };
-            let mut state = self.lock()?;
-            if state.verifications.contains_key(&model.id) {
-                return Err(crate::DatabaseError::Constraint(
-                    "duplicate key for verification primary ID".into(),
-                )
-                .into());
+            },
+            fields,
+        })
+    }
+
+    fn newest_verification(&self, identifier: &str) -> AuthResult<Option<MemoryVerification>> {
+        Ok(self
+            .lock()?
+            .verifications
+            .values()
+            .filter(|row| row.model.identifier == identifier)
+            .max_by_key(|row| row.model.created_at)
+            .cloned())
+    }
+}
+#[async_trait]
+impl VerificationStore<StatelessSchema> for StatelessStore {
+    fn verification_field_storage(&self) -> Option<AdapterFieldStorage> {
+        Some(STORAGE)
+    }
+
+    async fn get_latest_verification_record(
+        &self,
+        identifier: &str,
+        config: &VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        match self.newest_verification(identifier)? {
+            Some(row) => row.project(config).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn create_verification_record(
+        &self,
+        data: VerificationCreation,
+        publication: VerificationPublication,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let snapshot = if publication.store_in_database {
+            let row = self.verification_row(data).await?;
+            {
+                let mut state = self.lock()?;
+                if state.verifications.contains_key(&row.model.id) {
+                    return Err(crate::DatabaseError::Constraint(
+                        "duplicate key for verification primary ID".into(),
+                    )
+                    .into());
+                }
+                _ = state
+                    .verifications
+                    .insert(row.model.id.clone(), row.clone());
             }
-            _ = state.verifications.insert(model.id.clone(), model.clone());
-            crate::verification::VerificationSnapshot::from_model(&model)
+            row.project(&self.verification).await?
         } else {
             data.snapshot()
         };
         publication.publish(&snapshot).await?;
+        Ok(Some(snapshot))
+    }
+
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        if config.additional_fields.is_empty() {
+            return Ok(self
+                .consume_verification_snapshot(identifier)
+                .await?
+                .as_ref()
+                .map(VerificationSnapshot::from_model));
+        }
+        let Some(row) = self.newest_verification(identifier)? else {
+            return Ok(None);
+        };
+        // Finish the pre-read and winning-row projections before committing
+        // removal. The ID gate still gives concurrent claims only one winner.
+        _ = row.project(config).await?;
+        let snapshot = row.project(config).await?;
+        let mut state = self.lock()?;
+        if state.verifications.shift_remove(&row.model.id).is_none() {
+            return Ok(None);
+        }
+        state.verifications.retain(|_, sibling| {
+            sibling.model.identifier != identifier
+                || sibling.model.created_at > row.model.created_at
+        });
         Ok(Some(snapshot))
     }
 
@@ -46,12 +156,12 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         let found = state
             .verifications
             .values()
-            .filter(|verification| verification.identifier == identifier)
-            .max_by_key(|verification| verification.created_at)
-            .cloned();
+            .filter(|row| row.model.identifier == identifier)
+            .max_by_key(|row| row.model.created_at)
+            .map(|row| row.model.clone());
         state
             .verifications
-            .retain(|_, sibling| sibling.identifier != identifier);
+            .retain(|_, sibling| sibling.model.identifier != identifier);
         Ok(found)
     }
 
@@ -59,24 +169,37 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         &self,
         identifier: &str,
         data: crate::UpdateVerification,
-    ) -> AuthResult<Option<crate::verification::VerificationSnapshot>> {
-        let mut state = self.lock()?;
-        let mut found = None;
-        for model in state.verifications.values_mut() {
-            if model.identifier == identifier {
-                model.updated_at = Utc::now();
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let fields = self
+            .prepare_verification_fields(data.additional_fields, false)
+            .await?;
+        let found = {
+            let mut state = self.lock()?;
+            let mut found = None;
+            let now = Utc::now();
+            for row in state
+                .verifications
+                .values_mut()
+                .filter(|row| row.model.identifier == identifier)
+            {
+                row.model.updated_at = now;
                 if let Some(value) = &data.value {
-                    model.value.clone_from(value);
+                    row.model.value.clone_from(value);
                 }
                 if let Some(expiry) = data.expires_at {
-                    model.expires_at = expiry;
+                    row.model.expires_at = expiry;
                 }
+                row.fields.extend(fields.clone());
                 if found.is_none() {
-                    found = Some(crate::verification::VerificationSnapshot::from_model(model));
+                    found = Some(row.clone());
                 }
             }
+            found
+        };
+        match found {
+            Some(row) => row.project(&self.verification).await.map(Some),
+            None => Ok(None),
         }
-        Ok(found)
     }
 
     async fn reserve_verification_record(
@@ -85,41 +208,28 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         data: CreateVerification,
     ) -> AuthResult<Option<VerificationView>> {
         let (id, _) = crate::store::verification_reservation_key(logical_identifier);
-        let mut state = self.lock()?;
-        let indexmap::map::Entry::Vacant(entry) = state.verifications.entry(id.clone()) else {
-            return Ok(None);
-        };
-        let now = Utc::now();
-        let model = VerificationView {
-            id,
-            identifier: data.identifier,
-            value: data.value,
-            expires_at: data.expires_at,
-            created_at: now,
-            updated_at: now,
-        };
-        _ = entry.insert(model.clone());
-        Ok(Some(model))
+        let mut data = VerificationCreation::from(data);
+        data.id = Some(id.clone());
+        let row = self.verification_row(data).await?;
+        {
+            let mut state = self.lock()?;
+            let indexmap::map::Entry::Vacant(entry) = state.verifications.entry(id) else {
+                return Ok(None);
+            };
+            _ = entry.insert(row.clone());
+        }
+        _ = row.project(&self.verification).await?;
+        Ok(Some(row.model))
     }
 
     async fn create_verification(
         &self,
         verification: CreateVerification,
     ) -> AuthResult<VerificationView> {
-        let now = Utc::now();
-        let verification = VerificationView {
-            id: self.generate_model_id("verification")?,
-            identifier: verification.identifier,
-            value: verification.value,
-            expires_at: verification.expires_at,
-            created_at: now,
-            updated_at: now,
-        };
-        _ = self
-            .lock()?
-            .verifications
-            .insert(verification.id.clone(), verification.clone());
-        Ok(verification)
+        let row = self.verification_row(verification.into()).await?;
+        let model = row.model.clone();
+        _ = self.lock()?.verifications.insert(model.id.clone(), row);
+        Ok(model)
     }
 
     async fn get_verification(
@@ -132,12 +242,12 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
             .verifications
             .values()
             .filter(|verification| {
-                verification.identifier == identifier
-                    && verification.value == value
-                    && verification.expires_at >= Utc::now()
+                verification.model.identifier == identifier
+                    && verification.model.value == value
+                    && verification.model.expires_at >= Utc::now()
             })
-            .max_by_key(|verification| verification.created_at)
-            .cloned())
+            .max_by_key(|verification| verification.model.created_at)
+            .map(|row| row.model.clone()))
     }
 
     async fn get_verification_by_value(&self, value: &str) -> AuthResult<Option<VerificationView>> {
@@ -146,10 +256,10 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
             .verifications
             .values()
             .filter(|verification| {
-                verification.value == value && verification.expires_at >= Utc::now()
+                verification.model.value == value && verification.model.expires_at >= Utc::now()
             })
-            .max_by_key(|verification| verification.created_at)
-            .cloned())
+            .max_by_key(|verification| verification.model.created_at)
+            .map(|row| row.model.clone()))
     }
 
     async fn get_verification_by_identifier(
@@ -161,10 +271,11 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
             .verifications
             .values()
             .filter(|verification| {
-                verification.identifier == identifier && verification.expires_at >= Utc::now()
+                verification.model.identifier == identifier
+                    && verification.model.expires_at >= Utc::now()
             })
-            .max_by_key(|verification| verification.created_at)
-            .cloned())
+            .max_by_key(|verification| verification.model.created_at)
+            .map(|row| row.model.clone()))
     }
 
     async fn consume_verification(
@@ -176,16 +287,16 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         let found = state
             .verifications
             .values()
-            .filter(|verification| verification.identifier == identifier)
-            .max_by_key(|verification| verification.created_at)
-            .cloned();
+            .filter(|verification| verification.model.identifier == identifier)
+            .max_by_key(|verification| verification.model.created_at)
+            .map(|row| row.model.clone());
         if let Some(verification) = &found {
             if verification.value != value {
                 return Ok(None);
             }
             state
                 .verifications
-                .retain(|_, sibling| sibling.identifier != identifier);
+                .retain(|_, sibling| sibling.model.identifier != identifier);
         }
         Ok(found.filter(|verification| verification.expires_at >= Utc::now()))
     }
@@ -198,9 +309,9 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
             .lock()?
             .verifications
             .values()
-            .filter(|verification| verification.identifier == identifier)
-            .max_by_key(|verification| verification.created_at)
-            .cloned())
+            .filter(|verification| verification.model.identifier == identifier)
+            .max_by_key(|verification| verification.model.created_at)
+            .map(|row| row.model.clone()))
     }
 
     async fn list_verifications_by_identifier(
@@ -213,8 +324,8 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
             .lock()?
             .verifications
             .values()
-            .filter(|row| row.identifier == identifier)
-            .cloned()
+            .filter(|row| row.model.identifier == identifier)
+            .map(|row| row.model.clone())
             .collect();
         rows.sort_by(|left, right| (right.created_at, &right.id).cmp(&(left.created_at, &left.id)));
         Ok(rows
@@ -232,19 +343,19 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         let found = state
             .verifications
             .values()
-            .filter(|verification| verification.identifier == identifier)
-            .max_by_key(|verification| verification.created_at)
-            .cloned();
+            .filter(|verification| verification.model.identifier == identifier)
+            .max_by_key(|verification| verification.model.created_at)
+            .map(|row| row.model.clone());
         state
             .verifications
-            .retain(|_, sibling| sibling.identifier != identifier);
+            .retain(|_, sibling| sibling.model.identifier != identifier);
         Ok(found.filter(|verification| verification.expires_at >= Utc::now()))
     }
 
     async fn delete_verifications_by_identifier(&self, identifier: &str) -> AuthResult<()> {
         self.lock()?
             .verifications
-            .retain(|_, verification| verification.identifier != identifier);
+            .retain(|_, verification| verification.model.identifier != identifier);
         Ok(())
     }
 
@@ -255,36 +366,29 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         value: &str,
         expires_at: DateTime<Utc>,
     ) -> AuthResult<bool> {
+        let fields = self
+            .prepare_verification_fields(FieldValues::new(), false)
+            .await?;
         let mut state = self.lock()?;
         let Some(verification) = state.verifications.get_mut(id) else {
             return Ok(false);
         };
-        if verification.value != expected_value {
+        if verification.model.value != expected_value {
             return Ok(false);
         }
-        value.clone_into(&mut verification.value);
-        verification.expires_at = expires_at;
-        verification.updated_at = Utc::now();
+        value.clone_into(&mut verification.model.value);
+        verification.model.expires_at = expires_at;
+        verification.model.updated_at = Utc::now();
+        verification.fields.extend(fields);
         Ok(true)
     }
 
     async fn reserve_verification(&self, verification: CreateVerification) -> AuthResult<bool> {
-        let (id, _) = crate::store::verification_reservation_key(&verification.identifier);
-        let mut state = self.lock()?;
-        let indexmap::map::Entry::Vacant(entry) = state.verifications.entry(id.clone()) else {
-            return Ok(false);
-        };
-
-        let now = Utc::now();
-        _ = entry.insert(VerificationView {
-            id,
-            identifier: verification.identifier,
-            value: verification.value,
-            expires_at: verification.expires_at,
-            created_at: now,
-            updated_at: now,
-        });
-        Ok(true)
+        let logical = verification.identifier.clone();
+        Ok(self
+            .reserve_verification_record(&logical, verification)
+            .await?
+            .is_some())
     }
 
     async fn delete_verification(&self, id: &str) -> AuthResult<()> {
@@ -297,7 +401,7 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         let mut state = self.lock()?;
         let before = state.verifications.len();
         state.verifications.retain(|_, verification| {
-            verification.expires_at.timestamp_millis() >= now.timestamp_millis()
+            verification.model.expires_at.timestamp_millis() >= now.timestamp_millis()
         });
         Ok(before - state.verifications.len())
     }
@@ -310,8 +414,8 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         let mut state = self.lock()?;
         let before = state.verifications.len();
         state.verifications.retain(|_, verification| {
-            verification.identifier != identifier
-                || verification.expires_at.timestamp_millis() >= now.timestamp_millis()
+            verification.model.identifier != identifier
+                || verification.model.expires_at.timestamp_millis() >= now.timestamp_millis()
         });
         Ok(before - state.verifications.len())
     }

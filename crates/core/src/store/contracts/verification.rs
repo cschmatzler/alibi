@@ -7,6 +7,23 @@ pub trait VerificationStore<S: AuthSchema>: Send + Sync {
     fn verification_field_storage(&self) -> Option<crate::field_policy::AdapterFieldStorage> {
         None
     }
+
+    /// Project the newest physical verification, including expired records.
+    async fn get_latest_verification_record(
+        &self,
+        identifier: &str,
+        config: &crate::config::VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let Some(model) = self
+            .get_latest_verification_by_identifier(identifier)
+            .await?
+        else {
+            return Ok(None);
+        };
+        VerificationSnapshot::from_adapter_model(&model, config, self.verification_field_storage())
+            .await
+            .map(Some)
+    }
     /// Create through before hooks, optional physical persistence, secondary
     /// publication, then after hooks. Unsupported adapters must fail closed.
     async fn create_verification_record(

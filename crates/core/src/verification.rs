@@ -201,11 +201,21 @@ impl VerificationSnapshot {
             AuthError::not_implemented("Verification fields are unsupported by this store")
         })?;
         let policy = config.adapter_fields();
-        let mut physical = if storage.native_json {
+        let physical = if storage.native_json {
             model.additional_js_fields()?
         } else {
             model.adapter_js_fields(&policy.exact_json_fields())?
         };
+        snapshot.project_fields(physical, &policy, storage).await?;
+        Ok(snapshot)
+    }
+
+    pub(crate) async fn project_fields(
+        &mut self,
+        mut physical: crate::utils::json::JsObject,
+        policy: &SessionAdapterFields,
+        storage: AdapterFieldStorage,
+    ) -> AuthResult<()> {
         if !storage.native_booleans {
             for value in physical.values_mut() {
                 if let JsValue::Bool(boolean) = value {
@@ -214,10 +224,10 @@ impl VerificationSnapshot {
             }
         }
         let fields = policy.output_with_storage(physical, storage).await?;
-        if let JsValue::Object(data) = &mut snapshot.data {
+        if let JsValue::Object(data) = &mut self.data {
             data.extend(fields.values().clone());
         }
-        Ok(snapshot)
+        Ok(())
     }
     #[must_use]
     pub fn data(&self) -> &JsValue {
@@ -301,7 +311,7 @@ impl VerificationSnapshot {
 }
 
 impl VerificationConfig {
-    fn adapter_fields(&self) -> SessionAdapterFields {
+    pub(crate) fn adapter_fields(&self) -> SessionAdapterFields {
         SessionAdapterFields(Arc::new(
             self.additional_fields
                 .iter()
@@ -541,14 +551,6 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         Ok(())
     }
 
-    async fn project(&self, model: &S::Verification) -> AuthResult<VerificationSnapshot> {
-        VerificationSnapshot::from_adapter_model(
-            model,
-            self.config,
-            self.database.verification_field_storage(),
-        )
-        .await
-    }
     async fn stored_identifier(&self, identifier: &str) -> AuthResult<String> {
         self.config
             .store_identifier
@@ -698,24 +700,22 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         for stored in &identifiers {
             found = self
                 .database
-                .get_latest_verification_by_identifier(stored)
+                .get_latest_verification_record(stored, self.config)
                 .await?;
             if found.is_some() {
                 break;
             }
         }
-        let snapshot = match &found {
-            Some(found) => Some(self.project(found).await?),
-            None => None,
-        };
         if self.config.disable_cleanup {
-            return Ok(snapshot);
+            return Ok(found);
         }
         let now = Utc::now().timestamp_millis();
         if self.cleanup_schedule.claim(now) {
             _ = self.database.delete_expired_verifications().await?;
         } else if let Some(found) = &found
-            && found.expires_at().timestamp_millis() < now
+            && found
+                .expires_at()
+                .is_ok_and(|expiry| expiry.timestamp_millis() < now)
         {
             // Not every reader checks the expiry, so a lookup that finds an
             // expired row deletes every expired row of that identifier and no
@@ -723,10 +723,10 @@ impl<S: AuthSchema> VerificationService<'_, S> {
             // table growth.
             _ = self
                 .database
-                .delete_expired_verifications_by_identifier(found.identifier())
+                .delete_expired_verifications_by_identifier(found.identifier()?)
                 .await?;
         }
-        Ok(snapshot)
+        Ok(found)
     }
     pub async fn delete(&self, identifier: &str) -> AuthResult<()> {
         let stored = self.stored_identifier(identifier).await?;

@@ -1,10 +1,41 @@
-import { tryGetCurrentAuthEndpointContext } from "@better-auth/core/context";
+import { runWithTransaction, tryGetCurrentAuthEndpointContext } from "@better-auth/core/context";
+import { memoryAdapter } from "@better-auth/memory-adapter";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { getMigrations } from "better-auth/db/migration";
 import { magicLink, openAPI } from "better-auth/plugins";
 
 import { createDatabase } from "../sqlite.ts";
+
+const verificationFields = {
+  label: {
+    type: "string",
+    required: false,
+    fieldName: "label_cell",
+    defaultValue: "initial",
+    transform: {
+      input: (value: unknown) => `${String(value)}:bound`,
+      output: (stored: unknown) => {
+        if (stored === "reject") {
+          throw new Error("verification field projection rejected");
+        }
+        return { stored };
+      },
+    },
+  },
+  rotated: { type: "string", required: false, onUpdate: () => "renewed" },
+  payload: {
+    type: "json",
+    required: false,
+    transform: { output: (stored: unknown) => ({ stored }) },
+  },
+  labels: { type: "string[]", required: false },
+  flag: {
+    type: "boolean",
+    required: false,
+    transform: { output: (stored: unknown) => ({ stored }) },
+  },
+} satisfies NonNullable<BetterAuthOptions["verification"]>["additionalFields"];
 
 /** Real application entities isolated from other profiles' physical schemas. */
 export async function additionalFieldsFixture(base: BetterAuthOptions) {
@@ -446,35 +477,7 @@ export async function additionalFieldsFixture(base: BetterAuthOptions) {
         modelName: "app_verification",
         ...(mode === "verification"
           ? {
-              additionalFields: {
-                label: {
-                  type: "string",
-                  required: false,
-                  fieldName: "label_cell",
-                  defaultValue: "initial",
-                  transform: {
-                    input: (value: unknown) => `${String(value)}:bound`,
-                    output: (stored: unknown) => {
-                      if (stored === "reject") {
-                        throw new Error("verification field projection rejected");
-                      }
-                      return { stored };
-                    },
-                  },
-                },
-                rotated: { type: "string", required: false, onUpdate: () => "renewed" },
-                payload: {
-                  type: "json",
-                  required: false,
-                  transform: { output: (stored: unknown) => ({ stored }) },
-                },
-                labels: { type: "string[]", required: false },
-                flag: {
-                  type: "boolean",
-                  required: false,
-                  transform: { output: (stored: unknown) => ({ stored }) },
-                },
-              },
+              additionalFields: verificationFields,
             }
           : {}),
       },
@@ -622,10 +625,19 @@ export async function additionalFieldsFixture(base: BetterAuthOptions) {
     });
   }
 
+  const memoryRecords = { user: [], session: [], account: [], verification: [] };
+  const verificationMemory = betterAuth({
+    baseURL: base.baseURL,
+    secret: base.secret,
+    database: memoryAdapter(memoryRecords),
+    verification: { additionalFields: verificationFields },
+  });
+
   return {
     profiles,
     reset() {
       mapperReceipts.length = 0;
+      memoryRecords.verification.length = 0;
       for (const { database, events, resetCollection } of applications.values()) {
         resetCollection();
         events.length = 0;
@@ -637,27 +649,45 @@ export async function additionalFieldsFixture(base: BetterAuthOptions) {
     async handle(request: Request) {
       const url = new URL(request.url);
 
-      if (url.pathname === "/__test/additional-fields/verification" && request.method === "POST") {
+      const verificationPath = "/__test/additional-fields/verification";
+      const inMemory = url.pathname === `${verificationPath}-memory`;
+      if ((url.pathname === verificationPath || inMemory) && request.method === "POST") {
         const { operation, identifier, fields } = (await request.json()) as {
           operation: string;
           identifier: string;
           fields?: Record<string, unknown>;
         };
-        const context = await profiles.get(
-          "/__test/profiles/additional-verification-fields/api/auth",
-        )!.$context;
+        const auth = inMemory
+          ? verificationMemory
+          : profiles.get("/__test/profiles/additional-verification-fields/api/auth")!;
+        const context = await auth.$context;
         const adapter = context.internalAdapter;
+        const create = () =>
+          adapter.createVerificationValue({
+            ...fields,
+            id: identifier,
+            identifier,
+            value: "proof",
+            expiresAt: new Date(Date.now() + 120_000),
+          });
         switch (operation) {
           case "create":
-            return Response.json(
-              await adapter.createVerificationValue({
-                ...fields,
-                id: identifier,
-                identifier,
-                value: "proof",
-                expiresAt: new Date(Date.now() + 120_000),
-              }),
-            );
+            return Response.json(await create());
+          case "transaction-create":
+            return Response.json(await runWithTransaction(context.adapter, create));
+          case "transaction-rollback": {
+            const rollback = new Error("fixture verification rollback");
+            try {
+              await runWithTransaction(context.adapter, async () => {
+                await create();
+                throw rollback;
+              });
+              throw new Error("The verification transaction did not roll back");
+            } catch (error) {
+              if (error !== rollback) throw error;
+              return Response.json({ rolledBack: true });
+            }
+          }
           case "update":
             return Response.json(
               await adapter.updateVerificationByIdentifier(identifier, fields ?? {}),

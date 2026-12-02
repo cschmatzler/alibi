@@ -59,6 +59,7 @@ pub struct StatelessStore {
     instrument_database: bool,
     database_ids: Option<crate::config::AdvancedDatabaseConfig>,
     sso_fields: Arc<crate::field_policy::SessionFields>,
+    verification: Arc<crate::config::VerificationConfig>,
     serial_ids: Arc<Mutex<HashMap<&'static str, u64>>>,
     scim_managed: Arc<Mutex<scim::ManagedRecords>>,
 }
@@ -68,7 +69,7 @@ struct IdentityState {
     users: Vec<(crate::store::memory_user_id::MemoryUserId, UserView)>,
     accounts: IndexMap<String, AccountView>,
     sessions: IndexMap<String, SessionView>,
-    verifications: IndexMap<String, VerificationView>,
+    verifications: IndexMap<String, verifications::MemoryVerification>,
     two_factors: IndexMap<String, TwoFactor>,
     passkeys: IndexMap<String, Passkey>,
     api_keys: IndexMap<String, ApiKey>,
@@ -110,6 +111,7 @@ impl StatelessStore {
             instrument_database: false,
             database_ids: None,
             sso_fields: Arc::default(),
+            verification: Arc::default(),
             serial_ids: Arc::default(),
             scim_managed: Arc::default(),
         }
@@ -155,6 +157,13 @@ impl StatelessStore {
     #[must_use]
     pub fn with_sso_provider_fields(mut self, fields: crate::field_policy::SessionFields) -> Self {
         self.sso_fields = Arc::new(fields);
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_verification_config(mut self, config: crate::config::VerificationConfig) -> Self {
+        self.verification = Arc::new(config);
         self
     }
 

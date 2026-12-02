@@ -577,6 +577,7 @@ impl AuthBuilder<crate::store::StatelessSchema> {
         .with_find_many_page_limit(config.advanced.database.find_many_limit())
         .with_database_id_policy(config.advanced.database.clone())
         .with_sso_provider_fields(config.advanced.database.sso_provider_fields.clone())
+        .with_verification_config(config.verification.clone())
         .with_database_instrumentation(config.experimental.instrumentation.enabled);
         Self::new(config).store(store)
     }
@@ -604,6 +605,7 @@ impl AuthBuilder<crate::store::StatelessSchema> {
             .with_find_many_page_limit(config.advanced.database.find_many_limit())
             .with_database_id_policy(config.advanced.database.clone())
             .with_sso_provider_fields(config.advanced.database.sso_provider_fields.clone())
+            .with_verification_config(config.verification.clone())
             .with_database_instrumentation(config.experimental.instrumentation.enabled);
         let mut builder = Self::new(config).store(store);
         builder.has_external_store = false;

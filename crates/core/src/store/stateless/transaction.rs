@@ -16,6 +16,7 @@ use crate::store::{
 };
 use crate::types::AddTeamMemberResult;
 use crate::user_validation::PreparedUserCreation;
+use crate::verification::{VerificationCreation, VerificationPublication, VerificationSnapshot};
 use crate::{
     AccountView, AuthContext, AuthError, AuthResult, AuthTransaction, CreateAccount, CreateMember,
     CreatePasskey, CreateSession, CreateUser, CreateVerification, Member, Passkey, SessionView,
@@ -83,6 +84,7 @@ impl TransactionStore<StatelessSchema> for StatelessStore {
                 instrument_database: self.instrument_database,
                 database_ids: self.database_ids.clone(),
                 sso_fields: self.sso_fields.clone(),
+                verification: self.verification.clone(),
                 serial_ids: self.serial_ids.clone(),
                 scim_managed: self.scim_managed.clone(),
             },
@@ -606,6 +608,16 @@ impl AuthTransaction<StatelessSchema> for StatelessTransaction {
         VerificationStore::<StatelessSchema>::create_verification(&self.snapshot, data).await
     }
 
+    async fn create_verification_record(
+        &self,
+        data: VerificationCreation,
+        publication: VerificationPublication,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.snapshot
+            .create_verification_record(data, publication)
+            .await
+    }
+
     async fn create_passkey(&self, data: CreatePasskey) -> AuthResult<Passkey> {
         PasskeyStore::create_passkey(&self.snapshot, data).await
     }
@@ -784,5 +796,16 @@ impl AuthTransaction<StatelessSchema> for StatelessTransaction {
             identifier,
         )
         .await
+    }
+
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &crate::config::VerificationConfig,
+        _storage: Option<crate::field_policy::AdapterFieldStorage>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.snapshot
+            .consume_verification_record(identifier, config)
+            .await
     }
 }
