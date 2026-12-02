@@ -238,6 +238,7 @@ export async function harnessDigest() {
     join(CLIENT_ROOT, "nub.lock"),
     join(CLIENT_ROOT, "vitest.config.ts"),
     join(COMPAT_ROOT, "missing-companion-routes.json"),
+    join(COMPAT_ROOT, "scenario-costs.json"),
     ...(await filesUnder(join(COMPAT_ROOT, "fixtures"), new Set(["node_modules", ".tmp"]))),
     ...(await filesUnder(join(REPO_ROOT, "packages/frameworks"), new Set(["node_modules"])).then(
       (paths) => paths.filter((path) => /\.(?:mjs|mts|json)$/.test(path)),

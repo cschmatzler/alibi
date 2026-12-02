@@ -264,8 +264,8 @@ nub run assurance:mutate --tests tests/core/password/password.test.ts \
 ```
 
 For a baseline-only batch, use `--skip-mutations --suite-jobs N` to split the
-selected test files across independent fixture pairs. Each pair runs its files
-serially and writes its own journal under `parity/shard-N/`. The runner builds
+selected test files across independent fixture pairs using the measured file
+costs in `scenario-costs.json`. Each pair runs its files serially and writes its own journal under `parity/shard-N/`. The runner builds
 the Rust fixture once and combines the shard receipts in its report.
 
 Run client IP environment scenarios in their own campaign with `--tests environment`.

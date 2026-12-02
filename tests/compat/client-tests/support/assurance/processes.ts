@@ -431,6 +431,7 @@ export async function runSuite(options: {
         COMPAT_ASSURANCE_REPLAY: undefined,
         COMPAT_ASSURANCE_SCENARIOS: undefined,
         ...options.env,
+        COMPAT_ASSURANCE_WEIGHTED_SHARDS: options.shard ? "1" : undefined,
         AUTH_BASE_URL_TS: localURL(options.left.url).origin,
         AUTH_BASE_URL_RUST: localURL(options.right.url).origin,
         COMPAT_COVERAGE: "0",
