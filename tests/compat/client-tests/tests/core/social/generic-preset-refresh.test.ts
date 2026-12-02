@@ -36,14 +36,20 @@ const profiles = {
   }),
 } as const;
 
-type Preset = keyof typeof profiles;
+const discoveryPresets = ["auth0", "keycloak", "okta"] as const;
+type FixedPreset = keyof typeof profiles;
+type Preset = FixedPreset | (typeof discoveryPresets)[number];
+
+function hasFixedProfile(provider: Preset): provider is FixedPreset {
+  return Object.hasOwn(profiles, provider);
+}
 
 const scenarios: ReadonlyArray<readonly [string, readonly Preset[]]> = [
   [
     "generic HubSpot and Slack refresh grants preserve account ownership and token rotation",
     ["hubspot", "slack"],
   ],
-  ...(["gumroad", "line", "patreon", "yandex"] as const).map(
+  ...(["gumroad", "line", "patreon", "yandex", ...discoveryPresets] as const).map(
     (provider) =>
       [
         `generic ${provider} refresh grants rotate, retain, and reject provider tokens`,
@@ -71,18 +77,21 @@ for (const [name, providers] of scenarios) {
       const actor = ctx.actor(`refresh-${provider}`, profile);
       const email = ctx.uniqueEmail(`refresh-${provider}`);
       const subject = ctx.uniqueToken(`refresh-${provider}`);
-      const configured = await fetch(`${profileOrigin}${profileControl}/control`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          provider,
-          value: profiles[provider](subject, email),
-        }),
-      });
-      expect(configured.status).toBe(200);
-      await configured.arrayBuffer();
+      const fixed = hasFixedProfile(provider);
+      if (fixed) {
+        const configured = await fetch(`${profileOrigin}${profileControl}/control`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ provider, value: profiles[provider](subject, email) }),
+        });
+        expect(configured.status).toBe(200);
+        await configured.arrayBuffer();
+      }
       const originalRefresh = `fixture-refresh-${provider}`;
       await configureGrant({
+        ...(!fixed && {
+          profile: { id: subject, sub: subject, email, name: "Discovered Refresh Owner" },
+        }),
         tokenResponse: {
           access_token: "fixture-access",
           refresh_token: originalRefresh,
@@ -159,7 +168,7 @@ for (const [name, providers] of scenarios) {
       const observed = await ctx.rawRequest({ path: "/__test/generic-discovery/receipts" });
       expect(observed.status).toBe(200);
       const forms = (observed.body as Receipt[])
-        .filter(({ path }) => path === `/token/${provider}`)
+        .filter(({ path }) => path === `/token/${fixed ? provider : "discovered"}`)
         .map(({ body }) => Object.fromEntries(body));
       expect(forms).toHaveLength(4);
       expect(forms[0]).toMatchObject({ grant_type: "authorization_code", code: "fixture-code" });
