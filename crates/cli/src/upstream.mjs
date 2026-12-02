@@ -7,20 +7,40 @@ const version = "1.7.29";
 const args = process.argv.slice(1);
 
 function projectDirectory(args) {
+  const [command] = args;
   const shortCwd = ["check", "create-admin", "generate", "init", "migrate", "upgrade"].includes(
-    args[0],
+    command,
   );
+  // Commander permits repeated -y flags before -c on these commands.
+  const cwdFlag = ["create-admin", "generate", "migrate", "upgrade"].includes(command)
+    ? /^-y*c/
+    : /^-c/;
+  const valueOptions = new Map([
+    ["create-admin", ["--email", "--password", "--name", "--role", "--data"]],
+    ["generate", ["--output", "--adapter", "--dialect"]],
+  ]);
   let directory = process.cwd();
-  for (let index = 0; index < args.length; index++) {
+  for (let index = 1; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--") break;
-    if (arg === "--cwd" || (shortCwd && arg === "-c")) {
-      if (index + 1 < args.length) directory = resolve(args[++index]);
-    } else if (arg.startsWith("--cwd=")) {
-      directory = resolve(arg.slice("--cwd=".length));
-    } else if (shortCwd && arg.startsWith("-c") && arg.length > 2) {
-      directory = resolve(arg.slice(2));
+    if (
+      arg === "--config" ||
+      valueOptions.get(command)?.includes(arg) ||
+      (command === "init" &&
+        arg.startsWith("--") &&
+        arg !== "--help" &&
+        !arg.includes("=") &&
+        arg !== "--cwd")
+    ) {
+      index++;
+      continue;
     }
+    const short = shortCwd && arg.match(cwdFlag)?.[0];
+    let value;
+    if (arg === "--cwd" || arg === short) value = args[++index];
+    else if (arg.startsWith("--cwd=")) value = arg.slice("--cwd=".length);
+    else if (short) value = arg.slice(short.length);
+    if (value !== undefined) directory = resolve(value);
   }
   return directory;
 }
@@ -54,6 +74,8 @@ try {
 }
 
 if (entry) {
+  // Commander chooses its argv layout from Node's --eval flag.
+  process.execArgv.length = 0;
   process.argv = [process.execPath, entry, ...args];
   await import(pathToFileURL(entry).href);
 } else if (!process.exitCode) {

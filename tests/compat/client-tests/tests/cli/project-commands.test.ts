@@ -4,6 +4,7 @@ import { UPSTREAM_VERSION } from "../../support/config";
 import { compatScenario } from "../../support/scenario";
 
 type Command = { code: number; stdout: string; stderr: string };
+type Generation = Command & { schema: string | null };
 
 compatScenario(
   "the Alibi project CLI retains pinned command help and migrates a SQLite project",
@@ -13,6 +14,7 @@ compatScenario(
     const output = response.body as {
       version: Command;
       help: Record<string, Command>;
+      generation: Record<"drizzle" | "prisma" | "kysely", Generation[]>;
       migration: Command;
       repeated: Command;
       tables: string[];
@@ -22,6 +24,23 @@ compatScenario(
     for (const [command, help] of Object.entries(output.help)) {
       expect(help).toMatchObject({ code: 0, stderr: "" });
       expect(help.stdout).toMatch(new RegExp(`^Usage: .*\\b${command}\\b`));
+    }
+    const declarations = {
+      drizzle: 'sqliteTable("user"',
+      prisma: "model User {",
+      kysely: 'create table "user"',
+    };
+    for (const adapter of ["drizzle", "prisma", "kysely"] as const) {
+      const generated = output.generation[adapter];
+      expect(generated).toHaveLength(3);
+      for (const result of generated) {
+        expect(result).toMatchObject({
+          code: 0,
+          stdout: "🚀 Schema was generated successfully!\n",
+        });
+        expect(result.schema).toContain(declarations[adapter]);
+        expect(result.schema).toBe(generated[0]?.schema);
+      }
     }
     expect(output.migration.code).toBe(0);
     expect(output.migration.stdout).toContain("The migration will affect the following:");

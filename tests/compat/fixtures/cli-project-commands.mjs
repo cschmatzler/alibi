@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -19,7 +19,7 @@ export async function observeProjectCommands(run) {
     await symlink(fileURLToPath(new URL("auth", published)), join(nodeModules, "auth"), "dir");
     await writeFile(join(project, "package.json"), '{"type":"module"}');
     await writeFile(
-      join(project, "auth.mjs"),
+      join(project, "auth.js"),
       `import { DatabaseSync } from "node:sqlite";
 import { betterAuth } from ${JSON.stringify(new URL("better-auth/dist/index.mjs", published).href)};
 export const auth = betterAuth({
@@ -53,6 +53,27 @@ export const auth = betterAuth({
         commands.map(async (name) => [name, normalize(await run(project, [name, "--help"]))]),
       ),
     );
+    const generation = {};
+    for (const [adapter, extension] of [
+      ["drizzle", "ts"],
+      ["prisma", "prisma"],
+      ["kysely", "sql"],
+    ]) {
+      const options = ["--config", "auth.js", "--adapter", adapter, "--dialect", "sqlite"];
+      generation[adapter] = await Promise.all(
+        [
+          { cwd: ["-ycproject"], output: `attached.${extension}` },
+          { cwd: ["-yc", project], output: `separate.${extension}` },
+          { cwd: ["--cwd=missing", "-yycproject"], output: `-c-output.${extension}` },
+        ].map(async ({ cwd, output }) => {
+          const result = normalize(
+            await run(root, ["generate", ...cwd, ...options, "--output", output]),
+          );
+          const schema = result.code === 0 ? await readFile(join(project, output), "utf8") : null;
+          return { ...result, schema };
+        }),
+      );
+    }
     const migration = normalize(await run(root, ["migrate", "--cwd", project, "--yes"]));
     const repeated = normalize(await run(root, ["migrate", `-c${project}`, "--yes"]));
     const connection = new DatabaseSync(database, { readOnly: true });
@@ -67,7 +88,7 @@ export const auth = betterAuth({
     } finally {
       connection.close();
     }
-    return { version, help, migration, repeated, tables };
+    return { version, help, generation, migration, repeated, tables };
   } finally {
     await rm(root, { force: true, recursive: true });
   }
