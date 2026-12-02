@@ -330,6 +330,21 @@ compatScenario(
       ["numeric future", '{"value":"actual","expiresAt":4102444800000}', "actual"],
       ["zero null expiry", '{"value":"actual","expiresAt":null}', null],
       ["numeric string legacy date", '{"value":"actual","expiresAt":"9999"}', "actual"],
+      [
+        "space-delimited date with a named zone",
+        '{"value":"actual","expiresAt":"2099-12-31 23:59 GMT"}',
+        "actual",
+      ],
+      [
+        "named month with an omitted day",
+        '{"value":"actual","expiresAt":"January 2099"}',
+        "actual",
+      ],
+      [
+        "whitespace after an ISO time",
+        '{"value":"actual","expiresAt":"2100-01-01T00:00:00Z "}',
+        null,
+      ],
     ] as const) {
       await configure(ctx);
       await call(ctx, { operation: "clear-cache" });
