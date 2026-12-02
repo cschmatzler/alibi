@@ -42,6 +42,11 @@ pub struct AdvancedConfig {
     /// not disable first-login cross-site navigation protection.
     pub disable_origin_check_paths: Vec<String>,
 
+    /// Keep origin validation enabled when the host declares a Better Auth test environment.
+    /// An explicit [`disable_origin_check(false)`](super::AuthConfig::disable_origin_check)
+    /// also enables this override.
+    pub enforce_origin_check_in_test_environment: bool,
+
     /// Admit trailing slashes while resolving the original registered endpoint.
     pub skip_trailing_slashes: bool,
 

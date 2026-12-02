@@ -17,6 +17,7 @@ export function createDispatchFixture(base: BetterAuthOptions) {
     "csrf-off",
     "origin-off",
     "origin-off-explicit-csrf",
+    "origin-required",
     "origin-path",
     "trailing",
     "disabled-email",
@@ -36,6 +37,7 @@ export function createDispatchFixture(base: BetterAuthOptions) {
             ? { disableOriginCheck: true }
             : {}),
           ...(mode === "origin-off-explicit-csrf" ? { disableCSRFCheck: false } : {}),
+          ...(mode === "origin-required" ? { disableOriginCheck: false } : {}),
           ...(mode === "origin-path" ? { disableOriginCheck: ["/sign-in/"] } : {}),
           skipTrailingSlashes: mode === "trailing",
         },

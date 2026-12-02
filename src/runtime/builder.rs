@@ -104,6 +104,7 @@ impl<S: AuthSchema> AuthBuilder<S> {
     /// Returns an error if configuration validation or plugin initialization fails.
     pub async fn build(mut self) -> AuthResult<Alibi<S>> {
         resolve_static_mount(&mut self.config);
+        self.config.resolve_origin_check_defaults();
         self.resolve_oauth_state_strategy();
         self.config.validate()?;
         self.resolve_trusted_providers().await?;

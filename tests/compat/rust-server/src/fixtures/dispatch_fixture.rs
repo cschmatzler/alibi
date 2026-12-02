@@ -87,6 +87,7 @@ pub(crate) async fn router(
         "csrf-off",
         "origin-off",
         "origin-off-explicit-csrf",
+        "origin-required",
         "origin-path",
         "trailing",
         "disabled-email",
@@ -104,6 +105,9 @@ pub(crate) async fn router(
         }
         if mode == "origin-off-explicit-csrf" {
             configured = configured.disable_csrf_check(false);
+        }
+        if mode == "origin-required" {
+            configured = configured.disable_origin_check(false);
         }
         configured.advanced.skip_trailing_slashes = mode == "trailing";
         if mode == "origin-path" {

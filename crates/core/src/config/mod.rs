@@ -444,7 +444,18 @@ impl AuthConfig {
     #[must_use]
     pub const fn disable_origin_check(mut self, disabled: bool) -> Self {
         self.advanced.disable_origin_check = disabled;
+        self.advanced.enforce_origin_check_in_test_environment = !disabled;
         self
+    }
+
+    #[doc(hidden)]
+    pub fn resolve_origin_check_defaults(&mut self) {
+        if !self.advanced.enforce_origin_check_in_test_environment
+            && self.advanced.disable_origin_check_paths.is_empty()
+            && node_environment_is_test(std::env::var("NODE_ENV").ok().as_deref())
+        {
+            self.advanced.disable_origin_check = true;
+        }
     }
 
     #[must_use]

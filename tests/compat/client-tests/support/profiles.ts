@@ -912,6 +912,7 @@ export const FIXTURE_PROFILES = [
   "dispatch-csrf-off",
   "dispatch-origin-off",
   "dispatch-origin-off-explicit-csrf",
+  "dispatch-origin-required",
   "dispatch-origin-path",
   "dispatch-trailing",
   "dispatch-disabled-email",
