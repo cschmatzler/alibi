@@ -133,7 +133,8 @@ pub(crate) async fn router(
                 .build()
                 .await?,
         );
-        router = router.nest(&path, auth.clone().axum_router().with_state(auth));
+        // A service mount lets Alibi dispatch both the bare prefix and its slash form.
+        router = router.nest_service(&path, auth.clone().axum_router().with_state(auth));
     }
     Ok(router.route(
         "/__test/dispatch-events",

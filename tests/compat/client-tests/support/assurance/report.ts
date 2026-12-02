@@ -172,7 +172,7 @@ function validateRun(
   }
 
   if (!cleanSuite(suite)) {
-    errors.push("Compatibility execution was incomplete or had failures");
+    errors.push("Compatibility execution was incomplete or had failures", ...suite.errors);
   }
 
   const hits = new Set<string>();

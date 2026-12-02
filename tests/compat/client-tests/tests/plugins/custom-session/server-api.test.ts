@@ -82,4 +82,7 @@ compatScenario(
     expect(await unavailable.text()).toBe("");
     return { overridden: true, context: true, filtered: true };
   },
+  ["POST /sign-up/email", "GET /get-session"],
+  undefined,
+  { oracle: { unroutedRequests: "asserts that the custom GET session endpoint rejects POST" } },
 );

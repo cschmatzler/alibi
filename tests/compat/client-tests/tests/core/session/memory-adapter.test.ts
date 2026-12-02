@@ -127,11 +127,15 @@ compatScenario("memory adapter diagnostics preserve operation steps and payloads
       ["DB Result", { data: null }],
       ["Parsed Result", { data: null }],
     ]),
+  ];
+  // A missed update increments the adapter sequence without emitting logs.
+  nextSequence++;
+  expected.push(
     ...steps("delete", [
       ["", { where: [] }],
       ["DB Result", {}],
     ]),
-  ];
+  );
   return assertExactJsonModel(expected, async () => {
     const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/memory-adapter/debug`);
     expect(response.status).toBe(200);

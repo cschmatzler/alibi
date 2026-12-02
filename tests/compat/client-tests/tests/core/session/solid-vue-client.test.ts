@@ -2,7 +2,7 @@ import type { BetterAuthClientOptions } from "@better-auth/core";
 import { createAuthClient as createSolidClient } from "better-auth/solid";
 import { createAuthClient as createVueClient } from "better-auth/vue";
 import { createRoot } from "solid-js";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { effectScope, isRef, shallowRef } from "vue";
 
 import { compatScenario } from "../../../support/scenario";
@@ -34,6 +34,7 @@ for (const binding of ["Solid", "Vue"] as const) {
       const initial = await client.getSession();
       expect(initial.error).toBeNull();
       expect(initial.data?.session.token).toBe(token);
+      vi.stubGlobal("window", new EventTarget());
       client.hydrateSession(initial.data!);
 
       const scope = binding === "Vue" ? effectScope() : undefined;
@@ -52,6 +53,8 @@ for (const binding of ["Solid", "Vue"] as const) {
         });
         expect(reads).toBe(1);
         const hydrated = snapshot();
+        await expect.poll(() => [reads, session().isRefetching]).toEqual([2, false]);
+        expect(snapshot()).toEqual(hydrated);
 
         expect((await owner.client.updateUser({ name: "Updated name" })).error).toBeNull();
         await session().refetch();
@@ -59,13 +62,13 @@ for (const binding of ["Solid", "Vue"] as const) {
           session: { token },
           user: { name: "Updated name" },
         });
-        expect(reads).toBe(2);
+        expect(reads).toBe(3);
         const refreshed = snapshot();
 
         expect((await owner.client.signOut()).error).toBeNull();
         await session().refetch();
         expect(session().data).toBeNull();
-        expect(reads).toBe(3);
+        expect(reads).toBe(4);
         const signedOut = snapshot();
         const states = [hydrated, refreshed, signedOut];
         expect(states).toEqual(
@@ -79,6 +82,7 @@ for (const binding of ["Solid", "Vue"] as const) {
         return { reads, states };
       } finally {
         dispose();
+        vi.unstubAllGlobals();
       }
     },
     ["POST /sign-up/email", "GET /get-session", "POST /update-user", "POST /sign-out"],

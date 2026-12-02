@@ -33,6 +33,9 @@ pub trait AxumIntegration {
 
     /// Create a router with every authentication route.
     ///
+    /// Use `nest_service` with the configured auth path to dispatch requests
+    /// at the bare mount and at the mount followed by a slash.
+    ///
     /// Fully buffered requests continue dispatch after client disconnect. Router
     /// drop drains accepted work while its Tokio runtime remains alive. Server
     /// graceful shutdown alone need not await disconnected work; runtime/process

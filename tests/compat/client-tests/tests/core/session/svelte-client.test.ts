@@ -1,5 +1,5 @@
 import { createAuthClient } from "better-auth/svelte";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 
 import { compatScenario } from "../../../support/scenario";
 
@@ -29,6 +29,7 @@ compatScenario(
     expect(loaded.error).toBeNull();
     expect(loaded.data?.session.token).toBe(token);
     expect(reads).toBe(1);
+    vi.stubGlobal("window", new EventTarget());
     client.hydrateSession(loaded.data!);
     const store = client.useSession();
     expect(client.useSession()).toBe(store);
@@ -49,6 +50,7 @@ compatScenario(
         error: null,
       });
       expect(reads).toBe(1);
+      await expect.poll(() => [reads, store.get().isRefetching]).toEqual([2, false]);
 
       expect((await owner.client.updateUser({ name: "Updated name" })).error).toBeNull();
       await store.get().refetch();
@@ -56,7 +58,7 @@ compatScenario(
         session: { token },
         user: { name: "Updated name" },
       });
-      expect(reads).toBe(2);
+      expect(reads).toBe(3);
 
       expect((await owner.client.signOut()).error).toBeNull();
       await store.get().refetch();
@@ -66,10 +68,11 @@ compatScenario(
         isRefetching: false,
         error: null,
       });
-      expect(reads).toBe(3);
+      expect(reads).toBe(4);
       return { reads, states };
     } finally {
       unsubscribe();
+      vi.unstubAllGlobals();
     }
   },
   ["POST /sign-up/email", "GET /get-session", "POST /update-user", "POST /sign-out"],

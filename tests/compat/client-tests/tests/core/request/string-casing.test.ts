@@ -8,10 +8,18 @@ type Observation = Record<"capitalized" | "camel" | "kebab" | "pascal" | "snake"
 const suite = await pinnedPureTests(
   "packages/core/src/utils/string.test.ts",
   "f23847aabff976b2dfc6b8c33d6faadca2636705abbd3f23069830415305e4d1",
-  { "./string": ["capitalizeFirstLetter", "toCamelCase", "toKebabCase", "toPascalCase", "toSnakeCase"] },
+  {
+    "./string": [
+      "capitalizeFirstLetter",
+      "toCamelCase",
+      "toKebabCase",
+      "toPascalCase",
+      "toSnakeCase",
+    ],
+  },
 );
 
-compatScenario("the pinned string casing tables pass for both runtimes", async (ctx) => {
+compatScenario("the pinned string casing assertions pass for both runtimes", async (ctx) => {
   const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/string-casing`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -24,7 +32,8 @@ compatScenario("the pinned string casing tables pass for both runtimes", async (
   function read(field: keyof Observation) {
     return (input: string) => {
       const observation = byInput.get(input);
-      if (observation === undefined) throw new Error(`The pinned string case did not request ${JSON.stringify(input)}`);
+      if (observation === undefined)
+        throw new Error(`The pinned string case did not request ${JSON.stringify(input)}`);
       return observation[field];
     };
   }
