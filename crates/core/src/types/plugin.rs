@@ -300,8 +300,7 @@ impl ApiKeyStartingCharacters {
         &self.0
     }
 
-    /// The text a store persists: UTF-8 when the UTF-16 units are well
-    /// formed, otherwise the WTF-8 bytes the reference SQLite adapter writes.
+    /// Encode the UTF-16 units losslessly, including lone surrogates as WTF-8.
     #[must_use]
     pub fn storage_text(&self) -> ApiKeyStartText {
         if let Ok(text) = String::from_utf16(&self.0) {
@@ -331,7 +330,7 @@ impl ApiKeyStartingCharacters {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiKeyStartText {
     Utf8(String),
-    /// Unpaired surrogates encoded as WTF-8; only SQLite stores these.
+    /// Unpaired surrogates encoded as WTF-8.
     Wtf8(Vec<u8>),
 }
 

@@ -3536,9 +3536,9 @@ export function compareValues(
   // bytes; a complete pair uses ordinary UTF-8. No replacement text is accepted
   // without this derivation and the exact database readback.
   function utf16PrefixUnits(key: string, bytes: Buffer): number | undefined {
-    // Node SQLite bindings replace an unpaired UTF-16 unit with U+FFFD;
-    // the native compatibility stores retain its WTF-8 bytes. In either case
-    // require the exact observed credential prefix and its real SQL readback.
+    // Current SQLite bindings replace an unpaired UTF-16 unit with U+FFFD.
+    // Older rows can contain WTF-8. Require the exact credential prefix and
+    // real SQL readback for either representation.
     for (let units = 0; units <= key.length; units++) {
       if (Buffer.from(key.slice(0, units), "utf8").equals(bytes)) return units;
     }

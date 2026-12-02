@@ -60,7 +60,7 @@ pub struct ApiKeyConfig {
 
     /// UTF-16 substring end: finite fractions truncate, negative/NaN select an
     /// empty prefix, and positive infinity selects the whole credential.
-    /// SQLite retains a cut through a surrogate pair as actual WTF-8 TEXT.
+    /// SQL adapters encode a cut surrogate as the Unicode replacement character.
     pub starting_characters_length: f64,
     pub store_starting_characters: bool,
 

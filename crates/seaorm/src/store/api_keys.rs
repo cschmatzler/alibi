@@ -9,8 +9,8 @@ use alibi_core::types::{ApiKey, CreateApiKey, UpdateApiKey};
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, Iterable, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Set,
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    Set,
 };
 
 #[async_trait]
@@ -29,15 +29,7 @@ where
 
     async fn create_api_key(&self, input: CreateApiKey) -> AuthResult<ApiKey> {
         let now = Utc::now();
-        let start = input
-            .start
-            .map(|start| {
-                ApiKeyStart::prepare(&start, self.scoped_connection().get_database_backend())
-            })
-            .transpose()?;
-        let sqlite_cast = start
-            .as_ref()
-            .is_some_and(ApiKeyStart::requires_sqlite_cast);
+        let start = input.start.as_ref().map(ApiKeyStart::prepare);
         let model = ActiveModel {
             id: Set(self
                 .generated_id(&self.db, "apikey", "apikey", "id")
@@ -68,28 +60,9 @@ where
             permissions: Set(input.permissions),
             metadata: Set(input.metadata),
         };
-        let inserted = if sqlite_cast {
-            use sea_orm::sea_query::{Expr, ExprTrait, Query};
-            // Only an invalid-surrogate SQLite start needs a bytes-to-TEXT expression.
-            let mut insert = Entity::insert(model.clone());
-            let mut values = Query::select();
-            for column in Column::iter() {
-                let value = Expr::val(model.get(column).unwrap());
-                _ = values.expr(if matches!(column, Column::Start) {
-                    value.cast_as("text")
-                } else {
-                    value
-                });
-            }
-            _ = insert
-                .query()
-                .select_from(values)
-                .map_err(|error| AuthError::internal(error.to_string()))?;
-            insert.exec_with_returning(self.scoped_connection()).await
-        } else {
-            model.insert(self.scoped_connection()).await
-        };
-        inserted
+        model
+            .insert(self.scoped_connection())
+            .await
             .map(|model| ApiKey::from(&model))
             .map_err(map_db_err)
     }

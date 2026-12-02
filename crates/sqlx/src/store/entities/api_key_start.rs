@@ -1,6 +1,5 @@
-use crate::pool::Engine;
 use crate::value::{ColumnKind, SqlValue, SqlxValue, ValueTypeError};
-use alibi_core::{ApiKeyStartText, ApiKeyStartingCharacters, AuthError, AuthResult};
+use alibi_core::ApiKeyStartingCharacters;
 use sqlx::error::BoxDynError;
 #[cfg(feature = "postgres")]
 use sqlx::postgres::{PgTypeInfo, PgValueRef, Postgres};
@@ -8,41 +7,22 @@ use sqlx::postgres::{PgTypeInfo, PgValueRef, Postgres};
 use sqlx::sqlite::{Sqlite, SqliteTypeInfo, SqliteValueRef};
 use sqlx::{Decode, Type};
 
-/// SQLite preserves Bun's WTF-8 TEXT binding; only this public substring is
-/// decoded lossily. Other columns continue to require valid UTF-8.
+/// Bind the UTF-16 prefix as ordinary database text. Older SQLite records may
+/// contain surrogate bytes, so their read path still decodes bytes lossily.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ApiKeyStart {
-    text: String,
-    sqlite_bytes: Option<Vec<u8>>,
-}
+pub struct ApiKeyStart(String);
 
 impl ApiKeyStart {
-    pub(crate) fn prepare(value: &ApiKeyStartingCharacters, backend: Engine) -> AuthResult<Self> {
-        match value.storage_text() {
-            ApiKeyStartText::Utf8(text) => Ok(Self {
-                text,
-                sqlite_bytes: None,
-            }),
-            ApiKeyStartText::Wtf8(bytes) if backend == Engine::Sqlite => Ok(Self::sqlite(bytes)),
-            ApiKeyStartText::Wtf8(_) => Err(AuthError::internal(
-                "UTF-16 API-key starting characters require SQLite storage",
-            )),
-        }
+    pub(crate) fn prepare(value: &ApiKeyStartingCharacters) -> Self {
+        Self(String::from_utf16_lossy(value.as_utf16()))
     }
 
     fn sqlite(bytes: Vec<u8>) -> Self {
-        Self {
-            text: String::from_utf8_lossy(&bytes).into_owned(),
-            sqlite_bytes: Some(bytes),
-        }
+        Self(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     pub(crate) fn as_str(&self) -> &str {
-        &self.text
-    }
-
-    pub(crate) const fn requires_sqlite_cast(&self) -> bool {
-        self.sqlite_bytes.is_some()
+        &self.0
     }
 }
 
@@ -52,18 +32,13 @@ impl SqlxValue for ApiKeyStart {
         SqlValue::Text(None)
     }
     fn into_sql_value(self) -> SqlValue {
-        self.sqlite_bytes.map_or_else(
-            || SqlValue::Text(Some(self.text)),
-            |bytes| SqlValue::Bytes(Some(bytes)),
-        )
+        SqlValue::Text(Some(self.0))
     }
+
     fn from_sql_value(value: SqlValue) -> Result<Self, ValueTypeError> {
         match value {
             SqlValue::Bytes(Some(bytes)) => Ok(Self::sqlite(bytes)),
-            SqlValue::Text(Some(text)) => Ok(Self {
-                text,
-                sqlite_bytes: None,
-            }),
+            SqlValue::Text(Some(text)) => Ok(Self(text)),
             _ => Err(ValueTypeError),
         }
     }
@@ -99,9 +74,6 @@ impl Type<Postgres> for ApiKeyStart {
 #[cfg(feature = "postgres")]
 impl<'r> Decode<'r, Postgres> for ApiKeyStart {
     fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
-        <String as Decode<'r, Postgres>>::decode(value).map(|text| Self {
-            text,
-            sqlite_bytes: None,
-        })
+        <String as Decode<'r, Postgres>>::decode(value).map(Self)
     }
 }

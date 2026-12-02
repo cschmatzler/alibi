@@ -1,7 +1,7 @@
 use super::entities::api_key::Model;
 use super::entities::api_key_start::ApiKeyStart;
 use super::{SqlxStore, lock_exclusive};
-use crate::error::{record_not_inserted, record_not_updated};
+use crate::error::record_not_updated;
 use crate::model::{self, ActiveRow, SqlxModel};
 use crate::pool::Exec;
 use crate::schema::AuthSchema;
@@ -30,13 +30,7 @@ where
 
     async fn create_api_key(&self, input: CreateApiKey) -> AuthResult<ApiKey> {
         let now = Utc::now();
-        let start = input
-            .start
-            .map(|start| ApiKeyStart::prepare(&start, self.exec().engine()))
-            .transpose()?;
-        let sqlite_cast = start
-            .as_ref()
-            .is_some_and(ApiKeyStart::requires_sqlite_cast);
+        let start = input.start.as_ref().map(ApiKeyStart::prepare);
         let mut active = ActiveRow::new();
         active.set(
             "id",
@@ -68,34 +62,7 @@ where
         active.set("updatedAt", now);
         active.set("permissions", input.permissions);
         active.set("metadata", input.metadata);
-        let inserted = if sqlite_cast {
-            // Only an invalid-surrogate SQLite start needs a bytes-to-TEXT expression.
-            let mut sql = Sql::with(self.exec().engine(), "INSERT INTO ");
-            sql.ident(Model::TABLE);
-            sql.push(" (");
-            let present = active.present().collect::<Vec<_>>();
-            sql.column_list(&present.iter().map(|(name, _)| *name).collect::<Vec<_>>());
-            sql.push(") SELECT ");
-            for (index, (name, value)) in present.into_iter().enumerate() {
-                if index > 0 {
-                    sql.push(", ");
-                }
-                if name == "start" {
-                    sql.push("CAST(");
-                    sql.bind(value.clone());
-                    sql.push(" AS text)");
-                } else {
-                    sql.bind(value.clone());
-                }
-            }
-            model::returning::<Model>(&mut sql);
-            self.exec()
-                .fetch_optional::<Model>(sql)
-                .await?
-                .ok_or_else(record_not_inserted)?
-        } else {
-            model::insert::<Model>(self.exec(), &active).await?
-        };
+        let inserted = model::insert::<Model>(self.exec(), &active).await?;
         Ok(ApiKey::from(&inserted))
     }
 

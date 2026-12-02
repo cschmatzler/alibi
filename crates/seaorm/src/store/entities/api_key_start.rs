@@ -1,54 +1,29 @@
-use alibi_core::{ApiKeyStartText, ApiKeyStartingCharacters, AuthError, AuthResult};
+use alibi_core::ApiKeyStartingCharacters;
 use sea_orm::sea_query::{ArrayType, Nullable, ValueType, ValueTypeErr};
-use sea_orm::{ColIdx, ColumnType, DbBackend, QueryResult, TryGetError, TryGetable, Value};
+use sea_orm::{ColIdx, ColumnType, QueryResult, TryGetError, TryGetable, Value};
 
-/// SQLite preserves Bun's WTF-8 TEXT binding; only this public substring is
-/// decoded lossily. Other columns continue to require valid UTF-8.
+/// Bind the UTF-16 prefix as ordinary database text. Older SQLite records may
+/// contain surrogate bytes, so their read path still decodes bytes lossily.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ApiKeyStart {
-    text: String,
-    sqlite_bytes: Option<Vec<u8>>,
-}
+pub struct ApiKeyStart(String);
 
 impl ApiKeyStart {
-    pub(crate) fn prepare(
-        value: &ApiKeyStartingCharacters,
-        backend: DbBackend,
-    ) -> AuthResult<Self> {
-        match value.storage_text() {
-            ApiKeyStartText::Utf8(text) => Ok(Self {
-                text,
-                sqlite_bytes: None,
-            }),
-            ApiKeyStartText::Wtf8(bytes) if backend == DbBackend::Sqlite => Ok(Self::sqlite(bytes)),
-            ApiKeyStartText::Wtf8(_) => Err(AuthError::internal(
-                "UTF-16 API-key starting characters require SQLite storage",
-            )),
-        }
+    pub(crate) fn prepare(value: &ApiKeyStartingCharacters) -> Self {
+        Self(String::from_utf16_lossy(value.as_utf16()))
     }
 
     fn sqlite(bytes: Vec<u8>) -> Self {
-        Self {
-            text: String::from_utf8_lossy(&bytes).into_owned(),
-            sqlite_bytes: Some(bytes),
-        }
+        Self(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     pub(crate) fn as_str(&self) -> &str {
-        &self.text
-    }
-
-    pub(crate) const fn requires_sqlite_cast(&self) -> bool {
-        self.sqlite_bytes.is_some()
+        &self.0
     }
 }
 
 impl From<ApiKeyStart> for Value {
     fn from(value: ApiKeyStart) -> Self {
-        value.sqlite_bytes.map_or_else(
-            || Self::String(Some(value.text)),
-            |bytes| Self::Bytes(Some(bytes)),
-        )
+        Self::String(Some(value.0))
     }
 }
 
@@ -63,10 +38,7 @@ impl ValueType for ApiKeyStart {
         if let Value::Bytes(Some(bytes)) = value {
             return Ok(Self::sqlite(bytes));
         }
-        <String as ValueType>::try_from(value).map(|text| Self {
-            text,
-            sqlite_bytes: None,
-        })
+        <String as ValueType>::try_from(value).map(Self)
     }
     fn type_name() -> String {
         "ApiKeyStart".into()
@@ -84,10 +56,7 @@ impl TryGetable for ApiKeyStart {
         if result.try_as_sqlite_row().is_some() {
             Vec::<u8>::try_get_by(result, index).map(Self::sqlite)
         } else {
-            String::try_get_by(result, index).map(|text| Self {
-                text,
-                sqlite_bytes: None,
-            })
+            String::try_get_by(result, index).map(Self)
         }
     }
 }

@@ -418,20 +418,11 @@ compatScenario(
       const split = ["start-one", "start-fraction", "plaintext"].includes(configId);
       const all = configId === "start-all";
       const disabled = configId === "start-disabled";
-      // Node stores U+FFFD for an unpaired UTF-16 unit; native SQLite retains
-      // WTF-8, which decodes to three replacement characters on readback.
-      const node = ctx.implementation === "typescript";
-      const start = split ? (node ? "�" : "���") : all ? key.key : disabled ? null : "";
+      const start = split ? "\uFFFD" : all ? key.key : disabled ? null : "";
       expect(key.start).toBe(start);
       expect(stored.start).toBe(start);
       expect(stored.startHex).toBe(
-        split
-          ? node
-            ? "EFBFBD"
-            : "EDA0BD"
-          : all
-            ? Buffer.from(key.key).toString("hex").toUpperCase()
-            : "",
+        split ? "EFBFBD" : all ? Buffer.from(key.key).toString("hex").toUpperCase() : "",
       );
       expect(stored.startType).toBe(disabled ? "null" : "text");
       expect(stored.key).toBe(configId === "plaintext" ? key.key : hash(key.key));
