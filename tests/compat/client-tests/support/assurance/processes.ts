@@ -234,6 +234,13 @@ export async function buildRustExecutable(directory: string): Promise<{
     throw new Error(`Unknown Rust fixture backend: ${backend}`);
   }
 
+  // Cargo writes the final executable to the same filename for both feature sets.
+  // Use different target directories so another backend cannot replace it before copying.
+  const targetRoot = resolve(
+    REPO_ROOT,
+    process.env.CARGO_TARGET_DIR || "tests/compat/rust-server/target",
+  );
+  const targetDirectory = join(targetRoot, "assurance", backend);
   const build = await command(
     [
       "cargo",
@@ -241,6 +248,8 @@ export async function buildRustExecutable(directory: string): Promise<{
       "--locked",
       "--manifest-path",
       "tests/compat/rust-server/Cargo.toml",
+      "--target-dir",
+      targetDirectory,
       "--message-format=json-render-diagnostics",
       ...(backend === "seaorm" ? ["--features", "seaorm"] : []),
     ],
@@ -260,8 +269,7 @@ export async function buildRustExecutable(directory: string): Promise<{
       continue;
     }
     if (message.target?.name === "compat-rust-server" && typeof message.executable === "string") {
-      // Cargo may replace its output when another backend is built. Keep the
-      // binary that belongs to this run available for later report verification.
+      // Keep the tested executable available for later report verification.
       const executable = join(directory, "compat-rust-server");
       await copyFile(message.executable, executable, constants.COPYFILE_FICLONE);
       return { executable, backend };
