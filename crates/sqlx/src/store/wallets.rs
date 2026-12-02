@@ -10,7 +10,6 @@ use alibi_core::store::WalletAddressStore;
 use alibi_core::{AuthUser, CreateWalletAddress, WalletAddress};
 use async_trait::async_trait;
 use chrono::Utc;
-use uuid::Uuid;
 
 #[async_trait]
 impl<S> WalletAddressStore for SqlxStore<S>
@@ -82,7 +81,7 @@ where
             "id",
             self.generated_id(ids, "walletAddress", "walletAddress", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("userId", owner.id().into_owned());
         active.set("address", data.address);

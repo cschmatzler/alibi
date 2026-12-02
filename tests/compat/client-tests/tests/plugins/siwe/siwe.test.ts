@@ -44,6 +44,7 @@ compatScenario(
       emailVerified: false,
     });
     expect(firstState.wallets[0]).toMatchObject({
+      id: expect.stringMatching(/^[a-zA-Z0-9]{32}$/),
       userId: owner.user.id,
       address: EOA,
       chainId: 1,

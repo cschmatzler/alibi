@@ -13,7 +13,6 @@ use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter, Set,
 };
-use uuid::Uuid;
 
 #[async_trait]
 impl<S: AuthSchema> OrganizationRoleStore for SeaOrmStore<S> {
@@ -25,7 +24,7 @@ impl<S: AuthSchema> OrganizationRoleStore for SeaOrmStore<S> {
             id: Set(self
                 .generated_id(&self.db, "organizationRole", "organizationRole", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             organization_id: Set(data.organization_id),
             role: Set(data.role),
             permission: Set(alibi_core::utils::json::to_string(&data.permission)?),

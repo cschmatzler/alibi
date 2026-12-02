@@ -38,7 +38,7 @@ impl<S: AuthSchema> SeaOrmStore<S> {
                 None => self
                     .generated_id(connection, "jwks", "jwks", "id")
                     .await?
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
             }),
             public_key: Set(data.public_key),
             private_key: Set(data.private_key),

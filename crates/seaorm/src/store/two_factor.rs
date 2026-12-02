@@ -11,7 +11,6 @@ use sea_orm::{
     ColumnTrait, EntityTrait, Iterable, QueryFilter, QuerySelect, QueryTrait, Select, Set,
     TransactionTrait, UpdateMany,
 };
-use uuid::Uuid;
 
 #[async_trait]
 impl<S> TwoFactorStore for SeaOrmStore<S>
@@ -22,7 +21,7 @@ where
         let id = self
             .generated_id(&self.db, "twoFactor", "twoFactor", "id")
             .await?
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
+            .unwrap_or_else(|| alibi_core::utils::id::generate_id(32));
         let active = ActiveModel {
             id: Set(id.clone()),
             secret: Set(two_factor.secret),

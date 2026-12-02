@@ -20,6 +20,8 @@ compatScenario(
       slug: ctx.uniqueToken("team-org"),
     });
     const org = data(created);
+    const defaultId = expect.stringMatching(/^[a-zA-Z0-9]{32}$/);
+    expect(org.id).toEqual(defaultId);
     expect(org).not.toHaveProperty("teams");
 
     const initial = await state(ctx, org.id);
@@ -31,8 +33,14 @@ compatScenario(
       throw new Error("Organization must create its default team");
     }
 
-    expect(defaultTeam).toMatchObject({ name: "Team Org", updatedAt: null, memberCount: 1 });
+    expect(defaultTeam).toMatchObject({
+      id: defaultId,
+      name: "Team Org",
+      updatedAt: null,
+      memberCount: 1,
+    });
     expect(initial.parsed.teamMembers[0]).toMatchObject({
+      id: defaultId,
       teamId: defaultTeam.id,
       userId: owner.user.id,
     });
@@ -45,7 +53,7 @@ compatScenario(
 
     const engineering = await owner.client.organization.createTeam({ name: "Engineering" });
     const team = data(engineering);
-    expect(team.organizationId).toBe(org.id);
+    expect(team).toMatchObject({ id: defaultId, organizationId: org.id });
     expect(new Date(team.createdAt).toISOString()).toBe(
       new Date(team.updatedAt ?? 0).toISOString(),
     );
@@ -63,12 +71,13 @@ compatScenario(
       role: "member",
       teamId: team.id,
     });
-    expect(data(invitation).teamId).toBe(team.id);
+    expect(data(invitation)).toMatchObject({ id: defaultId, teamId: team.id });
 
     const accepted = await invitee.client.organization.acceptInvitation({
       invitationId: data(invitation).id,
     });
     expect(data(accepted).member).toMatchObject({
+      id: defaultId,
       organizationId: org.id,
       userId: invitee.user.id,
       role: "member",

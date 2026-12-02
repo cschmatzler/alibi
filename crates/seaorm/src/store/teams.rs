@@ -11,7 +11,6 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
 };
-use uuid::Uuid;
 
 impl<S> SeaOrmStore<S>
 where
@@ -110,7 +109,7 @@ where
             id: Set(self
                 .generated_id(tx, "teamMember", "teamMember", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             team_id: Set(team_id.to_owned()),
             user_id: Set(user_id.to_owned()),
             membership_key: Set(Some(key)),
@@ -141,7 +140,7 @@ where
             id: Set(self
                 .generated_id(&self.db, "team", "team", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             name: Set(data.name),
             organization_id: Set(data.organization_id),
             member_count: Set(crate::Integer(0)),

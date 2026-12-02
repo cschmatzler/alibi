@@ -35,7 +35,7 @@ impl<S: AuthSchema> SqlxStore<S> {
                 None => self
                     .generated_id(exec, "jwks", "jwks", "id")
                     .await?
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
             },
         );
         active.set("publicKey", data.public_key);

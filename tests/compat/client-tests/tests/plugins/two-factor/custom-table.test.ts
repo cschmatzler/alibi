@@ -35,7 +35,12 @@ compatScenario(
     expect(enrolled.customTableExists).toBe(true);
     expect(enrolled.defaultTableExists).toBe(false);
     expect(enrolled.rows).toHaveLength(1);
-    expect(enrolled.rows[0]).toMatchObject({ userId, secretPresent: true, backupPresent: true });
+    expect(enrolled.rows[0]).toMatchObject({
+      id: expect.stringMatching(/^[a-zA-Z0-9]{32}$/),
+      userId,
+      secretPresent: true,
+      backupPresent: true,
+    });
     const activate = await owner.twoFactor.verifyTotp({
       code: await generateCurrentTotp(enrollment.totpURI),
     });

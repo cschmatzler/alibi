@@ -10,7 +10,6 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, DbErr, EntityTrait, IntoActiveModel, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, Set,
 };
-use uuid::Uuid;
 
 impl<S: AuthSchema> SeaOrmStore<S> {
     pub(super) async fn create_member_with_connection<C: sea_orm::ConnectionTrait>(
@@ -21,7 +20,7 @@ impl<S: AuthSchema> SeaOrmStore<S> {
         let id = self
             .generated_id(connection, "member", "member", "id")
             .await?
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
+            .unwrap_or_else(|| alibi_core::utils::id::generate_id(32));
         self.insert_member(connection, member, id).await
     }
 

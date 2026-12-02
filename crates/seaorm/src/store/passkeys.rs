@@ -8,7 +8,6 @@ use async_trait::async_trait;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, Set,
 };
-use uuid::Uuid;
 
 async fn optional_text<C: ConnectionTrait>(
     db: &C,
@@ -68,7 +67,7 @@ where
             id: Set(self
                 .generated_id(&self.db, "passkey", "passkey", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             name: optional_text(db, input.name).await?,
             public_key: Set(input.public_key),
             user_id: Set(input.user_id),

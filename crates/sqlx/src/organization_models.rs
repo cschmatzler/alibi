@@ -41,7 +41,7 @@ impl OrganizationModels {
 impl Default for OrganizationModels {
     fn default() -> Self {
         fn id() -> String {
-            uuid::Uuid::new_v4().to_string()
+            alibi_core::utils::id::generate_id(32)
         }
         Self::new::<organization::Model, member::Model, invitation::Model>(id, id, id)
     }

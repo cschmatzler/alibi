@@ -9,7 +9,6 @@ use alibi_core::store::TwoFactorStore;
 use alibi_core::types::{CreateTwoFactor, TwoFactor, UpdateTwoFactor};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use uuid::Uuid;
 
 /// One assignment in a factor update: a bound value or a SQL expression.
 enum Assignment {
@@ -113,7 +112,7 @@ where
             "id",
             self.generated_id(self.exec(), "twoFactor", "twoFactor", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("secret", two_factor.secret);
         active.set("backupCodes", two_factor.backup_codes);

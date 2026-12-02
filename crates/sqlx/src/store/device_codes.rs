@@ -10,7 +10,6 @@ use alibi_core::error::{AuthError, AuthResult};
 use alibi_core::store::DeviceCodeStore;
 use alibi_core::types::{CreateDeviceCode, DeviceCode, UpdateDeviceCode};
 use async_trait::async_trait;
-use uuid::Uuid;
 
 impl<S: AuthSchema + Send + Sync> SqlxStore<S> {
     async fn create_device_code_with_connection(
@@ -24,7 +23,7 @@ impl<S: AuthSchema + Send + Sync> SqlxStore<S> {
             "id",
             self.generated_id(self.exec(), "deviceCode", "deviceCode", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("deviceCode", input.device_code);
         active.set("userCode", input.user_code);

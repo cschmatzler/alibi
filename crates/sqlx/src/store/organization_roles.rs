@@ -10,7 +10,6 @@ use alibi_core::types::{
 };
 use async_trait::async_trait;
 use chrono::Utc;
-use uuid::Uuid;
 
 /// Append the organization scope and role selector.
 fn scope(sql: &mut Sql, organization_id: &str, selector: &OrganizationRoleSelector) {
@@ -38,7 +37,7 @@ impl<S: AuthSchema> OrganizationRoleStore for SqlxStore<S> {
             "id",
             self.generated_id(self.exec(), "organizationRole", "organizationRole", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("organizationId", data.organization_id);
         active.set("role", data.role);

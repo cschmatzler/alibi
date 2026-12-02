@@ -10,7 +10,6 @@ use alibi_core::store::{TeamStore, team_membership_key};
 use alibi_core::types::{AddTeamMemberResult, CreateTeam, Team, TeamMember, UpdateTeam};
 use async_trait::async_trait;
 use chrono::Utc;
-use uuid::Uuid;
 
 fn team_member_lookup(exec: Exec<'_>, team_id: &str, user_id: &str) -> Sql {
     let mut sql = model::select_model::<team_member::Model>(exec);
@@ -141,7 +140,7 @@ where
             "id",
             self.generated_id(exec, "teamMember", "teamMember", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         member.set("teamId", team_id);
         member.set("userId", user_id);
@@ -261,7 +260,7 @@ where
             "id",
             self.generated_id(self.exec(), "team", "team", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("name", data.name);
         active.set("organizationId", data.organization_id);

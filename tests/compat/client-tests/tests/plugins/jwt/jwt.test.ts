@@ -51,6 +51,7 @@ compatScenario(
     expect(persistedKeys[0]?.privateKeyEncrypted).toBe(true);
     expect(persistedKeys[0]?.expiresAt).toBeNull();
     expect(persistedKeys[0]?.id).toBe(jwksBefore.data.keys[0]?.kid);
+    expect(persistedKeys[0]?.id).toMatch(/^[a-zA-Z0-9]{32}$/);
     expect(persistedKeys[0]?.publicKey.x).toBe(jwksBefore.data.keys[0]?.x);
 
     const signupCookie: { value: string | null } = { value: null };

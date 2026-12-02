@@ -90,12 +90,14 @@ compatScenario(
 
     const credential = z
       .object({
+        id: z.string(),
         userId: z.string(),
         credentialID: z.string(),
         counter: z.number(),
       })
       .parse(registered[0]?.result.data);
     expect(credential).toMatchObject({
+      id: expect.stringMatching(/^[a-zA-Z0-9]{32}$/),
       userId: user.id,
       credentialID: response.id,
       counter: 0,

@@ -196,6 +196,7 @@ compatScenario(
     const unclaimedState = deviceState.parse(
       await ctx.readDeviceState({ deviceCode: code.device_code }),
     );
+    expect(unclaimedState.id).toMatch(/^[a-zA-Z0-9]{32}$/);
     expect(unclaimedState.userId).toBeNull();
     for (const body of [
       { ...tokenRequest(code.device_code), grant_type: "wrong" },

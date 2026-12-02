@@ -12,7 +12,6 @@ use sea_orm::{
     Statement,
 };
 use sea_orm::{IdenStatic, Iterable};
-use uuid::Uuid;
 
 #[async_trait]
 impl<S> DeviceCodeStore for SeaOrmStore<S>
@@ -242,7 +241,7 @@ impl<S: AuthSchema> SeaOrmStore<S> {
             id: Set(self
                 .generated_id(&self.db, "deviceCode", "deviceCode", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             device_code: Set(input.device_code),
             user_code: Set(input.user_code),
             user_id: Set(input.user_id),

@@ -8,7 +8,6 @@ use alibi_core::error::{AuthError, AuthResult};
 use alibi_core::store::PasskeyStore;
 use alibi_core::types::{CreatePasskey, Passkey, UpdatePasskeyAuthentication};
 use async_trait::async_trait;
-use uuid::Uuid;
 
 impl<S> SqlxStore<S>
 where
@@ -28,7 +27,7 @@ where
             "id",
             self.generated_id(self.exec(), "passkey", "passkey", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         for (field, value) in [
             ("name", &input.name),

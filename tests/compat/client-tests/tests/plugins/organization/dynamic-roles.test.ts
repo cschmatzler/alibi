@@ -95,6 +95,7 @@ compatScenario(
     const role = await owner.client.organization.createRole({ role: " TeamEditor ", permission });
     const roleData = data(role).roleData;
     expect(roleData).toMatchObject({
+      id: expect.stringMatching(/^[a-zA-Z0-9]{32}$/),
       role: "teameditor",
       organizationId: org.id,
       permission,

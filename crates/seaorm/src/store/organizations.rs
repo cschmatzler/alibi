@@ -11,7 +11,6 @@ use sea_orm::{
     IntoActiveModel, Iterable, QueryFilter, Set, StatementBuilder, TransactionTrait,
 };
 use std::collections::HashMap;
-use uuid::Uuid;
 
 #[async_trait]
 impl<S> OrganizationStore for SeaOrmStore<S>
@@ -30,7 +29,7 @@ where
                 None => self
                     .generated_id(&self.db, "organization", "organization", "id")
                     .await?
-                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
             }),
             name: Set(org.name),
             slug: Set(org.slug),

@@ -12,7 +12,6 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
     QuerySelect, Set,
 };
-use uuid::Uuid;
 
 #[async_trait]
 impl<S> InvitationStore for SeaOrmStore<S>
@@ -39,7 +38,7 @@ where
                 None => self
                     .generated_id(&self.db, "invitation", "invitation", "id")
                     .await?
-                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
             }),
             organization_id: Set(invitation.organization_id),
             email: Set(invitation.email),
@@ -194,7 +193,7 @@ where
                 id: Set(self
                     .generated_id(&transaction, "member", "member", "id")
                     .await?
-                    .unwrap_or_else(|| Uuid::new_v4().to_string())),
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
                 organization_id: Set(invitation.organization_id.clone()),
                 user_id: Set(user_id.to_owned()),
                 role: Set(invitation

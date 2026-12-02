@@ -7,7 +7,6 @@ use alibi_core::{AuthUser, CreateWalletAddress, WalletAddress};
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set};
-use uuid::Uuid;
 
 #[async_trait]
 impl<S> WalletAddressStore for SeaOrmStore<S>
@@ -81,7 +80,7 @@ where
             id: Set(self
                 .generated_id(ids, "walletAddress", "walletAddress", "id")
                 .await?
-                .unwrap_or_else(|| Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             user_id: Set(owner.id().into_owned()),
             address: Set(data.address),
             chain_id: Set(data.chain_id.into()),
