@@ -1,3 +1,5 @@
+mod migration;
+
 use super::{
     MssqlStore, filter,
     values::{
@@ -9,7 +11,6 @@ use alibi_core::{
     AuthError, AuthResult, CreateTwoFactor, TwoFactor, UpdateTwoFactor, store::TwoFactorStore,
     utils::json::JsValue,
 };
-use alibi_schema_registry::{MSSQL_TWO_FACTOR_SCHEMA, MSSQL_TWO_FACTOR_SERIAL_SCHEMA};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
@@ -18,16 +19,6 @@ const COUNT: &str = "failed_verification_count";
 const LOCK: &str = "locked_until";
 
 impl MssqlStore {
-    /// Install the default SQL Server Two Factor schema after the core schema.
-    pub async fn migrate_two_factor(&self) -> AuthResult<()> {
-        let sql = if self.config.advanced.database.serial_ids() {
-            MSSQL_TWO_FACTOR_SERIAL_SCHEMA
-        } else {
-            MSSQL_TWO_FACTOR_SCHEMA
-        };
-        self.database.apply_schema_asset(sql).await
-    }
-
     fn factor(&self) -> MssqlRelation<'_> {
         let table = self
             .config
@@ -54,13 +45,7 @@ impl MssqlStore {
         {
             return column;
         }
-        match name {
-            "backup_codes" => "backupCodes",
-            "user_id" => "userId",
-            COUNT => "failedVerificationCount",
-            LOCK => "lockedUntil",
-            name => name,
-        }
+        canonical_factor_column(name)
     }
 
     #[expect(
@@ -110,6 +95,16 @@ impl MssqlStore {
             .await?
             .map(|row| self.decode_factor(row))
             .transpose()
+    }
+}
+
+fn canonical_factor_column(name: &str) -> &str {
+    match name {
+        "backup_codes" => "backupCodes",
+        "user_id" => "userId",
+        COUNT => "failedVerificationCount",
+        LOCK => "lockedUntil",
+        name => name,
     }
 }
 

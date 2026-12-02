@@ -1,9 +1,10 @@
 use super::{COLUMNS, MssqlStore, sso_column_key};
 use crate::mssql::{
-    MssqlConnection, lock_transaction_resource,
-    migrations::{quote_identifier as quote, require_empty_for_column},
-    query_error,
-    store::values,
+    MssqlConnection,
+    migrations::{
+        mapping::{ColumnLayout, MigrationTable, execute, find_table, valid_identifier},
+        quote_identifier as quote, require_empty_for_column,
+    },
 };
 use alibi_core::{
     AuthError, AuthResult,
@@ -80,29 +81,11 @@ impl MssqlStore {
         domain_verification: bool,
     ) -> AuthResult<()> {
         let desired = self.sso_model().table;
-        let lookup = async |connection: &mut MssqlConnection| -> AuthResult<Option<(Table, bool)>> {
-            if let Some(table) = find_table(connection, default_schema, desired).await? {
-                return Ok(Some((table, false)));
-            }
-            if desired == CANONICAL_TABLE {
-                return Ok(None);
-            }
-            Ok(find_table(connection, default_schema, CANONICAL_TABLE)
-                .await?
-                .map(|table| (table, true)))
-        };
-        let mut existing = lookup(connection).await?;
-        if default_schema != "dbo"
-            && existing
-                .as_ref()
-                .is_some_and(|(table, _)| table.schema == "dbo")
-        {
-            lock_transaction_resource(connection, "Alibi Better Auth schema dbo").await?;
-            existing = lookup(connection).await?;
-        }
+        let existing =
+            MigrationTable::adopt(connection, default_schema, desired, CANONICAL_TABLE).await?;
         let extensions = &self.config.advanced.database.sso_provider_fields.0;
-        let Some((mut table, canonical_source)) = existing else {
-            let table = Table {
+        let Some((table, canonical_source)) = existing else {
+            let table = MigrationTable {
                 schema: default_schema.into(),
                 name: desired.into(),
             };
@@ -125,76 +108,59 @@ impl MssqlStore {
             .await?;
             for logical in active_columns(domain_verification) {
                 table
-                    .mark_column(connection, self.sso_column(logical), logical)
+                    .mark_column(
+                        connection,
+                        self.sso_column(logical),
+                        logical,
+                        LOGICAL_COLUMN,
+                    )
                     .await?;
             }
             return Ok(());
         };
 
-        if canonical_source {
-            rename(connection, &table.sql(), desired, "OBJECT").await?;
-            table.name = desired.to_owned();
-        }
-        let columns = table.columns(connection).await?;
-        let sources = self.sso_sources(&columns, canonical_source, domain_verification);
-        let temporary_id = uuid::Uuid::new_v4().simple();
-        let mut renames = Vec::new();
-        for (logical, source) in &sources {
-            let Some(source) = source else { continue };
-            let destination = self.sso_column(logical);
-            if source.name != destination {
-                let temporary = format!("__alibi_sso_{temporary_id}_{}", renames.len());
-                table
-                    .rename_column(connection, &source.name, &temporary)
-                    .await?;
-                renames.push((temporary, destination));
-            }
-        }
-        for (temporary, destination) in renames {
-            table
-                .rename_column(connection, &temporary, destination)
-                .await?;
-        }
-        let mut present = columns
+        let layout: Vec<_> = COLUMNS
             .iter()
-            .map(|column| column.name.to_lowercase())
-            .collect::<HashSet<_>>();
-        for (_, source) in &sources {
-            if let Some(source) = source {
-                present.remove(&source.name.to_lowercase());
-            }
-        }
+            .copied()
+            .map(|logical| ColumnLayout {
+                logical,
+                physical: self.sso_column(logical),
+                base: logical != "domainVerified",
+                enabled: domain_verification || logical != "domainVerified",
+            })
+            .collect();
+        let mapped = table
+            .reconcile_columns(connection, &layout, canonical_source, LOGICAL_COLUMN)
+            .await?;
         let mut populated = None;
         let table_sql = table.sql();
-        for (logical, source) in sources {
-            let column = self.sso_column(logical);
-            if source.is_none() {
-                if matches!(
-                    logical,
-                    "id" | "issuer" | "domain" | "providerId" | "userId"
-                ) {
-                    require_empty_for_column(
-                        connection,
-                        &table_sql,
-                        &table.name,
-                        column,
-                        &mut populated,
-                    )
-                    .await?;
-                }
-                let definition = self
-                    .builtin_definition(connection, default_schema, logical)
-                    .await?;
-                table.add_column(connection, column, &definition).await?;
+        for field in mapped.missing {
+            if matches!(
+                field.logical,
+                "id" | "issuer" | "domain" | "providerId" | "userId"
+            ) {
+                require_empty_for_column(
+                    connection,
+                    &table_sql,
+                    &table.name,
+                    field.physical,
+                    &mut populated,
+                )
+                .await?;
             }
-            if source.is_none_or(|source| source.logical.is_none()) {
-                table.mark_column(connection, column, logical).await?;
-            }
-            present.insert(column.to_lowercase());
+            let definition = self
+                .builtin_definition(connection, default_schema, field.logical)
+                .await?;
+            table
+                .add_column(connection, field.physical, &definition)
+                .await?;
+            table
+                .mark_column(connection, field.physical, field.logical, LOGICAL_COLUMN)
+                .await?;
         }
         for (name, field) in extensions {
             let column = sso_field_column(name, field);
-            if present.contains(&column.to_lowercase()) {
+            if mapped.names.contains(&column.to_lowercase()) {
                 continue;
             }
             let default = extension_default(field, true)?;
@@ -216,58 +182,6 @@ impl MssqlStore {
             .await?;
         }
         Ok(())
-    }
-
-    fn sso_sources<'a>(
-        &self,
-        columns: &'a [CatalogColumn],
-        canonical_source: bool,
-        domain_verification: bool,
-    ) -> Vec<(&'static str, Option<&'a CatalogColumn>)> {
-        let find = |name: &str| {
-            columns
-                .iter()
-                .find(|column| column.name.eq_ignore_ascii_case(name))
-        };
-        // An unmarked table with every destination is adopted as already mapped.
-        // If only the canonical layout is complete, resolve rename chains from it.
-        let canonical_first = canonical_source
-            || (active_columns(false).all(|name| find(name).is_some())
-                && !active_columns(false).all(|name| find(self.sso_column(name)).is_some()));
-        let mut claimed = HashSet::new();
-        let mut result = Vec::new();
-        for logical in COLUMNS.iter().copied() {
-            let marker = columns
-                .iter()
-                .find(|column| column.logical.as_deref() == Some(logical));
-            if let Some(column) = marker {
-                claimed.insert(column.name.as_str());
-            }
-            result.push((logical, marker));
-        }
-        for (logical, source) in &mut result {
-            if source.is_some() {
-                continue;
-            }
-            let physical = self.sso_column(logical);
-            let candidates = if canonical_first {
-                [*logical, physical]
-            } else {
-                [physical, *logical]
-            };
-            for name in candidates {
-                if let Some(column) = find(name).filter(|column| column.logical.is_none())
-                    && claimed.insert(column.name.as_str())
-                {
-                    *source = Some(column);
-                    break;
-                }
-            }
-        }
-        if !domain_verification {
-            result.retain(|(logical, source)| *logical != "domainVerified" || source.is_some());
-        }
-        result
     }
 
     async fn builtin_definition(
@@ -306,153 +220,6 @@ fn active_columns(domain_verification: bool) -> impl Iterator<Item = &'static st
         .iter()
         .copied()
         .filter(move |name| domain_verification || *name != "domainVerified")
-}
-
-fn valid_identifier(name: &str) -> bool {
-    !name.is_empty() && !name.contains('\0') && name.encode_utf16().count() <= 128
-}
-
-struct Table {
-    schema: String,
-    name: String,
-}
-
-struct CatalogColumn {
-    name: String,
-    logical: Option<String>,
-}
-
-impl Table {
-    fn sql(&self) -> String {
-        format!("{}.{}", quote(&self.schema), quote(&self.name))
-    }
-
-    async fn columns(&self, connection: &mut MssqlConnection) -> AuthResult<Vec<CatalogColumn>> {
-        let rows = connection
-            .query(
-                r#"
-                SELECT c.name AS column_name, CONVERT(nvarchar(128), p.value) AS logical_name
-                FROM sys.tables AS t
-                INNER JOIN sys.schemas AS s ON s.schema_id = t.schema_id
-                INNER JOIN sys.columns AS c ON c.object_id = t.object_id
-                LEFT JOIN sys.extended_properties AS p ON p.class = 1
-                    AND p.major_id = c.object_id AND p.minor_id = c.column_id AND p.name = @P3
-                WHERE s.name = @P1 AND t.name = @P2
-                "#,
-                &[&self.schema, &self.name, &LOGICAL_COLUMN],
-            )
-            .await
-            .map_err(query_error)?
-            .into_first_result()
-            .await
-            .map_err(query_error)?;
-        rows.iter()
-            .map(|row| {
-                Ok(CatalogColumn {
-                    name: values::required::<&str>(row, "column_name")?.to_owned(),
-                    logical: values::optional_text(row, "logical_name")?,
-                })
-            })
-            .collect()
-    }
-
-    async fn rename_column(
-        &self,
-        connection: &mut MssqlConnection,
-        from: &str,
-        to: &str,
-    ) -> AuthResult<()> {
-        rename(
-            connection,
-            &format!("{}.{}", self.sql(), quote(from)),
-            to,
-            "COLUMN",
-        )
-        .await
-    }
-
-    async fn mark_column(
-        &self,
-        connection: &mut MssqlConnection,
-        column: &str,
-        logical: &str,
-    ) -> AuthResult<()> {
-        _ = connection
-            .execute(
-                "EXEC sys.sp_addextendedproperty @name=@P1, @value=@P2, @level0type=N'SCHEMA',
-              @level0name=@P3, @level1type=N'TABLE', @level1name=@P4,
-              @level2type=N'COLUMN', @level2name=@P5",
-                &[&LOGICAL_COLUMN, &logical, &self.schema, &self.name, &column],
-            )
-            .await
-            .map_err(query_error)?;
-        Ok(())
-    }
-
-    async fn add_column(
-        &self,
-        connection: &mut MssqlConnection,
-        column: &str,
-        definition: &str,
-    ) -> AuthResult<()> {
-        execute(
-            connection,
-            format!(
-                "ALTER TABLE {} ADD {} {definition}",
-                self.sql(),
-                quote(column)
-            ),
-        )
-        .await
-    }
-}
-
-async fn find_table(
-    connection: &mut MssqlConnection,
-    schema: &str,
-    name: &str,
-) -> AuthResult<Option<Table>> {
-    let row = connection
-        .query(
-            "SELECT TOP (1) s.name AS schema_name, t.name AS table_name
-         FROM sys.tables AS t INNER JOIN sys.schemas AS s ON t.schema_id = s.schema_id
-         WHERE (s.name = @P1 OR s.name = N'dbo') AND t.name = @P2
-         ORDER BY CASE WHEN s.name = @P1 THEN 0 ELSE 1 END",
-            &[&schema, &name],
-        )
-        .await
-        .map_err(query_error)?
-        .into_row()
-        .await
-        .map_err(query_error)?;
-    row.map(|row| {
-        Ok(Table {
-            schema: values::required::<&str>(&row, "schema_name")?.to_owned(),
-            name: values::required::<&str>(&row, "table_name")?.to_owned(),
-        })
-    })
-    .transpose()
-}
-
-async fn rename(
-    connection: &mut MssqlConnection,
-    from: &str,
-    to: &str,
-    kind: &str,
-) -> AuthResult<()> {
-    _ = connection
-        .execute(
-            "EXEC sys.sp_rename @objname=@P1, @newname=@P2, @objtype=@P3",
-            &[&from, &to, &kind],
-        )
-        .await
-        .map_err(query_error)?;
-    Ok(())
-}
-
-async fn execute(connection: &mut MssqlConnection, sql: String) -> AuthResult<()> {
-    _ = connection.execute(sql, &[]).await.map_err(query_error)?;
-    Ok(())
 }
 
 fn extension_definition(name: &str, field: &FieldConfig, default: Option<&str>) -> String {

@@ -242,6 +242,7 @@ async fn sql_server_core_schema_and_verification_generations()
         "organization",
         "deviceCode",
         "passkey",
+        "twoFactorMappedFixture",
         "twoFactor",
         "walletAddress",
         "jwks",
@@ -270,6 +271,19 @@ async fn sql_server_core_schema_and_verification_generations()
         store.check_schema().await?;
         store.migrate_jwt().await?;
         store.migrate_passkey().await?;
+        let mut connection = database.connect().await?;
+        let quoted_schema = schema.replace(']', "]]");
+        execute(
+            &mut connection,
+            &format!(
+                "CREATE TABLE [{quoted_schema}].[twoFactor] (
+                [id] varchar(36) NOT NULL PRIMARY KEY, [secret] varchar(8000) NOT NULL,
+                [backupCodes] varchar(8000) NOT NULL, [userId] varchar(36) NOT NULL
+                    REFERENCES [{quoted_schema}].[user]([id]) ON DELETE CASCADE
+            )",
+            ),
+        )
+        .await?;
         store.migrate_two_factor().await?;
         store.migrate_device_authorization().await?;
         store.migrate_siwe().await?;
@@ -333,6 +347,7 @@ async fn sql_server_core_schema_and_verification_generations()
         assert_ne!(first, second);
         let (owner, user) = exercise_users(&store).await?;
         exercise_plugin_records(&store, &owner, expiry).await?;
+        exercise_mapped_two_factor(&store, &owner).await?;
         assert_eq!(
             exercise_organization_records(&store, &owner, expiry).await?,
             reference("organization").await?,
@@ -389,6 +404,7 @@ async fn sql_server_core_schema_and_verification_generations()
     let serial = exercise_serial_sso(&database).await;
     for table in [
         "ssoMappedFixture",
+        "twoFactorMappedFixture",
         "verification",
         "account",
         "session",
@@ -1445,6 +1461,7 @@ async fn exercise_serial_sso(database: &MssqlDatabase) -> AuthResult<()> {
         ],
     );
     config.advanced.database.generate_id = Some(alibi::config::DatabaseIdStrategy::Serial);
+    config.advanced.database.two_factor = Some(factor_fixture_mapping());
     let store = MssqlStore::new(config, database.clone());
     store.migrate_core().await?;
     store.migrate_sso(false).await?;
@@ -1473,6 +1490,90 @@ async fn exercise_serial_sso(database: &MssqlDatabase) -> AuthResult<()> {
             .and_then(|row| row.domain_verified),
         Some(true)
     );
+    store.migrate_two_factor().await?;
+    let factor = store
+        .create_two_factor(CreateTwoFactor {
+            user_id: owner.id.clone(),
+            secret: "serial-factor".into(),
+            backup_codes: "serial-codes".into(),
+            verified: Some(false),
+            ..Default::default()
+        })
+        .await?;
+    assert!(factor.id.parse::<i32>().is_ok());
+    assert_eq!(factor.user_id, owner.id);
+    assert_eq!(factor.verified, Some(false));
+    store.migrate_two_factor().await?;
+    Ok(())
+}
+
+fn factor_fixture_mapping() -> alibi::config::TwoFactorDatabaseConfig {
+    alibi::config::TwoFactorDatabaseConfig {
+        table_name: "twoFactorMappedFixture".into(),
+        columns: [
+            ("id".into(), "factorKey".into()),
+            ("user_id".into(), "ownerId".into()),
+            ("secret".into(), "backupCodes".into()),
+            ("backup_codes".into(), "secret".into()),
+            ("failed_verification_count".into(), "attemptCount".into()),
+        ]
+        .into(),
+    }
+}
+
+async fn exercise_mapped_two_factor(canonical: &MssqlStore, owner: &str) -> AuthResult<()> {
+    let old = canonical
+        .get_two_factor_by_user_id(owner)
+        .await?
+        .ok_or_else(|| AuthError::internal("Expected the canonical Two Factor credential"))?;
+    let database = canonical.database();
+    let mut config = AuthConfig::new("local-sql-server-parity-secret-for-verification");
+    config.advanced.database.two_factor = Some(factor_fixture_mapping());
+    let mapped = MssqlStore::new(config, database.clone());
+    mapped.migrate_two_factor().await?;
+    mapped.migrate_two_factor().await?;
+    let migrated = mapped
+        .get_two_factor_by_user_id(owner)
+        .await?
+        .ok_or_else(|| AuthError::internal("Expected the migrated Two Factor credential"))?;
+    assert_eq!(
+        (migrated.id, migrated.secret, migrated.backup_codes),
+        (old.id, old.secret, old.backup_codes)
+    );
+    assert_eq!(
+        migrated.failed_verification_count,
+        old.failed_verification_count
+    );
+    let schema = database.default_schema().await?;
+    let tables = database.tables(false).await?;
+    let table = tables
+        .iter()
+        .find(|table| {
+            table.name == "twoFactorMappedFixture"
+                && table.schema.as_deref() == Some(schema.as_str())
+        })
+        .ok_or_else(|| AuthError::internal("Expected the mapped Two Factor table"))?;
+    for column in ["verified", "attemptCount"] {
+        assert!(
+            table
+                .columns
+                .iter()
+                .any(|field| field.name == column && field.has_default_value)
+        );
+    }
+    let indexes = database.indexes(&schema).await?;
+    let indexes: Vec<_> = indexes
+        .iter()
+        .filter(|index| index.table == table.name)
+        .collect();
+    assert_eq!(indexes.len(), 3);
+    for column in ["factorKey", "ownerId", "backupCodes"] {
+        assert!(
+            indexes
+                .iter()
+                .any(|index| index.columns.iter().any(|key| key.name == column))
+        );
+    }
     Ok(())
 }
 

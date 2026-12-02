@@ -1,3 +1,5 @@
+pub(super) mod mapping;
+
 use super::{
     MssqlConnection, MssqlDatabase, lock_transaction_resource, metadata::default_schema,
     query_error,
