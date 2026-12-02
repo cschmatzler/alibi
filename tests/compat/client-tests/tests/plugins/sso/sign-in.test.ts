@@ -166,6 +166,9 @@ compatScenario(
       [2, "trailing-dot.example.", "trailing-dot.example", true],
       [3, "invalid-list.example,not a domain", "team.invalid-list.example", false],
       [4, "leading-hyphen.example,-bad.example", "team.leading-hyphen.example", false],
+      [5, "\uFEFFbom.example\uFEFF", "\uFEFFengineering.bom.example\uFEFF", true],
+      [6, "file:\\/file-domain.example\\shared", "service.file-domain.example", true],
+      [7, "https:port-family.example:8443/path", "port-family.example", true],
     ] as const) {
       const id = `normalized-provider-${index}`;
       const registered = await control({

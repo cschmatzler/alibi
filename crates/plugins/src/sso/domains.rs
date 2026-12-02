@@ -1,14 +1,16 @@
 //! Provider domain normalization for SSO authorization selection.
+use alibi_core::utils::javascript::trim;
+
 // Better Auth uses tldts hostname extraction rather than strict URL admission.
 pub(super) fn matches(search: &str, domain_list: &str) -> bool {
-    let search = search.trim().to_lowercase();
+    let search = trim(search).to_lowercase();
     if search.is_empty() {
         return false;
     }
     let mut matched = false;
     for entry in domain_list
         .split(',')
-        .map(str::trim)
+        .map(trim)
         .filter(|entry| !entry.is_empty())
     {
         let Some(domain) = hostname(entry) else {
@@ -38,7 +40,7 @@ fn hostname(entry: &str) -> Option<String> {
             "http" | "https" | "ftp" | "ws" | "wss" | "file"
         );
         if scheme == "file" {
-            input = rest.strip_prefix('/')?;
+            input = rest.strip_prefix(['/', '\\'])?;
         } else if special {
             input = rest.trim_start_matches(['/', '\\']);
         } else {
@@ -55,25 +57,23 @@ fn hostname(entry: &str) -> Option<String> {
         let authority = input.split(['/', '\\', '?', '#']).next()?;
         if let Some((scheme, rest)) = authority.split_once(':')
             && !authority.contains('@')
-            && !rest.contains(':')
             && (rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()))
         {
             let scheme = scheme.to_ascii_lowercase();
-            if !matches!(
+            special = matches!(
                 scheme.as_str(),
                 "http" | "https" | "ftp" | "ws" | "wss" | "file"
-            ) {
+            );
+            if special {
+                input = input.split_once(':')?.1;
+                input = if scheme == "file" {
+                    input.strip_prefix(['/', '\\'])?.strip_prefix(['/', '\\'])?
+                } else {
+                    input.trim_start_matches(['/', '\\'])
+                };
+            } else if !rest.contains(':') {
                 return None;
             }
-            special = true;
-            input = input.split_once(':')?.1;
-            input = if scheme == "file" {
-                input
-                    .strip_prefix("//")
-                    .or_else(|| input.strip_prefix("\\\\"))?
-            } else {
-                input.trim_start_matches(['/', '\\'])
-            };
         }
     }
     let authority = input
@@ -129,4 +129,32 @@ pub(super) fn email_domain(email: &str) -> Option<String> {
         return None;
     }
     hostname(domain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches;
+
+    #[test]
+    fn configured_domains_normalize_whitespace_and_special_url_authorities() {
+        for (domain, configured) in [
+            (
+                "\u{feff}company.example",
+                "\u{feff} COMPANY.example \u{feff}",
+            ),
+            ("sub.company.example", r"file:\/company.example\share"),
+            ("sub.company.example", "https:company.example:443/path"),
+            ("2001:db8::1", "http:[2001:db8::1]:8080/path"),
+        ] {
+            assert!(
+                matches(domain, configured),
+                "{domain:?} did not match {configured:?}"
+            );
+        }
+        assert!(!matches(
+            "othercompany.example",
+            "https:company.example:443/path"
+        ));
+        assert!(!matches("company.example", "company.example, file:///path"));
+    }
 }
