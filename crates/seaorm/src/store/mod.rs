@@ -788,6 +788,18 @@ impl<S: AuthSchema> SeaOrmStore<S> {
 }
 
 impl<S: AuthSchema> SeaOrmStore<S> {
+    async fn migrate_legacy_sso_layout(&self, mapping: &alibi_core::config::SsoProviderDatabaseConfig) -> AuthResult<()> {
+        use sea_orm::ConnectionTrait;
+        let commands = mapping.migration_statements()?;
+        let transaction = self.db.begin().await.map_err(map_db_err)?;
+        if transaction.has_table("ssoProvider").await.map_err(map_db_err)? {
+            for command in commands {
+                _ = transaction.execute_unprepared(&command).await.map_err(map_db_err)?;
+            }
+        }
+        transaction.commit().await.map_err(map_db_err)
+    }
+
     async fn migrate_bundled_schema(&self) -> AuthResult<()> {
         let physical_verification = self.config.verification.uses_database();
         if self.db.get_database_backend() == sea_orm::DbBackend::Postgres
@@ -875,22 +887,14 @@ impl<S: AuthSchema> SchemaMigrator for SeaOrmStore<S> {
                 transaction.commit().await.map_err(map_db_err)?;
             }
             if let Some(mapping) = &self.config.advanced.database.sso_provider {
-                use sea_orm::ConnectionTrait;
-                let commands = mapping.migration_statements()?;
-                let transaction = self.db.begin().await.map_err(map_db_err)?;
-                if transaction
-                    .has_table("ssoProvider")
-                    .await
-                    .map_err(map_db_err)?
-                {
-                    for command in commands {
-                        _ = transaction
-                            .execute_unprepared(&command)
-                            .await
-                            .map_err(map_db_err)?;
-                    }
+                #[cfg(feature = "mysql")]
+                if self.db.get_database_backend() == sea_orm::DbBackend::MySql {
+                    sso_mysql::migrate_layout(&self.db.inner, mapping).await?;
+                } else {
+                    self.migrate_legacy_sso_layout(mapping).await?;
                 }
-                transaction.commit().await.map_err(map_db_err)?;
+                #[cfg(not(feature = "mysql"))]
+                self.migrate_legacy_sso_layout(mapping).await?;
             }
 
             let storage = &self.config.advanced.database;
@@ -1870,6 +1874,8 @@ fn bind_limit(mut statement: sea_orm::Statement, limit: f64) -> AuthResult<sea_o
 }
 
 mod sso;
+#[cfg(feature = "mysql")]
+mod sso_mysql;
 mod stripe;
 
 mod scim;

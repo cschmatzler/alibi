@@ -113,3 +113,65 @@ async fn mysql_migrates_sso_provider_field_types_and_safe_defaults() -> TestResu
     pool.close().await?;
     target.cleanup().await
 }
+
+#[tokio::test]
+#[ignore = "requires BETTER_AUTH_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_moves_sso_provider_columns_atomically_and_can_repeat_migration() -> TestResult {
+    use alibi::config::SsoProviderDatabaseConfig;
+    use alibi::seaorm::sea_orm::{ConnectionTrait as _, DbBackend, Statement};
+
+    for table in ["ssoProvider", "provisioning_provider"] {
+        let target = MysqlDatabase::new().await?;
+        let pool = sea_orm::Database::connect(target.url()).await?;
+        let mut config = AuthConfig::new(shared::SECRET);
+        let baseline = SeaOrmStore::<BundledSchema>::new(config.clone(), pool.clone());
+        baseline.migrate().await?;
+        let owner = baseline
+            .create_user(CreateUser::new().with_email("existing@mysql.example"))
+            .await?;
+        let expected = baseline
+            .create_sso_provider(SsoProvider {
+                id: "sso-1".into(),
+                provider_id: "existing".into(),
+                user_id: Some(owner.id().to_string()),
+                issuer: "https://identity.example".into(),
+                domain: "mysql.example".into(),
+                organization_id: None,
+                oidc_config: None,
+                saml_config: None,
+                domain_verified: None,
+                additional_fields: Default::default(),
+            })
+            .await?;
+        config.advanced.database.sso_provider = Some(SsoProviderDatabaseConfig {
+            table_name: table.into(),
+            columns: [
+                ("issuer".into(), "domain".into()),
+                ("domain".into(), "issuer".into()),
+            ]
+            .into(),
+        });
+        let store = SeaOrmStore::<BundledSchema>::new(config, pool.clone());
+        let (first, second) = tokio::join!(store.migrate(), store.migrate());
+        first?;
+        second?;
+        assert_eq!(store.get_sso_provider("existing").await?.unwrap(), expected);
+        let physical = pool
+            .query_one_raw(Statement::from_string(
+                DbBackend::MySql,
+                format!("SELECT `domain`, `issuer` FROM `{table}`"),
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(
+            physical.try_get::<String>("", "domain")?,
+            "https://identity.example"
+        );
+        assert_eq!(physical.try_get::<String>("", "issuer")?, "mysql.example");
+        drop(store);
+        drop(baseline);
+        pool.close().await?;
+        target.cleanup().await?;
+    }
+    Ok(())
+}

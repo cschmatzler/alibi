@@ -351,8 +351,11 @@ impl SsoProviderDatabaseConfig {
         }
     }
 
-    /// Rename the bundled provider relation and its configured columns atomically.
-    pub fn migration_statements(&self) -> crate::AuthResult<Vec<String>> {
+    /// Return the changed columns as canonical and configured SQL identifiers.
+    ///
+    /// # Errors
+    /// Returns an error for an empty table or column name or an unknown logical column.
+    pub fn column_renames(&self) -> crate::AuthResult<Vec<(&str, &str)>> {
         const COLUMNS: &[&str] = &[
             "id",
             "issuer",
@@ -372,6 +375,22 @@ impl SsoProviderDatabaseConfig {
         {
             return Err(AuthError::config("Invalid SSO provider storage mapping"));
         }
+        Ok(COLUMNS
+            .iter()
+            .filter_map(|name| {
+                let canonical = sso_provider_column(name);
+                self.columns
+                    .get(*name)
+                    .map(String::as_str)
+                    .filter(|physical| *physical != canonical)
+                    .map(|physical| (canonical, physical))
+            })
+            .collect())
+    }
+
+    /// Rename the bundled provider relation and its configured columns atomically.
+    pub fn migration_statements(&self) -> crate::AuthResult<Vec<String>> {
+        let renames = self.column_renames()?;
         let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
         let table = quote(&self.table_name);
         let mut sql = Vec::new();
@@ -380,20 +399,14 @@ impl SsoProviderDatabaseConfig {
         }
         let nonce = uuid::Uuid::new_v4();
         let mut destinations = Vec::new();
-        for (index, name) in COLUMNS.iter().enumerate() {
-            if let Some(column) = self
-                .columns
-                .get(*name)
-                .filter(|column| column.as_str() != sso_provider_column(name))
-            {
-                let temporary = format!("__alibi_sso_{nonce}_{index}");
-                sql.push(format!(
-                    "ALTER TABLE {table} RENAME COLUMN {} TO {}",
-                    quote(sso_provider_column(name)),
-                    quote(&temporary)
-                ));
-                destinations.push((temporary, column));
-            }
+        for (index, (canonical, column)) in renames.into_iter().enumerate() {
+            let temporary = format!("__alibi_sso_{nonce}_{index}");
+            sql.push(format!(
+                "ALTER TABLE {table} RENAME COLUMN {} TO {}",
+                quote(canonical),
+                quote(&temporary)
+            ));
+            destinations.push((temporary, column));
         }
         for (temporary, column) in destinations {
             sql.push(format!(
