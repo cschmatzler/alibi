@@ -108,6 +108,7 @@ pub(super) async fn exercise<B: Backend>(db: &Db) -> TestResult {
             .update(
                 "delivery",
                 UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some("updated-proof".into()),
                     ..Default::default()
                 },
@@ -184,6 +185,7 @@ pub(super) async fn exercise<B: Backend>(db: &Db) -> TestResult {
             .update(
                 "missing",
                 UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some("unissued".into()),
                     ..Default::default()
                 },

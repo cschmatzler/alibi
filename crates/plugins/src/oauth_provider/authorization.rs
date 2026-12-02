@@ -822,6 +822,7 @@ impl OAuthProviderPlugin {
             if ctx
                 .verifications()
                 .create(alibi_core::verification::VerificationCreation {
+                    additional_fields: Default::default(),
                     id: None,
                     identifier,
                     value,

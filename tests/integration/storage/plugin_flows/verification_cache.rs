@@ -152,6 +152,7 @@ async fn cached_updates_patch_value_and_expiry_without_a_database_row<B: Backend
         .update(
             "patched",
             UpdateVerification {
+                additional_fields: Default::default(),
                 value: Some("second".into()),
                 expires_at: Some(later),
             },
@@ -170,6 +171,7 @@ async fn cached_updates_patch_value_and_expiry_without_a_database_row<B: Backend
         .update(
             "absent",
             UpdateVerification {
+                additional_fields: Default::default(),
                 value: Some("only".into()),
                 expires_at: Some(later),
             },
@@ -183,6 +185,7 @@ async fn cached_updates_patch_value_and_expiry_without_a_database_row<B: Backend
         .update(
             "spread-array",
             UpdateVerification {
+                additional_fields: Default::default(),
                 value: Some("c".into()),
                 expires_at: None,
             },
@@ -195,6 +198,7 @@ async fn cached_updates_patch_value_and_expiry_without_a_database_row<B: Backend
         .update(
             "spread-string",
             UpdateVerification {
+                additional_fields: Default::default(),
                 value: Some("c".into()),
                 expires_at: None,
             },

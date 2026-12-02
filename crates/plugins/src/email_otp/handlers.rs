@@ -108,6 +108,7 @@ impl EmailOtpPlugin {
             .update(
                 &data.identifier,
                 alibi_core::UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some(data.value),
                     expires_at: Some(data.expires_at),
                 },
@@ -149,6 +150,7 @@ impl EmailOtpPlugin {
             .update(
                 key,
                 alibi_core::UpdateVerification {
+                    additional_fields: Default::default(),
                     expires_at: Some(expires_at),
                     ..Default::default()
                 },

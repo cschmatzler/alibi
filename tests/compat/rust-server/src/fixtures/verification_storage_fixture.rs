@@ -357,6 +357,7 @@ impl DatabaseHooks<TestSchema, crate::backend::Backend> for Application {
         )
         .await?;
         if let Some(mutation) = self.action.lock().unwrap().get("mutation") {
+            data.additional_fields.extend(additional_fields(mutation));
             if let Some(value) = mutation["id"].as_str() {
                 data.id = Some(value.into());
             }
@@ -399,7 +400,7 @@ impl DatabaseHooks<TestSchema, crate::backend::Backend> for Application {
         data: &mut UpdateVerification,
         context: &crate::backend::HookContext<'_>,
     ) -> AuthResult<HookControl> {
-        let mut value = json!({});
+        let mut value = serde_json::to_value(&data.additional_fields)?;
         if let Some(patch) = &data.value {
             value["value"] = json!(patch);
         }
@@ -408,6 +409,7 @@ impl DatabaseHooks<TestSchema, crate::backend::Backend> for Application {
         }
         self.receipt("update-before", value, context).await?;
         if let Some(mutation) = self.action.lock().unwrap().get("updateMutation") {
+            data.additional_fields.extend(additional_fields(mutation));
             if let Some(value) = mutation["value"].as_str() {
                 data.value = Some(value.into());
             }
@@ -530,10 +532,25 @@ fn parse_date(value: &str) -> AuthResult<DateTime<Utc>> {
         .map(|value| value.with_timezone(&Utc))
         .map_err(|error| AuthError::bad_request(error.to_string()))
 }
+fn additional_fields(input: &Value) -> alibi::field_policy::FieldValues {
+    input
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| {
+            !matches!(
+                name.as_str(),
+                "id" | "identifier" | "value" | "expiresAt" | "createdAt" | "updatedAt"
+            )
+        })
+        .map(|(name, value)| (name.clone(), value.clone().into()))
+        .collect()
+}
 fn creation(body: &Value) -> AuthResult<VerificationCreation> {
     let input = &body["data"];
     let now = Utc::now();
     Ok(VerificationCreation {
+        additional_fields: additional_fields(input),
         id: input["id"].as_str().map(str::to_owned),
         identifier: body["identifier"].as_str().unwrap_or_default().into(),
         value: input["value"].as_str().unwrap_or_default().into(),
@@ -774,6 +791,7 @@ pub(crate) async fn router(
                                 .update(
                                     identifier,
                                     UpdateVerification {
+                                        additional_fields: additional_fields(&body["data"]),
                                         value: body["data"]["value"].as_str().map(str::to_owned),
                                         expires_at: body["data"]["expiresAt"]
                                             .as_str()

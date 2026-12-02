@@ -329,6 +329,7 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         let (id, _) =
             verification_reservation_id(logical_identifier, &self.config.advanced.database);
         let input = VerificationCreation {
+            additional_fields: Default::default(),
             id: Some(id.clone()),
             ..data.into()
         };

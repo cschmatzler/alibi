@@ -439,6 +439,7 @@ async fn database_callback_veto_mutation_missing_and_after_error_effects<B: Back
             .update_verification_by_identifier(
                 "mapped-proof",
                 UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some("updated-value".into()),
                     ..Default::default()
                 }
@@ -465,6 +466,7 @@ async fn database_callback_veto_mutation_missing_and_after_error_effects<B: Back
             .update_verification_by_identifier(
                 "absent",
                 UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some("unwritten".into()),
                     ..Default::default()
                 }

@@ -239,6 +239,17 @@ impl<S: AuthSchema> AuthTransaction<S> for PluginTransaction<'_, S> {
     ) -> AuthResult<Option<S::Verification>> {
         self.inner.consume_verification_snapshot(identifier).await
     }
+
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &crate::config::VerificationConfig,
+        storage: Option<crate::field_policy::AdapterFieldStorage>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.inner
+            .consume_verification_record(identifier, config, storage)
+            .await
+    }
     async fn list_oauth_tokens_for_session(
         &self,
         kind: crate::store::OAuthTokenKind,

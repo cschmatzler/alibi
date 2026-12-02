@@ -1,6 +1,7 @@
 //! Actual application columns, adapter callbacks and retained output observers.
 use crate::additional_field_models::{
     ApplicationSchema, application_account, application_session, application_user,
+    application_verification,
 };
 use crate::backend::entities::verification;
 use alibi::field_policy::{FieldConfig, FieldConfigs};
@@ -671,6 +672,54 @@ async fn application(config: &AuthConfig, mode: &'static str) -> AuthResult<(Rou
         &application.pending,
         &application.drained,
     );
+    if mode == "verification" {
+        let output = |value: Option<JsValue>| async move {
+            Ok(Some(JsValue::Object(
+                value
+                    .into_iter()
+                    .map(|value| ("stored".into(), value))
+                    .collect(),
+            )))
+        };
+        settings.verification.additional_fields = FieldConfigs::from([
+            (
+                "label".into(),
+                FieldConfig::new(json!({"type":"string"}))
+                    .field_name("label_cell")
+                    .default_value(JsValue::String("initial".into()))
+                    .transform(|value| {
+                        Ok(value
+                            .and_then(JsValue::as_str)
+                            .map(|value| JsValue::String(format!("{value}:bound").into())))
+                    })
+                    .transform_output(move |value| async move {
+                        if value.as_ref().and_then(JsValue::as_str) == Some("reject") {
+                            return Err(AuthError::internal(
+                                "verification field projection rejected",
+                            ));
+                        }
+                        output(value).await
+                    }),
+            ),
+            (
+                "rotated".into(),
+                FieldConfig::new(json!({"type":"string"}))
+                    .on_update(|| JsValue::String("renewed".into())),
+            ),
+            (
+                "payload".into(),
+                FieldConfig::new(json!({"type":"json"})).transform_output(output),
+            ),
+            (
+                "labels".into(),
+                FieldConfig::new(json!({"type":"string[]"})),
+            ),
+            (
+                "flag".into(),
+                FieldConfig::new(json!({"type":"boolean"})).transform_output(output),
+            ),
+        ]);
+    }
     if mode == "cached" {
         settings.session.cookie_cache = Some(alibi::CookieCacheConfig {
             enabled: true,
@@ -746,7 +795,87 @@ async fn application(config: &AuthConfig, mode: &'static str) -> AuthResult<(Rou
     }
     let auth = Arc::new(builder.build().await?);
     let control = auth.clone();
-    let router = Router::new().nest(&path, auth.clone().axum_router().with_state(auth));
+    let mut router = Router::new().nest(&path, auth.clone().axum_router().with_state(auth.clone()));
+    if mode == "verification" {
+        let database = application.database.clone();
+        router = router.route(
+            "/__test/additional-fields/verification",
+            post(move |Json(input): Json<Value>| {
+                let auth = auth.clone();
+                let database = database.clone();
+                async move {
+                    let service = auth.context().verifications();
+                    let identifier = input["identifier"].as_str().unwrap_or_default();
+                    let additional_fields = || -> AuthResult<alibi::field_policy::FieldValues> {
+                        match input.get("fields") {
+                            Some(fields) => Ok(serde_json::from_value(fields.clone())?),
+                            None => Ok(Default::default()),
+                        }
+                    };
+                    let snapshot = match input["operation"].as_str() {
+                        Some("create") => {
+                            let mut data = alibi::verification::VerificationCreation::from(
+                                alibi::CreateVerification {
+                                    identifier: identifier.into(),
+                                    value: "proof".into(),
+                                    expires_at: chrono::Utc::now() + chrono::Duration::minutes(2),
+                                },
+                            );
+                            data.id = Some(identifier.into());
+                            data.additional_fields = additional_fields()?;
+                            service.create(data).await?
+                        }
+                        Some("update") => {
+                            service
+                                .update(
+                                    identifier,
+                                    alibi::UpdateVerification {
+                                        additional_fields: additional_fields()?,
+                                        ..Default::default()
+                                    },
+                                )
+                                .await?
+                        }
+                        Some("find") => service.find(identifier).await?,
+                        Some("consume") => service.consume(identifier).await?,
+                        Some("try-consume") => {
+                            return Ok(Json(
+                                json!({"rejected":service.consume(identifier).await.is_err()}),
+                            ));
+                        }
+                        Some("replace-label") => {
+                            use alibi::seaorm::sea_orm::Statement;
+                            let label = input["fields"]["label"].as_str().unwrap_or_default();
+                            let result = database.execute_raw(Statement::from_sql_and_values(
+                                DbBackend::Sqlite,
+                                "UPDATE \"verification\" SET label_cell = ? WHERE identifier = ?",
+                                [label.to_owned().into(), identifier.to_owned().into()],
+                            )).await.map_err(db_error)?;
+                            return Ok(Json(json!({"rows":result.rows_affected()})));
+                        }
+                        Some("physical") => {
+                            let rows = crate::backend::rows::<application_verification::Model>(
+                                &database,
+                                "SELECT * FROM \"verification\" WHERE identifier = ?",
+                                vec![identifier.to_owned()],
+                            )
+                            .await
+                            .map_err(db_error)?;
+                            return Ok(Json(rows.first().map_or(Value::Null, |row| json!({
+                            "label_cell":row.label,"rotated":row.rotated,"payload":row.payload,
+                            "labels":row.labels,"flag":row.flag.map(u8::from),
+                        }))));
+                        }
+                        _ => return Err(AuthError::bad_request("Unknown verification operation")),
+                    };
+                    Ok::<_, AuthError>(Json(match snapshot {
+                        Some(snapshot) => snapshot.data().to_json_value()?,
+                        None => Value::Null,
+                    }))
+                }
+            }),
+        );
+    }
     let router = router.route(&format!("/__test/additional-fields/{mode}/update-session"), post(move |Json(input): Json<Value>| {
         let auth = control.clone();
         async move {
@@ -841,6 +970,7 @@ pub(crate) async fn router(config: &AuthConfig) -> AuthResult<(Router, Fixture)>
         "plugin",
         "provider",
         "issuer",
+        "verification",
     ] {
         let (application_router, application) = application(config, mode).await?;
         router = router.merge(application_router);

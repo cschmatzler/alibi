@@ -22,6 +22,10 @@ impl<S: AuthSchema> PluginStore<S> {
 
 #[async_trait]
 impl<S: AuthSchema> VerificationStore<S> for PluginStore<S> {
+    fn verification_field_storage(&self) -> Option<crate::field_policy::AdapterFieldStorage> {
+        self.inner.verification_field_storage()
+    }
+
     async fn create_verification_record(
         &self,
         data: VerificationCreation,
@@ -51,6 +55,15 @@ impl<S: AuthSchema> VerificationStore<S> for PluginStore<S> {
         identifier: &str,
     ) -> AuthResult<Option<S::Verification>> {
         self.inner.consume_verification_snapshot(identifier).await
+    }
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &crate::config::VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.inner
+            .consume_verification_record(identifier, config)
+            .await
     }
     async fn update_verification_by_identifier(
         &self,

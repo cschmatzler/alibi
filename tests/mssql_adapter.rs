@@ -327,6 +327,7 @@ async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error
             store
                 .create_verification_record(
                     VerificationCreation {
+                        additional_fields: Default::default(),
                         id: None,
                         identifier: "generation".into(),
                         value: value.into(),

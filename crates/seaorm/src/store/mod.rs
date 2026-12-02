@@ -1568,14 +1568,34 @@ where
     ) -> AuthResult<Option<S::Verification>> {
         let consumed = self
             .store
-            .consume_generation_in(self.tx, identifier, None)
-            .await?;
+            .consume_generation_in(self.tx, identifier, None, None)
+            .await?
+            .map(|(model, _)| model);
         if let Some(verification) = &consumed {
             self.pending_after
                 .push(AfterHook::VerificationDeleted(verification.clone()))
                 .await;
         }
         Ok(consumed)
+    }
+
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &alibi_core::config::VerificationConfig,
+        _storage: Option<alibi_core::field_policy::AdapterFieldStorage>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let Some((model, snapshot)) = self
+            .store
+            .consume_generation_in(self.tx, identifier, None, Some(config))
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.pending_after
+            .push(AfterHook::VerificationDeleted(model))
+            .await;
+        Ok(snapshot)
     }
 }
 

@@ -161,6 +161,7 @@ pub struct CreateVerification {
 
 #[derive(Debug, Clone, Default)]
 pub struct UpdateVerification {
+    pub additional_fields: FieldValues,
     pub value: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }

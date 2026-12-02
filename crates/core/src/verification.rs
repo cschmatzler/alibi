@@ -7,6 +7,7 @@ use crate::{
     AuthContext, AuthError, AuthResult, AuthSchema, AuthVerification, CreateVerification,
     UpdateVerification,
     config::{DatabaseIdStrategy, VerificationConfig},
+    field_policy::{AdapterFieldStorage, FieldValues, SessionAdapterFields},
     store::{AuthStore, AuthTransaction, CacheAdapter},
     utils::{
         javascript::{number_from_i64, string_to_number},
@@ -89,6 +90,7 @@ impl VerificationIdentifierPolicy {
 /// Dates and an explicitly supplied primary ID survive hook transformations.
 #[derive(Clone, Debug)]
 pub struct VerificationCreation {
+    pub additional_fields: FieldValues,
     pub id: Option<String>,
     pub identifier: String,
     pub value: String,
@@ -100,6 +102,7 @@ impl From<CreateVerification> for VerificationCreation {
     fn from(data: CreateVerification) -> Self {
         let now = Utc::now();
         Self {
+            additional_fields: FieldValues::new(),
             id: None,
             identifier: data.identifier,
             value: data.value,
@@ -120,7 +123,8 @@ impl VerificationCreation {
     }
     #[must_use]
     pub fn snapshot(&self) -> VerificationSnapshot {
-        let mut fields = IndexMap::new();
+        let mut fields = self.additional_fields.update_own_properties();
+        fields.retain(|name, _| !verification_core_field(name.as_str()));
         if let Some(id) = &self.id {
             _ = fields.insert("id".into(), JsValue::String(id.clone().into()));
         }
@@ -169,6 +173,7 @@ impl VerificationSnapshot {
     #[must_use]
     pub fn from_model<T: AuthVerification + Clone + Send + Sync + 'static>(model: &T) -> Self {
         let creation = VerificationCreation {
+            additional_fields: Default::default(),
             id: Some(model.id().into_owned()),
             identifier: model.identifier().to_owned(),
             value: model.value().to_owned(),
@@ -180,6 +185,39 @@ impl VerificationSnapshot {
         snapshot.physical_expiry = Some(model.expires_at());
         snapshot.original_model = Some(Arc::new(model.clone()));
         snapshot
+    }
+
+    /// Project declared fields from the actual physical model before publication or return.
+    pub async fn from_adapter_model<T: AuthVerification>(
+        model: &T,
+        config: &VerificationConfig,
+        storage: Option<AdapterFieldStorage>,
+    ) -> AuthResult<Self> {
+        let mut snapshot = Self::from_model(model);
+        if config.additional_fields.is_empty() {
+            return Ok(snapshot);
+        }
+        let storage = storage.ok_or_else(|| {
+            AuthError::not_implemented("Verification fields are unsupported by this store")
+        })?;
+        let policy = config.adapter_fields();
+        let mut physical = if storage.native_json {
+            model.additional_js_fields()?
+        } else {
+            model.adapter_js_fields(&policy.exact_json_fields())?
+        };
+        if !storage.native_booleans {
+            for value in physical.values_mut() {
+                if let JsValue::Bool(boolean) = value {
+                    *value = JsValue::Number(f64::from(u8::from(*boolean)));
+                }
+            }
+        }
+        let fields = policy.output_with_storage(physical, storage).await?;
+        if let JsValue::Object(data) = &mut snapshot.data {
+            data.extend(fields.values().clone());
+        }
+        Ok(snapshot)
     }
     #[must_use]
     pub fn data(&self) -> &JsValue {
@@ -260,6 +298,62 @@ impl VerificationSnapshot {
         }
         Some(self)
     }
+}
+
+impl VerificationConfig {
+    fn adapter_fields(&self) -> SessionAdapterFields {
+        SessionAdapterFields(Arc::new(
+            self.additional_fields
+                .iter()
+                .filter(|(name, _)| !verification_core_field(Some(name)))
+                .map(|(name, field)| (name.clone(), field.clone()))
+                .collect(),
+        ))
+    }
+
+    /// Prepare only declared physical fields after the verification before-hooks run.
+    pub async fn prepare_additional_fields(
+        &self,
+        mut values: FieldValues,
+        create: bool,
+        storage: AdapterFieldStorage,
+    ) -> AuthResult<FieldValues> {
+        if !self.additional_fields.is_empty() {
+            let policy = self.adapter_fields();
+            values.retain(|name, _| policy.0.contains_key(name));
+            policy.attach(&mut values, create);
+            values
+                .apply_adapter_transforms_with_storage(storage)
+                .await?;
+        } else {
+            values.clear();
+        }
+        Ok(values)
+    }
+}
+
+impl UpdateVerification {
+    /// Merge the changes made by a before-update hook to the original patch.
+    pub fn merge_hook_patch(&mut self, original: &Self, hook: Self) {
+        if hook.value != original.value && hook.value.is_some() {
+            self.value = hook.value;
+        }
+        if hook.expires_at != original.expires_at && hook.expires_at.is_some() {
+            self.expires_at = hook.expires_at;
+        }
+        self.additional_fields.extend(
+            hook.additional_fields
+                .into_iter()
+                .filter(|(name, value)| original.additional_fields.get(name) != Some(value)),
+        );
+    }
+}
+
+fn verification_core_field(name: Option<&str>) -> bool {
+    matches!(
+        name,
+        Some("id" | "identifier" | "value" | "expiresAt" | "createdAt" | "updatedAt")
+    )
 }
 
 /// The adapter owns this phase between its real write and after-create hooks.
@@ -373,6 +467,8 @@ impl<S: AuthSchema> AuthContext<S> {
 pub struct VerificationConsumption {
     identifiers: Vec<String>,
     secondary_storage: Option<Arc<dyn CacheAdapter>>,
+    config: VerificationConfig,
+    field_storage: Option<AdapterFieldStorage>,
 }
 
 impl VerificationConsumption {
@@ -387,9 +483,11 @@ impl VerificationConsumption {
         tx: &dyn crate::store::AuthTransaction<S>,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         for stored in &self.identifiers {
-            if let Some(model) = tx.consume_verification_snapshot(stored).await? {
-                return Ok(Some(VerificationSnapshot::from_model(&model))
-                    .filter(|value| !value.is_expired()));
+            if let Some(snapshot) = tx
+                .consume_verification_record(stored, &self.config, self.field_storage)
+                .await?
+            {
+                return Ok((!snapshot.is_expired()).then_some(snapshot));
             }
         }
         Ok(None)
@@ -430,6 +528,27 @@ impl<S: AuthSchema> VerificationService<'_, S> {
     fn physical(&self) -> bool {
         self.config.secondary_storage.is_none() || self.config.store_in_database
     }
+
+    fn check_field_storage(&self) -> AuthResult<()> {
+        if self.physical()
+            && !self.config.additional_fields.is_empty()
+            && self.database.verification_field_storage().is_none()
+        {
+            return Err(AuthError::not_implemented(
+                "Verification fields are unsupported by this store",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn project(&self, model: &S::Verification) -> AuthResult<VerificationSnapshot> {
+        VerificationSnapshot::from_adapter_model(
+            model,
+            self.config,
+            self.database.verification_field_storage(),
+        )
+        .await
+    }
     async fn stored_identifier(&self, identifier: &str) -> AuthResult<String> {
         self.config
             .store_identifier
@@ -451,6 +570,7 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         &self,
         mut data: VerificationCreation,
     ) -> AuthResult<(VerificationCreation, VerificationPublication)> {
+        self.check_field_storage()?;
         data.identifier = self.stored_identifier(&data.identifier).await?;
         let publication = self.publication(&data.identifier);
         Ok((data, publication))
@@ -489,6 +609,7 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         &self,
         data: impl Into<VerificationCreation>,
     ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.check_field_storage()?;
         let mut data = data.into();
         let identifier = data.identifier.clone();
         let stored = self.stored_identifier(&identifier).await?;
@@ -556,6 +677,7 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         tx.create_verification_record(data, publication).await
     }
     pub async fn find(&self, identifier: &str) -> AuthResult<Option<VerificationSnapshot>> {
+        self.check_field_storage()?;
         let identifiers = self.identifiers(identifier).await?;
         if let Some(cache) = &self.config.secondary_storage {
             for stored in &identifiers {
@@ -582,8 +704,12 @@ impl<S: AuthSchema> VerificationService<'_, S> {
                 break;
             }
         }
+        let snapshot = match &found {
+            Some(found) => Some(self.project(found).await?),
+            None => None,
+        };
         if self.config.disable_cleanup {
-            return Ok(found.as_ref().map(VerificationSnapshot::from_model));
+            return Ok(snapshot);
         }
         let now = Utc::now().timestamp_millis();
         if self.cleanup_schedule.claim(now) {
@@ -600,7 +726,7 @@ impl<S: AuthSchema> VerificationService<'_, S> {
                 .delete_expired_verifications_by_identifier(found.identifier())
                 .await?;
         }
-        Ok(found.as_ref().map(VerificationSnapshot::from_model))
+        Ok(snapshot)
     }
     pub async fn delete(&self, identifier: &str) -> AuthResult<()> {
         let stored = self.stored_identifier(identifier).await?;
@@ -615,6 +741,7 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         Ok(())
     }
     pub async fn consume(&self, identifier: &str) -> AuthResult<Option<VerificationSnapshot>> {
+        self.check_field_storage()?;
         let identifiers = self.identifiers(identifier).await?;
         let mut consumed = None;
         if let Some(cache) = self
@@ -643,10 +770,8 @@ impl<S: AuthSchema> VerificationService<'_, S> {
             for stored in &identifiers {
                 consumed = self
                     .database
-                    .consume_verification_snapshot(stored)
-                    .await?
-                    .as_ref()
-                    .map(VerificationSnapshot::from_model);
+                    .consume_verification_record(stored, self.config)
+                    .await?;
                 if consumed.is_some() {
                     break;
                 }
@@ -672,9 +797,12 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         if !self.physical() {
             return Ok(None);
         }
+        self.check_field_storage()?;
         Ok(Some(VerificationConsumption {
             identifiers: self.identifiers(identifier).await?,
             secondary_storage: self.config.secondary_storage.clone(),
+            config: self.config.clone(),
+            field_storage: self.database.verification_field_storage(),
         }))
     }
     pub async fn update(
@@ -682,12 +810,14 @@ impl<S: AuthSchema> VerificationService<'_, S> {
         identifier: &str,
         data: UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
+        self.check_field_storage()?;
         let stored = self.stored_identifier(identifier).await?;
         self.database
             .update_verification_record(&stored, data, Some(&self.publication(&stored)))
             .await
     }
     pub async fn reserve(&self, mut data: CreateVerification) -> AuthResult<bool> {
+        self.check_field_storage()?;
         let logical = data.identifier.clone();
         data.identifier = self.stored_identifier(&logical).await?;
         if !self.physical() {
@@ -791,6 +921,12 @@ fn spread(value: &JsValue) -> crate::utils::json::JsObject {
     }
 }
 fn patch(fields: &mut crate::utils::json::JsObject, data: &UpdateVerification) {
+    fields.extend(
+        data.additional_fields
+            .update_own_properties()
+            .into_iter()
+            .filter(|(name, _)| !verification_core_field(name.as_str())),
+    );
     if let Some(value) = &data.value {
         _ = fields.insert("value".into(), JsValue::String(value.clone().into()));
     }
@@ -849,6 +985,7 @@ mod tests {
         ] {
             let date = Utc.with_ymd_and_hms(year, 1, 1, 0, 0, 0).unwrap();
             let snapshot = VerificationCreation {
+                additional_fields: Default::default(),
                 id: None,
                 identifier: "test".into(),
                 value: "value".into(),

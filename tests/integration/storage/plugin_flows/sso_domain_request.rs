@@ -81,6 +81,7 @@ async fn sso_domain_request_reuses_live_proof_and_renews_expired_proof<B: Backen
         .update_verification_by_identifier(
             "_better-auth-token-request-provider",
             alibi::UpdateVerification {
+                additional_fields: Default::default(),
                 expires_at: Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
                 ..Default::default()
             },

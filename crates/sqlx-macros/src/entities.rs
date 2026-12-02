@@ -391,8 +391,10 @@ pub(crate) fn verification_impl(
     let expires_at_column = column("expires_at")?;
     let created_at_column = column("created_at")?;
     let updated_at_column = column("updated_at")?;
+    let additional = additional_fields(columns, roots);
     Ok(quote! {
         impl #sqlx_root::SqlxVerificationModel for #ident {
+            #additional
             fn id_column() -> &'static str { #id_column }
             fn identifier_column() -> &'static str { #identifier_column }
             fn value_column() -> &'static str { #value_column }

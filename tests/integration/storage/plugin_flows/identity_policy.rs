@@ -228,6 +228,7 @@ async fn verification_identifier_policy_preserves_logical_access_and_failure_ato
             .update(
                 logical,
                 UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some("updated-proof".into()),
                     ..Default::default()
                 },
@@ -263,6 +264,7 @@ async fn verification_identifier_policy_preserves_logical_access_and_failure_ato
             .update(
                 "custom:reservation",
                 UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some("overwrite".into()),
                     ..Default::default()
                 }
@@ -556,6 +558,7 @@ async fn verification_trusted_create_cache_key<B: Backend>(db: Db) -> TestResult
         .context()
         .verifications()
         .create(VerificationCreation {
+            additional_fields: Default::default(),
             id: None,
             identifier: "original-logical-identifier".into(),
             value: "original-proof".into(),
@@ -821,6 +824,7 @@ async fn verification_cache_before_veto<B: Backend>(db: Db) -> TestResult {
             .update(
                 "owner",
                 UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some("cached-patch".into()),
                     ..Default::default()
                 }
@@ -983,6 +987,7 @@ async fn verification_find_cleanup_snapshot<B: Backend>(db: Db) -> TestResult {
                 .context()
                 .verifications()
                 .create(VerificationCreation {
+                    additional_fields: Default::default(),
                     id: Some(format!("expired-{index}")),
                     identifier: if index < 2 {
                         "cleanup-owner".into()
@@ -1104,6 +1109,7 @@ async fn verification_update_sibling_authority<B: Backend>(db: Db) -> TestResult
             .context()
             .verifications()
             .create(VerificationCreation {
+                additional_fields: Default::default(),
                 id: Some(format!("sibling-{index}")),
                 identifier: "owner".into(),
                 value: format!("old-{index}"),
@@ -1128,6 +1134,7 @@ async fn verification_update_sibling_authority<B: Backend>(db: Db) -> TestResult
         .update(
             "owner",
             UpdateVerification {
+                additional_fields: Default::default(),
                 value: Some("original-patch".into()),
                 ..Default::default()
             },
@@ -1184,6 +1191,7 @@ async fn verification_update_sibling_authority<B: Backend>(db: Db) -> TestResult
         .update(
             "absent",
             UpdateVerification {
+                additional_fields: Default::default(),
                 value: Some("absent-patch".into()),
                 ..Default::default()
             },

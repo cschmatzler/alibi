@@ -215,6 +215,7 @@ async fn idp_initiated_flow<B: Backend>(db: &Db, global: Option<&str>) -> TestRe
                     .update_verification_by_identifier(
                         &identifier,
                         alibi::UpdateVerification {
+                            additional_fields: Default::default(),
                             expires_at: Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
                             ..Default::default()
                         },

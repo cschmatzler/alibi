@@ -77,8 +77,9 @@ fn try_generate(input: &DeriveInput) -> syn::Result<TokenStream> {
             quote! { #auth #model }
         }
         EntityRole::Verification => {
-            let auth = codegen::auth_verification_impl(ident, core_root);
-            let model = verification_impl(ident, fields, &roots, &generated_id);
+            let auth =
+                codegen::auth_verification_impl(ident, &entity_fields, core_root, &adapter_output);
+            let model = verification_impl(ident, fields, &model_fields, &roots, &generated_id);
             quote! { #auth #model }
         }
     })

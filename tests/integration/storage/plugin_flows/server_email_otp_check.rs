@@ -139,6 +139,7 @@ async fn server_email_otp_checks_preserve_live_proofs_and_retire_exhausted_attem
             .update(
                 &key,
                 alibi::UpdateVerification {
+                    additional_fields: Default::default(),
                     expires_at: Some(chrono::Utc::now() - chrono::Duration::hours(1)),
                     ..Default::default()
                 },

@@ -774,6 +774,21 @@ pub trait AuthTransaction<S: AuthSchema>: Send + Sync {
             "Verification consumption in a transaction is not supported by this store".to_owned(),
         ))
     }
+
+    /// Project the consumed verification within the caller's transaction.
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &crate::config::VerificationConfig,
+        storage: Option<crate::field_policy::AdapterFieldStorage>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let Some(model) = self.consume_verification_snapshot(identifier).await? else {
+            return Ok(None);
+        };
+        VerificationSnapshot::from_adapter_model(&model, config, storage)
+            .await
+            .map(Some)
+    }
 }
 
 /// How to handle callback errors after the database has committed.

@@ -292,8 +292,33 @@ pub trait SeaOrmVerificationModel:
     + 'static
     + FromQueryResult
 {
+    /// Resolve declared verification fields to physical entity columns.
+    fn additional_field_bindings(
+        fields: &FieldValues,
+        _backend: sea_orm::DbBackend,
+    ) -> AuthResult<Vec<(Self::Column, alibi_core::store::adapter::RawFieldValue)>> {
+        if fields.is_empty() {
+            return Ok(Vec::new());
+        }
+        Err(AuthError::internal(
+            "the verification schema has no additional field bindings",
+        ))
+    }
+
+    /// Stage a value in the representation chosen by the verification entity.
+    fn set_additional_field(
+        _active: &mut Self::ActiveModel,
+        _column: Self::Column,
+        _value: Value,
+        _backend: sea_orm::DbBackend,
+    ) -> AuthResult<()> {
+        Err(AuthError::internal(
+            "the verification schema cannot stage additional fields",
+        ))
+    }
+
     type Id: Clone + Into<Value> + Send + Sync + 'static;
-    type Entity: EntityTrait<Model = Self>;
+    type Entity: EntityTrait<Model = Self, Column = Self::Column>;
     type ActiveModel: ActiveModelTrait<Entity = Self::Entity> + ActiveModelBehavior + Send;
     type Column: ColumnTrait;
 

@@ -122,6 +122,7 @@ async fn mysql_verification_updates_match_actual_hooks_and_nullable_readback() -
             .update_verification_by_identifier(
                 "mysql-update-proof",
                 UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some("changed".into()),
                     expires_at: Some(expires_at),
                 },

@@ -230,6 +230,7 @@ async fn logout_flow<B: Backend>(db: Db, case: LogoutCase) -> TestResult {
                 .update_verification_by_identifier(
                     identifier,
                     alibi::UpdateVerification {
+                        additional_fields: Default::default(),
                         expires_at: Some(initial_expiry),
                         ..Default::default()
                     },
@@ -671,6 +672,7 @@ async fn idp_logout_flow<B: Backend>(db: Db, case: IdpLogoutCase) -> TestResult 
                     .update_verification_by_identifier(
                         identifier,
                         alibi::UpdateVerification {
+                            additional_fields: Default::default(),
                             expires_at: Some(initial_expiry),
                             ..Default::default()
                         },
@@ -683,6 +685,7 @@ async fn idp_logout_flow<B: Backend>(db: Db, case: IdpLogoutCase) -> TestResult 
                 let record = store
                     .create_verification_record(
                         alibi::verification::VerificationCreation {
+                            additional_fields: Default::default(),
                             id: None,
                             identifier: key.clone(),
                             value: json!({"sessionId":format!("newer-{index}"),"nameID":email})

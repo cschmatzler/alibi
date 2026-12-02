@@ -247,6 +247,31 @@ pub trait SqlxAccountModel: AuthAccount + SqlxModel {
 }
 
 pub trait SqlxVerificationModel: AuthVerification + SqlxModel {
+    /// Resolve declared verification fields to physical model columns.
+    fn additional_field_bindings(
+        fields: &FieldValues,
+        _backend: Engine,
+    ) -> AuthResult<Vec<(&'static str, alibi_core::store::adapter::RawFieldValue)>> {
+        if fields.is_empty() {
+            return Ok(Vec::new());
+        }
+        Err(AuthError::internal(
+            "the verification schema has no additional field bindings",
+        ))
+    }
+
+    /// Stage a value in the representation chosen by the verification model.
+    fn set_additional_field(
+        _active: &mut ActiveRow,
+        _column: &'static str,
+        _value: SqlValue,
+        _backend: Engine,
+    ) -> AuthResult<()> {
+        Err(AuthError::internal(
+            "the verification schema cannot stage additional fields",
+        ))
+    }
+
     fn id_column() -> &'static str;
     fn identifier_column() -> &'static str;
     fn value_column() -> &'static str;

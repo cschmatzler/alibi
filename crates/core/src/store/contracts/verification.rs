@@ -3,6 +3,10 @@ use crate::{AuthError, AuthResult, AuthSchema, CreateVerification};
 use async_trait::async_trait;
 #[async_trait]
 pub trait VerificationStore<S: AuthSchema>: Send + Sync {
+    /// Encodings used by a store that implements verification field policies.
+    fn verification_field_storage(&self) -> Option<crate::field_policy::AdapterFieldStorage> {
+        None
+    }
     /// Create through before hooks, optional physical persistence, secondary
     /// publication, then after hooks. Unsupported adapters must fail closed.
     async fn create_verification_record(
@@ -24,6 +28,21 @@ pub trait VerificationStore<S: AuthSchema>: Send + Sync {
         Err(AuthError::NotImplemented(
             "Raw atomic verification consumption is not supported by this store".into(),
         ))
+    }
+
+    /// Spend a verification and return the adapter projection of the winning row.
+    /// Stores with output callbacks can project inside the consuming transaction.
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &crate::config::VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        let Some(model) = self.consume_verification_snapshot(identifier).await? else {
+            return Ok(None);
+        };
+        VerificationSnapshot::from_adapter_model(&model, config, self.verification_field_storage())
+            .await
+            .map(Some)
     }
     /// Update every physical match, with one actual adapter result snapshot.
     async fn update_verification_by_identifier(

@@ -36,6 +36,7 @@ async fn create(store: &MssqlStore, value: &str, second: u32) -> AuthResult<()> 
     _ = store
         .create_verification_record(
             VerificationCreation {
+                additional_fields: Default::default(),
                 id: None,
                 identifier: IDENTIFIER.into(),
                 value: value.into(),
@@ -191,6 +192,7 @@ pub(super) async fn exercise_serial(store: &MssqlStore) -> AuthResult<()> {
         .update_verification_by_identifier(
             IDENTIFIER,
             UpdateVerification {
+                additional_fields: Default::default(),
                 value: Some("updated".into()),
                 expires_at: None,
             },

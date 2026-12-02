@@ -1,7 +1,9 @@
 use super::{ScopedTransaction, SeaOrmStore, map_db_err};
 use crate::schema::{AuthSchema, SeaOrmVerificationModel};
+use alibi_core::config::VerificationConfig;
 use alibi_core::entity::AuthVerification;
 use alibi_core::error::{AuthError, AuthResult};
+use alibi_core::field_policy::{AdapterFieldStorage, FieldValues};
 use alibi_core::store::adapter::cancelled_by_hook;
 use alibi_core::store::{VerificationStore, verification_reservation_id};
 use alibi_core::types::{CreateVerification, UpdateVerification};
@@ -11,15 +13,78 @@ use alibi_core::verification::{
 use async_trait::async_trait;
 use chrono::{DateTime, SubsecRound, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IdenStatic, Iterable, QueryFilter,
-    QueryOrder, QuerySelect, QueryTrait,
+    ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait,
+    IdenStatic, Iterable, QueryFilter, QueryOrder, QuerySelect, QueryTrait, UpdateMany,
 };
+
+fn field_storage(backend: DbBackend) -> AdapterFieldStorage {
+    AdapterFieldStorage {
+        native_json: backend == DbBackend::Postgres,
+        native_arrays: false,
+        native_dates: backend != DbBackend::Sqlite,
+        native_booleans: backend == DbBackend::Postgres,
+    }
+}
 
 impl<S> SeaOrmStore<S>
 where
     S: AuthSchema,
     S::Verification: SeaOrmVerificationModel,
 {
+    async fn stage_verification_fields<C: ConnectionTrait>(
+        &self,
+        connection: &C,
+        active: &mut <S::Verification as SeaOrmVerificationModel>::ActiveModel,
+        fields: FieldValues,
+        create: bool,
+    ) -> AuthResult<Vec<<S::Verification as SeaOrmVerificationModel>::Column>> {
+        let backend = connection.get_database_backend();
+        let fields = self
+            .config()
+            .verification
+            .prepare_additional_fields(fields, create, field_storage(backend))
+            .await?;
+        let bindings = S::Verification::additional_field_bindings(&fields, backend)?;
+        let mut columns = Vec::with_capacity(bindings.len());
+        for (column, value) in bindings {
+            let value = crate::additional_fields::prepare_value(connection, &column, value).await?;
+            S::Verification::set_additional_field(active, column, value, backend)?;
+            columns.push(column);
+        }
+        Ok(columns)
+    }
+
+    async fn stage_verification_update(
+        &self,
+        mut query: UpdateMany<<S::Verification as SeaOrmVerificationModel>::Entity>,
+        fields: FieldValues,
+    ) -> AuthResult<UpdateMany<<S::Verification as SeaOrmVerificationModel>::Entity>> {
+        let mut active = <S::Verification as SeaOrmVerificationModel>::ActiveModel::default();
+        let columns = self
+            .stage_verification_fields(self.scoped_connection(), &mut active, fields, false)
+            .await?;
+        for column in columns {
+            if let ActiveValue::Set(value) = active.get(column) {
+                query = query.col_expr(column, sea_orm::sea_query::Expr::value(value));
+            }
+        }
+        Ok(query)
+    }
+
+    async fn verification_snapshot(
+        &self,
+        model: &S::Verification,
+    ) -> AuthResult<VerificationSnapshot> {
+        VerificationSnapshot::from_adapter_model(
+            model,
+            &self.config().verification,
+            Some(field_storage(
+                self.scoped_connection().get_database_backend(),
+            )),
+        )
+        .await
+    }
+
     pub(crate) async fn create_verification_record_with_connection<C: ConnectionTrait>(
         &self,
         connection: &C,
@@ -66,8 +131,10 @@ where
                     "the verification schema cannot preserve a distinct update timestamp",
                 ));
             }
+            self.stage_verification_fields(connection, &mut active, data.additional_fields, true)
+                .await?;
             let model = active.insert(connection).await.map_err(map_db_err)?;
-            VerificationSnapshot::from_model(&model)
+            self.verification_snapshot(&model).await?
         } else {
             data.snapshot()
         };
@@ -108,10 +175,10 @@ where
             .as_deref()
             .map(S::Verification::parse_id)
             .transpose()?;
-        let verification = S::Verification::new_active(id, verification, Utc::now())
-            .insert(connection)
-            .await
-            .map_err(map_db_err)?;
+        let mut active = S::Verification::new_active(id, verification, Utc::now());
+        self.stage_verification_fields(connection, &mut active, FieldValues::new(), true)
+            .await?;
+        let verification = active.insert(connection).await.map_err(map_db_err)?;
         if tx.is_none() {
             for hook in self.hooks() {
                 hook.after_create_verification(&verification, &hook_context)
@@ -134,13 +201,25 @@ where
         identifier: &str,
         expected_value: Option<&str>,
     ) -> AuthResult<Option<S::Verification>> {
+        Ok(self
+            .consume_generation(identifier, expected_value, None)
+            .await?
+            .map(|(model, _)| model))
+    }
+
+    async fn consume_generation(
+        &self,
+        identifier: &str,
+        expected_value: Option<&str>,
+        projection: Option<&VerificationConfig>,
+    ) -> AuthResult<Option<(S::Verification, Option<VerificationSnapshot>)>> {
         // SQLite acquires its writer reservation before reading so racers
         // cannot all hold read locks and fail when upgrading to a write.
         // PostgreSQL locks the selected row; the affected-row gate still
         // protects against another consumer using a separate store/process.
         let transaction = self.scoped_connection().begin_immediate().await?;
         let outcome = self
-            .consume_generation_in(&transaction, identifier, expected_value)
+            .consume_generation_in(&transaction, identifier, expected_value, projection)
             .await;
         let consumed = match outcome {
             Ok(consumed) => {
@@ -152,7 +231,7 @@ where
                 return Err(error);
             }
         };
-        if let Some(model) = &consumed {
+        if let Some((model, _)) = &consumed {
             let hook_context = self.hook_context(None);
             for hook in self.hooks() {
                 hook.after_delete_verification(model, &hook_context).await?;
@@ -170,7 +249,8 @@ where
         transaction: &ScopedTransaction,
         identifier: &str,
         expected_value: Option<&str>,
-    ) -> AuthResult<Option<S::Verification>> {
+        projection: Option<&VerificationConfig>,
+    ) -> AuthResult<Option<(S::Verification, Option<VerificationSnapshot>)>> {
         let Some(model) = <S::Verification as SeaOrmVerificationModel>::Entity::find()
             .filter(S::Verification::identifier_column().eq(identifier))
             .order_by_desc(S::Verification::created_at_column())
@@ -183,6 +263,10 @@ where
         };
         if expected_value.is_some_and(|expected| model.value() != expected) {
             return Ok(None);
+        }
+        let storage = Some(field_storage(transaction.get_database_backend()));
+        if let Some(config) = projection.filter(|config| !config.additional_fields.is_empty()) {
+            _ = VerificationSnapshot::from_adapter_model(&model, config, storage).await?;
         }
         let hook_context = self.hook_context(Some(transaction));
         for hook in self.hooks() {
@@ -219,7 +303,13 @@ where
         if deleted.rows_affected != 1 {
             return Ok(None);
         }
-        Ok(Some(model))
+        let snapshot = match projection {
+            Some(config) => {
+                Some(VerificationSnapshot::from_adapter_model(&model, config, storage).await?)
+            }
+            None => None,
+        };
+        Ok(Some((model, snapshot)))
     }
 
     /// Delete expired rows, of one identifier when given, through
@@ -283,6 +373,12 @@ where
     S: AuthSchema + Send + Sync,
     S::Verification: SeaOrmVerificationModel,
 {
+    fn verification_field_storage(&self) -> Option<AdapterFieldStorage> {
+        Some(field_storage(
+            self.scoped_connection().get_database_backend(),
+        ))
+    }
+
     async fn create_verification_record(
         &self,
         data: VerificationCreation,
@@ -425,6 +521,17 @@ where
         self.consume_verification_generation(identifier, None).await
     }
 
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        Ok(self
+            .consume_generation(identifier, None, Some(config))
+            .await?
+            .and_then(|(_, snapshot)| snapshot))
+    }
+
     async fn delete_verifications_by_identifier(&self, identifier: &str) -> AuthResult<()> {
         let Some(model) = <S::Verification as SeaOrmVerificationModel>::Entity::find()
             .filter(S::Verification::identifier_column().eq(identifier))
@@ -471,6 +578,7 @@ where
         })?;
         let parsed_id = S::Verification::parse_id(id)?;
         let mut update = UpdateVerification {
+            additional_fields: Default::default(),
             value: Some(value.to_owned()),
             expires_at: Some(expires_at),
         };
@@ -509,6 +617,9 @@ where
                 )),
             );
         }
+        let mut query = self
+            .stage_verification_update(query, update.additional_fields)
+            .await?;
         let backend = self.scoped_connection().get_database_backend();
         let model = if backend == sea_orm::DbBackend::MySql {
             let select = <S::Verification as SeaOrmVerificationModel>::Entity::find()
@@ -569,11 +680,20 @@ where
         let (encoded, digest) =
             verification_reservation_id(logical_identifier, &self.config().advanced.database);
         let id = S::Verification::parse_reservation_id(&encoded, digest)?;
-        let insert = S::Verification::new_active(Some(id.clone()), verification, Utc::now())
-            .insert(self.scoped_connection())
-            .await;
+        let mut active = S::Verification::new_active(Some(id.clone()), verification, Utc::now());
+        self.stage_verification_fields(
+            self.scoped_connection(),
+            &mut active,
+            FieldValues::new(),
+            true,
+        )
+        .await?;
+        let insert = active.insert(self.scoped_connection()).await;
         match insert {
-            Ok(model) => Ok(Some(model)),
+            Ok(model) => {
+                _ = self.verification_snapshot(&model).await?;
+                Ok(Some(model))
+            }
             Err(error) => {
                 if <S::Verification as SeaOrmVerificationModel>::Entity::find()
                     .filter(S::Verification::id_column().eq(id))
@@ -618,12 +738,7 @@ where
             {
                 return Ok(None);
             }
-            if candidate.value.is_some() {
-                admitted.value = candidate.value;
-            }
-            if candidate.expires_at.is_some() {
-                admitted.expires_at = candidate.expires_at;
-            }
+            admitted.merge_hook_patch(&data, candidate);
         }
         if let Some(publication) = publication
             && !publication.store_in_database
@@ -663,6 +778,9 @@ where
                 )),
             );
         }
+        let mut query = self
+            .stage_verification_update(query, admitted.additional_fields)
+            .await?;
         let backend = self.scoped_connection().get_database_backend();
         let model = if backend == sea_orm::DbBackend::MySql {
             if query
@@ -703,7 +821,7 @@ where
         let Some(model) = model else {
             return Ok(None);
         };
-        let snapshot = VerificationSnapshot::from_model(&model);
+        let snapshot = self.verification_snapshot(&model).await?;
         let mirror = match publication {
             Some(publication) => publication.refresh_cached(&snapshot).await,
             None => Ok(()),

@@ -1,11 +1,13 @@
 use super::{SqlxStore, lock_exclusive};
-use crate::model::{self, SqlxModel};
-use crate::pool::{Exec, SqlxTransaction};
+use crate::model::{self, ActiveRow, SqlxModel};
+use crate::pool::{Engine, Exec, SqlxTransaction};
 use crate::schema::{AuthSchema, SqlxVerificationModel};
 use crate::sql::Sql;
 use crate::value::SqlValue;
+use alibi_core::config::VerificationConfig;
 use alibi_core::entity::AuthVerification;
 use alibi_core::error::{AuthError, AuthResult};
+use alibi_core::field_policy::{AdapterFieldStorage, FieldValues};
 use alibi_core::store::adapter::cancelled_by_hook;
 use alibi_core::store::{VerificationStore, verification_reservation_id};
 use alibi_core::types::{CreateVerification, UpdateVerification};
@@ -15,6 +17,15 @@ use alibi_core::verification::{
 use async_trait::async_trait;
 use chrono::{DateTime, SubsecRound, Utc};
 
+fn field_storage(engine: Engine) -> AdapterFieldStorage {
+    AdapterFieldStorage {
+        native_json: engine == Engine::Postgres,
+        native_arrays: false,
+        native_dates: engine != Engine::Sqlite,
+        native_booleans: engine == Engine::Postgres,
+    }
+}
+
 impl<S> SqlxStore<S>
 where
     S: AuthSchema,
@@ -22,6 +33,43 @@ where
 {
     fn verification_table() -> &'static str {
         <S::Verification as SqlxModel>::TABLE
+    }
+
+    async fn stage_verification_fields(
+        &self,
+        exec: Exec<'_>,
+        active: &mut ActiveRow,
+        fields: FieldValues,
+        create: bool,
+    ) -> AuthResult<()> {
+        let engine = exec.engine();
+        let fields = self
+            .config
+            .verification
+            .prepare_additional_fields(fields, create, field_storage(engine))
+            .await?;
+        for (column, value) in S::Verification::additional_field_bindings(&fields, engine)? {
+            let value = crate::additional_fields::prepare_value(
+                exec,
+                S::Verification::column_kind(column),
+                value,
+            )
+            .await?;
+            S::Verification::set_additional_field(active, column, value, engine)?;
+        }
+        Ok(())
+    }
+
+    async fn verification_snapshot(
+        &self,
+        model: &S::Verification,
+    ) -> AuthResult<VerificationSnapshot> {
+        VerificationSnapshot::from_adapter_model(
+            model,
+            &self.config.verification,
+            Some(field_storage(self.exec().engine())),
+        )
+        .await
     }
 
     /// `newest_generation` filter keeping only unexpired rows.
@@ -85,8 +133,10 @@ where
                     "the verification schema cannot preserve a distinct update timestamp",
                 ));
             }
+            self.stage_verification_fields(exec, &mut active, data.additional_fields, true)
+                .await?;
             let model = model::insert::<S::Verification>(exec, &active).await?;
-            VerificationSnapshot::from_model(&model)
+            self.verification_snapshot(&model).await?
         } else {
             data.snapshot()
         };
@@ -128,7 +178,9 @@ where
             .as_deref()
             .map(S::Verification::parse_id)
             .transpose()?;
-        let active = S::Verification::new_active(id, verification, Utc::now());
+        let mut active = S::Verification::new_active(id, verification, Utc::now());
+        self.stage_verification_fields(exec, &mut active, FieldValues::new(), true)
+            .await?;
         let verification = model::insert::<S::Verification>(exec, &active).await?;
         if tx.is_none() {
             for hook in self.hooks() {
@@ -172,6 +224,18 @@ where
         identifier: &str,
         expected_value: Option<&str>,
     ) -> AuthResult<Option<S::Verification>> {
+        Ok(self
+            .consume_generation(identifier, expected_value, None)
+            .await?
+            .map(|(model, _)| model))
+    }
+
+    async fn consume_generation(
+        &self,
+        identifier: &str,
+        expected_value: Option<&str>,
+        projection: Option<&VerificationConfig>,
+    ) -> AuthResult<Option<(S::Verification, Option<VerificationSnapshot>)>> {
         // SQLite acquires its writer reservation before reading so racers
         // cannot all hold read locks and fail when upgrading to a write.
         // PostgreSQL locks the selected row; the affected-row gate still
@@ -180,7 +244,7 @@ where
             .begin(self.pool().supports_native_transactions())
             .await?;
         let outcome = self
-            .consume_generation_in(&transaction, identifier, expected_value)
+            .consume_generation_in(&transaction, identifier, expected_value, projection)
             .await;
         let consumed = match outcome {
             Ok(consumed) => {
@@ -192,7 +256,7 @@ where
                 return Err(error);
             }
         };
-        if let Some(model) = &consumed {
+        if let Some((model, _)) = &consumed {
             let hook_context = self.hook_context(None);
             for hook in self.hooks() {
                 hook.after_delete_verification(model, &hook_context).await?;
@@ -210,7 +274,8 @@ where
         transaction: &SqlxTransaction,
         identifier: &str,
         expected_value: Option<&str>,
-    ) -> AuthResult<Option<S::Verification>> {
+        projection: Option<&VerificationConfig>,
+    ) -> AuthResult<Option<(S::Verification, Option<VerificationSnapshot>)>> {
         let exec = Exec::tx(transaction);
         let mut select = Self::newest_generation(
             exec,
@@ -226,6 +291,10 @@ where
         };
         if expected_value.is_some_and(|expected| model.value() != expected) {
             return Ok(None);
+        }
+        let storage = Some(field_storage(exec.engine()));
+        if let Some(config) = projection.filter(|config| !config.additional_fields.is_empty()) {
+            _ = VerificationSnapshot::from_adapter_model(&model, config, storage).await?;
         }
         let hook_context = self.hook_context(Some(transaction));
         for hook in self.hooks() {
@@ -305,7 +374,13 @@ where
                 .pop()
                 .and_then(|result| result.meta.changes)
                 .unwrap_or(0);
-            return Ok((changed == 1).then_some(model));
+            return if changed == 1 {
+                Self::project_consumed(model, projection, storage)
+                    .await
+                    .map(Some)
+            } else {
+                Ok(None)
+            };
         }
         let column = S::Verification::created_at_column();
         siblings.bind(S::Verification::column_value(
@@ -316,7 +391,23 @@ where
         if exec.execute(delete).await? != 1 {
             return Ok(None);
         }
-        Ok(Some(model))
+        Self::project_consumed(model, projection, storage)
+            .await
+            .map(Some)
+    }
+
+    async fn project_consumed(
+        model: S::Verification,
+        projection: Option<&VerificationConfig>,
+        storage: Option<AdapterFieldStorage>,
+    ) -> AuthResult<(S::Verification, Option<VerificationSnapshot>)> {
+        let snapshot = match projection {
+            Some(config) => {
+                Some(VerificationSnapshot::from_adapter_model(&model, config, storage).await?)
+            }
+            None => None,
+        };
+        Ok((model, snapshot))
     }
 
     /// `UPDATE ... RETURNING` every verification column; the winning snapshot
@@ -324,38 +415,41 @@ where
     async fn update_verifications_returning(
         &self,
         filters: &[(&'static str, SqlValue)],
-        value: Option<String>,
-        expires_at: Option<DateTime<Utc>>,
+        update: UpdateVerification,
         updated_at_column: &'static str,
     ) -> AuthResult<Option<S::Verification>> {
-        let table = Self::verification_table();
-        let mut sql = Sql::with(self.exec().engine(), "UPDATE ");
-        sql.ident(table);
-        sql.push(" SET ");
-        sql.assign(
+        let exec = self.exec();
+        let mut active = ActiveRow::new();
+        active.set(
             updated_at_column,
             S::Verification::timestamp_value(updated_at_column, Utc::now()),
         );
-        if let Some(value) = value {
-            sql.push(", ");
-            sql.assign(
-                S::Verification::value_column(),
-                S::Verification::column_value(S::Verification::value_column(), value.into()),
-            );
+        if let Some(value) = update.value {
+            let column = S::Verification::value_column();
+            active.set(column, S::Verification::column_value(column, value.into()));
         }
-        if let Some(expires_at) = expires_at {
-            sql.push(", ");
-            sql.assign(
-                S::Verification::expires_at_column(),
-                S::Verification::timestamp_value(S::Verification::expires_at_column(), expires_at),
-            );
+        if let Some(expires_at) = update.expires_at {
+            let column = S::Verification::expires_at_column();
+            active.set(column, S::Verification::timestamp_value(column, expires_at));
+        }
+        self.stage_verification_fields(exec, &mut active, update.additional_fields, false)
+            .await?;
+        let table = Self::verification_table();
+        let mut sql = Sql::with(exec.engine(), "UPDATE ");
+        sql.ident(table);
+        sql.push(" SET ");
+        for (index, (column, value)) in active.changed().enumerate() {
+            if index != 0 {
+                sql.push(", ");
+            }
+            sql.assign(column, value.clone());
         }
         for (index, (column, value)) in filters.iter().enumerate() {
             sql.push(if index == 0 { " WHERE " } else { " AND " });
             sql.compare_model::<S::Verification>(table, column, " = ", value.clone());
         }
         model::returning::<S::Verification>(&mut sql);
-        self.exec().fetch_optional::<S::Verification>(sql).await
+        exec.fetch_optional::<S::Verification>(sql).await
     }
 
     /// Delete expired rows, of one identifier when given, through
@@ -437,6 +531,10 @@ where
     S: AuthSchema + Send + Sync,
     S::Verification: SqlxVerificationModel,
 {
+    fn verification_field_storage(&self) -> Option<AdapterFieldStorage> {
+        Some(field_storage(self.exec().engine()))
+    }
+
     async fn create_verification_record(
         &self,
         data: VerificationCreation,
@@ -573,6 +671,17 @@ where
         self.consume_verification_generation(identifier, None).await
     }
 
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &VerificationConfig,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        Ok(self
+            .consume_generation(identifier, None, Some(config))
+            .await?
+            .and_then(|(_, snapshot)| snapshot))
+    }
+
     async fn delete_verifications_by_identifier(&self, identifier: &str) -> AuthResult<()> {
         let table = Self::verification_table();
         let mut select = model::select_model::<S::Verification>(self.exec());
@@ -633,6 +742,7 @@ where
         })?;
         let parsed_id = S::Verification::parse_id(id)?;
         let mut update = UpdateVerification {
+            additional_fields: Default::default(),
             value: Some(value.to_owned()),
             expires_at: Some(expires_at),
         };
@@ -654,8 +764,7 @@ where
                     (S::Verification::id_column(), parsed_id),
                     (S::Verification::value_column(), expected_value.into()),
                 ],
-                update.value,
-                update.expires_at,
+                update,
                 updated_at_column,
             )
             .await?
@@ -685,9 +794,14 @@ where
         let (encoded, digest) =
             verification_reservation_id(logical_identifier, &self.config.advanced.database);
         let id = S::Verification::parse_reservation_id(&encoded, digest)?;
-        let active = S::Verification::new_active(Some(id.clone()), verification, Utc::now());
+        let mut active = S::Verification::new_active(Some(id.clone()), verification, Utc::now());
+        self.stage_verification_fields(self.exec(), &mut active, FieldValues::new(), true)
+            .await?;
         match model::insert::<S::Verification>(self.exec(), &active).await {
-            Ok(model) => Ok(Some(model)),
+            Ok(model) => {
+                _ = self.verification_snapshot(&model).await?;
+                Ok(Some(model))
+            }
             Err(error) => {
                 let table = Self::verification_table();
                 let mut existing = model::select_model::<S::Verification>(self.exec());
@@ -741,12 +855,7 @@ where
             {
                 return Ok(None);
             }
-            if candidate.value.is_some() {
-                admitted.value = candidate.value;
-            }
-            if candidate.expires_at.is_some() {
-                admitted.expires_at = candidate.expires_at;
-            }
+            admitted.merge_hook_patch(&data, candidate);
         }
         if let Some(publication) = publication
             && !publication.store_in_database
@@ -768,15 +877,14 @@ where
         let model = self
             .update_verifications_returning(
                 &[(S::Verification::identifier_column(), identifier.into())],
-                admitted.value,
-                admitted.expires_at,
+                admitted,
                 updated_at,
             )
             .await?;
         let Some(model) = model else {
             return Ok(None);
         };
-        let snapshot = VerificationSnapshot::from_model(&model);
+        let snapshot = self.verification_snapshot(&model).await?;
         let mirror = match publication {
             Some(publication) => publication.refresh_cached(&snapshot).await,
             None => Ok(()),

@@ -544,6 +544,7 @@ async fn exercise<S: AuthSchema>(raw: &Raw, store: &dyn AuthStore<S>, naive: boo
         .update_verification_by_identifier(
             "synthetic-verification",
             alibi::UpdateVerification {
+                additional_fields: Default::default(),
                 value: Some("updated-proof".into()),
                 expires_at: Some(now - Duration::minutes(30)),
             },
@@ -570,6 +571,7 @@ async fn exercise<S: AuthSchema>(raw: &Raw, store: &dyn AuthStore<S>, naive: boo
     let snapshot = store
         .create_verification_record(
             alibi::verification::VerificationCreation {
+                additional_fields: Default::default(),
                 id: Some("synthetic-record".into()),
                 identifier: "record".into(),
                 value: "record-proof".into(),

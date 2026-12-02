@@ -353,6 +353,7 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
                     MongoPredicate::equal("value", expected_value),
                 ],
                 patch(UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some(value.to_owned()),
                     expires_at: Some(expires_at),
                 }),

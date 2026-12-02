@@ -225,11 +225,19 @@ pub fn auth_account_impl(
     }
 }
 
-/// `impl AuthVerification`: verification fields are all core fields.
+/// `impl AuthVerification` with the adapter's configured field projection.
 #[must_use]
-pub fn auth_verification_impl(ident: &Ident, core_root: &TokenStream) -> TokenStream {
+pub fn auth_verification_impl(
+    ident: &Ident,
+    entity_fields: &[EntityField],
+    core_root: &TokenStream,
+    adapter_output: &TokenStream,
+) -> TokenStream {
+    let additional_output = additional_output(EntityRole::Verification, entity_fields, core_root);
     quote! {
         impl #core_root::entity::AuthVerification for #ident {
+            #additional_output
+            #adapter_output
             fn id(&self) -> ::std::borrow::Cow<'_, str> { ::std::borrow::Cow::Borrowed(&self.id) }
             fn identifier(&self) -> &str { &self.identifier }
             fn value(&self) -> &str { &self.value }

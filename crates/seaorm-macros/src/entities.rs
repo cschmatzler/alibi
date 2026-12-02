@@ -424,14 +424,17 @@ pub(crate) fn account_impl(
 pub(crate) fn verification_impl(
     ident: &Ident,
     fields: &FieldsNamed,
+    model_fields: &[Field],
     roots: &ExpansionPaths,
     generated_id: &TokenStream,
 ) -> TokenStream {
     let seaorm_root = &roots.adapter;
     let core_root = &roots.core;
     let new_active = new_active(EntityRole::Verification, fields, roots, generated_id);
+    let additional = additional_fields(model_fields, roots);
     quote! {
         impl #seaorm_root::SeaOrmVerificationModel for #ident {
+            #additional
             type Id = ::std::string::String;
             type Entity = Entity;
             type ActiveModel = ActiveModel;

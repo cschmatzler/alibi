@@ -15,6 +15,8 @@ pub struct VerificationDatabaseConfig {
 /// Initialized identifier, persistence and cleanup policy for verification values.
 #[derive(Clone, Default)]
 pub struct VerificationConfig {
+    /// Application fields declared on the verification adapter schema.
+    pub additional_fields: crate::field_policy::FieldConfigs,
     /// Override the default SQL Server table and column names.
     pub database: Option<VerificationDatabaseConfig>,
     /// Keep globally expired verification rows during lookup. Default: false.
@@ -33,6 +35,7 @@ pub struct VerificationConfig {
 impl std::fmt::Debug for VerificationConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VerificationConfig")
+            .field("additional_fields", &self.additional_fields)
             .field("database", &self.database)
             .field("disable_cleanup", &self.disable_cleanup)
             .field("store_in_database", &self.store_in_database)

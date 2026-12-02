@@ -37,6 +37,7 @@ impl<S: AuthSchema> ExtendSamlSession<S> {
         }
         let key = lookup.value()?;
         let expiry = || UpdateVerification {
+            additional_fields: Default::default(),
             expires_at: Some(expires_at),
             ..Default::default()
         };

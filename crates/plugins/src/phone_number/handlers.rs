@@ -96,6 +96,7 @@ impl PhoneNumberPlugin {
             .update(
                 identifier,
                 alibi_core::UpdateVerification {
+                    additional_fields: Default::default(),
                     value: Some(data.value),
                     expires_at: Some(data.expires_at),
                 },

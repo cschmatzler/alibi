@@ -387,6 +387,16 @@ pub trait AuthInvitation: Clone + Send + Sync + Serialize + std::fmt::Debug + 's
 
 /// Trait representing a verification token entity.
 pub trait AuthVerification: Clone + Send + Sync + Serialize + std::fmt::Debug + 'static {
+    fn additional_js_fields(&self) -> AuthResult<crate::utils::json::JsObject> {
+        Ok(Default::default())
+    }
+    /// Physical application fields, with exact encoded JSON available to adapter callbacks.
+    fn adapter_js_fields(
+        &self,
+        _exact: &std::collections::BTreeSet<String>,
+    ) -> AuthResult<crate::utils::json::JsObject> {
+        self.additional_js_fields()
+    }
     fn id(&self) -> Cow<'_, str>;
     fn identifier(&self) -> &str;
     fn value(&self) -> &str;

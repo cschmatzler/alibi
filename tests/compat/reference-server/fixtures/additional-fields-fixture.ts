@@ -29,6 +29,7 @@ export async function additionalFieldsFixture(base: BetterAuthOptions) {
     "plugin",
     "provider",
     "issuer",
+    "verification",
   ] as const) {
     const transformed =
       mode === "output" || mode === "cached" || mode === "provider" || mode === "issuer";
@@ -441,7 +442,42 @@ export async function additionalFieldsFixture(base: BetterAuthOptions) {
           accessToken: { type: "string", required: false, returned: true },
         },
       },
-      verification: { modelName: "app_verification" },
+      verification: {
+        modelName: "app_verification",
+        ...(mode === "verification"
+          ? {
+              additionalFields: {
+                label: {
+                  type: "string",
+                  required: false,
+                  fieldName: "label_cell",
+                  defaultValue: "initial",
+                  transform: {
+                    input: (value: unknown) => `${String(value)}:bound`,
+                    output: (stored: unknown) => {
+                      if (stored === "reject") {
+                        throw new Error("verification field projection rejected");
+                      }
+                      return { stored };
+                    },
+                  },
+                },
+                rotated: { type: "string", required: false, onUpdate: () => "renewed" },
+                payload: {
+                  type: "json",
+                  required: false,
+                  transform: { output: (stored: unknown) => ({ stored }) },
+                },
+                labels: { type: "string[]", required: false },
+                flag: {
+                  type: "boolean",
+                  required: false,
+                  transform: { output: (stored: unknown) => ({ stored }) },
+                },
+              },
+            }
+          : {}),
+      },
       ...(mode === "provider"
         ? {
             socialProviders: {
@@ -600,6 +636,65 @@ export async function additionalFieldsFixture(base: BetterAuthOptions) {
     },
     async handle(request: Request) {
       const url = new URL(request.url);
+
+      if (url.pathname === "/__test/additional-fields/verification" && request.method === "POST") {
+        const { operation, identifier, fields } = (await request.json()) as {
+          operation: string;
+          identifier: string;
+          fields?: Record<string, unknown>;
+        };
+        const context = await profiles.get(
+          "/__test/profiles/additional-verification-fields/api/auth",
+        )!.$context;
+        const adapter = context.internalAdapter;
+        switch (operation) {
+          case "create":
+            return Response.json(
+              await adapter.createVerificationValue({
+                ...fields,
+                id: identifier,
+                identifier,
+                value: "proof",
+                expiresAt: new Date(Date.now() + 120_000),
+              }),
+            );
+          case "update":
+            return Response.json(
+              await adapter.updateVerificationByIdentifier(identifier, fields ?? {}),
+            );
+          case "find":
+            return Response.json(await adapter.findVerificationValue(identifier));
+          case "consume":
+            return Response.json(await adapter.consumeVerificationValue(identifier));
+          case "try-consume": {
+            try {
+              await adapter.consumeVerificationValue(identifier);
+              return Response.json({ rejected: false });
+            } catch {
+              return Response.json({ rejected: true });
+            }
+          }
+          case "replace-label": {
+            const { database } = applications.get("verification")!;
+            const result = database
+              .prepare("UPDATE app_verification SET label_cell = ? WHERE identifier = ?")
+              .run(String(fields?.label ?? ""), identifier);
+            return Response.json({ rows: result.changes });
+          }
+          case "physical": {
+            const { database } = applications.get("verification")!;
+            return Response.json(
+              database
+                .prepare(
+                  "SELECT label_cell, rotated, payload, labels, flag FROM app_verification WHERE identifier = ?",
+                )
+                .get(identifier) ?? null,
+            );
+          }
+          default:
+            return Response.json({ message: "Unknown verification operation" }, { status: 400 });
+        }
+      }
 
       const direct = url.pathname.match(/^\/__test\/additional-fields\/([^/]+)\/update-session$/);
       if (direct && request.method === "POST") {

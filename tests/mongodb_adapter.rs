@@ -1596,6 +1596,7 @@ async fn run_typed_accounts_and_verifications(
         _ = adapter
             .create_verification_record(
                 VerificationCreation {
+                    additional_fields: Default::default(),
                     id: None,
                     identifier: "typed".into(),
                     value: value.into(),
