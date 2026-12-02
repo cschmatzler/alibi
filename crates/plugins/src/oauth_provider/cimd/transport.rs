@@ -2,7 +2,8 @@ use super::super::{
     OAuthClientMetadataFetchOptions, OAuthClientMetadataFetchResponse,
     OAuthClientMetadataResourceFetch,
 };
-use alibi_core::{AuthError, AuthResult};
+use alibi_core::{AuthError, AuthResult, Headers};
+use reqwest::header::{COOKIE, HOST, HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
 use std::net::{SocketAddr, ToSocketAddrs};
 use tokio::sync::Semaphore;
 use url::{Host, Url};
@@ -20,13 +21,35 @@ impl OAuthClientMetadataResourceFetch for DnsPinnedCimdTransport {
         url: &str,
         options: OAuthClientMetadataFetchOptions,
     ) -> AuthResult<OAuthClientMetadataFetchResponse> {
+        self.fetch_with_method(reqwest::Method::GET, url, options)
+            .await
+    }
+}
+
+impl DnsPinnedCimdTransport {
+    /// Fetch a metadata resource with GET or HEAD using the same address checks.
+    ///
+    /// # Errors
+    /// Rejects unsupported methods, invalid targets, and unsuccessful transports.
+    pub async fn fetch_with_method(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        options: OAuthClientMetadataFetchOptions,
+    ) -> AuthResult<OAuthClientMetadataFetchResponse> {
         let url = Url::parse(url).map_err(|_| AuthError::config("invalid CIMD metadata URL"))?;
-        if url.scheme() != "https" {
-            return Err(AuthError::config("CIMD transport requires an HTTPS URL"));
-        }
         if !url.username().is_empty() || url.password().is_some() {
             return Err(AuthError::config(
                 "CIMD metadata URL must not contain credentials",
+            ));
+        }
+        let headers = normalize_request_headers(options.headers)?;
+        if url.scheme() != "https" {
+            return Err(AuthError::config("CIMD transport requires an HTTPS URL"));
+        }
+        if !matches!(method, reqwest::Method::GET | reqwest::Method::HEAD) {
+            return Err(AuthError::config(
+                "CIMD transport supports only GET and HEAD",
             ));
         }
         if options.signal.aborted() {
@@ -34,6 +57,7 @@ impl OAuthClientMetadataResourceFetch for DnsPinnedCimdTransport {
         }
         let mut client = reqwest::Client::builder()
             .no_proxy()
+            .http1_only()
             .redirect(reqwest::redirect::Policy::none());
         let hostname = url
             .host_str()
@@ -59,12 +83,7 @@ impl OAuthClientMetadataResourceFetch for DnsPinnedCimdTransport {
         let client = client
             .build()
             .map_err(|_| AuthError::internal("metadata TLS transport unavailable"))?;
-        let mut request = client.get(url);
-        for (name, value) in options.headers {
-            if !name.eq_ignore_ascii_case("host") {
-                request = request.header(name, value);
-            }
-        }
+        let request = client.request(method, url).headers(headers);
         let response = tokio::select! {
             biased;
             () = options.signal.cancelled() => return Err(transient_transport_error("ERR_CIMD_REQUEST_ABORTED")),
@@ -76,10 +95,54 @@ impl OAuthClientMetadataResourceFetch for DnsPinnedCimdTransport {
                 }
             })?,
         };
+        validate_status(response.status().as_u16())?;
         Ok(OAuthClientMetadataFetchResponse {
             response,
             redirected: false,
         })
+    }
+}
+
+fn normalize_request_headers(input: Headers) -> AuthResult<HeaderMap> {
+    let invalid_header = || AuthError::config("invalid CIMD metadata request header");
+    let mut headers: HeaderMap = HeaderMap::new();
+    for (name, value) in input {
+        let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid_header())?;
+        let bytes = value
+            .trim_matches([' ', '\t', '\r', '\n'])
+            .chars()
+            .map(u8::try_from)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| invalid_header())?;
+        let value = HeaderValue::from_bytes(&bytes).map_err(|_| invalid_header())?;
+        if name == HOST {
+            continue;
+        }
+        let value = if name != SET_COOKIE
+            && let Some(previous) = headers.get(&name)
+        {
+            let separator = if name == COOKIE { b"; " } else { b", " };
+            let mut merged = previous.as_bytes().to_vec();
+            merged.extend_from_slice(separator);
+            merged.extend_from_slice(value.as_bytes());
+            HeaderValue::from_bytes(&merged).map_err(|_| invalid_header())?
+        } else {
+            value
+        };
+        _ = headers.insert(name, value);
+    }
+    Ok(headers)
+}
+
+fn validate_status(status: u16) -> AuthResult<()> {
+    match status {
+        200..=599 => Ok(()),
+        101 => Err(AuthError::internal(
+            "metadata server answered with a protocol upgrade",
+        )),
+        _ => Err(AuthError::internal(
+            "metadata server returned a status outside the Fetch response range",
+        )),
     }
 }
 
@@ -119,5 +182,71 @@ fn transient_transport_error(code: &str) -> AuthError {
         status: 503,
         code: Some(code.into()),
         message: "metadata connection failed".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::oauth_provider::client_jwks::metadata_fetch_abort_signal;
+    use reqwest::Method;
+
+    #[tokio::test]
+    async fn method_validation_precedes_dns_and_preserves_get_and_head_abort() {
+        let (signal, sender) = metadata_fetch_abort_signal();
+        sender.send(true).unwrap();
+        let options = OAuthClientMetadataFetchOptions {
+            headers: alibi_core::Headers::new(),
+            redirect: "manual",
+            signal,
+        };
+        for (method, message) in [
+            (Method::POST, "CIMD transport supports only GET and HEAD"),
+            (Method::GET, "metadata request aborted"),
+            (Method::HEAD, "metadata request aborted"),
+        ] {
+            let error = DnsPinnedCimdTransport
+                .fetch_with_method(method, "https://metadata.invalid/", options.clone())
+                .await
+                .unwrap_err();
+            assert!(error.to_string().ends_with(message));
+        }
+    }
+
+    #[test]
+    fn response_statuses_follow_the_fetch_range() {
+        for status in 100..=999 {
+            assert_eq!(
+                validate_status(status).is_ok(),
+                (200..=599).contains(&status)
+            );
+        }
+    }
+
+    #[test]
+    fn request_headers_match_fetch_coercion_and_combining() {
+        let mut input = Headers::new();
+        for (name, value) in [
+            ("X-Receipt", "one"),
+            ("x-receipt", "\r\n café \t"),
+            ("Cookie", "a=1"),
+            ("cookie", "b=2"),
+            ("Set-Cookie", "first=1"),
+            ("set-cookie", "second=2"),
+            ("Host", "configured.invalid"),
+        ] {
+            input.append(name, value);
+        }
+        let headers = normalize_request_headers(input).unwrap();
+        assert_eq!(headers["x-receipt"].as_bytes(), b"one, caf\xe9");
+        assert_eq!(headers[COOKIE], "a=1; b=2");
+        assert_eq!(headers[SET_COOKIE], "second=2");
+        assert!(!headers.contains_key(HOST));
+
+        for invalid in ["\u{212a}", "value\nmore", "value\0"] {
+            let mut input = Headers::new();
+            input.append("x-receipt", invalid);
+            assert!(normalize_request_headers(input).is_err());
+        }
     }
 }
