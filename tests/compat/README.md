@@ -456,10 +456,11 @@ Run `npm ci` and `npm test` from either `fixtures/next-host/` or
 `fixtures/sveltekit-host/`. Each starts the actual framework server and
 compares its response and cookie writes across both integrations.
 
-The D1 probes compare schema metadata and the credential flow against the
-published Kysely adapter on Miniflare. They also cover the Rust store's
-concurrent verification, API-key, and team writes, mapped schema changes, and Stripe migration. Run
-`npm ci` in `fixtures/d1-host/`, then run the tests from the repository root.
+The D1 probes compare schema metadata, the credential flow, and organization
+invitation acceptance against the published Kysely adapter on Miniflare. They
+also cover the Rust store's concurrent verification, API-key, and team writes,
+mapped schema changes, and Stripe migration. Run `npm ci` in
+`fixtures/d1-host/`, then run the tests from the repository root.
 
 ```bash
 devenv shell -- cargo test --features sqlx-d1 --test d1_adapter -- --ignored

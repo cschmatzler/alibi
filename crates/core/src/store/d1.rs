@@ -122,6 +122,7 @@ pub struct D1IndexColumn {
 #[serde(rename_all = "camelCase")]
 pub struct D1Index {
     pub name: String,
+    #[serde(rename = "table")]
     pub table_name: String,
     pub partial: bool,
     pub unique: bool,

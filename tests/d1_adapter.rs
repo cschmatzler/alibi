@@ -11,6 +11,10 @@ use tokio::{
     sync::Mutex,
 };
 
+#[cfg(feature = "sqlx-d1")]
+#[path = "d1_adapter/organization.rs"]
+mod organization;
+
 struct Binding {
     child: Child,
     pipe: Mutex<Pipe>,
@@ -263,15 +267,18 @@ async fn cloudflare_d1_guards_combined_usage_and_batches_stripe_schema()
             .check_schema(vec![
                 ExpectedTable {
                     name: "user".into(),
-                    columns: vec!["stripeCustomerId".into()],
+                    columns: ["id", "name", "email", "emailVerified", "createdAt", "updatedAt", "stripeCustomerId"]
+                        .map(str::to_owned).to_vec(),
                 },
                 ExpectedTable {
                     name: "organization".into(),
-                    columns: vec!["stripeCustomerId".into()],
+                    columns: ["id", "name", "slug", "createdAt", "stripeCustomerId"]
+                        .map(str::to_owned).to_vec(),
                 },
                 ExpectedTable {
                     name: "subscription".into(),
-                    columns: vec!["stripeScheduleId".into()],
+                    columns: ["id", "plan", "referenceId", "status", "stripeScheduleId"]
+                        .map(str::to_owned).to_vec(),
                 },
             ])
             .await?;
@@ -336,7 +343,8 @@ async fn cloudflare_d1_batches_team_admission_and_release() -> Result<(), Box<dy
         SqlxPool, SqlxStore, store::__private_test_support::bundled_schema::BundledSchema,
     };
     use alibi::store::{SchemaMigrator, TeamStore};
-    use alibi::{AddTeamMemberResult, AuthConfig};
+    use alibi::AuthConfig;
+    use alibi::types::AddTeamMemberResult;
     use std::sync::Arc;
 
     let binding = Arc::new(Binding::start()?);
@@ -432,11 +440,13 @@ async fn cloudflare_d1_bundled_and_mapped_migrations_converge()
             .check_schema(vec![
                 ExpectedTable {
                     name: "factor_records".into(),
-                    columns: vec!["backup_values".into()],
+                    columns: ["id", "secret", "userId", "backup_values"]
+                        .map(str::to_owned).to_vec(),
                 },
                 ExpectedTable {
                     name: "provider_records".into(),
-                    columns: vec!["provider_domain".into(), "tenant_hint".into()],
+                    columns: ["id", "issuer", "userId", "providerId", "provider_domain", "tenant_hint"]
+                        .map(str::to_owned).to_vec(),
                 },
             ])
             .await?;
