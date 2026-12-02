@@ -8,7 +8,7 @@ use alibi_core::store::{
     StripeCustomerReference, StripeSubscription, StripeSubscriptionColumn,
     StripeSubscriptionLookup, StripeSubscriptionStore, stripe_subscription_columns,
 };
-use alibi_core::{AuthResult, AuthSchema};
+use alibi_core::{AuthResult, AuthSchema, AuthUser};
 use serde_json::{Map, Value};
 
 const TABLE: &str = Model::TABLE;
@@ -22,7 +22,7 @@ impl<S: AuthSchema> SqlxStore<S> {
     pub async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
         let organization = &self.organization_models.organization;
         let targets = [
-            ("user", self.configured_customer_field()),
+            (S::User::storage_table_name(), self.configured_customer_field()),
             (
                 organization.table(),
                 organization.physical(CUSTOMER).unwrap_or(CUSTOMER),

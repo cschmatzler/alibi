@@ -66,6 +66,11 @@ impl<T: AuthTimestamp> AuthTimestamp for Option<T> {
 /// The framework reads user fields through these getters. Custom types
 /// must provide all framework fields and may have additional fields.
 pub trait AuthUser: Clone + Send + Sync + Serialize + std::fmt::Debug + 'static {
+    /// Physical user table used by adapter-owned migrations.
+    fn storage_table_name() -> &'static str {
+        "user"
+    }
+
     /// Encode the complete typed model for a trusted secondary backend.
     /// Custom entities can opt in without adding a Deserialize bound to all schemas.
     fn secondary_snapshot(&self) -> AuthResult<crate::utils::json::JsValue> {

@@ -8,7 +8,7 @@ use alibi_core::store::{
     StripeCustomerReference, StripeSubscription, StripeSubscriptionColumn,
     StripeSubscriptionLookup, StripeSubscriptionStore, stripe_subscription_columns,
 };
-use alibi_core::{AuthError, AuthResult, AuthSchema};
+use alibi_core::{AuthError, AuthResult, AuthSchema, AuthUser};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityName, EntityTrait,
     ExprTrait, IdenStatic, Iterable, QueryFilter, QuerySelect, Set,
@@ -33,13 +33,14 @@ impl<S: AuthSchema> SeaOrmStore<S> {
             _ => return Err(AuthError::config("Unsupported Stripe migration dialect")),
         };
         for (table, column) in [
-            ("user", self.configured_customer_field()),
+            (S::User::storage_table_name(), self.configured_customer_field()),
             ("organization", CUSTOMER),
         ]
         .into_iter()
         .take(if organizations { 2 } else { 1 })
         {
             if !tx.has_column(table, column).await.map_err(map_db_err)? {
+                let table = table.replace(quote, &format!("{quote}{quote}"));
                 let column = column.replace(quote, &format!("{quote}{quote}"));
                 let sql = format!(
                     "ALTER TABLE {quote}{table}{quote} ADD COLUMN {quote}{column}{quote} text"

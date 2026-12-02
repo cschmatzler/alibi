@@ -61,13 +61,17 @@ fn try_generate_entity(input: &DeriveInput) -> syn::Result<TokenStream> {
     let adapter_output = crate::model::adapter_output(&columns, attributes.role, &roots);
     let role_impl = match attributes.role {
         EntityRole::User => {
+            let adapter_metadata = quote! {
+                #adapter_output
+                fn storage_table_name() -> &'static str { #table }
+            };
             let auth = codegen::auth_user_impl(
                 ident,
                 fields,
                 &entity_fields,
                 secondary,
                 core_root,
-                &adapter_output,
+                &adapter_metadata,
             );
             let model = user_impl(ident, fields, &columns, &roots, &generated_id)?;
             quote! { #auth #model }

@@ -1,7 +1,7 @@
 use super::*;
 use alibi::AuthUser as _;
 use alibi::plugins::{StripePlan, StripePlugin, StripeSubscriptionLookup, StripeSubscriptions};
-use alibi::store::{SchemaMigrator as _, TransactionStore as _, UserStore as _};
+use alibi::store::{SchemaMigrator, TransactionStore as _, UserStore as _};
 
 backend_tests!(
     stripe_subscription_rows_support_checkout_and_active_lookup,
@@ -54,6 +54,67 @@ async fn stripe_migration_uses_the_mapped_user_customer_column<B: Backend>(db: D
             .is_err()
     );
     B::close(connection).await
+}
+
+#[tokio::test]
+async fn stripe_migration_uses_the_mapped_user_table_on_both_sqlite_adapters() -> TestResult {
+    use crate::storage::postgres_user_jsonb_values::{SeaOrmSchema, SqlxSchema};
+
+    fn settings() -> AuthConfig {
+        let mut config = AuthConfig::new(SECRET);
+        _ = config.user.additional_fields.insert(
+            "stripeCustomerId".into(),
+            alibi::field_policy::FieldConfig::new(json!({"type":"string"}))
+                .field_name("billing_customer")
+                .read_only(),
+        );
+        config
+    }
+
+    async fn assert_migration(db: &Db, store: &impl SchemaMigrator) -> TestResult {
+        _ = db
+            .execute(
+                r#"CREATE TABLE "applicationUser" (id text primary key)"#,
+                &[],
+            )
+            .await?;
+        _ = db
+            .execute(r#"CREATE TABLE "user" (id text primary key)"#, &[])
+            .await?;
+        store.migrate_stripe(false).await?;
+        store.migrate_stripe(false).await?;
+        assert_eq!(
+            db.text(r#"SELECT name FROM pragma_table_info('applicationUser') WHERE name = 'billing_customer'"#, &[]).await?.as_deref(),
+            Some("billing_customer")
+        );
+        assert_eq!(
+            db.text(
+                r#"SELECT name FROM pragma_table_info('user') WHERE name = 'billing_customer'"#,
+                &[]
+            )
+            .await?,
+            None
+        );
+        Ok(())
+    }
+
+    let db = Db::sqlite().await?;
+    let sqlx = crate::storage::Sqlx::connect(&db.url, None).await?;
+    assert_migration(
+        &db,
+        &alibi::sqlx::SqlxStore::<SqlxSchema>::new(settings(), sqlx.clone()),
+    )
+    .await?;
+    crate::storage::Sqlx::close(sqlx).await?;
+
+    let db = Db::sqlite().await?;
+    let seaorm = crate::storage::SeaOrm::connect(&db.url, None).await?;
+    assert_migration(
+        &db,
+        &alibi::seaorm::SeaOrmStore::<SeaOrmSchema>::new(settings(), seaorm.clone()),
+    )
+    .await?;
+    crate::storage::SeaOrm::close(seaorm).await
 }
 
 async fn stripe_subscription_rows_support_checkout_and_active_lookup<B: Backend>(

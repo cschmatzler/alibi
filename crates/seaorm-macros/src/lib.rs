@@ -47,13 +47,20 @@ fn try_generate(input: &DeriveInput) -> syn::Result<TokenStream> {
     let adapter_output = crate::entities::adapter_output(&model_fields, attributes.role, &roots);
     Ok(match attributes.role {
         EntityRole::User => {
+            let adapter = &roots.adapter;
+            let adapter_metadata = quote! {
+                #adapter_output
+                fn storage_table_name() -> &'static str {
+                    #adapter::sea_orm::EntityName::table_name(&Entity::default())
+                }
+            };
             let auth = codegen::auth_user_impl(
                 ident,
                 fields,
                 &entity_fields,
                 secondary,
                 core_root,
-                &adapter_output,
+                &adapter_metadata,
             );
             let model = user_impl(ident, fields, &model_fields, &roots, &generated_id);
             quote! { #auth #model }
