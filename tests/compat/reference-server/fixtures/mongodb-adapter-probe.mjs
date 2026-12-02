@@ -17,8 +17,7 @@ const eq = (field, value) => ({ field, value });
 async function observe() {
   const adapter = mongodbAdapter(db, { client, usePlural: true })({
     plugins: [passkey()],
-    experimental: { joins: true },
-    advanced: { database: { ...(mode === "uuid" ? { generateId: "uuid" } : {}) } },
+    advanced: { database: { joins: true, ...(mode === "uuid" ? { generateId: "uuid" } : {}) } },
     user: { additionalFields: { uses: { type: "number", required: false } } },
   });
   const id = (sequence) =>
@@ -73,6 +72,26 @@ async function observe() {
   const createdPasskey = await adapter.create({ model: "passkey", data: passkeyData });
   const storedPasskey = await adapter.findOne({ model: "passkey", where: [eq("id", createdPasskey.id)] });
   const optionalPasskeyFields = ({ name, transports, createdAt, aaguid }) => ({ name, transports, createdAt, aaguid });
+  let uuidForms = null;
+  if (mode === "uuid") {
+    const uuid = id(1);
+    const wrapped = `{${uuid}}`;
+    const urn = `urn:uuid:${uuid}`;
+    const spellings = [uuid, uuid.toUpperCase(), uuid.replaceAll("-", ""), wrapped, urn, `${uuid}\n`];
+    const matches = [];
+    for (const spelling of spellings) {
+      const observed = await adapter.findOne({ model: "user", where: [eq("id", spelling)], select: ["id"] });
+      matches.push(observed?.id === uuid);
+    }
+    const wrappedCount = await adapter.count({
+      model: "user", where: [{ field: "id", value: [wrapped, urn], operator: "in" }],
+    });
+    await adapter.create({
+      model: "session", data: { token: "wrapped-owner", userId: wrapped, expiresAt: now, createdAt: now, updatedAt: now },
+    });
+    const linked = await db.collection("sessions").findOne({ token: "wrapped-owner" });
+    uuidForms = { matches, wrappedCount, storedOwner: linked.userId };
+  }
   const wireId = (id) => id instanceof ObjectId ? "objectId" : id instanceof Binary && id.sub_type === 4 ? "uuid" : typeof id;
   const projectSession = (session) => ({
     id: session.id, token: session.token, userId: session.userId, expiresAt: time(session.expiresAt),
@@ -90,6 +109,7 @@ async function observe() {
       created: optionalPasskeyFields(createdPasskey),
       stored: optionalPasskeyFields(storedPasskey),
     },
+    uuidForms,
     wire: { id: wireId(rawUser._id), owner: wireId(rawSession.userId), date: time(rawSession.expiresAt) },
   };
 }

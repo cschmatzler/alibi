@@ -56,10 +56,11 @@ impl MongoIdType {
     fn encode_string(self, value: String) -> Bson {
         let encoded = match self {
             Self::ObjectId => ObjectId::parse_str(&value).ok().map(Bson::ObjectId),
-            Self::Uuid => Uuid::parse_str(&value)
+            // The Node BSON driver accepts compact and hyphenated UUIDs.
+            Self::Uuid if matches!(value.len(), 32 | 36) => Uuid::parse_str(&value)
                 .ok()
                 .map(|uuid| Bson::Binary(Binary::from_uuid(uuid))),
-            Self::Native => None,
+            Self::Uuid | Self::Native => None,
         };
         encoded.unwrap_or(Bson::String(value))
     }

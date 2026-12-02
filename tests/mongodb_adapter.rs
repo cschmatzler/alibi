@@ -239,7 +239,7 @@ async fn observe_mongo_model_operations(
         )
         .await?;
     let remaining = operations
-        .count("session", &[MongoPredicate::equal("userId", first)])
+        .count("session", &[MongoPredicate::equal("userId", first.as_str())])
         .await?;
     let raw_user = adapter
         .database()
@@ -308,6 +308,63 @@ async fn observe_mongo_model_operations(
             })
             .collect::<serde_json::Map<_, _>>())
     };
+    let uuid_forms = if id_type == MongoIdType::Uuid {
+        let wrapped = format!("{{{first}}}");
+        let urn = format!("urn:uuid:{first}");
+        let mut matches = Vec::new();
+        for spelling in [
+            first.clone(),
+            first.to_uppercase(),
+            first.replace('-', ""),
+            wrapped.clone(),
+            urn.clone(),
+            format!("{first}\n"),
+        ] {
+            let observed = operations
+                .find_one(
+                    "user",
+                    MongoQuery {
+                        filter: &[MongoPredicate::equal("id", spelling)],
+                        select: Some(&["id"]),
+                        ..MongoQuery::default()
+                    },
+                )
+                .await?;
+            matches.push(
+                observed.as_ref().and_then(|row| row.get_str("id").ok()) == Some(first.as_str()),
+            );
+        }
+        let wrapped_count = operations
+            .count(
+                "user",
+                &[MongoPredicate {
+                    operator: MongoOperator::In,
+                    ..MongoPredicate::equal(
+                        "id",
+                        Bson::Array(vec![wrapped.clone().into(), urn.into()]),
+                    )
+                }],
+            )
+            .await?;
+        _ = operations
+            .create(
+                "session",
+                doc! {
+                    "token": "wrapped-owner", "userId": wrapped, "expiresAt": now,
+                    "createdAt": now, "updatedAt": now,
+                },
+            )
+            .await?;
+        let linked = adapter
+            .database()
+            .collection::<Document>("sessions")
+            .find_one(doc! { "token": "wrapped-owner" })
+            .await?
+            .ok_or("Missing wrapped-owner session")?;
+        json!({ "matches": matches, "wrappedCount": wrapped_count, "storedOwner": linked.get("userId") })
+    } else {
+        serde_json::Value::Null
+    };
     Ok(json!({
         "users": users, "joined": joined, "won": won, "consumed": session(&consumed)?,
         "missing": missing, "remaining": remaining,
@@ -320,6 +377,7 @@ async fn observe_mongo_model_operations(
             "created": optional_passkey_fields(&passkey)?,
             "stored": optional_passkey_fields(&stored_passkey)?,
         },
+        "uuidForms": uuid_forms,
         "wire": {
             "id": wire_id(raw_user.get("_id")), "owner": wire_id(raw_session.get("userId")),
             "date": date(&raw_session)?,
