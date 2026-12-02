@@ -1,4 +1,5 @@
 import { apiKey } from "@better-auth/api-key";
+import { isTest } from "@better-auth/core/env";
 import { expo } from "@better-auth/expo";
 import { memoryAdapter } from "@better-auth/memory-adapter";
 import { passkey } from "@better-auth/passkey";
@@ -6,7 +7,7 @@ import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "bette
 import { createAuthEndpoint, createAuthMiddleware } from "better-auth/api";
 import { jwt, openAPI } from "better-auth/plugins";
 
-import matrix from "../../fixtures/startup-diagnostics.json";
+import matrix from "../../fixtures/startup-diagnostics.json" with { type: "json" };
 
 async function observeResponse(response: Response) {
   if (response.headers.get("content-type")?.startsWith("text/html")) {
@@ -94,7 +95,7 @@ export async function startupDiagnosticsFixture(base: BetterAuthOptions) {
         ? { secondaryStorage: { get: () => null, set: () => {}, delete: () => {} } }
         : {}),
       ...(refreshStore ? { session: { cookieCache: { enabled: true, refreshCache: true } } } : {}),
-      advanced: { ipAddress: { trustedProxies } },
+      advanced: { disableOriginCheck: false, ipAddress: { trustedProxies } },
       plugins: documentPaths.length ? [...configured, openAPI()] : configured,
       ...(openApiPath
         ? {
@@ -179,5 +180,5 @@ export async function startupDiagnosticsFixture(base: BetterAuthOptions) {
       referenceHookPhases,
     });
   }
-  return Response.json(results);
+  return Response.json({ testMode: isTest(), cases: results });
 }

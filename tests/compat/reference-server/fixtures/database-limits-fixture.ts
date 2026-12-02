@@ -7,7 +7,7 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { jwt, organization } from "better-auth/plugins";
 
-import limits from "../../fixtures/database-limits.json";
+import limits from "../../fixtures/database-limits.json" with { type: "json" };
 import { createDatabase } from "../sqlite";
 
 async function observe(read: () => Promise<unknown[]>) {

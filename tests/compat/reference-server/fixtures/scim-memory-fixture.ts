@@ -30,6 +30,7 @@ export function scimMemoryFixture(base: BetterAuthOptions, profile: "scim-memory
     rateLimit: { enabled: false },
     plugins: [
       scim({
+        connections: [],
         managedConnections: {
           credentialHashSecret: "managed-scim-credential-hmac-secret-32-chars",
           maxActiveCredentials: 2,

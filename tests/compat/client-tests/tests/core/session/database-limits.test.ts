@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import limits from "../../../../fixtures/database-limits.json";
+import limits from "../../../../fixtures/database-limits.json" with { type: "json" };
 import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { compatScenario } from "../../../support/scenario";
 

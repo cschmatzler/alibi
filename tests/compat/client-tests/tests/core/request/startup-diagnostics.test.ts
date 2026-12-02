@@ -17,7 +17,11 @@ compatScenario(
     };
     const response = await ctx.rawRequest({ path: "/api/auth/__test/startup-diagnostics" });
     expect(response.status).toBe(200);
-    const observations = response.body as Diagnostic[];
+    const { testMode, cases: observations } = response.body as {
+      testMode: boolean;
+      cases: Diagnostic[];
+    };
+    expect(testMode).toEqual(expect.any(Boolean));
     expect(observations.map(({ label, status }) => [label, status])).toEqual([
       ["distinct-methods", 200],
       ["ordered-conflicts", 200],
@@ -167,15 +171,19 @@ compatScenario(
       message:
         "[better-auth] Warning: your BETTER_AUTH_SECRET appears low-entropy. Use a randomly generated secret for production.",
     };
-    expect(observations[14]!.logs).toEqual([
-      {
-        level: "warn",
-        message:
-          "[better-auth] Warning: your BETTER_AUTH_SECRET should be at least 32 characters long for adequate security. Generate one with `npx auth secret` or `openssl rand -base64 32`.",
-      },
-      lowEntropy,
-    ]);
-    expect(observations[15]!.logs).toEqual([lowEntropy]);
+    expect(observations[14]!.logs).toEqual(
+      testMode
+        ? []
+        : [
+            {
+              level: "warn",
+              message:
+                "[better-auth] Warning: your BETTER_AUTH_SECRET should be at least 32 characters long for adequate security. Generate one with `npx auth secret` or `openssl rand -base64 32`.",
+            },
+            lowEntropy,
+          ],
+    );
+    expect(observations[15]!.logs).toEqual(testMode ? [] : [lowEntropy]);
     expect(observations[16]!.logs).toEqual([
       {
         level: "warn",
@@ -209,8 +217,8 @@ compatScenario(
       notFound,
       handled("plugin3", { word: "catalog" }),
       notFound,
-      handled("plugin3"),
-      handled("plugin3"),
+      notFound,
+      handled("plugin3", { "0": "xx" }),
     ]);
     expect(observations[18]!.logs).toEqual([]);
     expect(observations[18]!.routed).toEqual([

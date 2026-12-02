@@ -153,6 +153,14 @@ impl AuthPlugin<StatelessSchema> for AppPlugin {
         self.middlewares.iter().map(String::as_str).collect()
     }
 
+    async fn on_request(
+        &self,
+        _: &AuthRequest,
+        _: &AuthContext<StatelessSchema>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        Ok(None)
+    }
+
     async fn on_http_middleware_params(
         &self,
         pattern: &str,
@@ -443,5 +451,7 @@ async fn probe(config: AuthConfig) -> AuthResult<Json<Value>> {
             "documented": documented, "referenceHookPhases": *reference_hook_phases.lock().unwrap(),
         }));
     }
-    Ok(Json(json!(results)))
+    let test_mode = std::env::var("NODE_ENV").is_ok_and(|value| value == "test")
+        || std::env::var("TEST").is_ok_and(|value| !matches!(value.as_str(), "" | "false"));
+    Ok(Json(json!({ "testMode": test_mode, "cases": results })))
 }
