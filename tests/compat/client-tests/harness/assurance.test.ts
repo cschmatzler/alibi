@@ -362,9 +362,21 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
     await writeJSON(receiptPath, original);
     expect(await readSuiteReceipt(directory)).toEqual(original);
 
+    const body = { message: `${"x".repeat(65_536)}\u2028line\u2029paragraph` };
+    const exact = {
+      event: "wire-exact-json",
+      runId: original.runId,
+      scenario: registered[0],
+      method: "GET",
+      route: "/api/auth/reference",
+      actual: body,
+      expected: body,
+      model: true,
+    };
     const events = [
       ...registered.map((name) => ({ event: "registered", runId: original.runId, name })),
       ...outcomes.map((outcome) => ({ ...outcome, event: "finished", runId: original.runId })),
+      exact,
     ];
     const journal = events.map((event) => JSON.stringify(event)).join("\n") + "\n";
     await writeFile(journalPath, journal);
@@ -375,7 +387,7 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       outcomes,
       wireCandidates,
       wireReceipts,
-      exactJsonPairs: exactJsonPairs ?? [],
+      exactJsonPairs: [...(exactJsonPairs ?? []), exact],
     });
 
     await writeFile(journalPath, journal + "\n");

@@ -46,6 +46,7 @@ import {
   setAssurancePhase,
   withClientCoverage,
 } from "./assurance/evidence";
+import { assertExactJsonModelPayload } from "./assurance/exact-json";
 import { RUST_BASE_URL, requireHealthy, TS_BASE_URL } from "./config";
 import {
   expireDevice,
@@ -96,6 +97,7 @@ type ScenarioServerContext = {
     body?: BodyInit;
     headers?: HeadersInit;
     json?: unknown;
+    expectedJson?: Parameters<typeof assertExactJsonModelPayload>[2];
     redirect?: RequestRedirect;
   }): Promise<{
     status: number;
@@ -240,7 +242,16 @@ async function runScenario(
     snapshot(value) {
       return normalizeClientValue(value);
     },
-    async rawRequest({ actor = "primary", path, method = "GET", body, headers, json, redirect }) {
+    async rawRequest({
+      actor = "primary",
+      path,
+      method = "GET",
+      body,
+      headers,
+      json,
+      expectedJson,
+      redirect,
+    }) {
       const requestHeaders = new Headers(headers);
       let requestBody = body;
 
@@ -249,20 +260,25 @@ async function runScenario(
         requestBody = JSON.stringify(json);
       }
 
+      const model = expectedJson === undefined ? undefined : structuredClone(expectedJson);
       const response = await context.actor(actor).fetch(path, {
         method,
         headers: requestHeaders,
         body: requestBody,
         redirect,
       });
-      const text = await response.text();
       let parsed: unknown = null;
-
-      if (text) {
-        try {
-          parsed = JSON.parse(text);
-        } catch {
-          parsed = text;
+      if (model !== undefined) {
+        parsed = await response.json();
+        assertExactJsonModelPayload(response, parsed, model);
+      } else {
+        const text = await response.text();
+        if (text) {
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            parsed = text;
+          }
         }
       }
 

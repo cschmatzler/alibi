@@ -531,9 +531,9 @@ compatScenario(
       path: "/__test/profiles/ott-default/api/auth/one-time-token/verify",
       method: "POST",
       json: { token: "" },
+      expectedJson: { message: "Invalid token" },
     });
     expect(empty.status).toBe(400);
-    expect(empty.body).toEqual({ message: "Invalid token" });
     expect(rows.parse(await ctx.readVerificationState({ identifier }))).toHaveLength(1);
 
     const consumed = await ottActor(ctx, "schema-consumer").oneTimeToken.verify({

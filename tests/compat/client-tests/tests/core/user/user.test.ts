@@ -314,9 +314,9 @@ for (const placeholder of [null, false, 0, ""] as const) {
         path: "/api/auth/update-user",
         method: "POST",
         json: { name: "Allowed profile update", email: placeholder },
+        expectedJson: { status: true },
       });
       expect(update.status).toBe(200);
-      expect(update.body).toEqual({ status: true });
       const session = await owner.client.getSession();
       expect(session.data?.user).toMatchObject({
         id: signup.data!.user.id,

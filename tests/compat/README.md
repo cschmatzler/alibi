@@ -331,7 +331,8 @@ Each command owns a fresh directory under `artifacts/assurance/`, containing:
   exceptions, timeouts, stale evidence and unrelated failures never count as kills.
   `--verify-exact-json` also replays JSON field mutations against complete response
   assertions. A scenario can define its expected JSON before issuing the request
-  or use a response from a different method or route as the comparison input.
+  with `expectedJson` on `ctx.rawRequest` or `assertExactJsonModel`. It can also use
+  a response from a different method or route as the comparison input.
   OpenAPI scenarios can read that document from a direct JSON response or from
   the reference page's JSON script. The report applies the same JSON mutation
   operators to both pristine runs and credits a detection when the same scenario

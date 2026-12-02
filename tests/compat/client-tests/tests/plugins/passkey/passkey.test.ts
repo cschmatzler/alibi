@@ -449,8 +449,8 @@ compatScenario(
     const empty = await ctx.rawRequest({
       actor: "owner",
       path: "/api/auth/passkey/list-user-passkeys",
+      expectedJson: [],
     });
-    expect(empty.body).toEqual([]);
 
     return {
       registration,

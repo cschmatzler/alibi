@@ -63,6 +63,16 @@ export async function assertExactJsonModel(
   const model = structuredClone(expected);
   const response = await request();
   const actual: unknown = await response.json();
+  assertExactJsonModelPayload(response, actual, model);
+  return actual;
+}
+
+/** Record an assertion against a model captured before the request. */
+export function assertExactJsonModelPayload(
+  response: Response,
+  actual: unknown,
+  model: z.input<typeof receipt.expected>,
+) {
   requireExactJson(actual, model);
   const owner = capturedResponses.get(response);
   if (owner) {
@@ -76,7 +86,6 @@ export async function assertExactJsonModel(
       }),
     );
   }
-  return actual;
 }
 
 /** Assert the complete JSON document from two independently mutated responses. */

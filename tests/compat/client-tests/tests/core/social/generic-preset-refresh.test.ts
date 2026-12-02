@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+
+import { importPKCS8, SignJWT } from "jose";
 import { expect } from "vitest";
 
 import { TS_BASE_URL } from "../../../support/config";
@@ -13,7 +16,7 @@ type Account = {
   userId: string;
   providerId: string;
   accountId: string;
-  accessToken: string;
+  accessToken: string | null;
   refreshToken: string;
 };
 type Receipt = { path: string; body: [string, string][] };
@@ -37,8 +40,9 @@ const profiles = {
 } as const;
 
 const discoveryPresets = ["auth0", "keycloak", "okta"] as const;
+const entraPreset = "microsoft-entra-id";
 type FixedPreset = keyof typeof profiles;
-type Preset = FixedPreset | (typeof discoveryPresets)[number];
+type Preset = FixedPreset | (typeof discoveryPresets)[number] | typeof entraPreset;
 
 function hasFixedProfile(provider: Preset): provider is FixedPreset {
   return Object.hasOwn(profiles, provider);
@@ -49,7 +53,7 @@ const scenarios: ReadonlyArray<readonly [string, readonly Preset[]]> = [
     "generic HubSpot and Slack refresh grants preserve account ownership and token rotation",
     ["hubspot", "slack"],
   ],
-  ...(["gumroad", "line", "patreon", "yandex", ...discoveryPresets] as const).map(
+  ...(["gumroad", "line", "patreon", "yandex", ...discoveryPresets, entraPreset] as const).map(
     (provider) =>
       [
         `generic ${provider} refresh grants rotate, retain, and reject provider tokens`,
@@ -78,6 +82,7 @@ for (const [name, providers] of scenarios) {
       const email = ctx.uniqueEmail(`refresh-${provider}`);
       const subject = ctx.uniqueToken(`refresh-${provider}`);
       const fixed = hasFixedProfile(provider);
+      const entra = provider === entraPreset;
       if (fixed) {
         const configured = await fetch(`${profileOrigin}${profileControl}/control`, {
           method: "POST",
@@ -88,23 +93,42 @@ for (const [name, providers] of scenarios) {
         await configured.arrayBuffer();
       }
       const originalRefresh = `fixture-refresh-${provider}`;
-      await configureGrant({
-        ...(!fixed && {
-          profile: { id: subject, sub: subject, email, name: "Discovered Refresh Owner" },
-        }),
-        tokenResponse: {
-          access_token: "fixture-access",
-          refresh_token: originalRefresh,
-          token_type: "Bearer",
-          scope: "identity email",
-        },
-      });
       const start = await actor.client.$fetch<{ url: string }>("/sign-in/social", {
         method: "POST",
         body: { provider, callbackURL: "/refresh-success", disableRedirect: true },
       });
       expect(start.error).toBeNull();
       const authorization = new URL(start.data!.url);
+      const access = entra ? null : "fixture-access";
+      const nonce = authorization.searchParams.get("nonce");
+      let idToken: string | undefined;
+      if (entra) {
+        expect(nonce).toBeTruthy();
+        const privateKey = await importPKCS8(
+          readFileSync("../../../tests/fixtures/one-tap/private-key.pem", "utf8"),
+          "RS256",
+        );
+        idToken = await new SignJWT({ oid: subject, email, email_verified: true, nonce })
+          .setProtectedHeader({ alg: "RS256", kid: "one-tap-local-rs256" })
+          .setIssuer("https://issuer.example.invalid")
+          .setAudience("preset-client")
+          .setSubject(ctx.uniqueToken("entra-subject"))
+          .setIssuedAt()
+          .setExpirationTime("5m")
+          .sign(privateKey);
+      }
+      await configureGrant({
+        ...(!fixed &&
+          !entra && {
+            profile: { id: subject, sub: subject, email, name: "Discovered Refresh Owner" },
+          }),
+        tokenResponse: {
+          ...(idToken ? { id_token: idToken } : { access_token: access }),
+          refresh_token: originalRefresh,
+          token_type: "Bearer",
+          scope: "identity email",
+        },
+      });
       const query = new URLSearchParams({
         code: "fixture-code",
         state: authorization.searchParams.get("state")!,
@@ -123,7 +147,7 @@ for (const [name, providers] of scenarios) {
       expect(account).toMatchObject({
         providerId: provider,
         accountId: subject,
-        accessToken: "fixture-access",
+        accessToken: access,
         refreshToken: originalRefresh,
       });
       const refresh = () => actor.client.refreshToken({ accountId: account!.id });
@@ -148,6 +172,10 @@ for (const [name, providers] of scenarios) {
       const retained = await refresh();
       expect(retained.error).toBeNull();
       expect(retained.data).not.toHaveProperty("accessTokenExpiresAt");
+      if (idToken) {
+        expect(rotated.data?.idToken).toBe(idToken);
+        expect(retained.data?.idToken).toBe(idToken);
+      }
       const after = await state();
       expect(after.users).toEqual(before.users);
       expect(after.sessions).toEqual(before.sessions);
@@ -168,7 +196,7 @@ for (const [name, providers] of scenarios) {
       const observed = await ctx.rawRequest({ path: "/__test/generic-discovery/receipts" });
       expect(observed.status).toBe(200);
       const forms = (observed.body as Receipt[])
-        .filter(({ path }) => path === `/token/${fixed ? provider : "discovered"}`)
+        .filter(({ path }) => path === `/token/${fixed || entra ? provider : "discovered"}`)
         .map(({ body }) => Object.fromEntries(body));
       expect(forms).toHaveLength(4);
       expect(forms[0]).toMatchObject({ grant_type: "authorization_code", code: "fixture-code" });
@@ -180,7 +208,12 @@ for (const [name, providers] of scenarios) {
           client_secret: "preset-secret",
         })),
       );
-      results.push({ provider, refusal: refused.error?.code, update: ctx.snapshot(retained.data) });
+      results.push({
+        provider,
+        ...(idToken ? { nonce } : {}),
+        refusal: refused.error?.code,
+        update: ctx.snapshot(retained.data),
+      });
     }
     return results;
   });

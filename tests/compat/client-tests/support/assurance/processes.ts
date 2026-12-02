@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { copyFile, mkdir, open, rm, stat } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
-import { createInterface } from "node:readline";
+import { copyFile, mkdir, open, readlink, rm, stat } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 import { z } from "zod";
@@ -242,6 +241,12 @@ export async function buildRustExecutable(directory: string): Promise<{
     REPO_ROOT,
     process.env.CARGO_TARGET_DIR || "tests/compat/rust-server/target",
   );
+  // A build cache may evict the directory while its Cargo target link remains.
+  const linkedTarget = await readlink(targetRoot).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "EINVAL" && error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  if (linkedTarget) await mkdir(resolve(dirname(targetRoot), linkedTarget), { recursive: true });
   const targetDirectory = join(targetRoot, "assurance", backend);
   const build = await command(
     [
@@ -361,19 +366,16 @@ const suiteReceiptSchema = suiteSchema.omit(suiteJournalFields).extend({
 });
 
 async function readSuiteJournal(path: string, runId: string) {
-  const input = createReadStream(path);
   const hash = createHash("sha256");
-  input.on("data", (chunk: Buffer) => hash.update(chunk));
-  const lines = createInterface({ input, crlfDelay: Infinity });
   const registered: string[] = [];
   const outcomes: ScenarioOutcome[] = [];
   const wireCandidates: unknown[] = [];
   const wireReceipts: unknown[] = [];
   const exactJsonPairs: unknown[] = [];
   let foreign = false;
-  for await (const line of lines) {
-    if (!line) continue;
-    const event = JSON.parse(line) as Record<string, unknown>;
+  function readEvent(line: Buffer) {
+    if (!line.length || (line.length === 1 && line[0] === 0x0d)) return;
+    const event = JSON.parse(line.toString("utf8")) as Record<string, unknown>;
     if (event.runId !== runId) foreign = true;
     switch (event.event) {
       case "registered":
@@ -393,6 +395,26 @@ async function readSuiteJournal(path: string, runId: string) {
         break;
     }
   }
+  // JSONL uses LF delimiters. JSON strings can contain literal U+2028 and U+2029.
+  let fragments: Buffer[] = [];
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk);
+    let start = 0;
+    for (let end = chunk.indexOf(0x0a, start); end !== -1; end = chunk.indexOf(0x0a, start)) {
+      const line = chunk.subarray(start, end);
+      if (fragments.length) {
+        fragments.push(line);
+        readEvent(Buffer.concat(fragments));
+        fragments = [];
+      } else {
+        readEvent(line);
+      }
+      start = end + 1;
+    }
+    if (start < chunk.length) fragments.push(chunk.subarray(start));
+  }
+  if (fragments.length) readEvent(Buffer.concat(fragments));
+
   return {
     entries: { registered, outcomes, wireCandidates, wireReceipts, exactJsonPairs },
     journalDigest: hash.digest("hex"),

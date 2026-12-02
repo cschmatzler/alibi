@@ -167,9 +167,9 @@ compatScenario(
       path: "/__test/profiles/org-creation-empty-role/api/auth/organization/update",
       method: "POST",
       json: { organizationId: first.id, data: { logo: null } },
+      expectedJson: { message: "User not found" },
     });
     expect(guest.status).toBe(401);
-    expect(guest.body).toEqual({ message: "User not found" });
     expect(await state(ctx, owner.email)).toEqual(protectedState);
     expect(await state(ctx, foreign.email)).toEqual(foreignBefore);
 

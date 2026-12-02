@@ -23,12 +23,12 @@ compatScenario(
       path: "/api/auth/update-session",
       method: "POST",
       json: [],
+      expectedJson: {
+        code: "VALIDATION_ERROR",
+        message: "[body] Invalid input: expected record, received array",
+      },
     });
     expect(malformed.status).toBe(400);
-    expect(malformed.body).toEqual({
-      code: "VALIDATION_ERROR",
-      message: "[body] Invalid input: expected record, received array",
-    });
 
     const user = ctx.actor("owner").client;
     const email = ctx.uniqueEmail("update-session-default");
@@ -72,12 +72,12 @@ compatScenario(
       method: "POST",
       headers: { "content-type": "text/plain" },
       body: "{}",
+      expectedJson: {
+        code: "UNSUPPORTED_MEDIA_TYPE",
+        message: 'Content-Type "text/plain" is not allowed. Allowed types: application/json',
+      },
     });
     expect(media.status).toBe(415);
-    expect(media.body).toEqual({
-      code: "UNSUPPORTED_MEDIA_TYPE",
-      message: 'Content-Type "text/plain" is not allowed. Allowed types: application/json',
-    });
     expect(
       await ctx.readUserState({
         userId: z.object({ user: z.object({ id: z.string() }) }).parse(signup.data).user.id,

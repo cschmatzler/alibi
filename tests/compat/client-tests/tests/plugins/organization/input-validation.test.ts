@@ -234,12 +234,12 @@ compatScenario(
         method: "POST",
         body: "{invalid",
         headers: { "content-type": "application/json" },
+        expectedJson: {
+          code: "BAD_REQUEST",
+          message: "Invalid JSON in request body",
+        },
       });
       expect(malformed.status).toBe(400);
-      expect(malformed.body).toEqual({
-        code: "BAD_REQUEST",
-        message: "Invalid JSON in request body",
-      });
 
       observations.push({ route, malformed });
     }
@@ -249,9 +249,9 @@ compatScenario(
       path: "/__test/profiles/org-creation-callback/api/auth/organization/update",
       method: "POST",
       json: { organizationId: actor.id, data: { name: "guest-must-not-write" } },
+      expectedJson: { message: "User not found" },
     });
     expect(validGuest.status).toBe(401);
-    expect(validGuest.body).toEqual({ message: "User not found" });
     expect(await state(ctx, actor.email)).toEqual(before);
 
     const corrected = await actor.client.$fetch("/organization/update", {

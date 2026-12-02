@@ -46,9 +46,9 @@ compatScenario(
       path: `/api/auth/reset-password?token=${encodeURIComponent(queryProof.token)}`,
       method: "POST",
       json: { token: bodyProof.token, newPassword: replacement },
+      expectedJson: { status: true },
     });
     expect(reset.status).toBe(200);
-    expect(reset.body).toEqual({ status: true });
     expect(await ctx.readUserState({ userId: querySignup.data!.user.id })).toEqual(queryBefore);
     expect(
       await ctx.readVerificationState({ identifier: `reset-password:${queryProof.token}` }),

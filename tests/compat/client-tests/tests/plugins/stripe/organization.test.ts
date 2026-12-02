@@ -48,25 +48,25 @@ compatScenario(
   async (ctx) => {
     const response = await ctx.rawRequest({
       path: "/api/auth/__test/stripe-organization?scenario=organization-only",
+      expectedJson: {
+        name: "Renamed",
+        seatsAfterAdd: null,
+        seatsAfterRemove: null,
+        blocked: {
+          code: "ORGANIZATION_HAS_ACTIVE_SUBSCRIPTION",
+          message: "Cannot delete organization with active subscription",
+        },
+        organizationStillExists: true,
+        subscriptionRoutesPresent: false,
+        calls: [
+          "customer:read",
+          "customer:rename",
+          "subscription:list:first",
+          "subscription:list:next",
+        ],
+      },
     });
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({
-      name: "Renamed",
-      seatsAfterAdd: null,
-      seatsAfterRemove: null,
-      blocked: {
-        code: "ORGANIZATION_HAS_ACTIVE_SUBSCRIPTION",
-        message: "Cannot delete organization with active subscription",
-      },
-      organizationStillExists: true,
-      subscriptionRoutesPresent: false,
-      calls: [
-        "customer:read",
-        "customer:rename",
-        "subscription:list:first",
-        "subscription:list:next",
-      ],
-    });
     return response.body;
   },
 );

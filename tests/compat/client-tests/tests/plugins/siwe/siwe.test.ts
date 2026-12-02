@@ -621,13 +621,13 @@ compatScenario(
       path: "/__test/profiles/siwe/api/auth/siwe/verify",
       method: "POST",
       json: { message: "", signature: false, email: 2, unknown: true },
+      expectedJson: {
+        code: "VALIDATION_ERROR",
+        message:
+          '[body.message] Too small: expected string to have >=1 characters; [body.signature] Invalid input: expected string, received boolean; [body.email] Invalid input: expected string, received number; [body] Unrecognized key: "unknown"',
+      },
     });
     expect(invalidBody.status).toBe(400);
-    expect(invalidBody.body).toEqual({
-      code: "VALIDATION_ERROR",
-      message:
-        '[body.message] Too small: expected string to have >=1 characters; [body.signature] Invalid input: expected string, received boolean; [body.email] Invalid input: expected string, received number; [body] Unrecognized key: "unknown"',
-    });
 
     const pending = await state(ctx);
     expect(pending.users).toEqual(before.users);

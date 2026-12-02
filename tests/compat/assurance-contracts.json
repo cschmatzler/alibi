@@ -16,6 +16,44 @@
   ],
   "contracts": [
     {
+      "id": "api-key-cache-starting-characters",
+      "claim": "Cache-only API keys preserve a starting-character substring that ends within a UTF-16 pair. Create, get, list, update, and verify return the same code unit, and both cache indexes retain it until deletion.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:2262:2288:ApiKeyConfigurationOptions.startingCharactersConfig.charactersLength" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:6710:6736:ApiKeyConfigurationOptions.startingCharactersConfig.charactersLength" }
+      ],
+      "scenarios": ["API key cache-only lifecycle preserves a split UTF-16 starting character in both indexes"],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:30087:30128",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:31821:31857"
+      ]
+    },
+    {
+      "id": "generic-oauth-preset-refresh",
+      "claim": "Generic OAuth refresh uses the preset's configured or discovered token endpoint. It stores a replacement refresh token, retains it when the endpoint omits another replacement, and preserves account and session state when the provider rejects the grant.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/api/routes/account.ts", "kind": "export", "name": "refreshToken" },
+        { "source": "npm:better-auth/dist/api/routes/account.mjs", "kind": "export", "name": "refreshToken" },
+        { "source": "git:packages/better-auth/src/plugins/generic-oauth/types.ts", "kind": "option", "name": "GenericOAuthConfig.tokenUrl" },
+        { "source": "git:packages/better-auth/src/plugins/generic-oauth/types.ts", "kind": "option", "name": "GenericOAuthConfig.discoveryUrl" }
+      ],
+      "scenarios": [
+        "generic HubSpot and Slack refresh grants preserve account ownership and token rotation",
+        "generic auth0 refresh grants rotate, retain, and reject provider tokens",
+        "generic gumroad refresh grants rotate, retain, and reject provider tokens",
+        "generic keycloak refresh grants rotate, retain, and reject provider tokens",
+        "generic line refresh grants rotate, retain, and reject provider tokens",
+        "generic microsoft-entra-id refresh grants rotate, retain, and reject provider tokens",
+        "generic okta refresh grants rotate, retain, and reject provider tokens",
+        "generic patreon refresh grants rotate, retain, and reject provider tokens",
+        "generic yandex refresh grants rotate, retain, and reject provider tokens"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/api/routes/account.mjs#negate-condition:20306:20325",
+        "npm:better-auth/dist/api/routes/account.mjs#omit-effect:20979:21056"
+      ]
+    },
+    {
       "id": "mcp-local-jwt-verification-options",
       "claim": "MCP local verification honors the protected type, configured critical headers, required claim presence, subject, algorithms, fixed verification time, clock tolerance and maximum age. It distinguishes expired tokens from ill-typed claims and invalid verification settings.",
       "upstream": [

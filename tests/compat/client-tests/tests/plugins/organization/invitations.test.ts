@@ -112,11 +112,11 @@ compatScenario(
     const selectingAnother = await ctx.rawRequest({
       actor: "user",
       path: `/api/auth/organization/list-user-invitations?email=${encodeURIComponent(ctx.uniqueEmail("other"))}`,
+      expectedJson: {
+        message: "User email cannot be passed for client side API calls.",
+      },
     });
     expect(selectingAnother.status).toBe(400);
-    expect(selectingAnother.body).toEqual({
-      message: "User email cannot be passed for client side API calls.",
-    });
 
     const ownUnverified = await user.orgClient.organization.listUserInvitations();
     expect(ownUnverified.error).toMatchObject({
