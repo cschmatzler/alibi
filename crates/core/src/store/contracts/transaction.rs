@@ -20,6 +20,10 @@ pub type TypedTransactionFuture<'a, T> = Pin<Box<dyn Future<Output = AuthResult<
 pub type TransactionWork<S> =
     dyn for<'tx> FnOnce(&'tx dyn AuthTransaction<S>) -> TransactionFuture<'tx> + Send;
 
+/// Transaction work that can be invoked again after a database rollback.
+pub type RetryableTransactionWork<S> =
+    dyn for<'tx> Fn(&'tx dyn AuthTransaction<S>) -> TransactionFuture<'tx> + Send + Sync;
+
 #[async_trait]
 pub trait AuthTransaction<S: AuthSchema>: Send + Sync {
     async fn check_scim_user_attributes(
@@ -854,6 +858,14 @@ pub trait TransactionStore<S: AuthSchema>: Send + Sync {
             ))
         }
     }
+    /// Replay work after a transient database failure when the adapter supports it.
+    async fn retryable_transaction_boxed(
+        &self,
+        work: Box<RetryableTransactionWork<S>>,
+    ) -> AuthResult<BoxedTransactionValue> {
+        self.transaction_boxed(Box::new(move |tx| work(tx))).await
+    }
+
     /// Run `work` holding the database write lock from its first statement
     /// (SQLite `BEGIN IMMEDIATE`), so a read-then-write gate cannot deadlock
     /// concurrent writers. PostgreSQL row locks need no different start.
@@ -932,6 +944,33 @@ where
         )
         .await?;
 
+    value
+        .downcast::<T>()
+        .map(|boxed| *boxed)
+        .map_err(|_| AuthError::internal("store returned an invalid transaction payload"))
+}
+
+/// Run typed work that the store may replay after rolling back an attempt.
+/// The callback can queue publication through the transaction for the winning attempt.
+///
+/// # Errors
+///
+/// Propagates terminal errors and rejects an unexpected transaction result type.
+pub async fn retryable_transaction<S, T, F>(store: &dyn AuthStore<S>, work: F) -> AuthResult<T>
+where
+    S: AuthSchema,
+    T: Send + 'static,
+    F: for<'tx> Fn(&'tx dyn AuthTransaction<S>) -> TypedTransactionFuture<'tx, T>
+        + Send
+        + Sync
+        + 'static,
+{
+    let value = store
+        .retryable_transaction_boxed(Box::new(move |tx| {
+            let result = work(tx);
+            Box::pin(async move { Ok(Box::new(result.await?) as BoxedTransactionValue) })
+        }))
+        .await?;
     value
         .downcast::<T>()
         .map(|boxed| *boxed)

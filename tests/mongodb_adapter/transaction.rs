@@ -5,18 +5,69 @@ use alibi::mongodb::driver::{
     error::ErrorKind,
     options::ClientOptions,
 };
-use alibi::mongodb::{MongoAdapter, MongoError, MongoModel, MongoOptions, MongoPredicate};
-use alibi::store::{BoxedTransactionValue, TransactionStore, UserStore};
-use alibi::{AuthError, CreateUser, DatabaseError, UpdateUser};
+use alibi::mongodb::{
+    MongoAdapter, MongoError, MongoModel, MongoOptions, MongoPredicate, MongoSchema,
+};
+use alibi::store::{
+    AdapterAfterHook, AdapterEvent, AuthStore, BoxedTransactionValue, TransactionStore, UserStore,
+    retryable_transaction,
+};
+use alibi::{
+    Alibi, AuthConfig, AuthError, AuthInitContext, AuthPlugin, AuthResult, AuthUser, CreateUser,
+    DatabaseError, UpdateUser,
+};
 use serde_json::{Value, json};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 
 const EMAIL: &str = "transaction@example.test";
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Clone, Default)]
+struct Publications(Arc<Mutex<Vec<String>>>);
+
+#[async_trait::async_trait]
+impl AuthPlugin<MongoSchema> for Publications {
+    fn name(&self) -> &'static str {
+        "mongo-transaction-publications"
+    }
+
+    fn routes(&self) -> Vec<alibi::AuthRoute> {
+        Vec::new()
+    }
+
+    async fn on_request(
+        &self,
+        _request: &alibi::AuthRequest,
+        _context: &alibi::AuthContext<MongoSchema>,
+    ) -> AuthResult<Option<alibi::AuthResponse>> {
+        Ok(None)
+    }
+
+    async fn on_init(&self, context: &mut AuthInitContext<MongoSchema>) -> AuthResult<()> {
+        context.register_adapter_after_hook(Arc::new(self.clone()));
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl AdapterAfterHook<MongoSchema> for Publications {
+    async fn after_write(
+        &self,
+        event: &AdapterEvent<MongoSchema>,
+        _database: &dyn AuthStore<MongoSchema>,
+    ) -> AuthResult<()> {
+        if let AdapterEvent::UserCreated(user) = event
+            && let Some(email) = user.stored().email()
+        {
+            self.0.lock().unwrap().push(email.to_owned());
+        }
+        Ok(())
+    }
+}
 
 #[tokio::test]
 #[ignore = "requires ALIBI_MONGO_FAILPOINT_URL for an isolated MongoDB replica set with test commands enabled"]
@@ -66,6 +117,7 @@ async fn mongodb_commit_recovery_matches_the_published_adapter() -> TestResult<(
     candidate_cleanup?;
     reference_cleanup?;
     assert_eq!(actual["model"], expected);
+    assert_eq!(actual["replayable"], expected);
     assert_eq!(
         actual["typed"]["terminalCommit"],
         expected["terminalCommit"]
@@ -90,11 +142,17 @@ async fn mongodb_commit_recovery_matches_the_published_adapter() -> TestResult<(
 }
 
 async fn observe(admin: &Database, db: &Database, app_name: &str) -> TestResult<Value> {
-    let adapter = MongoAdapter::new(
+    let adapter = Arc::new(MongoAdapter::new(
         db.clone(),
         MongoOptions::default(),
         MongoModel::auth_defaults(),
-    )?;
+    )?);
+    let publications = Publications::default();
+    let auth = Alibi::<MongoSchema>::new(AuthConfig::new("mongodb transaction probe secret"))
+        .store_arc(adapter.clone())
+        .plugin(publications.clone())
+        .build()
+        .await?;
     let user = adapter
         .create_user(CreateUser {
             name: Some("Original".into()),
@@ -116,8 +174,8 @@ async fn observe(admin: &Database, db: &Database, app_name: &str) -> TestResult<
             Some("TransientTransactionError"),
         ),
     ];
-    let mut observations = json!({ "model": {}, "typed": {} });
-    for mode in ["model", "typed"] {
+    let mut observations = json!({ "model": {}, "typed": {}, "replayable": {} });
+    for mode in ["model", "typed", "replayable"] {
         for (case, command, error_code, label) in cases {
             if mode == "typed" && case == "transientWork" {
                 continue;
@@ -167,6 +225,57 @@ async fn observe(admin: &Database, db: &Database, app_name: &str) -> TestResult<
                     Err(AuthError::Database(DatabaseError::Query(message)))
                         if message == format!("MongoDB command failed ({error_code})") =>
                     {
+                        Some(error_code)
+                    }
+                    Err(other) => return Err(other.into()),
+                }
+            } else if mode == "replayable" {
+                publications.0.lock().unwrap().clear();
+                let id = user.id.clone();
+                let result = retryable_transaction(auth.store().as_ref(), move |tx| {
+                    let attempt = counter.fetch_add(1, Ordering::Relaxed) + 1;
+                    let id = id.clone();
+                    Box::pin(async move {
+                        let email =
+                            format!("replay-{case}-{attempt}@example.test").to_ascii_lowercase();
+                        _ = tx
+                            .create_user_record(CreateUser {
+                                name: Some("Attempt".into()),
+                                ..CreateUser::new().with_email(email.as_str())
+                            })
+                            .await?;
+                        _ = tx
+                            .update_user(
+                                &id,
+                                UpdateUser {
+                                    name: Some("Transactional".into()),
+                                    ..UpdateUser::default()
+                                },
+                            )
+                            .await?;
+                        Ok(email)
+                    })
+                })
+                .await;
+                let recorded = std::mem::take(&mut *publications.0.lock().unwrap());
+                match result {
+                    Ok(email) => {
+                        assert_eq!(recorded, [email.clone()]);
+                        if case == "transientWork" {
+                            let abandoned = email.replace("-2@", "-1@");
+                            assert!(
+                                adapter
+                                    .get_user_by_email(&abandoned.into())
+                                    .await?
+                                    .is_none()
+                            );
+                        }
+                        None
+                    }
+                    Err(AuthError::Database(DatabaseError::Query(message)))
+                        if message == format!("MongoDB command failed ({error_code})") =>
+                    {
+                        assert!(recorded.is_empty());
                         Some(error_code)
                     }
                     Err(other) => return Err(other.into()),

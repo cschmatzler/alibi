@@ -16,6 +16,7 @@ const where = [{ field: "email", value: email }];
 const date = new Date();
 
 async function observe() {
+  await db.createCollection("user", { writeConcern: { w: "majority" } });
   await adapter.create({
     model: "user", data: { name: "Original", email, emailVerified: false, createdAt: date, updatedAt: date },
   });

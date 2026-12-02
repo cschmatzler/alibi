@@ -28,9 +28,9 @@ pub use organization::{
 pub use passkey::PasskeyStore;
 pub use session::{SessionRevocation, SessionStore};
 pub use transaction::{
-    AfterCommitErrorPolicy, AuthTransaction, BoxedTransactionValue, TransactionFuture,
-    TransactionStore, TransactionWork, TypedTransactionFuture, transaction,
-    transaction_with_policy, write_transaction,
+    AfterCommitErrorPolicy, AuthTransaction, BoxedTransactionValue, RetryableTransactionWork,
+    TransactionFuture, TransactionStore, TransactionWork, TypedTransactionFuture,
+    retryable_transaction, transaction, transaction_with_policy, write_transaction,
 };
 pub use two_factor::TwoFactorStore;
 pub use user::{NumericTextInput, UserStore};

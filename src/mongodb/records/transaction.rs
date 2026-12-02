@@ -8,9 +8,9 @@ use alibi_core::field_policy::FieldValues;
 use alibi_core::session::SessionPublication;
 use alibi_core::store::{
     AfterCommitErrorPolicy, AuthTransaction, BoxedTransactionValue, OAuthClient, OAuthToken,
-    OAuthTokenKind, PreparedUserUpdate, ScimConnectionBinding, ScimProjectionCandidate,
-    SessionDeletionWork, SessionRevocation, SsoProvider, SsoProviderUpdate, TransactionStore,
-    TransactionWork,
+    OAuthTokenKind, PreparedUserUpdate, RetryableTransactionWork, ScimConnectionBinding,
+    ScimProjectionCandidate, SessionDeletionWork, SessionRevocation, SsoProvider,
+    SsoProviderUpdate, TransactionStore, TransactionWork,
 };
 use alibi_core::store::{
     CreateScimGroup, CreateScimProjectionGrant, CreateScimUser, ReplaceScimGroup, ReplaceScimUser,
@@ -25,8 +25,8 @@ use alibi_core::verification::{
 };
 use alibi_core::{
     AuthContext, AuthError, AuthResult, CreateAccount, CreateJwk, CreateMember, CreatePasskey,
-    CreateSession, CreateUser, CreateVerification, CreateWalletAddress, Jwk, Member, Passkey,
-    SessionView, UpdateAccount, UpdateUser, UserView, VerificationView, WalletAddress,
+    CreateSession, CreateUser, CreateVerification, CreateWalletAddress, DatabaseError, Jwk, Member,
+    Passkey, SessionView, UpdateAccount, UpdateUser, UserView, VerificationView, WalletAddress,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -45,6 +45,36 @@ struct AfterCommit {
     publications: Vec<Arc<dyn SessionPublication>>,
     revocations: Vec<Arc<dyn SessionRevocation>>,
     retirements: Vec<SessionRetirement>,
+}
+
+/// Driver custom errors are shared. Take the original callback error out once
+/// the driver returns so it keeps its Rust and HTTP representation.
+struct TypedCallbackError(std::sync::Mutex<Option<AuthError>>);
+
+fn into_driver_error(error: AuthError) -> ::mongodb::error::Error {
+    let error = match error {
+        AuthError::Database(DatabaseError::RetryableTransaction { error, driver }) => {
+            match driver.downcast::<::mongodb::error::Error>() {
+                Ok(driver) => return *driver,
+                Err(driver) => {
+                    AuthError::Database(DatabaseError::RetryableTransaction { error, driver })
+                }
+            }
+        }
+        error => error,
+    };
+    ::mongodb::error::Error::custom(TypedCallbackError(std::sync::Mutex::new(Some(error))))
+}
+
+fn replay_error(error: MongoError) -> AuthError {
+    if let MongoError::Driver(driver) = &error
+        && let Some(original) = driver.get_custom::<TypedCallbackError>()
+        && let Ok(mut original) = original.0.lock()
+        && let Some(error) = original.take()
+    {
+        return error;
+    }
+    error.into()
 }
 
 struct SessionRetirement {
@@ -160,6 +190,36 @@ impl TransactionStore<MongoSchema> for MongoAdapter {
     ) -> AuthResult<BoxedTransactionValue> {
         self.transaction_boxed_with_policy(work, AfterCommitErrorPolicy::Propagate)
             .await
+    }
+
+    async fn retryable_transaction_boxed(
+        &self,
+        work: Box<RetryableTransactionWork<MongoSchema>>,
+    ) -> AuthResult<BoxedTransactionValue> {
+        if !self.options.transactions {
+            return self.transaction_boxed(Box::new(move |tx| work(tx))).await;
+        }
+        let work: Arc<RetryableTransactionWork<MongoSchema>> = Arc::from(work);
+        let (value, after_commit) = self
+            .transaction(move |operations| {
+                let work = work.clone();
+                Box::pin(async move {
+                    let transaction = MongoTransaction {
+                        operations: Mutex::new(operations),
+                        after_commit: Mutex::default(),
+                    };
+                    let value = work(&transaction)
+                        .await
+                        .map_err(|error| MongoError::Driver(into_driver_error(error)))?;
+                    Ok((value, transaction.after_commit.into_inner()))
+                })
+            })
+            .await
+            .map_err(replay_error)?;
+        after_commit
+            .publish(AfterCommitErrorPolicy::Propagate)
+            .await?;
+        Ok(value)
     }
 
     async fn transaction_boxed_with_policy(

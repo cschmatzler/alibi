@@ -1,8 +1,8 @@
 use crate::field_policy::FieldValues;
 use crate::store::secondary_sessions::SessionScope;
 use crate::store::{
-    AdapterEvent, BoxedTransactionValue, PluginStore, TransactionStore, TransactionWork,
-    UserCreateStep, UserCreationDefaults, create_user_data,
+    AdapterEvent, BoxedTransactionValue, PluginStore, RetryableTransactionWork, TransactionStore,
+    TransactionWork, UserCreateStep, UserCreationDefaults, create_user_data,
 };
 use crate::types::AddTeamMemberResult;
 use crate::user_validation::{PreparedUserCreation, UserValidationSource, prepare_creation};
@@ -25,6 +25,40 @@ pub(in crate::store) struct PluginTransaction<'a, S: AuthSchema> {
         Arc<std::sync::Mutex<std::collections::HashMap<String, S::Session>>>,
     pub(in crate::store) record_store: PluginStore<S>,
     pub(in crate::store) pending_records: Arc<std::sync::Mutex<Vec<AdapterEvent<S>>>>,
+}
+
+struct TransactionPublications<S: AuthSchema> {
+    sessions: Arc<std::sync::Mutex<Vec<S::Session>>>,
+    scopes: Arc<std::sync::Mutex<std::collections::HashMap<String, S::Session>>>,
+    records: Arc<std::sync::Mutex<Vec<AdapterEvent<S>>>>,
+}
+
+impl<S: AuthSchema> Default for TransactionPublications<S> {
+    fn default() -> Self {
+        Self {
+            sessions: Arc::default(),
+            scopes: Arc::default(),
+            records: Arc::default(),
+        }
+    }
+}
+
+impl<S: AuthSchema> TransactionPublications<S> {
+    fn transaction<'tx>(
+        &self,
+        store: PluginStore<S>,
+        inner: &'tx dyn AuthTransaction<S>,
+    ) -> PluginTransaction<'tx, S> {
+        PluginTransaction {
+            inner,
+            creates: store.transforms.creates.clone(),
+            adapter_defaults: store.transforms.adapter_defaults.clone(),
+            pending_sessions: self.sessions.clone(),
+            pending_scopes: self.scopes.clone(),
+            record_store: store,
+            pending_records: self.records.clone(),
+        }
+    }
 }
 
 struct DeletedUserSessions<S: AuthSchema> {
@@ -964,6 +998,46 @@ impl<S: AuthSchema> TransactionStore<S> for PluginStore<S> {
     ) -> AuthResult<BoxedTransactionValue> {
         self.decorated_transaction(work, policy, false).await
     }
+    async fn retryable_transaction_boxed(
+        &self,
+        work: Box<RetryableTransactionWork<S>>,
+    ) -> AuthResult<BoxedTransactionValue> {
+        let work: Arc<RetryableTransactionWork<S>> = Arc::from(work);
+        let store = self.clone();
+        let latest_attempt = Arc::new(std::sync::Mutex::new(None));
+        let attempt_slot = latest_attempt.clone();
+        let outcome = self
+            .inner
+            .retryable_transaction_boxed(Box::new(move |inner| {
+                let publications = TransactionPublications::default();
+                let transaction = publications.transaction(store.clone(), inner);
+                let work = work.clone();
+                let attempt_slot = attempt_slot.clone();
+                Box::pin(async move {
+                    *attempt_slot.lock().map_err(|_| {
+                        AuthError::internal("Transaction publication queue poisoned")
+                    })? = Some(publications);
+                    work(&transaction).await
+                })
+            }))
+            .await;
+        let latest = latest_attempt
+            .lock()
+            .map_err(|_| AuthError::internal("Transaction publication queue poisoned"))?
+            .take();
+        match latest {
+            Some(publications) => {
+                self.finish_transaction_publication(
+                    outcome,
+                    crate::store::AfterCommitErrorPolicy::Propagate,
+                    &publications,
+                )
+                .await
+            }
+            None => outcome,
+        }
+    }
+
     async fn write_transaction_boxed(
         &self,
         work: Box<TransactionWork<S>>,
@@ -1083,26 +1157,12 @@ impl<S: AuthSchema> PluginStore<S> {
         policy: crate::store::AfterCommitErrorPolicy,
         write: bool,
     ) -> AuthResult<BoxedTransactionValue> {
-        let creates = self.transforms.creates.clone();
-        let adapter_defaults = self.transforms.adapter_defaults.clone();
-        let pending_sessions = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let pending_in_transaction = Arc::clone(&pending_sessions);
-        let pending_scopes = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
-        let scopes_in_transaction = Arc::clone(&pending_scopes);
-        let record_store = self.clone();
-        let pending_records = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let records_in_transaction = Arc::clone(&pending_records);
+        let publications = Arc::new(TransactionPublications::default());
+        let attempt = publications.clone();
+        let store = self.clone();
         let work: Box<TransactionWork<S>> = Box::new(move |inner| {
             Box::pin(async move {
-                let transaction = PluginTransaction {
-                    inner,
-                    creates,
-                    adapter_defaults,
-                    pending_sessions: pending_in_transaction,
-                    pending_scopes: scopes_in_transaction,
-                    record_store,
-                    pending_records: records_in_transaction,
-                };
+                let transaction = attempt.transaction(store, inner);
                 work(&transaction).await
             })
         });
@@ -1111,6 +1171,16 @@ impl<S: AuthSchema> PluginStore<S> {
         } else {
             self.inner.transaction_boxed_with_policy(work, policy).await
         };
+        self.finish_transaction_publication(outcome, policy, &publications)
+            .await
+    }
+
+    async fn finish_transaction_publication(
+        &self,
+        outcome: AuthResult<BoxedTransactionValue>,
+        policy: crate::store::AfterCommitErrorPolicy,
+        publications: &TransactionPublications<S>,
+    ) -> AuthResult<BoxedTransactionValue> {
         if outcome.is_err() && self.inner.supports_native_transactions() {
             return outcome;
         }
@@ -1125,7 +1195,8 @@ impl<S: AuthSchema> PluginStore<S> {
             // Publish scope updates only after adapter success. Concurrent logout wins.
             {
                 let scopes = std::mem::take(
-                    &mut *pending_scopes
+                    &mut *publications
+                        .scopes
                         .lock()
                         .map_err(|_| AuthError::internal("Ephemeral scope queue poisoned"))?,
                 );
@@ -1139,7 +1210,8 @@ impl<S: AuthSchema> PluginStore<S> {
             // The adapter owns commit/rollback. Callbacks observe only committed
             // sessions and run against the ordinary store, never a closed transaction.
             let sessions = std::mem::take(
-                &mut *pending_sessions
+                &mut *publications
+                    .sessions
                     .lock()
                     .map_err(|_| AuthError::internal("Session callback queue poisoned"))?,
             );
@@ -1155,7 +1227,8 @@ impl<S: AuthSchema> PluginStore<S> {
                 }
             }
             let records = std::mem::take(
-                &mut *pending_records
+                &mut *publications
+                    .records
                     .lock()
                     .map_err(|_| AuthError::internal("Adapter callback queue poisoned"))?,
             );

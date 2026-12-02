@@ -426,6 +426,14 @@ pub enum DatabaseError {
 
     #[error("Transaction error: {0}")]
     Transaction(String),
+
+    /// A driver classified the current transaction attempt as retryable.
+    #[error("{error}")]
+    RetryableTransaction {
+        error: Box<DatabaseError>,
+        #[source]
+        driver: Box<dyn std::error::Error + Send + Sync>,
+    },
 }
 
 pub type AuthResult<T> = Result<T, AuthError>;

@@ -45,11 +45,23 @@ impl AuthSchema for MongoSchema {
 impl From<MongoError> for AuthError {
     fn from(error: MongoError) -> Self {
         let database = match error {
-            MongoError::Driver(driver) => match server_failure(&driver) {
-                Some((11000, _)) => DatabaseError::Constraint("duplicate MongoDB key".into()),
-                Some((code, _)) => DatabaseError::Query(format!("MongoDB command failed ({code})")),
-                None => DatabaseError::Query("MongoDB driver error".into()),
-            },
+            MongoError::Driver(driver) => {
+                let error = match server_failure(&driver) {
+                    Some((11000, _)) => DatabaseError::Constraint("duplicate MongoDB key".into()),
+                    Some((code, _)) => {
+                        DatabaseError::Query(format!("MongoDB command failed ({code})"))
+                    }
+                    None => DatabaseError::Query("MongoDB driver error".into()),
+                };
+                if driver.contains_label(::mongodb::error::TRANSIENT_TRANSACTION_ERROR) {
+                    DatabaseError::RetryableTransaction {
+                        error: Box::new(error),
+                        driver: Box::new(driver),
+                    }
+                } else {
+                    error
+                }
+            }
             other => DatabaseError::Query(other.to_string()),
         };
         database.into()

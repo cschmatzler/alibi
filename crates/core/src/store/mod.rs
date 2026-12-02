@@ -2057,11 +2057,12 @@ pub use contracts::{
     AuthTransaction, BoxedTransactionValue, ConsumeApiKeyResult, DeviceCodeStore,
     InvitationCreateOptions, InvitationStore, ListOrganizationMembersParams, MemberPageQuery,
     MemberStore, NumericTextInput, OrganizationStore, PasskeyStore, PreparedUserUpdate,
-    SessionCreatedHook, SessionRevocation, SessionStore, TransactionFuture, TransactionStore,
-    TransactionWork, TwoFactorStore, TypedTransactionFuture, UserCreateHook, UserCreationDefaults,
-    UserStore, UserUpdateFieldMetadata, UserUpdateHook, UserUpdateHookResult, UserUpdatePatch,
-    VerificationStore, transaction, transaction_with_policy, verification_reservation_id,
-    verification_reservation_key, write_transaction,
+    RetryableTransactionWork, SessionCreatedHook, SessionRevocation, SessionStore,
+    TransactionFuture, TransactionStore, TransactionWork, TwoFactorStore, TypedTransactionFuture,
+    UserCreateHook, UserCreationDefaults, UserStore, UserUpdateFieldMetadata, UserUpdateHook,
+    UserUpdateHookResult, UserUpdatePatch, VerificationStore, retryable_transaction, transaction,
+    transaction_with_policy, verification_reservation_id, verification_reservation_key,
+    write_transaction,
 };
 pub(crate) use contracts::{UserCreateStep, UserUpdateStep};
 pub use database_hooks::{DatabaseHookContext, DatabaseHooks, HookBackend, HookControl};
