@@ -334,6 +334,9 @@ impl SsoPlugin {
         let object = output
             .as_object_mut()
             .ok_or_else(|| AuthError::internal("SSO provider serialization failed"))?;
+        if provider.organization_id.is_none() && ctx.database.omits_unset_sso_create_fields() {
+            _ = object.remove("organizationId");
+        }
         if self.config.domain_verification {
             let token = self.issue_domain_proof(provider_id, ctx).await?;
             _ = object.insert("domainVerificationToken".into(), json!(token));

@@ -61,6 +61,47 @@
       ]
     },
     {
+      "id": "sso-oidc-discovery-responses",
+      "claim": "OIDC discovery distinguishes HTTP timeouts, missing documents, unexpected status, redirects, empty responses, invalid JSON, missing fields and issuer mismatches. Rejected discovery leaves no stored provider.",
+      "upstream": [
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "fetchDiscoveryDocument" },
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "validateDiscoveryDocument" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "function", "name": "fetchDiscoveryDocument" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "function", "name": "validateDiscoveryDocument" }
+      ],
+      "scenarios": ["SSO classifies discovery responses and persists only valid provider metadata"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:23615:23629",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:23678:23692",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:23810:23824",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:24101:24115",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:24263:24287",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:24475:24506",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:25533:25544",
+        "npm:@better-auth/sso/dist/index.mjs#boundary:25578:25602",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:25756:25787"
+      ]
+    },
+    {
+      "id": "sso-oidc-discovery-auth-selection",
+      "claim": "OIDC registration preserves explicit token authentication, otherwise selects an advertised supported method or defaults to client_secret_basic. Persisted configuration merges discovered endpoints with application overrides.",
+      "upstream": [
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "discoverOIDCConfig" },
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "selectTokenEndpointAuthMethod" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "function", "name": "discoverOIDCConfig" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "function", "name": "selectTokenEndpointAuthMethod" }
+      ],
+      "scenarios": ["SSO classifies discovery responses and persists only valid provider metadata"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:29474:29504",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:29528:29536",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:29622:29658",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:29695:29736",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:29773:29813",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:29849:29886"
+      ]
+    },
+    {
       "id": "sso-saml-error-query-replacement",
       "claim": "SAML ACS signature errors replace duplicate error parameters and reserialize retained parameters. Relative destinations used by request correlation errors preserve query text and append a URI-component-encoded error. Success returns the configured destination directly.",
       "upstream": [
@@ -3902,6 +3943,48 @@
       ],
       "mutations": [
         "npm:@better-auth/api-key/dist/index.mjs#negate-condition:60424:60459"
+      ]
+    },
+    {
+      "id": "oauth-continuation-request-values",
+      "claim": "OAuth continuations preserve repeated query parameters, remove only the first matching prompt in the first prompt value, remove max_age when a required login was satisfied, and compare the admitted issue time at the millisecond boundary.",
+      "upstream": [
+        { "source": "git:packages/oauth-provider/src/signed-query.ts", "kind": "export", "name": "getSignedQueryIssuedAt" },
+        { "source": "git:packages/oauth-provider/src/utils/index.ts", "kind": "export", "name": "getSignedQueryIssuedAt" },
+        { "source": "git:packages/oauth-provider/src/utils/index.ts", "kind": "export", "name": "searchParamsToQuery" },
+        { "source": "git:packages/oauth-provider/src/utils/index.ts", "kind": "export", "name": "removePromptFromQuery" },
+        { "source": "git:packages/oauth-provider/src/utils/index.ts", "kind": "export", "name": "removeMaxAgeFromQuery" },
+        { "source": "git:packages/oauth-provider/src/utils/index.ts", "kind": "export", "name": "isSessionFreshForSignedQuery" }
+      ],
+      "scenarios": ["the pinned OAuth continuation and clock assertions pass for both runtimes"],
+      "mutations": [
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:41022:41041",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:41169:41189",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:41273:41284",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#boundary:41308:41361",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#boundary:41587:41603",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:41644:41659",
+        "npm:@better-auth/oauth-provider/dist/version-haXg_oE7.mjs#negate-condition:2123:2127",
+        "npm:@better-auth/oauth-provider/dist/version-haXg_oE7.mjs#boundary:2208:2221"
+      ]
+    },
+    {
+      "id": "oauth-authentication-time-normalization",
+      "claim": "OAuth provider clock normalization accepts valid Date, numeric, and timestamp string values. Session auth time reads the creation clock from direct and nested adapter payloads and ignores update clocks.",
+      "upstream": [
+        { "source": "git:packages/oauth-provider/src/utils/index.ts", "kind": "export", "name": "normalizeTimestampValue" },
+        { "source": "git:packages/oauth-provider/src/utils/index.ts", "kind": "export", "name": "resolveSessionAuthTime" }
+      ],
+      "scenarios": ["the pinned OAuth continuation and clock assertions pass for both runtimes"],
+      "mutations": [
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:16444:16476",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:16535:16558",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:16739:16754",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:16805:16829",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:16982:17015",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:17226:17261",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:17410:17416",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:17469:17506"
       ]
     }
   ]

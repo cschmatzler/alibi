@@ -21,6 +21,38 @@ export async function ssoOidcFixture() {
     async fetch(request) {
       const url = new URL(request.url);
       if (url.pathname === "/.well-known/openid-configuration") {
+        switch (discoveryCase) {
+          case "timeout":
+            return new Response(null, { status: 408 });
+          case "not-found":
+            return new Response(null, { status: 404 });
+          case "unavailable":
+            return new Response(null, { status: 503 });
+          case "no-content":
+            return new Response(null, { status: 204 });
+          case "redirect":
+            return Response.redirect(new URL("/authorize", url), 302);
+          case "empty":
+            return new Response("");
+          case "whitespace":
+            return new Response(" \n");
+          case "null":
+            return Response.json(null);
+          case "false":
+            return Response.json(false);
+          case "zero":
+            return Response.json(0);
+          case "empty-string":
+            return Response.json("");
+          case "string":
+            return Response.json("document");
+          case "malformed":
+            return new Response("{", { headers: { "content-type": "application/json" } });
+          case "empty-array":
+            return Response.json([]);
+          case "empty-object":
+            return Response.json({});
+        }
         const document: any = {
           issuer: url.origin,
           authorization_endpoint: "/authorize",
@@ -31,6 +63,24 @@ export async function ssoOidcFixture() {
         };
         if (discoveryCase === "missing") delete document.jwks_uri;
         if (discoveryCase === "issuer") document.issuer = "https://wrong-issuer.example.test";
+        if (discoveryCase === "numeric-issuer") document.issuer = 7;
+        if (discoveryCase === "false-fields") {
+          document.authorization_endpoint = "";
+          document.token_endpoint = false;
+          document.jwks_uri = 0;
+        }
+        if (discoveryCase === "post-auth") {
+          document.token_endpoint_auth_methods_supported = ["client_secret_post"];
+        }
+        if (discoveryCase === "unknown-auth") {
+          document.token_endpoint_auth_methods_supported = ["unspecified"];
+          delete document.userinfo_endpoint;
+        }
+        if (discoveryCase === "bom") return new Response("\uFEFF" + JSON.stringify(document));
+        if (discoveryCase === "binary")
+          return new Response(JSON.stringify(document), {
+            headers: { "content-type": "application/octet-stream" },
+          });
         return Response.json(document);
       }
       if (url.pathname === "/authorize" || url.pathname === "/oauth/authorize") {

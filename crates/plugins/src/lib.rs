@@ -54,6 +54,7 @@ pub mod anonymous;
 pub mod api_key;
 pub(crate) mod authentication_helpers;
 pub mod bearer;
+mod better_fetch;
 pub mod captcha;
 pub mod custom_session;
 pub mod device_authorization;

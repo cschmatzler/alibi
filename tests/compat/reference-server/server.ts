@@ -98,6 +98,7 @@ import { naverProviderFixture } from "./fixtures/naver-provider-fixture";
 import { notionProviderFixture } from "./fixtures/notion-provider-fixture";
 import { oauthClientFixture } from "./fixtures/oauth-client-fixture";
 import { oauthMemoryFixture } from "./fixtures/oauth-memory-fixture";
+import { oauthRequestValues } from "./fixtures/oauth-request-values";
 import { oauthPopupFixture } from "./fixtures/oauth-popup-fixture";
 import { oauthProviderDiscovery } from "./fixtures/oauth-provider-fixture";
 import { oauthProxyFixture } from "./fixtures/oauth-proxy-fixture";
@@ -3615,6 +3616,9 @@ const server = await serveFixture({
           }),
         );
         return Response.json(checksums);
+      }
+      if (url.pathname === "/api/auth/__test/oauth-request-values" && request.method === "POST") {
+        return oauthRequestValues(request);
       }
       if (url.pathname === "/__test/cimd/validate" && request.method === "POST") {
         return cimdValidation(request);

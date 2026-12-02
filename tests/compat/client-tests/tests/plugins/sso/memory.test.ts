@@ -43,6 +43,9 @@ compatScenario(
       },
     });
     expect(created).toMatchObject({ status: 200, body: { providerId, domain: "company.example" } });
+    expect(created.body).not.toHaveProperty("organizationId");
+    const redirectPath = `/__test/profiles/${profile}/api/auth/sso/callback/${providerId}`;
+    expect(created.body.redirectURI).toBe(new URL(redirectPath, ctx.baseURL).href);
     const query = `get-provider?providerId=${encodeURIComponent(providerId)}`;
     const fetched = await call(owner, query);
     expect(fetched).toMatchObject({ status: 200, body: { providerId, domain: "company.example" } });
@@ -59,7 +62,15 @@ compatScenario(
     expect(removed).toEqual({ status: 200, body: { success: true } });
     const final = await call(owner, "providers");
     expect(final).toEqual({ status: 200, body: { providers: [] } });
-    return { created, fetched, denied, updated, listed, removed, final };
+    return {
+      created: { ...created, body: { ...created.body, redirectURI: redirectPath } },
+      fetched,
+      denied,
+      updated,
+      listed,
+      removed,
+      final,
+    };
   },
   ["POST /sso/register", "POST /sso/update-provider", "POST /sso/delete-provider"],
 );

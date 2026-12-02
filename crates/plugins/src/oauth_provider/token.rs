@@ -226,9 +226,10 @@ impl OAuthProviderPlugin {
             .await?
             .into_iter()
             .find(|s| s.id().as_ref() == session_id);
-        if session.is_none_or(|s| s.expires_at() < chrono::Utc::now()) {
+        let Some(session) = session.filter(|session| session.expires_at() >= chrono::Utc::now())
+        else {
             return error(400, "invalid_request", "session no longer exists");
-        }
+        };
         let mut params = super::OAuthTokenIssueParams::new(
             client,
             scope.split(' ').map(str::to_owned).collect(),
@@ -256,10 +257,15 @@ impl OAuthProviderPlugin {
 
         params.session_id = Some(session_id.into());
         params.authorization_code_id = Some(identifier.clone());
-        params.auth_time = value
-            .get("authTime")
-            .and_then(Value::as_i64)
-            .and_then(chrono::DateTime::from_timestamp_millis);
+        let auth_time = match value.get("authTime").filter(|value| !value.is_null()) {
+            Some(value) => {
+                super::request_values::normalize_timestamp_millis(&JsValue::from(value.clone()))
+            }
+            None => super::request_values::resolve_session_auth_time_millis(&JsValue::Date(
+                session.created_at(),
+            )),
+        };
+        params.auth_time = auth_time.and_then(chrono::DateTime::from_timestamp_millis);
         params.nonce = query
             .get("nonce")
             .and_then(Value::as_str)

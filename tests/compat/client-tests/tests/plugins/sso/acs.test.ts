@@ -230,7 +230,9 @@ for (const mode of [
           body: { SAMLResponse: grant.SAMLResponse, RelayState: grant.RelayState },
           headers: http ? { origin: "https://idp.example.test", cookie: pairs(owner) } : {},
         };
+        const issuanceStartedAt = Date.now();
         const completed = await control(input);
+        const issuanceFinishedAt = Date.now();
         expect(completed.status, await completed.clone().text()).toBe(302);
         const location = new URL(completed.headers.get("location")!);
         expect(
@@ -293,9 +295,26 @@ for (const mode of [
           expect(rejected.searchParams.get("error_description")).toBe(
             "Unknown or expired request ID",
           );
+          const { createdAt, updatedAt, expiresAt, ...issuedSession } = session.session;
+          const {
+            createdAt: userCreatedAt,
+            updatedAt: userUpdatedAt,
+            ...issuedUser
+          } = session.user;
+          const expiresAfter = 7 * 24 * 60 * 60 * 1000;
+          for (const [value, offset] of [
+            [createdAt, 0],
+            [updatedAt, 0],
+            [expiresAt, expiresAfter],
+          ] as const) {
+            const timestamp = Date.parse(value);
+            expect(timestamp - offset).toBeGreaterThanOrEqual(issuanceStartedAt);
+            expect(timestamp - offset).toBeLessThanOrEqual(issuanceFinishedAt);
+            expect(value).toBe(new Date(timestamp).toISOString());
+          }
           observations.push({
             wrongKey,
-            session,
+            session: { ...session, session: issuedSession },
             account,
             replay: Object.fromEntries(rejected.searchParams),
           });

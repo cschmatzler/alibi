@@ -1,0 +1,136 @@
+import { beforeAll, expect } from "vitest";
+
+import {
+  type ClockInput,
+  type OAuthRequestProbe,
+  publishedOAuthRequestValues,
+} from "../../../../reference-server/fixtures/oauth-request-values";
+import { pinnedPureTests } from "../../../support/assurance/upstream-tests";
+import { compatScenario } from "../../../support/scenario";
+
+const suites = await Promise.all([
+  pinnedPureTests(
+    "packages/oauth-provider/src/utils/query-serialization.test.ts",
+    "3dd6d3af428a7b657de3494c9b0eb675ae968f77e37e4aad0c28979748dd12ba",
+    {
+      "./index": [
+        "getSignedQueryIssuedAt",
+        "isSessionFreshForSignedQuery",
+        "removeMaxAgeFromQuery",
+        "removePromptFromQuery",
+        "searchParamsToQuery",
+        "signedQueryIssuedAtParam",
+      ],
+    },
+  ),
+  pinnedPureTests(
+    "packages/oauth-provider/src/utils/timestamps.test.ts",
+    "7af4247555e5c3fae78a74c8741729db82d50798bbdcb43b23e06f195104a7db",
+    { "./index": ["normalizeTimestampValue", "resolveSessionAuthTime"] },
+  ),
+]);
+
+function clockValue(value: unknown): ClockInput {
+  if (value === undefined) return { kind: "undefined" };
+  if (value instanceof Date) return { kind: "date", millis: value.getTime() };
+  if (typeof value === "number" && Number.isNaN(value)) return { kind: "nan" };
+  return { kind: "json", value };
+}
+
+function date(raw: unknown) {
+  if (raw === "invalid-date") return new Date(NaN);
+  return typeof raw === "number" ? new Date(raw) : undefined;
+}
+
+function bindings(observe: (probe: OAuthRequestProbe) => unknown) {
+  return {
+    expect,
+    signedQueryIssuedAtParam: "ba_iat",
+    getSignedQueryIssuedAt: (query: string) =>
+      date(observe({ operation: "issuedAt", query })) ?? null,
+    isSessionFreshForSignedQuery: (value: unknown, issuedAt?: Date) =>
+      observe({
+        operation: "fresh",
+        value: clockValue(value),
+        issuedAt: issuedAt?.getTime() ?? null,
+      }),
+    searchParamsToQuery: (params: URLSearchParams) =>
+      observe({ operation: "query", pairs: [...params] }),
+    removePromptFromQuery: (params: URLSearchParams, prompt: string) =>
+      new URLSearchParams(
+        observe({ operation: "removePrompt", pairs: [...params], prompt }) as [string, string][],
+      ),
+    removeMaxAgeFromQuery: (params: URLSearchParams) =>
+      new URLSearchParams(
+        observe({ operation: "removeMaxAge", pairs: [...params] }) as [string, string][],
+      ),
+    normalizeTimestampValue: (value: unknown) =>
+      date(observe({ operation: "normalize", value: clockValue(value) })),
+    resolveSessionAuthTime: (value: unknown) =>
+      date(observe({ operation: "authTime", value: clockValue(value) })),
+  };
+}
+
+const pending = new Map<string, OAuthRequestProbe>();
+const duplicatePrompt: OAuthRequestProbe = {
+  operation: "removePrompt",
+  pairs: [
+    ...new URLSearchParams("prompt=login+login+consent&resource=one&prompt=none&resource=two"),
+  ],
+  prompt: "login",
+};
+const duplicateMaxAge: OAuthRequestProbe = {
+  operation: "removeMaxAge",
+  pairs: [...new URLSearchParams("max_age=0&resource=one&max_age=15&resource=two")],
+};
+const zeroIssuedAt: OAuthRequestProbe = { operation: "issuedAt", query: "ba_iat=0" };
+const invalidIssuedAt: OAuthRequestProbe = {
+  operation: "issuedAt",
+  query: "ba_iat=9000000000000000",
+};
+
+beforeAll(async () => {
+  const published = await publishedOAuthRequestValues();
+  const collect = (probe: OAuthRequestProbe) => {
+    pending.set(JSON.stringify(probe), probe);
+    return published(probe);
+  };
+  collect(duplicatePrompt);
+  collect(duplicateMaxAge);
+  collect(zeroIssuedAt);
+  collect(invalidIssuedAt);
+  for (const suite of suites) suite.run(bindings(collect), { record: false });
+});
+
+compatScenario(
+  "the pinned OAuth continuation and clock assertions pass for both runtimes",
+  async (ctx) => {
+    const response = await ctx.rawRequest({
+      path: "/api/auth/__test/oauth-request-values",
+      method: "POST",
+      json: [...pending.values()],
+    });
+    expect(response.status).toBe(200);
+    const observed = response.body as unknown[];
+    expect(observed).toHaveLength(pending.size);
+    const byInput = new Map([...pending.keys()].map((key, index) => [key, observed[index]]));
+    const observe = (probe: OAuthRequestProbe) => {
+      const key = JSON.stringify(probe);
+      if (!byInput.has(key)) throw new Error("Missing batched OAuth request observation");
+      return byInput.get(key);
+    };
+    expect(observe(duplicatePrompt)).toEqual([
+      ["prompt", "login consent"],
+      ["resource", "one"],
+      ["resource", "two"],
+    ]);
+    expect(observe(duplicateMaxAge)).toEqual([
+      ["resource", "one"],
+      ["resource", "two"],
+    ]);
+    expect(observe(zeroIssuedAt)).toBeNull();
+    expect(observe(invalidIssuedAt)).toBe("invalid-date");
+    for (const suite of suites) suite.run(bindings(observe));
+    return observed;
+  },
+);

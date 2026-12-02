@@ -79,8 +79,8 @@ impl GenericOAuthConfig {
 }
 
 use super::super::remaining_profile::{
-    ProfileResponseExt as _, bearer_access_token, decode_grant_jwt, has_access_token,
-    object_spread, profile_exception, raw_subject, truthy,
+    bearer_access_token, decode_grant_jwt, has_access_token, object_spread, profile_exception,
+    raw_subject, truthy,
 };
 use super::super::{OAuthUserInfoHandler, OAuthUserInfoRequest, OAuthUserInfoResponse};
 use alibi_core::utils::json::{JsObject, JsString, JsValue};
@@ -304,8 +304,9 @@ fn entra_token_profile(token: &JsValue) -> Result<JsObject, String> {
         let oid = oid
             .as_str()
             .ok_or_else(|| profile_exception("Invalid placeholder email"))?;
-        let generated = alibi_core::utils::email::create_placeholder_email(oid, "microsoft-entra-id")
-            .map_err(profile_exception)?;
+        let generated =
+            alibi_core::utils::email::create_placeholder_email(oid, "microsoft-entra-id")
+                .map_err(profile_exception)?;
         JsValue::String(generated.into())
     };
     let verified = if email_claim.is_some_and(truthy) {
@@ -465,29 +466,13 @@ fn display_profile(kind: GenericProfile, raw: JsValue) -> Result<JsObject, Strin
     Ok(profile(key, id, name, email, image, verified))
 }
 
-fn textual_profile(content_type: &str) -> bool {
-    static JSON_MIME: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)^application/(?:[\w!#$%&*.^`~\-]*\+)?json$").ok()
-    });
-    let mime = content_type.split(';').next().unwrap_or_default();
-    content_type.is_empty()
-        || mime.starts_with("text/")
-        || matches!(
-            mime,
-            "image/svg" | "application/xml" | "application/xhtml" | "application/html"
-        )
-        || JSON_MIME
-            .as_ref()
-            .is_some_and(|pattern| pattern.is_match(mime))
-}
-
 async fn fetch_profile(request: reqwest::RequestBuilder) -> Result<Option<JsValue>, String> {
     let response = request
         .send()
         .await
         .map_err(|_| profile_exception("fetch failed"))?;
     let success = response.status().is_success();
-    let textual = textual_profile(
+    let textual = crate::better_fetch::is_text_response(
         response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -501,14 +486,7 @@ async fn fetch_profile(request: reqwest::RequestBuilder) -> Result<Option<JsValu
     if !success {
         return Ok(None);
     }
-    let value = if textual {
-        let text = String::from_utf8_lossy(&body);
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        alibi_core::utils::json::parse_value(text).unwrap_or_else(|_| JsValue::String(text.into()))
-    } else {
-        // Better Fetch returns a Blob here. It is truthy and has none of the profile fields.
-        JsValue::Object(JsObject::new())
-    };
+    let value = crate::better_fetch::parse_body(&body, textual);
     Ok(truthy(&value).then_some(value))
 }
 
@@ -656,7 +634,11 @@ mod tests {
             ("image/svg+xml", false),
             ("Text/plain", false),
         ] {
-            assert_eq!(textual_profile(content_type), expected, "{content_type}");
+            assert_eq!(
+                crate::better_fetch::is_text_response(content_type),
+                expected,
+                "{content_type}"
+            );
         }
     }
 

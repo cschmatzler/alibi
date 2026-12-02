@@ -3,6 +3,7 @@ use super::OAuthProviderPlugin;
 use alibi_core::endpoint::EndpointResponse;
 use alibi_core::session::SessionRequest;
 use alibi_core::store::{OAuthToken, OAuthTokenKind};
+use alibi_core::utils::json::JsValue;
 use alibi_core::{AuthContext, AuthResult, AuthSchema, AuthSession};
 use serde_json::{Value, json};
 impl OAuthProviderPlugin {
@@ -258,9 +259,10 @@ impl OAuthProviderPlugin {
         params.auth_time = original
             .metadata
             .get("authTime")
-            .and_then(Value::as_str)
-            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-            .map(|value| value.with_timezone(&chrono::Utc));
+            .and_then(|value| {
+                super::request_values::normalize_timestamp_millis(&JsValue::from(value.clone()))
+            })
+            .and_then(chrono::DateTime::from_timestamp_millis);
         params.authorization_code_id = original.authorization_code_id.clone();
         params.reference_id = original
             .metadata

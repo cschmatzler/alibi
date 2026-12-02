@@ -3072,6 +3072,77 @@ export function compareValues(
     return record(trace) && typeof trace.path === "string" ? trace.path.split("?")[0] : undefined;
   }
 
+  function ssoMemoryRedirect(root: unknown, path: string, value: string, base: string): boolean {
+    const index = /^traces\.(\d+)\.responseBody\.redirectURI$/.exec(path)?.[1];
+    const mount = "/__test/profiles/sso-memory/api/auth";
+    if (index === undefined || !record(root) || !Array.isArray(root.traces)) return false;
+    const entry = root.traces[Number(index)];
+    return (
+      record(entry) &&
+      entry.method === "POST" &&
+      entry.path === `${mount}/sso/register` &&
+      entry.responseStatus === 200 &&
+      record(entry.responseBody) &&
+      typeof entry.responseBody.providerId === "string" &&
+      value === new URL(`${mount}/sso/callback/${entry.responseBody.providerId}`, base).href
+    );
+  }
+
+  function clientIssuanceClock(
+    root: unknown,
+    path: string,
+    value: number,
+    windows: ComparisonContext["leftRequestWindows"],
+    startedAt: number,
+    finishedAt: number,
+  ): boolean {
+    const location = /^traces\.(\d+)\.responseBody(?:\.(\d+))?\.client_id_issued_at$/.exec(path);
+    const position = location ? Number(location[1]) : undefined;
+    const currentWindow = position === undefined ? undefined : windows?.[position];
+    const inWindow = (seconds: number, window: Pick<RequestWindow, "startedAt" | "finishedAt">) =>
+      Number.isInteger(seconds) &&
+      seconds >= Math.floor(window.startedAt / 1000) &&
+      seconds <= Math.floor(window.finishedAt / 1000);
+
+    const issuer = /^(.*\/oauth2)\//.exec(traceEndpoint(root, path) ?? "")?.[1];
+    if (issuer && position !== undefined && windows && record(root) && Array.isArray(root.traces)) {
+      const current = root.traces[position];
+      const body = current?.responseBody;
+      const index = location?.[2];
+      const client = index === undefined ? body : body?.[Number(index)];
+      if (
+        current?.responseStatus === 201 ||
+        !record(client) ||
+        typeof client.client_id !== "string"
+      ) {
+        return inWindow(value, currentWindow ?? { startedAt, finishedAt });
+      }
+      const creation = root.traces.slice(0, position).findLastIndex((trace) => {
+        if (
+          !record(trace) ||
+          trace.method !== "POST" ||
+          trace.responseStatus !== 201 ||
+          typeof trace.path !== "string" ||
+          !record(trace.responseBody)
+        )
+          return false;
+        const endpoint = trace.path.split("?")[0];
+        return (
+          (endpoint === `${issuer}/register` ||
+            endpoint === `${issuer}/create-client` ||
+            endpoint === `${issuer}/admin/create-client`) &&
+          trace.responseBody.client_id === client.client_id
+        );
+      });
+      const issued = root.traces[creation]?.responseBody?.client_id_issued_at;
+      const receipt = windows[creation];
+      if (creation >= 0) {
+        return receipt !== undefined && value === issued && inWindow(value, receipt);
+      }
+    }
+    return inWindow(value, currentWindow ?? { startedAt, finishedAt });
+  }
+
   function compareOAuthTokenExpiry(path: string, a: unknown, b: unknown): boolean {
     const index = /^traces\.(\d+)\.responseBody\.expires_at$/.exec(path)?.[1];
     if (index === undefined) return false;
@@ -5386,24 +5457,22 @@ export function compareValues(
       typeof a === "number" &&
       typeof b === "number"
     ) {
-      const trace = /^traces\.(\d+)\.responseBody(?:\.|$)/.exec(path);
-      const index = trace ? Number(trace[1]) : undefined;
-      const leftWindow = index === undefined ? undefined : context.leftRequestWindows?.[index];
-      const rightWindow = index === undefined ? undefined : context.rightRequestWindows?.[index];
-      const valid = (value: number, start: number, end: number) =>
-        Number.isInteger(value) &&
-        value >= Math.floor(start / 1000) &&
-        value <= Math.floor(end / 1000);
       if (
-        !valid(
+        !clientIssuanceClock(
+          normalizedLeft,
+          path,
           a,
-          leftWindow?.startedAt ?? context.leftStartedAt,
-          leftWindow?.finishedAt ?? context.leftFinishedAt ?? context.leftStartedAt,
+          context.leftRequestWindows,
+          context.leftStartedAt,
+          context.leftFinishedAt ?? context.leftStartedAt,
         ) ||
-        !valid(
+        !clientIssuanceClock(
+          normalizedRight,
+          path,
           b,
-          rightWindow?.startedAt ?? context.rightStartedAt,
-          rightWindow?.finishedAt ?? context.rightFinishedAt ?? context.rightStartedAt,
+          context.rightRequestWindows,
+          context.rightStartedAt,
+          context.rightFinishedAt ?? context.rightStartedAt,
         )
       ) {
         fail(path, "client issuance timestamp is outside its observed creation window");
@@ -5505,15 +5574,26 @@ export function compareValues(
           return;
         }
       }
+      if (
+        key === "redirectURI" &&
+        ssoMemoryRedirect(normalizedLeft, path, a, context.leftBaseURL) &&
+        ssoMemoryRedirect(normalizedRight, path, b, context.rightBaseURL)
+      ) {
+        return;
+      }
       if (key === "message" && /^traces\.\d+\.responseErrorBody\.message$/.test(path)) {
         const errorPath = path.replace(".responseErrorBody.", ".responseBody.");
         const issuerMismatch =
           /^OIDC issuer mismatch: Discovered issuer "(http:\/\/127\.0\.0\.1:\d+)" does not match configured issuer "\1\/"$/;
+        const peerRedirect =
+          /^(The discoveryEndpoint \(http:\/\/127\.0\.0\.1:)\d+(\/\.well-known\/openid-configuration\) returned an HTTP \d{3} redirect\. Configure the final OIDC endpoint URL instead of a redirecting URL\.)$/;
+        const leftRedirect = peerRedirect.exec(a);
+        const rightRedirect = peerRedirect.exec(b);
         if (
           traceEndpoint(normalizedLeft, errorPath) === "/__test/server-api/sso" &&
           traceEndpoint(normalizedRight, errorPath) === "/__test/server-api/sso" &&
-          issuerMismatch.test(a) &&
-          issuerMismatch.test(b)
+          ((issuerMismatch.test(a) && issuerMismatch.test(b)) ||
+            (leftRedirect && rightRedirect && leftRedirect[2] === rightRedirect[2]))
         ) {
           // Each synthetic IdP listens on a different port.
           return;

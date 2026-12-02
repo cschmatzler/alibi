@@ -1,4 +1,8 @@
 use super::OAuthProviderPlugin;
+use super::request_values::{
+    is_session_fresh_for_signed_query, remove_max_age_from_query, remove_prompt_from_query,
+    search_params_to_query, signed_query_issued_at,
+};
 use alibi_core::endpoint::{BeforeEndpointAction, EndpointCall, EndpointHook, EndpointResponse};
 use alibi_core::session::SessionRequest;
 use alibi_core::types::RequestExtensions;
@@ -182,27 +186,15 @@ pub(super) async fn resume<S: AuthSchema>(
     let Some(session) = ctx.database.get_session(token).await? else {
         return Ok(None);
     };
-    let mut query = super::continuation::interaction_query(&state.signed_query);
-    if let Some(prompt) = query.get("prompt").and_then(serde_json::Value::as_str) {
-        let mut prompts = prompt.split(' ').collect::<Vec<_>>();
-        if let Some(index) = prompts.iter().position(|prompt| *prompt == "login") {
-            _ = prompts.remove(index);
-            if prompts.is_empty() {
-                _ = query.remove("prompt");
-            } else {
-                let value = prompts.join(" ");
-                _ = query.insert("prompt".into(), serde_json::json!(value));
-            }
-        }
+    let mut params = super::continuation::interaction_parameters(&state.signed_query);
+    remove_prompt_from_query(&mut params, "login");
+    if is_session_fresh_for_signed_query(
+        &JsValue::Date(session.created_at()),
+        signed_query_issued_at(&state.signed_query),
+    ) {
+        remove_max_age_from_query(&mut params);
     }
-    let issued_at = url::form_urlencoded::parse(state.signed_query.as_bytes())
-        .find(|(name, _)| name == "ba_iat")
-        .and_then(|(_, value)| alibi_core::utils::javascript::string_to_number(&value))
-        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 8_640_000_000_000_000.0)
-        .and_then(|value| value.trunc().to_string().parse::<i64>().ok());
-    if issued_at.is_some_and(|issued_at| session.created_at().timestamp_millis() >= issued_at) {
-        _ = query.remove("max_age");
-    }
+    let query = search_params_to_query(params);
     let mut headers = req.session_headers().clone();
     let navigation = req.physical_request().is_some_and(|physical| {
         let mode = physical

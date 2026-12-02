@@ -1,5 +1,9 @@
 //! User consent over a provider-issued authorization request.
 use super::OAuthProviderPlugin;
+use super::request_values::{
+    first_parameter, is_session_fresh_for_signed_query, remove_max_age_from_query,
+    remove_prompt_from_query, replace_parameter, search_params_to_query, signed_query_issued_at,
+};
 use alibi_core::endpoint::{EndpointResponse, ServerEndpoint};
 use alibi_core::session::SessionRequest;
 use alibi_core::utils::json::JsValue;
@@ -81,7 +85,8 @@ impl OAuthProviderPlugin {
                 "missing oauth query",
             );
         }
-        let mut query = super::continuation::interaction_query(supplied);
+        let mut parameters = super::continuation::interaction_parameters(supplied);
+        let query = search_params_to_query(parameters.iter().cloned());
         let client_id = query
             .get("client_id")
             .and_then(Value::as_str)
@@ -151,12 +156,15 @@ impl OAuthProviderPlugin {
                 .get("redirect_uri")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let client = super::discovery::resolve(ctx, &client_id).await.unwrap_or(None);
-            let trusted = if let Some(client) = client.filter(|client| {
-                client.metadata.get("disabled") != Some(&Value::Bool(true))
-            }) {
+            let client = super::discovery::resolve(ctx, &client_id)
+                .await
+                .unwrap_or(None);
+            let trusted = if let Some(client) =
+                client.filter(|client| client.metadata.get("disabled") != Some(&Value::Bool(true)))
+            {
                 self.authorization_redirect_is_trusted(&client.metadata, redirect)
-                    .await.unwrap_or(false)
+                    .await
+                    .unwrap_or(false)
             } else {
                 false
             };
@@ -180,17 +188,14 @@ impl OAuthProviderPlugin {
             };
             return EndpointResponse::json(&json!({"redirect":true,"url":url}));
         }
-        let prompt = query
-            .get("prompt")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let issued = url::form_urlencoded::parse(supplied.as_bytes())
-            .find(|(name, _)| name == "ba_iat")
-            .and_then(|(_, value)| value.parse::<i64>().ok());
-        let login_satisfied =
-            issued.is_some_and(|issued| session.created_at.timestamp_millis() >= issued);
-        if prompt.split(' ').any(|prompt| prompt == "login") && !login_satisfied {
+        let login_requested = first_parameter(&parameters, "prompt")
+            .is_some_and(|prompt| prompt.split(' ').any(|prompt| prompt == "login"));
+        let login_satisfied = login_requested
+            && is_session_fresh_for_signed_query(
+                &JsValue::Date(session.created_at),
+                signed_query_issued_at(supplied),
+            );
+        if login_requested && !login_satisfied {
             return Box::pin(self.resume_authorization(
                 query,
                 req,
@@ -256,32 +261,22 @@ impl OAuthProviderPlugin {
         if input.claims.is_some()
             && let Some(original) = query.get("claims")
         {
-            if let Some(filtered) =
-                super::claims_request::filter_user_info(original, &accepted_claims)
-            {
-                _ = query.insert("claims".into(), json!(serde_json::to_string(&filtered)?));
-            } else {
-                _ = query.remove("claims");
-            }
+            let filtered = super::claims_request::filter_user_info(original, &accepted_claims)
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?;
+            replace_parameter(&mut parameters, "claims", filtered);
         }
         if input.scope.is_some() {
-            _ = query.insert("scope".into(), json!(accepted.join(" ")));
+            replace_parameter(&mut parameters, "scope", Some(accepted.join(" ")));
         }
-        let remaining = prompt
-            .split(' ')
-            .filter(|prompt| *prompt != "consent" && (!login_satisfied || *prompt != "login"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        if remaining.is_empty() {
-            _ = query.remove("prompt");
-        } else {
-            _ = query.insert("prompt".into(), json!(remaining));
-        }
+        remove_prompt_from_query(&mut parameters, "consent");
         if login_satisfied {
-            _ = query.remove("max_age");
+            remove_prompt_from_query(&mut parameters, "login");
+            remove_max_age_from_query(&mut parameters);
         }
         Box::pin(self.resume_authorization(
-            query,
+            search_params_to_query(parameters),
             req,
             ctx,
             super::continuation::post_login_clearance(supplied),

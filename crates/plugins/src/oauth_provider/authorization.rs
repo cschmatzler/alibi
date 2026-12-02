@@ -1016,7 +1016,10 @@ impl OAuthProviderPlugin {
             "exp".into(),
             (seconds + self.config.code_expires_in).to_string(),
         ));
-        pairs.push(("ba_iat".into(), now.to_string()));
+        pairs.push((
+            super::request_values::SIGNED_QUERY_ISSUED_AT_PARAM.into(),
+            now.to_string(),
+        ));
         if let Some(session_id) = post_login_cleared_for_session {
             pairs.push(("ba_pl".into(), session_id.into()));
         }

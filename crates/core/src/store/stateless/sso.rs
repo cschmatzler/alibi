@@ -6,6 +6,10 @@ use async_trait::async_trait;
 
 #[async_trait]
 impl SsoProviderStore for StatelessStore {
+    fn omits_unset_sso_create_fields(&self) -> bool {
+        true
+    }
+
     async fn mark_sso_domain_verified(&self, id: &str, domain: &str) -> AuthResult<bool> {
         let mut state = self.lock()?;
         let Some(row) = state

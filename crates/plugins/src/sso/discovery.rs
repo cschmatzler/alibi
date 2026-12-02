@@ -1,5 +1,7 @@
 //! OIDC discovery hydration for registered enterprise providers.
 use super::{AuthContext, AuthError, AuthResult, AuthSchema, Value, json};
+use alibi_core::utils::json::JsValue;
+use reqwest::StatusCode;
 pub(super) const ENDPOINT_FIELDS: &[&str] = &[
     "authorizationEndpoint",
     "tokenEndpoint",
@@ -43,6 +45,7 @@ pub(super) async fn resolve<S: AuthSchema>(
     let endpoint = input
         .get("discoveryEndpoint")
         .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
         .map_or_else(
             || {
                 format!(
@@ -55,36 +58,29 @@ pub(super) async fn resolve<S: AuthSchema>(
     let url = absolute("discoveryEndpoint", &endpoint)?;
     trusted(&url, "main discovery endpoint", ctx)?;
     let (client, url) = super::callback::outbound_client(url.as_str(), ctx).await?;
-    let response = client.get(url).send().await.map_err(|error| {
-        if error.is_timeout() {
-            failure(
-                502,
-                "discovery_timeout",
-                "OIDC discovery timed out: Discovery request timed out".into(),
-            )
-        } else {
-            failure(
-                502,
-                "discovery_unexpected_error",
-                format!("OIDC discovery failed: Unexpected error during discovery: {error}"),
-            )
-        }
-    })?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(discovery_fetch_error)?;
+    let status = response.status();
+    if status == StatusCode::NOT_FOUND {
         return Err(failure(400,"discovery_not_found","OIDC discovery endpoint not found. The issuer may not support OIDC discovery, or the URL is incorrect. Discovery endpoint not found".into()));
     }
-    if response.status().is_redirection() {
+    if status == StatusCode::REQUEST_TIMEOUT {
+        return Err(discovery_timeout());
+    }
+    if status.is_redirection() {
         return Err(failure(
             400,
             "oidc_endpoint_redirect",
             format!(
                 "The discoveryEndpoint ({endpoint}) returned an HTTP {} redirect. Configure the final OIDC endpoint URL instead of a redirecting URL.",
-                response.status().as_u16()
+                status.as_u16()
             ),
         ));
     }
-    let status = response.status();
-    if status.is_client_error() || status.is_server_error() {
+    if !status.is_success() {
         return Err(failure(
             502,
             "discovery_unexpected_error",
@@ -94,47 +90,30 @@ pub(super) async fn resolve<S: AuthSchema>(
             ),
         ));
     }
-    let document = response
-        .error_for_status()
-        .map_err(|error| {
-            failure(
-                502,
-                "discovery_unexpected_error",
-                format!("OIDC discovery failed: Unexpected discovery error: {error}"),
-            )
-        })?
-        .json::<Value>()
-        .await
-        .map_err(|_| {
-            failure(
-                400,
-                "discovery_invalid_json",
-                "OIDC discovery returned invalid data: Discovery endpoint returned invalid JSON"
-                    .into(),
-            )
-        })?;
-    if document.is_null() || document.is_string() {
-        let reason = if document.is_null() {
-            "Discovery endpoint returned an empty response"
+    let textual = crate::better_fetch::is_text_response(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default(),
+    );
+    let body = response.bytes().await.map_err(discovery_fetch_error)?;
+    let document = crate::better_fetch::parse_body(&body, textual);
+    if !document.is_truthy() || document.is_string() {
+        let reason = if document.is_truthy() {
+            "invalid JSON"
         } else {
-            "Discovery endpoint returned invalid JSON"
+            "an empty response"
         };
         return Err(failure(
             400,
             "discovery_invalid_json",
-            format!("OIDC discovery returned invalid data: {reason}"),
+            format!("OIDC discovery returned invalid data: Discovery endpoint returned {reason}"),
         ));
     }
     let missing = REQUIRED
         .iter()
-        .filter(|field| {
-            document.get(**field).is_none_or(|value| {
-                value.is_null()
-                    || value == &json!("")
-                    || value == &json!(false)
-                    || value.as_f64() == Some(0.0)
-            })
-        })
+        .filter(|field| !document.get(**field).is_some_and(JsValue::is_truthy))
         .copied()
         .collect::<Vec<_>>();
     if !missing.is_empty() {
@@ -149,10 +128,11 @@ pub(super) async fn resolve<S: AuthSchema>(
     }
     let discovered = document
         .get("issuer")
-        .and_then(Value::as_str)
+        .filter(|value| value.is_truthy())
         .ok_or_else(|| AuthError::internal("Invalid discovery issuer"))?;
     // OIDC Discovery 1.0 section 4.3 requires exact equality, trailing slash included.
-    if discovered != issuer {
+    if discovered.as_str() != Some(issuer) {
+        let discovered = discovered.coerce_string().map_err(AuthError::internal)?;
         return Err(failure(
             400,
             "issuer_mismatch",
@@ -165,22 +145,23 @@ pub(super) async fn resolve<S: AuthSchema>(
         .as_object()
         .cloned()
         .ok_or_else(|| AuthError::internal("Invalid OIDC configuration"))?;
-    _ = output.insert("issuer".into(), json!(discovered));
-    _ = output.insert("discoveryEndpoint".into(), json!(endpoint));
+    _ = output.insert("issuer".into(), json!(issuer));
+    if output.get("discoveryEndpoint").is_none_or(Value::is_null) {
+        _ = output.insert("discoveryEndpoint".into(), json!(endpoint));
+    }
     for (field, source) in [
-        ("authorizationEndpoint", "authorization_endpoint"),
         ("tokenEndpoint", "token_endpoint"),
+        ("authorizationEndpoint", "authorization_endpoint"),
         ("jwksEndpoint", "jwks_uri"),
         ("userInfoEndpoint", "userinfo_endpoint"),
         ("revocationEndpoint", "revocation_endpoint"),
         ("endSessionEndpoint", "end_session_endpoint"),
         ("introspectionEndpoint", "introspection_endpoint"),
     ] {
-        if let Some(value) = document
-            .get(source)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-        {
+        if let Some(value) = document.get(source).filter(|value| value.is_truthy()) {
+            let value = value
+                .as_str()
+                .ok_or_else(|| AuthError::internal("Invalid OIDC endpoint URL"))?;
             let url = normalize(source, value, issuer)?;
             trusted(&url, source, ctx)?;
             if matches!(
@@ -198,7 +179,7 @@ pub(super) async fn resolve<S: AuthSchema>(
     {
         let methods = document
             .get("token_endpoint_auth_methods_supported")
-            .and_then(Value::as_array);
+            .and_then(JsValue::as_array);
         let method = [
             "client_secret_basic",
             "client_secret_post",
@@ -216,6 +197,25 @@ pub(super) async fn resolve<S: AuthSchema>(
         _ = output.insert("tokenEndpointAuthentication".into(), json!(method));
     }
     Ok(Value::Object(output))
+}
+
+fn discovery_timeout() -> AuthError {
+    failure(
+        502,
+        "discovery_timeout",
+        "OIDC discovery timed out: Discovery request timed out".into(),
+    )
+}
+
+fn discovery_fetch_error(error: reqwest::Error) -> AuthError {
+    if error.is_timeout() {
+        return discovery_timeout();
+    }
+    failure(
+        502,
+        "discovery_unexpected_error",
+        format!("OIDC discovery failed: Unexpected error during discovery: {error}"),
+    )
 }
 fn absolute(name: &str, value: &str) -> AuthResult<url::Url> {
     match url::Url::parse(value) {

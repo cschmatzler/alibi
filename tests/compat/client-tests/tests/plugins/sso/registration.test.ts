@@ -154,6 +154,7 @@ compatScenario(
     const provider = (await created.json()) as any;
     expect(provider.providerId).toBe("enterprise-oidc");
     expect(provider.userId).toBe(owner.user.id);
+    expect(provider.organizationId).toBeNull();
     expect(provider.domain).toBe(body.domain);
     expect(provider.oidcConfig).toEqual({
       issuer: body.issuer,

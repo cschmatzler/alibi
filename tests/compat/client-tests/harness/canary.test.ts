@@ -367,6 +367,52 @@ test("complete enrollment responses retain credential formats, relationships and
   expect(compareValues(left, duplicate, context).length).toBeGreaterThan(0);
 });
 
+test("OAuth client updates retain the issuance time from their own registration", () => {
+  const traces = (
+    clientId: string,
+    issued: number,
+    retained: number,
+    profile = "oauth-memory",
+  ) => ({
+    traces: [
+      {
+        method: "POST",
+        path: `/__test/profiles/oauth-memory/api/auth/oauth2/register`,
+        responseStatus: 201,
+        responseBody: { client_id: clientId, client_id_issued_at: issued },
+      },
+      {
+        method: "POST",
+        path: `/__test/profiles/${profile}/api/auth/oauth2/update-client`,
+        responseStatus: 200,
+        responseBody: { client_id: clientId, client_id_issued_at: retained },
+      },
+    ],
+  });
+  const windows = (seconds: number) => [
+    { startedAt: seconds * 1000, finishedAt: seconds * 1000 + 300, inputDates: {} },
+    { startedAt: (seconds + 5) * 1000, finishedAt: (seconds + 5) * 1000 + 300, inputDates: {} },
+  ];
+  const context = {
+    leftBaseURL: "http://localhost:1",
+    rightBaseURL: "http://localhost:2",
+    leftStartedAt: 100_000,
+    rightStartedAt: 200_000,
+    leftRequestWindows: windows(100),
+    rightRequestWindows: windows(200),
+  };
+  const left = traces("a".repeat(32), 100, 100);
+  const compare = (right: ReturnType<typeof traces>) => compareValues(left, right, context);
+  expect(compare(traces("b".repeat(32), 200, 200))).toEqual([]);
+  for (const right of [
+    traces("b".repeat(32), 201, 201),
+    traces("b".repeat(32), 200, 205),
+    traces("b".repeat(32), 200, 200, "different-provider"),
+  ]) {
+    expect(compare(right).some(({ path }) => path.endsWith(".client_id_issued_at"))).toBe(true);
+  }
+});
+
 test("request clocks tolerate slower execution while preserving session lifetime and issuance bounds", async () => {
   const row = (created: number, token: string) => ({
     id: token,

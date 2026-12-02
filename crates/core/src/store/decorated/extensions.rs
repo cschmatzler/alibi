@@ -871,6 +871,10 @@ impl<S: AuthSchema> crate::store::OAuthClientStore for PluginStore<S> {
 
 #[async_trait]
 impl<S: AuthSchema> crate::store::SsoProviderStore for PluginStore<S> {
+    fn omits_unset_sso_create_fields(&self) -> bool {
+        self.inner.omits_unset_sso_create_fields()
+    }
+
     async fn mark_sso_domain_verified(&self, id: &str, domain: &str) -> AuthResult<bool> {
         self.inner.mark_sso_domain_verified(id, domain).await
     }

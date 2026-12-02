@@ -191,11 +191,39 @@ pub(super) async fn start() -> Peer {
         async move {
             let mut document = serde_json::json!({"issuer":issuer,"authorization_endpoint":"/authorize","token_endpoint":"/token","jwks_uri":"/jwks","userinfo_endpoint":"/userinfo","token_endpoint_auth_methods_supported":["client_secret_basic","client_secret_post"]});
             match case.as_str() {
+                "timeout" => return StatusCode::REQUEST_TIMEOUT.into_response(),
+                "not-found" => return StatusCode::NOT_FOUND.into_response(),
+                "unavailable" => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                "no-content" => return StatusCode::NO_CONTENT.into_response(),
+                "redirect" => return (StatusCode::FOUND, [(axum::http::header::LOCATION, "/authorize")]).into_response(),
+                "empty" => return "".into_response(),
+                "whitespace" => return " \n".into_response(),
+                "null" => return Json(serde_json::Value::Null).into_response(),
+                "false" => return Json(false).into_response(),
+                "zero" => return Json(0).into_response(),
+                "empty-string" => return Json("").into_response(),
+                "string" => return Json("document").into_response(),
+                "malformed" => return ([(axum::http::header::CONTENT_TYPE, "application/json")], "{").into_response(),
+                "empty-array" => return Json(serde_json::json!([])).into_response(),
+                "empty-object" => return Json(serde_json::json!({})).into_response(),
                 "missing" => {let _ = document.as_object_mut().unwrap().remove("jwks_uri");}
                 "issuer" => document["issuer"] = serde_json::json!("https://wrong-issuer.example.test"),
+                "numeric-issuer" => document["issuer"] = serde_json::json!(7),
+                "false-fields" => {
+                    document["authorization_endpoint"] = serde_json::json!("");
+                    document["token_endpoint"] = serde_json::json!(false);
+                    document["jwks_uri"] = serde_json::json!(0);
+                }
+                "post-auth" => document["token_endpoint_auth_methods_supported"] = serde_json::json!(["client_secret_post"]),
+                "unknown-auth" => {
+                    document["token_endpoint_auth_methods_supported"] = serde_json::json!(["unspecified"]);
+                    let _ = document.as_object_mut().unwrap().remove("userinfo_endpoint");
+                }
+                "bom" => return format!("\u{feff}{document}").into_response(),
+                "binary" => return ([(axum::http::header::CONTENT_TYPE, "application/octet-stream")], document.to_string()).into_response(),
                 _ => {}
             }
-            Json(document)
+            Json(document).into_response()
         }
     }));
     _ = tokio::spawn(async move {
