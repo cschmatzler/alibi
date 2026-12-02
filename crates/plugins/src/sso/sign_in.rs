@@ -3,6 +3,10 @@ use super::{
     AuthContext, AuthError, AuthResult, AuthSchema, EndpointResponse, JsValue, ServerEndpoint,
     SsoPlugin, SsoProvider, Value, api, json,
 };
+use crate::oauth::{
+    authorization_url::AuthorizationUrl, handlers::reject_reserved_authorization_params,
+    validate_additional_authorization_param_values,
+};
 use alibi_core::OAuthStateStrategy;
 use alibi_core::session::SessionRequest;
 use base64::Engine as _;
@@ -170,46 +174,42 @@ impl SsoPlugin {
             .or_else(|| config.get("scopes"))
             .cloned()
             .unwrap_or_else(|| json!(["openid", "email", "profile", "offline_access"]));
-        let scope = scopes
+        let scopes = scopes
             .as_array()
             .ok_or_else(|| api(400, "Invalid scopes"))?
             .iter()
             .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut url = url::Url::parse(endpoint).map_err(|_| {
+            .collect::<Vec<_>>();
+        _ = url::Url::parse(endpoint).map_err(|_| {
             api(
                 400,
                 "Invalid OIDC configuration. Authorization URL not found.",
             )
         })?;
-        {
-            let mut query = url.query_pairs_mut();
-            _ = query
-                .append_pair("response_type", "code")
-                .append_pair(
-                    "client_id",
-                    config
-                        .get("clientId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                )
-                .append_pair("state", &state)
-                .append_pair("scope", &scope)
-                .append_pair("redirect_uri", &redirect);
-            if config.get("pkce") == Some(&json!(true)) {
-                _ = query
-                    .append_pair("code_challenge_method", "S256")
-                    .append_pair(
-                        "code_challenge",
-                        &base64::engine::general_purpose::URL_SAFE_NO_PAD
-                            .encode(sha2::Sha256::digest(verifier.as_bytes())),
-                    );
-            }
-            if let Some(hint) = string("loginHint").or(email) {
-                _ = query.append_pair("login_hint", hint);
-            }
+        let additional_params = body
+            .get("additionalParams")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| {
+                value.as_str().map(|value| (name.clone(), value.to_owned()))
+            })
+            .collect::<Vec<_>>();
+        let url = AuthorizationUrl {
+            client_id: config
+                .get("clientId")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            authorization_endpoint: endpoint,
+            state: &state,
+            redirect_uri: &redirect,
+            code_verifier: (config.get("pkce") == Some(&json!(true))).then_some(verifier.as_str()),
+            scopes: &scopes,
+            login_hint: string("loginHint").or(email),
+            additional_params: &additional_params,
+            ..Default::default()
         }
+        .build()?;
         Ok(
             EndpointResponse::json(&json!({"url":url.to_string(),"redirect":true}))?
                 .with_header("Set-Cookie", cookie),
@@ -318,6 +318,11 @@ pub(super) fn validate(input: Option<&JsValue>) -> AuthResult<JsValue> {
             JsonField::string("newUserCallbackURL", false),
             JsonField::string("loginHint", false),
             JsonField {
+                name: "additionalParams",
+                kind: JsonFieldKind::Record,
+                required: false,
+            },
+            JsonField {
                 name: "requestSignUp",
                 kind: JsonFieldKind::Boolean,
                 required: false,
@@ -333,10 +338,13 @@ pub(super) fn validate(input: Option<&JsValue>) -> AuthResult<JsValue> {
         .as_object()
         .cloned()
         .ok_or_else(|| super::super::endpoint::validation("Invalid body"))?;
-    for field in ["scopes", "additionalParams"] {
-        if let Some(value) = input.and_then(|value| value.get(field)) {
-            _ = values.insert(field.into(), value.clone());
-        }
+    if let Some(scopes) = input.and_then(|value| value.get("scopes")) {
+        super::oidc_scopes::validate_at(scopes, "body.scopes")?;
+        _ = values.insert("scopes".into(), scopes.clone());
+    }
+    if let Some(params) = values.get("additionalParams").and_then(JsValue::as_object) {
+        validate_additional_authorization_param_values(params)?;
+        reject_reserved_authorization_params(params.keys().filter_map(|key| key.as_str()))?;
     }
     Ok(JsValue::Object(values))
 }

@@ -99,6 +99,7 @@ import { notionProviderFixture } from "./fixtures/notion-provider-fixture";
 import { oauthClientFixture } from "./fixtures/oauth-client-fixture";
 import { oauthMemoryFixture } from "./fixtures/oauth-memory-fixture";
 import { baseUrlUtilities } from "./fixtures/base-url-utilities";
+import { oauthAuthorizationUrls } from "./fixtures/oauth-authorization-urls";
 import { oauthRequestValues } from "./fixtures/oauth-request-values";
 import { oauthPopupFixture } from "./fixtures/oauth-popup-fixture";
 import { oauthProviderDiscovery } from "./fixtures/oauth-provider-fixture";
@@ -3620,6 +3621,9 @@ const server = await serveFixture({
           }),
         );
         return Response.json(checksums);
+      }
+      if (url.pathname === "/api/auth/__test/oauth-authorization-urls" && request.method === "POST") {
+        return oauthAuthorizationUrls(request);
       }
       if (url.pathname === "/api/auth/__test/oauth-request-values" && request.method === "POST") {
         return oauthRequestValues(request);

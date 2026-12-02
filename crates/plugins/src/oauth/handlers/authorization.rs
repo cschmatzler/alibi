@@ -1,19 +1,11 @@
-const RESERVED_AUTHORIZATION_PARAMS: [&str; 8] = [
-    "state",
-    "client_id",
-    "redirect_uri",
-    "response_type",
-    "code_challenge",
-    "code_challenge_method",
-    "nonce",
-    "scope",
-];
-
 use super::FlowStartRequest;
 use super::InitiatedOAuthFlow;
 use super::oauth_callback_path;
 use super::redirects::auth_base_url;
 use crate::helpers::validate_redirect_target;
+use crate::oauth::authorization_url::{
+    RESERVED_AUTHORIZATION_PARAMS, set_authorization_param, with_query_params,
+};
 use crate::oauth::providers::OAuthConfig;
 use crate::oauth::providers::OAuthProvider;
 use crate::oauth::providers::OAuthScopeOrder;
@@ -282,59 +274,23 @@ pub(crate) fn build_authorization_url(
     Ok(url.to_string())
 }
 
-// URLSearchParams.set replaces duplicate values at the first occurrence.
-fn set_authorization_param(params: &mut Vec<(String, String)>, key: &str, value: &str) {
-    if let Some((_, previous)) = params.iter_mut().find(|(name, _)| name == key) {
-        value.clone_into(previous);
-    } else {
-        params.push((key.to_owned(), value.to_owned()));
-    }
-}
-
-/// Adds `params` to the endpoint's query and removes the pairs they replace.
-/// The rest of the query keeps its original text, including empty segments,
-/// because re-serializing it would change its encoding, such as `%20` to `+`,
-/// and break providers that sign the query.
-fn with_query_params(url: &mut url::Url, params: &[(String, String)], encode_scope: bool) {
-    let mut segments: Vec<String> = url
-        .query()
-        .filter(|query| !query.is_empty())
-        .map(|query| {
-            query
-                .split('&')
-                .filter(|pair| {
-                    pair.is_empty()
-                        || !url::form_urlencoded::parse(pair.as_bytes())
-                            .next()
-                            .is_some_and(|(name, _)| params.iter().any(|(key, _)| *key == name))
-                })
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let uri_scope = |key: &str, value: &str| encode_scope && key == "scope" && !value.is_empty();
-    let added = url::form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(params.iter().filter(|(key, value)| !uri_scope(key, value)))
-        .finish();
-    if !added.is_empty() {
-        segments.push(added);
-    }
-    if let Some((_, scope)) = params.iter().find(|(key, value)| uri_scope(key, value)) {
-        let encoded = alibi_core::utils::javascript::encode_uri_component(scope);
-        segments.push(format!("scope={encoded}"));
-    }
-    let search = segments.join("&");
-    url.set_query((!search.is_empty()).then_some(search.as_str()));
-}
-
 pub(in crate::oauth) fn validate_authorization_params(
     params: Option<&std::collections::BTreeMap<String, String>>,
 ) -> AuthResult<()> {
-    if params.is_some_and(|params| {
+    reject_reserved_authorization_params(
         params
-            .keys()
-            .any(|key| RESERVED_AUTHORIZATION_PARAMS.contains(&key.as_str()))
-    }) {
+            .into_iter()
+            .flat_map(|params| params.keys().map(String::as_str)),
+    )
+}
+
+pub(crate) fn reject_reserved_authorization_params<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+) -> AuthResult<()> {
+    if names
+        .into_iter()
+        .any(|name| RESERVED_AUTHORIZATION_PARAMS.contains(&name))
+    {
         return Err(AuthError::Api {
             status: 400,
             code: Some(codes::VALIDATION_ERROR.into()),

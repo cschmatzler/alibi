@@ -1,7 +1,10 @@
 mod account;
+pub mod authorization_url;
 mod endpoint;
 pub use account::{OAuthAccountApi, OAuthAccountSelection};
-pub(crate) use endpoint::start_social_flow_response;
+pub(crate) use endpoint::{
+    start_social_flow_response, validate_additional_authorization_param_values,
+};
 pub use types::{
     AccessTokenResponse as OAuthAccessToken, AccountInfoAccount as OAuthAccountIdentity,
     AccountInfoResponse as OAuthAccountProfile,

@@ -253,6 +253,21 @@ impl OAuthPlugin {
     }
 }
 
+pub(crate) fn validate_additional_authorization_param_values(
+    params: &alibi_core::utils::json::JsObject,
+) -> AuthResult<()> {
+    for (key, value) in params {
+        let key = key.require_str()?;
+        if !value.is_string() {
+            return Err(crate::endpoint::validation(format!(
+                "[body.additionalParams.{key}] Invalid input: expected string, received {}",
+                crate::authentication_helpers::json_type(Some(value))
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_social(call: &EndpointCall) -> AuthResult<EndpointInput> {
     use crate::authentication_helpers::{JsonField, JsonFieldKind};
     if call.body().is_some_and(|body| body.as_object().is_some())
@@ -326,15 +341,7 @@ fn validate_social(call: &EndpointCall) -> AuthResult<EndpointInput> {
         }
     }
     if let Some(params) = body.get("additionalParams").and_then(JsValue::as_object) {
-        for (key, value) in params {
-            let key = key.require_str()?;
-            if !value.is_string() {
-                return Err(crate::endpoint::validation(format!(
-                    "[body.additionalParams.{key}] Invalid input: expected string, received {}",
-                    crate::authentication_helpers::json_type(Some(value))
-                )));
-            }
-        }
+        validate_additional_authorization_param_values(params)?;
     }
     if let Some(token) = body.get("idToken") {
         let token_fields = &[

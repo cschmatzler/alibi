@@ -17,7 +17,7 @@ use crate::helpers::SessionIssueError;
 use alibi_core::error::codes;
 use alibi_core::wire::{SessionView, UserView};
 use alibi_core::{AuthContext, AuthError, AuthRequest, AuthResult};
-pub(crate) use authorization::build_authorization_url;
+pub(crate) use authorization::{build_authorization_url, reject_reserved_authorization_params};
 pub(super) use authorization::{
     link_social_core, social_sign_in_core, validate_authorization_params,
 };

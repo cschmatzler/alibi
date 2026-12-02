@@ -4136,6 +4136,58 @@
         "npm:better-auth/dist/utils/url.mjs#negate-condition:10002:10017",
         "npm:better-auth/dist/utils/url.mjs#negate-condition:10206:10232"
       ]
+    },
+    {
+      "id": "oauth-authorization-url",
+      "claim": "Compose complete authorization URLs, retain untouched query encoding and empty segments, replace generated keys once, and apply scopes, PKCE, claims and allowed custom parameters. SSO uses the same composer and validates caller input before issuing state.",
+      "upstream": [
+        {
+          "source": "git:packages/core/src/oauth2/create-authorization-url.ts",
+          "kind": "export",
+          "name": "createAuthorizationURL"
+        },
+        {
+          "source": "git:packages/core/src/oauth2/create-authorization-url.ts",
+          "kind": "export",
+          "name": "RESERVED_AUTHORIZATION_PARAMS"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs",
+          "kind": "export",
+          "name": "createAuthorizationURL"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs",
+          "kind": "export",
+          "name": "RESERVED_AUTHORIZATION_PARAMS"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/oauth2/create-authorization-url.d.mts",
+          "kind": "export",
+          "name": "createAuthorizationURL"
+        },
+        {
+          "source": "npm:@better-auth/core/dist/oauth2/create-authorization-url.d.mts",
+          "kind": "export",
+          "name": "RESERVED_AUTHORIZATION_PARAMS"
+        }
+      ],
+      "scenarios": [
+        "the pinned OAuth authorization URL assertions pass for both runtimes",
+        "SSO authorization preserves provider query text and validates added parameters"
+      ],
+      "mutations": [
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:1057:1062",
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:1107:1118",
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:1284:1289",
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:1342:1348",
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:1871:1887",
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:2019:2033",
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:2523:2535",
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:2708:2714",
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:2943:2959",
+        "npm:@better-auth/core/dist/oauth2/create-authorization-url.mjs#negate-condition:3030:3072"
+      ]
     }
   ]
 }

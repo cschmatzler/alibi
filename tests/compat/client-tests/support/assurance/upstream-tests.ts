@@ -310,6 +310,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
   const names = new Set<string>();
   const cases: {
     callback: string;
+    isAsync: boolean;
     setup: readonly string[];
     rows: string[][];
     proof: ReturnType<typeof proofFor> & { rows?: number };
@@ -383,7 +384,6 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
         args.length !== 2 ||
         title?.type !== "StringLiteral" ||
         body?.type !== "ArrowFunctionExpression" ||
-        body.async ||
         body.body.type !== "BlockStatement" ||
         body.start == null ||
         body.end == null
@@ -391,6 +391,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
         throw new Error(`Unsupported pure-suite callback in ${path}`);
       }
       if (callee.type === "Identifier" && callee.name === "describe" && !body.params.length) {
+        if (body.async) throw new Error(`Unsupported asynchronous pure-suite setup in ${path}`);
         collect(body.body.body, [...suites, title.value], setup, constants);
         continue;
       }
@@ -447,6 +448,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
       const proof = proofFor(path, sha256, text, name, statement.expression);
       cases.push({
         callback,
+        isAsync: body.async,
         setup: [...setup],
         rows,
         proof: callee.type === "Identifier" ? proof : { ...proof, rows: rows.length },
@@ -464,20 +466,36 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
     loader: "ts",
     sourcefile: path,
   });
+  function callbacksFor(bindings: Bindings) {
+    const values = Object.entries(bindings);
+    const bind = new Function(
+      ...values.map(([key]) => key),
+      `"use strict"; ${code}\nreturn pinnedCases;`,
+    ) as (
+      ...input: unknown[]
+    ) => { callback: (...args: unknown[]) => unknown; rows: unknown[][] }[];
+    return bind(...values.map(([, value]) => value));
+  }
   return {
     inputs: [...inputs],
     run(bindings: Bindings, options: { record?: boolean } = {}) {
-      const values = Object.entries(bindings);
-      const bind = new Function(
-        ...values.map(([key]) => key),
-        `"use strict"; ${code}\nreturn pinnedCases;`,
-      ) as (...input: unknown[]) => { callback: (...args: unknown[]) => void; rows: unknown[][] }[];
-      const callbacks = bind(...values.map(([, value]) => value));
+      if (cases.some(({ isAsync }) => isAsync)) {
+        throw new Error(`The pinned suite at ${path} requires asynchronous replay`);
+      }
+      const callbacks = callbacksFor(bindings);
       cases.forEach(({ proof }, index) => {
         const { callback, rows } = callbacks[index]!;
         for (const row of rows) callback(...row);
         if (options.record !== false) recordPinnedTest(proof);
       });
+    },
+    async runAsync(bindings: Bindings, options: { record?: boolean } = {}) {
+      const callbacks = callbacksFor(bindings);
+      for (const [index, { proof }] of cases.entries()) {
+        const { callback, rows } = callbacks[index]!;
+        for (const row of rows) await callback(...row);
+        if (options.record !== false) recordPinnedTest(proof);
+      }
     },
   };
 }

@@ -214,3 +214,106 @@ compatScenario(
     };
   },
 );
+
+compatScenario(
+  "SSO authorization preserves provider query text and validates added parameters",
+  async (ctx) => {
+    const actor = ctx.actor();
+    const control = (input: Record<string, unknown>) =>
+      actor.fetch(`${ctx.baseURL}/__test/server-api/sso`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+    const owner = await control({
+      action: "signup",
+      body: {
+        email: ctx.uniqueEmail("sso-query-owner"),
+        name: "Query owner",
+        password: "password123",
+      },
+    });
+    expect(owner.status).toBe(200);
+    const cookie = owner.headers
+      .getSetCookie()
+      .filter((raw) => Boolean(Cookie.parse(raw)?.value))
+      .map((raw) => raw.split(";")[0])
+      .join("; ");
+    const providerId = "authorization-query";
+    const registration = await control({
+      headers: { cookie },
+      body: {
+        providerId,
+        issuer: "https://idp.example.com",
+        domain: "company.com",
+        oidcConfig: {
+          clientId: "enterprise-client",
+          clientSecret: "stored-secret",
+          skipDiscovery: true,
+          pkce: true,
+          authorizationEndpoint:
+            "https://idp.example.com/authorize?tenant=example%20team&&mode=~&prompt=none&client_id=outdated&state=outdated",
+          tokenEndpoint: "https://idp.example.com/token",
+          jwksEndpoint: "https://idp.example.com/jwks",
+        },
+      },
+    });
+    expect(registration.status).toBe(200);
+    const signIn = (overrides: Record<string, unknown>) =>
+      control({
+        action: "sign-in",
+        body: { providerId, callbackURL: `${ctx.baseURL}/complete`, ...overrides },
+      });
+    const accepted = await signIn({
+      scopes: [],
+      loginHint: "old-login@example.test",
+      additionalParams: {
+        prompt: "select_account",
+        login_hint: "new-login@example.test",
+        login_context: "project + billing",
+      },
+    });
+    expect(accepted.status).toBe(200);
+    const url = new URL((await accepted.json()).url);
+    expect(url.search).toMatch(/^\?tenant=example%20team&&mode=~&response_type=code&/);
+    expect(url.searchParams.getAll("client_id")).toEqual(["enterprise-client"]);
+    expect(url.searchParams.getAll("state")).toEqual([expect.stringMatching(/^.{32}$/)]);
+    expect(url.searchParams.get("state")).not.toBe("outdated");
+    expect(url.searchParams.get("redirect_uri")).toBe(
+      `${ctx.baseURL}/api/auth/sso/callback/${providerId}`,
+    );
+    expect(url.searchParams.has("scope")).toBe(false);
+    expect(url.searchParams.getAll("prompt")).toEqual(["select_account"]);
+    expect(url.searchParams.get("login_hint")).toBe("new-login@example.test");
+    expect(url.searchParams.get("login_context")).toBe("project + billing");
+
+    const invalid = [
+      [
+        { additionalParams: { nonce: "custom" } },
+        "[body.additionalParams] additionalParams cannot include reserved OAuth parameters: state, client_id, redirect_uri, response_type, code_challenge, code_challenge_method, nonce, scope",
+      ],
+      [
+        { additionalParams: { prompt: 1 } },
+        "[body.additionalParams.prompt] Invalid input: expected string, received number",
+      ],
+      [
+        { additionalParams: ["select_account"] },
+        "[body.additionalParams] Invalid input: expected record, received array",
+      ],
+      [
+        { scopes: ["openid", 5] },
+        "[body.scopes.1] Invalid input: expected string, received number",
+      ],
+    ] as const;
+    for (const [body, message] of invalid) {
+      const denied = await signIn(body);
+      expect(denied.status).toBe(400);
+      expect(await denied.json()).toEqual({ code: "VALIDATION_ERROR", message });
+      expect(denied.headers.getSetCookie()).toEqual([]);
+    }
+    return [...url.searchParams].map(([name, value]) => [
+      name,
+      ["state", "code_challenge"].includes(name) ? "present" : value.replace(ctx.baseURL, ""),
+    ]);
+  },
+);
