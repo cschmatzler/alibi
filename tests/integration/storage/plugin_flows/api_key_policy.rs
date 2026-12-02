@@ -2310,12 +2310,12 @@ async fn api_key_start_bytes_through_update<B: Backend>(db: Db) -> TestResult {
     let issued = body(&created);
     let id = issued["id"].as_str().unwrap();
     let start = issued["start"].clone();
-    assert!(start.is_string());
+    assert_eq!(start, "\u{FFFD}");
     assert_eq!(
         db.text("SELECT HEX(\"start\") FROM \"apikey\" WHERE id=$1", &[id])
             .await?
             .as_deref(),
-        Some("EDA0BD")
+        Some("EFBFBD")
     );
     assert_eq!(
         db.text(
@@ -2361,7 +2361,7 @@ async fn api_key_start_bytes_through_update<B: Backend>(db: Db) -> TestResult {
         db.text("SELECT HEX(\"start\") FROM \"apikey\" WHERE id=$1", &[id])
             .await?
             .as_deref(),
-        Some("EDA0BD")
+        Some("EFBFBD")
     );
     assert_eq!(
         db.text(
@@ -2371,6 +2371,32 @@ async fn api_key_start_bytes_through_update<B: Backend>(db: Db) -> TestResult {
         .await?
         .as_deref(),
         Some("text")
+    );
+    _ = db
+        .execute(
+            "UPDATE \"apikey\" SET \"start\" = CAST(X'EDA0BD' AS TEXT) WHERE id=$1",
+            &[id],
+        )
+        .await?;
+    let mut get = request("/api-key/get", None, &cookies(&owner));
+    get.set_query_pairs([("id", id)]);
+    assert_eq!(body(&call(&auth, get, 200).await)["start"], "\u{FFFD}\u{FFFD}\u{FFFD}");
+    let legacy = call(
+        &auth,
+        request(
+            "/api-key/update",
+            Some(json!({"keyId":id,"name":"Legacy"})),
+            &cookies(&owner),
+        ),
+        200,
+    )
+    .await;
+    assert_eq!(body(&legacy)["start"], "\u{FFFD}\u{FFFD}\u{FFFD}");
+    assert_eq!(
+        db.text("SELECT HEX(\"start\") FROM \"apikey\" WHERE id=$1", &[id])
+            .await?
+            .as_deref(),
+        Some("EDA0BD")
     );
     assert_eq!(db.count("apikey").await?, 1);
     authenticated(&auth, &cookies(&owner), "start-bytes@example.test").await;
