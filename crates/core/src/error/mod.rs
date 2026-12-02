@@ -164,15 +164,25 @@ impl AuthError {
         while let Self::CallbackFailure(wrapped) = error {
             error = wrapped;
         }
-        let Self::Database(DatabaseError::Constraint(message)) = error else {
+        let Self::Database(database) = error else {
             return false;
         };
-        let message = message.to_ascii_lowercase();
-        message.contains("unique constraint")
-            || message.contains("unique key constraint")
-            || message.contains("duplicate entry")
-            || message.contains("duplicate key")
-            || message.contains("e11000")
+        let mut error = database;
+        while let DatabaseError::RetryableTransaction { error: inner, .. } = error {
+            error = inner;
+        }
+        match error {
+            DatabaseError::DriverConstraint { unique, .. } => *unique,
+            DatabaseError::Constraint(message) => {
+                let message = message.to_ascii_lowercase();
+                message.contains("unique constraint")
+                    || message.contains("unique key constraint")
+                    || message.contains("duplicate entry")
+                    || message.contains("duplicate key")
+                    || message.contains("e11000")
+            }
+            _ => false,
+        }
     }
 
     /// HTTP status code for this error.
@@ -424,6 +434,10 @@ pub enum DatabaseError {
     #[error("Constraint violation: {0}")]
     Constraint(String),
 
+    /// A native driver classified the constraint independently of the diagnostic text.
+    #[error("Constraint violation: {message}")]
+    DriverConstraint { message: String, unique: bool },
+
     #[error("Transaction error: {0}")]
     Transaction(String),
 
@@ -499,6 +513,22 @@ where
 // LCOV_EXCL_START
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn driver_constraint_classification_takes_precedence_over_the_message() {
+        use super::{AuthError, DatabaseError};
+
+        let recognized = AuthError::Database(DatabaseError::DriverConstraint {
+            message: "La clave ya existe".into(),
+            unique: true,
+        });
+        let foreign_key = AuthError::Database(DatabaseError::DriverConstraint {
+            message: "insert on table \"duplicate key\" violates foreign key constraint".into(),
+            unique: false,
+        });
+        assert!(recognized.is_unique_violation());
+        assert!(!AuthError::CallbackFailure(Box::new(foreign_key)).is_unique_violation());
+    }
+
     use super::*;
 
     // Rust-specific surface: `AuthError` and Rust-side response/error conversion behavior are public Rust library APIs with no direct TS analogue.

@@ -99,11 +99,20 @@ fn connection_error(error: impl std::fmt::Display) -> AuthError {
 }
 
 fn query_error(error: tiberius::error::Error) -> AuthError {
-    if matches!(error.code(), Some(547 | 2601 | 2627)) {
-        DatabaseError::Constraint(error.to_string()).into()
-    } else {
-        DatabaseError::Query(error.to_string()).into()
+    let code = error.code();
+    let message = error.to_string();
+    match code {
+        Some(2601 | 2627) => DatabaseError::DriverConstraint {
+            message,
+            unique: true,
+        },
+        Some(547) => DatabaseError::DriverConstraint {
+            message,
+            unique: false,
+        },
+        _ => DatabaseError::Query(message),
     }
+    .into()
 }
 
 async fn lock_transaction_resource(

@@ -630,7 +630,7 @@ use alibi_core::{
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use scoped_connection::{ScopedConnection, ScopedTransaction};
-use sea_orm::{DatabaseConnection, DbErr, EntityTrait, SqlErr, TransactionTrait};
+use sea_orm::{DatabaseConnection, DbErr, EntityTrait, RuntimeErr, SqlErr, TransactionTrait};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -1772,13 +1772,30 @@ where
     reason = "Result::map_err transfers ownership to this error-boundary adapter"
 )]
 pub(crate) fn map_db_err(err: DbErr) -> AuthError {
-    match err.sql_err() {
-        Some(
-            SqlErr::UniqueConstraintViolation(message)
-            | SqlErr::ForeignKeyConstraintViolation(message),
-        ) => AuthError::Database(DatabaseError::Constraint(message)),
-        Some(_) | None => AuthError::Database(DatabaseError::Query(err.to_string())),
-    }
+    let constraint = match err.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(message)) => Some((message, true)),
+        Some(SqlErr::ForeignKeyConstraintViolation(message)) => Some((message, false)),
+        _ => match &err {
+            DbErr::Exec(RuntimeErr::SqlxError(driver)) | DbErr::Query(RuntimeErr::SqlxError(driver)) => {
+                driver
+                    .as_database_error()
+                    .filter(|database| {
+                        database
+                            .try_downcast_ref::<sea_orm::sqlx::sqlite::SqliteError>()
+                            .is_some()
+                            && database.code().as_deref() == Some("2579")
+                    })
+                    .map(|database| (database.message().to_owned(), true))
+            }
+            _ => None,
+        },
+    };
+    constraint
+        .map_or_else(
+            || DatabaseError::Query(err.to_string()),
+            |(message, unique)| DatabaseError::DriverConstraint { message, unique },
+        )
+        .into()
 }
 
 /// Preserve backend validation of raw numeric `LIMIT`/`OFFSET` values.
@@ -1885,3 +1902,22 @@ mod scim_projection;
 mod scim_user_create;
 mod scim_user_replace;
 mod scim_users;
+
+#[cfg(test)]
+mod error_tests {
+    use super::map_db_err;
+    use sea_orm::{ConnectionTrait, Database};
+
+    #[tokio::test]
+    async fn sqlite_rowid_collision_is_a_unique_violation() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        _ = db
+            .execute_unprepared("CREATE TABLE fixture (value TEXT)")
+            .await
+            .unwrap();
+        let insert = "INSERT INTO fixture (rowid) VALUES (1)";
+        _ = db.execute_unprepared(insert).await.unwrap();
+        let error = db.execute_unprepared(insert).await.unwrap_err();
+        assert!(map_db_err(error).is_unique_violation());
+    }
+}
