@@ -2,15 +2,14 @@ use super::{COLUMNS, MssqlStore, sso_column_key};
 use crate::mssql::{
     MssqlConnection,
     migrations::{
+        fields::{column_default, column_definition},
         mapping::{ColumnLayout, MigrationTable, execute, find_table, valid_identifier},
         quote_identifier as quote, require_empty_for_column,
     },
 };
 use alibi_core::{
     AuthError, AuthResult,
-    field_policy::{FieldConfig, FieldDefault},
-    store::{SsoFieldType, sso_field_column, validate_sso_fields},
-    utils::json::JsValue,
+    store::{sso_field_column, validate_sso_fields},
 };
 use std::collections::HashSet;
 
@@ -98,8 +97,12 @@ impl MssqlStore {
                 definitions.push(format!("{} {definition}", quote(column)));
             }
             for (name, field) in extensions {
-                let default = extension_default(field, false)?;
-                definitions.push(extension_definition(name, field, default.as_deref()));
+                let default = column_default(field, false)?;
+                definitions.push(column_definition(
+                    sso_field_column(name, field),
+                    field,
+                    default.as_deref(),
+                ));
             }
             execute(
                 connection,
@@ -163,7 +166,7 @@ impl MssqlStore {
             if mapped.names.contains(&column.to_lowercase()) {
                 continue;
             }
-            let default = extension_default(field, true)?;
+            let default = column_default(field, true)?;
             if field.required && default.is_none() {
                 require_empty_for_column(
                     connection,
@@ -174,7 +177,8 @@ impl MssqlStore {
                 )
                 .await?;
             }
-            let definition = extension_definition(name, field, default.as_deref());
+            let definition =
+                column_definition(sso_field_column(name, field), field, default.as_deref());
             execute(
                 connection,
                 format!("ALTER TABLE {table_sql} ADD {definition}"),
@@ -220,42 +224,4 @@ fn active_columns(domain_verification: bool) -> impl Iterator<Item = &'static st
         .iter()
         .copied()
         .filter(move |name| domain_verification || *name != "domainVerified")
-}
-
-fn extension_definition(name: &str, field: &FieldConfig, default: Option<&str>) -> String {
-    let column = quote(sso_field_column(name, field));
-    let ty = match SsoFieldType::from_config(field) {
-        SsoFieldType::String | SsoFieldType::Json => "varchar(8000)",
-        SsoFieldType::Boolean => "smallint",
-        SsoFieldType::Number => "integer",
-        SsoFieldType::Date => "datetime2(3)",
-    };
-    let nullable = if field.required { "NOT NULL" } else { "NULL" };
-    let mut definition = format!("{column} {ty} {nullable}");
-    if let Some(default) = default {
-        definition.push_str(" DEFAULT ");
-        definition.push_str(default);
-    }
-    definition
-}
-
-fn extension_default(field: &FieldConfig, upgrade: bool) -> AuthResult<Option<String>> {
-    let kind = SsoFieldType::from_config(field);
-    Ok(match (kind, &field.default) {
-        (SsoFieldType::Date, Some(FieldDefault::Callback(_))) => Some("CURRENT_TIMESTAMP".into()),
-        (_, Some(FieldDefault::Value(value))) if upgrade => match (kind, value) {
-            (SsoFieldType::Boolean, JsValue::Bool(value)) => Some(u8::from(*value).to_string()),
-            (SsoFieldType::Number, JsValue::Number(value)) if value.is_finite() => {
-                Some(value.to_string())
-            }
-            (SsoFieldType::String, JsValue::String(value)) => {
-                let value = value
-                    .to_utf8()
-                    .map_err(|_| AuthError::config("Invalid SQL Server SSO string default"))?;
-                Some(format!("N'{}'", value.replace('\'', "''")))
-            }
-            _ => None,
-        },
-        _ => None,
-    })
 }

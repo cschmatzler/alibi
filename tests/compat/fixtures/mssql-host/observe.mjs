@@ -58,6 +58,101 @@ async function observeSchema(schema) {
   return { defaultSchema, tables, findings };
 }
 
+async function observeCoreFields() {
+  const schema = await getMssqlSchema(db);
+  const names = {
+    user: "sourceConfiguredCoreUser", session: "sourceConfiguredCoreSession",
+    account: "sourceConfiguredCoreAccount", verification: "sourceConfiguredCoreVerification",
+  };
+  const options = (upgrade, unsafe = false) => ({
+    baseURL: "http://fixture.example.test",
+    database: { type: "mssql", db, transaction: true },
+    secret: "local-sql-server-parity-secret-for-verification",
+    logger: { disabled: true },
+    advanced: { database: { generateId: "uuid" } },
+    user: { modelName: names.user, additionalFields: {
+      enabled: {
+        type: "boolean", required: false, fieldName: "fixture enabled", defaultValue: true,
+        transform: { output: (value) => {
+          if (value != null && typeof value !== "number") throw new Error("Expected a numeric boolean cell");
+          return value === 0 ? 2 : value;
+        } },
+      },
+      ...(upgrade && { note: { type: "string", required: true, fieldName: "fixture_note", defaultValue: "owner's note" } }),
+      ...(unsafe && { cannotBackfill: { type: "string", required: true } }),
+    } },
+    session: { modelName: names.session, additionalFields: {
+      tags: {
+        type: "string[]", required: false, fieldName: "fixture_tags", defaultValue: ["browser"],
+        transform: { output: (value) => {
+          if (typeof value !== "string") throw new Error("Expected a SQL Server array cell");
+          return value;
+        } },
+      },
+      markedAt: {
+        type: "date", required: false, fieldName: "fixture_marked_at",
+        defaultValue: () => new Date("2026-02-03T04:05:06.789Z"),
+      },
+    } },
+    account: { modelName: names.account, additionalFields: {
+      settings: { type: "json", required: false, fieldName: "fixture_settings", defaultValue: { region: "west" } },
+    } },
+    verification: { modelName: names.verification },
+  });
+  const layout = async () => {
+    const tables = await db.introspection.getTables();
+    return Object.fromEntries(["user", "session", "account"].map((model) => {
+      const { columns } = tables.find((row) => row.name === names[model] && row.schema === schema);
+      return [model, Object.fromEntries(columns.filter(({ name }) => name.startsWith("fixture"))
+        .map(({ name, dataType, isNullable, hasDefaultValue }) => [name, [dataType, isNullable, hasDefaultValue]]))];
+    }));
+  };
+  const oldId = "source-configured-core-legacy";
+  try {
+    await (await getMigrations(options(false))).runMigrations();
+    const fresh = await layout();
+    await db.insertInto(names.user).values({
+      id: oldId, name: "Retained user", email: "legacy-core-fields@example.test", emailVerified: 0,
+    }).execute();
+    let unsafeRejected = false;
+    try {
+      await getMigrations(options(true, true));
+    } catch (error) {
+      unsafeRejected = String(error.message).includes("cannotBackfill");
+    }
+    await (await getMigrations(options(true))).runMigrations();
+    const upgraded = await layout();
+    await db.schema.alterTable(names.user).addColumn("enabled", "smallint", (column) => column.defaultTo(0)).execute();
+    const { adapter } = await betterAuth(options(true)).$context;
+    const retained = await adapter.findOne({ model: "user", where: [{ field: "id", value: oldId }] });
+    const user = await adapter.create({
+      model: "user", data: { name: "Configured fields", email: "source-core-fields@example.test", emailVerified: false },
+    });
+    const disabled = await adapter.update({
+      model: "user", where: [{ field: "id", value: user.id }], update: { enabled: false },
+    });
+    const session = await adapter.create({
+      model: "session",
+      data: {
+        token: "source-core-fields-session", userId: user.id,
+        expiresAt: new Date(Date.now() + 3_600_000), updatedAt: new Date(),
+      },
+    });
+    const account = await adapter.create({
+      model: "account",
+      data: { userId: user.id, accountId: "source-core-fields-account", providerId: "fixture", updatedAt: new Date() },
+    });
+    return {
+      fresh, upgraded, backfilled: retained.note, enabled: user.enabled, disabled: disabled.enabled,
+      newNote: user.note, tags: session.tags, markedAt: session.markedAt, settings: account.settings, unsafeRejected,
+    };
+  } finally {
+    for (const model of ["account", "session", "verification", "user"]) {
+      await db.withSchema(schema).schema.dropTable(names[model]).ifExists().execute();
+    }
+  }
+}
+
 async function observeVerification() {
   const { adapter, internalAdapter } = await betterAuth({
     baseURL: "http://fixture.example.test",
@@ -603,6 +698,7 @@ async function observeSsoMigration() {
 
 try {
   const observed = mode === "verification" ? await observeVerification()
+    : mode === "core-fields" ? await observeCoreFields()
     : mode === "organization" ? await observeOrganization()
     : mode === "organization-joins" ? await observeOrganizationJoins()
     : mode === "api-key" ? await observeApiKey()

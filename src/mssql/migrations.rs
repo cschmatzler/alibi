@@ -1,3 +1,5 @@
+mod core;
+pub(super) mod fields;
 pub(super) mod mapping;
 
 use super::{

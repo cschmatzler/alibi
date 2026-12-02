@@ -254,6 +254,22 @@ pub async fn prepare_sso_field_bindings(
     create: bool,
     json_text: bool,
 ) -> AuthResult<crate::field_policy::FieldValues> {
+    prepare_sso_field_bindings_with_storage(
+        fields,
+        input,
+        create,
+        crate::field_policy::AdapterFieldStorage::with_native_json(!json_text),
+    )
+    .await
+}
+
+/// Prepare provider inputs for the physical adapter's declared storage.
+pub async fn prepare_sso_field_bindings_with_storage(
+    fields: &crate::field_policy::SessionFields,
+    input: &serde_json::Map<String, serde_json::Value>,
+    create: bool,
+    storage: crate::field_policy::AdapterFieldStorage,
+) -> AuthResult<crate::field_policy::FieldValues> {
     let policy = crate::field_policy::SessionAdapterFields(std::sync::Arc::new(fields.0.clone()));
     let mut values: crate::field_policy::FieldValues = input
         .iter()
@@ -265,11 +281,9 @@ pub async fn prepare_sso_field_bindings(
         })
         .collect();
     policy.attach(&mut values, create);
-    if json_text {
-        values.apply_adapter_transforms_with_json_text().await?;
-    } else {
-        values.apply_adapter_transforms_async().await?;
-    }
+    values
+        .apply_adapter_transforms_with_storage(storage)
+        .await?;
     Ok(values)
 }
 /// Resolve application output callbacks on the actual stored provider projection.
@@ -287,14 +301,28 @@ pub async fn project_sso_provider(
 /// Project the fields supplied by the adapter before application callbacks run.
 pub async fn project_sso_native_provider(
     fields: &crate::field_policy::SessionFields,
-    mut provider: SsoProvider,
+    provider: SsoProvider,
     values: crate::utils::json::JsObject,
     supports_json: bool,
 ) -> AuthResult<SsoProvider> {
+    project_sso_native_provider_with_storage(
+        fields,
+        provider,
+        values,
+        crate::field_policy::AdapterFieldStorage::with_native_json(supports_json),
+    )
+    .await
+}
+
+/// Project stored provider fields and normalize the physical column encodings.
+pub async fn project_sso_native_provider_with_storage(
+    fields: &crate::field_policy::SessionFields,
+    mut provider: SsoProvider,
+    values: crate::utils::json::JsObject,
+    storage: crate::field_policy::AdapterFieldStorage,
+) -> AuthResult<SsoProvider> {
     let policy = crate::field_policy::SessionAdapterFields(std::sync::Arc::new(fields.0.clone()));
-    let output = policy
-        .output_with_json_support(values, supports_json)
-        .await?;
+    let output = policy.output_with_storage(values, storage).await?;
     provider.additional_fields = output.to_field_output()?;
     // The reference normalizes database date strings after output transforms.
     for (name, field) in &fields.0 {

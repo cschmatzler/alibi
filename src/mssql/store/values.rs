@@ -1,19 +1,26 @@
 use crate::mssql::query_error;
 use alibi_core::{
     AuthError, AuthResult, DatabaseError,
-    field_policy::FieldValues,
+    field_policy::{AdapterFieldStorage, FieldValues},
     utils::json::{JsObject, JsValue},
 };
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
 use tiberius::{ColumnData, FromSql, Row, ToSql};
 
-pub(super) fn required<'r, T: FromSql<'r>>(row: &'r Row, column: &str) -> AuthResult<T> {
+pub(super) const FIELD_STORAGE: AdapterFieldStorage = AdapterFieldStorage {
+    native_json: false,
+    native_arrays: false,
+    native_dates: false,
+    native_booleans: false,
+};
+
+pub(in crate::mssql) fn required<'r, T: FromSql<'r>>(row: &'r Row, column: &str) -> AuthResult<T> {
     row.try_get(column)
         .map_err(query_error)?
         .ok_or_else(|| DatabaseError::Query(format!("SQL Server record omitted {column}")).into())
 }
 
-pub(super) fn optional_text(row: &Row, column: &str) -> AuthResult<Option<String>> {
+pub(in crate::mssql) fn optional_text(row: &Row, column: &str) -> AuthResult<Option<String>> {
     Ok(row
         .try_get::<&str, _>(column)
         .map_err(query_error)?
@@ -191,7 +198,9 @@ impl Bindings {
     }
 
     pub(super) async fn apply(&mut self, fields: &mut FieldValues) -> AuthResult<()> {
-        fields.apply_adapter_transforms_with_json_text().await?;
+        fields
+            .apply_adapter_transforms_with_storage(FIELD_STORAGE)
+            .await?;
         for (name, value) in fields.iter() {
             self.native(fields.binding_name(name), value)?;
         }

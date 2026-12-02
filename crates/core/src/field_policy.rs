@@ -490,24 +490,40 @@ impl FieldValues {
     /// Run input callbacks, then bind object-valued JSON according to an adapter
     /// that stores JSON as text. Callbacks always receive the native value.
     pub async fn apply_adapter_transforms_with_json_text(&mut self) -> AuthResult<()> {
+        self.apply_adapter_transforms_with_storage(AdapterFieldStorage::with_native_json(false))
+            .await
+    }
+
+    /// Run adapter input transforms before encoding fields for their storage types.
+    pub async fn apply_adapter_transforms_with_storage(
+        &mut self,
+        storage: AdapterFieldStorage,
+    ) -> AuthResult<()> {
         let fields = self.adapter_fields.clone();
         self.apply_adapter_transforms_async().await?;
         let Some(fields) = fields else {
             return Ok(());
         };
         for (name, field) in &*fields {
-            if field.schema.get("type").and_then(Value::as_str) != Some("json") {
+            let Some(value) = self.values.get_mut(name) else {
                 continue;
-            }
-            if let Some(
-                value @ (JsValue::Null
-                | JsValue::Array(_)
-                | JsValue::Object(_)
-                | JsValue::Date(_)
-                | JsValue::DateReference(_)),
-            ) = self.values.get_mut(name)
-                && let Some(bytes) = crate::utils::json::stringify(value)?
-            {
+            };
+            let field_type = field.schema.get("type").and_then(Value::as_str);
+            let encode = match field_type {
+                Some("json") if !storage.native_json => matches!(
+                    value,
+                    JsValue::Null
+                        | JsValue::Array(_)
+                        | JsValue::Object(_)
+                        | JsValue::Date(_)
+                        | JsValue::DateReference(_)
+                ),
+                Some("string[]" | "number[]") if !storage.native_arrays => {
+                    matches!(value, JsValue::Array(_))
+                }
+                _ => false,
+            };
+            if encode && let Some(bytes) = crate::utils::json::stringify(value)? {
                 let text = String::from_utf8(bytes)
                     .map_err(|error| AuthError::internal(error.to_string()))?;
                 *value = JsValue::String(text.into());
@@ -655,6 +671,27 @@ impl<'de> serde::Deserialize<'de> for FieldValues {
 pub type FieldOutput = serde_json::Map<String, Value>;
 
 pub type FieldConfigs = IndexMap<String, FieldConfig>;
+
+/// Native additional-field values supplied by the physical adapter.
+#[derive(Clone, Copy, Debug)]
+pub struct AdapterFieldStorage {
+    pub native_json: bool,
+    pub native_arrays: bool,
+    pub native_dates: bool,
+    pub native_booleans: bool,
+}
+
+impl AdapterFieldStorage {
+    #[must_use]
+    pub const fn with_native_json(native_json: bool) -> Self {
+        Self {
+            native_json,
+            native_arrays: true,
+            native_dates: true,
+            native_booleans: true,
+        }
+    }
+}
 
 pub type FieldValidator = Arc<dyn Fn(&JsValue) -> Result<JsValue, String> + Send + Sync>;
 pub type AsyncFieldValidator = Arc<
@@ -1037,14 +1074,14 @@ impl SessionAdapterFields {
         canonical: JsValue,
         mut additional: crate::utils::json::JsObject,
         base: JsValue,
-        supports_json: bool,
+        storage: AdapterFieldStorage,
     ) -> AuthResult<AdapterOutput> {
         let (JsValue::Object(mut canonical), JsValue::Object(mut base)) = (canonical, base) else {
             return Err(AuthError::internal("Adapter output must be an object"));
         };
-        if !supports_json {
+        if !storage.native_json || !storage.native_arrays {
             for (name, field) in &*self.0 {
-                if field.schema.get("type").and_then(Value::as_str) == Some("json") {
+                if needs_json_parse(field, storage) {
                     // A retained logical model snapshot is not a physical SQLite cell.
                     // Leave the exact cell in place until after transform.output.
                     if additional.contains_key(name)
@@ -1074,19 +1111,8 @@ impl SessionAdapterFields {
             _ = base.shift_remove(name);
         }
         let mut output = AdapterOutput::from_js_values(base);
-        output.extend(
-            self.output_with_json_support(additional, supports_json)
-                .await?,
-        );
+        output.extend(self.output_with_storage(additional, storage).await?);
         Ok(output)
-    }
-
-    /// Transform only declared additional fields, retaining their omission.
-    pub(crate) async fn output(
-        &self,
-        values: crate::utils::json::JsObject,
-    ) -> AuthResult<AdapterOutput> {
-        self.output_with_json_support(values, true).await
     }
 
     pub(crate) fn exact_json_fields(&self) -> std::collections::BTreeSet<String> {
@@ -1100,21 +1126,18 @@ impl SessionAdapterFields {
             .collect()
     }
 
-    pub(crate) async fn output_with_json_support(
+    pub(crate) async fn output_with_storage(
         &self,
         values: crate::utils::json::JsObject,
-        supports_json: bool,
+        storage: AdapterFieldStorage,
     ) -> AuthResult<AdapterOutput> {
         let mut output = AdapterOutput::default();
         for (name, field) in &*self.0 {
-            let value = values
-                .get(name)
-                .or_else(|| {
-                    field
-                        .field_name
-                        .as_ref()
-                        .and_then(|physical| values.get(physical))
-                })
+            let value = field
+                .field_name
+                .as_ref()
+                .and_then(|physical| values.get(physical))
+                .or_else(|| values.get(name))
                 .cloned()
                 .filter(|value| !value.is_undefined());
             let value = if let Some(transform) = &field.output_transform {
@@ -1125,19 +1148,35 @@ impl SessionAdapterFields {
             } else {
                 value
             };
-            let value = if !supports_json
-                && field.schema.get("type").and_then(Value::as_str) == Some("json")
-            {
-                value.map(|value| match value {
-                    JsValue::String(text) => crate::utils::json::parse_adapter_string(&text),
-                    value => value,
-                })
-            } else {
-                value
-            };
+            let field_type = field.schema.get("type").and_then(Value::as_str);
+            let value = value.map(|value| match value {
+                JsValue::String(text) if needs_json_parse(field, storage) => {
+                    crate::utils::json::parse_adapter_string(&text)
+                }
+                JsValue::String(text) if !storage.native_dates && field_type == Some("date") => {
+                    text.as_str()
+                        .and_then(crate::utils::datetime::parse_date_millis)
+                        .and_then(chrono::DateTime::from_timestamp_millis)
+                        .map_or(JsValue::Null, JsValue::Date)
+                }
+                JsValue::Number(number)
+                    if !storage.native_booleans && field_type == Some("boolean") =>
+                {
+                    JsValue::Bool(number == 1.0)
+                }
+                value => value,
+            });
             output.insert(name.clone(), value);
         }
         Ok(output)
+    }
+}
+
+fn needs_json_parse(field: &FieldConfig, storage: AdapterFieldStorage) -> bool {
+    match field.schema.get("type").and_then(Value::as_str) {
+        Some("json") => !storage.native_json,
+        Some("string[]" | "number[]") => !storage.native_arrays,
+        _ => false,
     }
 }
 

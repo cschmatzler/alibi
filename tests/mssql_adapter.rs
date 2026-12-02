@@ -205,10 +205,28 @@ async fn sql_server_catalog_matches_kysely_and_transactions_commit_or_rollback()
     Ok(())
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires a disposable SQL Server schema without existing auth tables"]
-async fn sql_server_core_schema_and_verification_generations()
--> Result<(), Box<dyn std::error::Error>> {
+fn sql_server_core_schema_and_verification_generations() -> Result<(), Box<dyn std::error::Error>> {
+    // The full adapter fixture executes several large debug-build futures.
+    let fixture = std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())?;
+            runtime
+                .block_on(exercise_sql_server_core_and_plugins())
+                .map_err(|error| error.to_string())
+        })?;
+    match fixture.join() {
+        Ok(result) => Ok(result?),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error::Error>> {
     let database = database()?;
     let schema = database.default_schema().await?;
     let core_tables = [
@@ -265,9 +283,12 @@ async fn sql_server_core_schema_and_verification_generations()
             store.check_schema().await,
             Err(AuthError::SchemaMismatch(_))
         ));
-        let (first, second) = tokio::join!(database.migrate_core(), database.migrate_core());
+        let configured = MssqlStore::new(core_field_fixture(false), database.clone());
+        let (first, second) = tokio::join!(configured.migrate_core(), configured.migrate_core());
         first?;
         second?;
+        configured.check_schema().await?;
+        let fresh_fields = core_fixture_layout(&database).await?;
         store.check_schema().await?;
         store.migrate_jwt().await?;
         store.migrate_passkey().await?;
@@ -346,22 +367,26 @@ async fn sql_server_core_schema_and_verification_generations()
         let [first, second] = reservations;
         assert_ne!(first, second);
         let (owner, user) = exercise_users(&store).await?;
+        assert_eq!(
+            Box::pin(exercise_configured_core(&database, &owner, fresh_fields)).await?,
+            reference("core-fields").await?,
+        );
         exercise_plugin_records(&store, &owner, expiry).await?;
         exercise_mapped_two_factor(&store, &owner).await?;
         assert_eq!(
-            exercise_organization_records(&store, &owner, expiry).await?,
+            Box::pin(exercise_organization_records(&store, &owner, expiry)).await?,
             reference("organization").await?,
         );
         assert_eq!(
-            exercise_organization_joins(&store).await?,
+            Box::pin(exercise_organization_joins(&store)).await?,
             reference("organization-joins").await?,
         );
         assert_eq!(
-            exercise_api_key_records(&store, &owner).await?,
-            reference("api-key").await?,
+            JsValue::from(exercise_api_key_records(&store, &owner).await?),
+            JsValue::from(reference("api-key").await?),
         );
         assert_eq!(
-            exercise_mapped_sso(&store, &database, &owner).await?,
+            Box::pin(exercise_mapped_sso(&store, &database, &owner)).await?,
             reference("sso-migration").await?,
         );
         exercise_sso_records(&store, &owner).await?;
@@ -371,19 +396,19 @@ async fn sql_server_core_schema_and_verification_generations()
             reference("oauth-references").await?,
         );
         assert_eq!(
-            exercise_oauth_provider(&store, expiry).await?,
+            Box::pin(exercise_oauth_provider(&store, expiry)).await?,
             reference("oauth-provider").await?
         );
         assert_eq!(
-            exercise_http_store(&database).await?,
+            Box::pin(exercise_http_store(&database)).await?,
             reference("http").await?
         );
         assert_eq!(
-            exercise_managed_scim(&store).await?,
+            Box::pin(exercise_managed_scim(&store)).await?,
             reference("managed-scim").await?
         );
         assert_eq!(
-            exercise_scim_protocol(&database).await?,
+            Box::pin(exercise_scim_protocol(&database)).await?,
             reference("scim-protocol").await?
         );
         let observed = json!({
@@ -409,7 +434,7 @@ async fn sql_server_core_schema_and_verification_generations()
         .await?;
     }
     result?;
-    let serial = exercise_serial_plugin_schemas(&database).await;
+    let serial = Box::pin(exercise_serial_plugin_schemas(&database)).await;
     for table in [
         "ssoMappedFixture",
         "twoFactorMappedFixture",
@@ -1204,6 +1229,7 @@ async fn exercise_oauth_provider(
     let session = store
         .create_session(CreateSession {
             token: Some("rust-mssql-oauth-session".into()),
+            additional_fields: Default::default(),
             user_id: owner.id.clone(),
             expires_at: expiry,
             ip_address: None,
@@ -1413,7 +1439,7 @@ async fn exercise_mapped_sso(
     );
     let mut label = FieldConfig::new(json!({"type": "string"}))
         .field_name("display label")
-        .default_value("application default");
+        .default_value(JsValue::String("application default".into()));
     label.required = true;
     config
         .advanced
@@ -1432,7 +1458,7 @@ async fn exercise_mapped_sso(
 
     let mut note = FieldConfig::new(json!({"type": "string"}))
         .field_name("backfilledNote")
-        .default_value("it's retained");
+        .default_value(JsValue::String("it's retained".into()));
     note.required = true;
     config
         .advanced
@@ -1501,8 +1527,8 @@ async fn exercise_mapped_sso(
         .await?
         .ok_or_else(|| AuthError::internal("Expected the renamed SSO provider"))?;
     assert_eq!(
-        (swapped_row.id, swapped_row.issuer, swapped_row.domain),
-        (old.id, old.issuer, old.domain)
+        (&swapped_row.id, &swapped_row.issuer, &swapped_row.domain),
+        (&old.id, &old.issuer, &old.domain)
     );
     assert_eq!(swapped_row.domain_verified, Some(true));
     assert_eq!(swapped.count_sso_providers_by_user(owner).await?, 1);
@@ -2663,6 +2689,194 @@ async fn exercise_typed_transaction(store: &MssqlStore) -> AuthResult<()> {
         assert_eq!(publication.0.load(Ordering::SeqCst), commit);
     }
     Ok(())
+}
+
+fn core_field_fixture(upgrade: bool) -> AuthConfig {
+    use alibi::field_policy::FieldConfig;
+
+    let mut config = AuthConfig::new("local-sql-server-parity-secret-for-verification")
+        .base_url("http://fixture.example.test");
+    config.advanced.database.generate_id = Some(alibi::config::DatabaseIdStrategy::Uuid);
+    _ = config.user.additional_fields.insert(
+        "enabled".into(),
+        FieldConfig::new(json!({"type": "boolean"}))
+            .field_name("fixture enabled")
+            .default_value(JsValue::Bool(true))
+            .transform_output(|raw| async move {
+                match raw {
+                    Some(JsValue::Number(0.0)) => Ok(Some(JsValue::Number(2.0))),
+                    Some(JsValue::Number(1.0)) | Some(JsValue::Null) | None => Ok(raw),
+                    _ => Err(AuthError::internal(
+                        "Expected a native SQL Server boolean cell",
+                    )),
+                }
+            }),
+    );
+    if upgrade {
+        let mut note = FieldConfig::new(json!({"type": "string"}))
+            .field_name("fixture_note")
+            .default_value(JsValue::String("owner's note".into()));
+        note.required = true;
+        _ = config.user.additional_fields.insert("note".into(), note);
+    }
+    _ = config.session.additional_fields.insert(
+        "tags".into(),
+        FieldConfig::new(json!({"type": "string[]"}))
+            .field_name("fixture_tags")
+            .default_value(JsValue::from(json!(["browser"])))
+            .transform_output(|raw| async move {
+                assert!(matches!(raw, Some(JsValue::String(_))));
+                Ok(raw)
+            }),
+    );
+    _ = config.session.additional_fields.insert(
+        "markedAt".into(),
+        FieldConfig::new(json!({"type": "date"}))
+            .field_name("fixture_marked_at")
+            .default_callback(|| {
+                JsValue::Date(
+                    "2026-02-03T04:05:06.789Z"
+                        .parse()
+                        .expect("fixed fixture date"),
+                )
+            }),
+    );
+    _ = config.account.additional_fields.insert(
+        "settings".into(),
+        FieldConfig::new(json!({"type": "json"}))
+            .field_name("fixture_settings")
+            .default_value(JsValue::from(json!({"region":"west"}))),
+    );
+    config
+}
+
+async fn core_fixture_layout(database: &MssqlDatabase) -> AuthResult<Value> {
+    let schema = database.default_schema().await?;
+    let tables = database.tables(false).await?;
+    let mut layout = serde_json::Map::new();
+    for model in ["user", "session", "account"] {
+        let table = tables
+            .iter()
+            .find(|table| table.name == model && table.schema.as_deref() == Some(schema.as_str()))
+            .ok_or_else(|| AuthError::internal("Expected the configured core relation"))?;
+        let mut columns = serde_json::Map::new();
+        for column in &table.columns {
+            if column.name.starts_with("fixture") {
+                _ = columns.insert(
+                    column.name.clone(),
+                    json!([
+                        column.data_type,
+                        column.is_nullable,
+                        column.has_default_value
+                    ]),
+                );
+            }
+        }
+        _ = layout.insert(model.into(), Value::Object(columns));
+    }
+    Ok(Value::Object(layout))
+}
+
+async fn exercise_configured_core(
+    database: &MssqlDatabase,
+    previous_user: &str,
+    fresh: Value,
+) -> AuthResult<Value> {
+    let config = core_field_fixture(true);
+    let mut unsafe_config = config.clone();
+    let mut without_default = alibi::field_policy::FieldConfig::new(json!({"type": "string"}));
+    without_default.required = true;
+    _ = unsafe_config
+        .user
+        .additional_fields
+        .insert("cannotBackfill".into(), without_default);
+    let unsafe_store = MssqlStore::new(unsafe_config, database.clone());
+    let rejected = unsafe_store.migrate_core().await.unwrap_err();
+    assert!(rejected.to_string().contains("cannotBackfill"));
+    assert_eq!(core_fixture_layout(database).await?, fresh);
+
+    let store = MssqlStore::new(config.clone(), database.clone());
+    assert!(store.check_schema().await.is_err());
+    store.migrate_core().await?;
+    store.migrate_core().await?;
+    store.check_schema().await?;
+    let upgraded = core_fixture_layout(database).await?;
+    execute(
+        &mut database.connect().await?,
+        "ALTER TABLE [user] ADD [enabled] smallint NULL DEFAULT 0",
+    )
+    .await?;
+    let auth = Alibi::<MssqlSchema>::new(config)
+        .store(store)
+        .build()
+        .await?;
+    let prior = auth
+        .store()
+        .get_user_by_id_record(previous_user)
+        .await?
+        .ok_or_else(|| AuthError::internal("Expected the retained user"))?;
+    let old_output = prior.raw_snapshot().to_field_output()?;
+
+    let created = auth
+        .store()
+        .create_user_record(
+            CreateUser::new()
+                .with_name("Configured fields")
+                .with_email("core-fields@example.test"),
+        )
+        .await?;
+    let user_id = created.stored().id.clone();
+    let created_output = created.raw_snapshot().to_field_output()?;
+    let mut update = UpdateUser::default();
+    _ = update
+        .additional_fields
+        .insert("enabled".into(), JsValue::Bool(false));
+    let updated = auth.store().update_user_record(&user_id, update).await?;
+    let updated_output = updated.raw_snapshot().to_field_output()?;
+    let session = auth
+        .store()
+        .create_session_record(CreateSession {
+            token: Some("core-fields-session".into()),
+            user_id: user_id.clone(),
+            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            ip_address: None,
+            user_agent: None,
+            impersonated_by: None,
+            active_organization_id: None,
+            active_team_id: None,
+            additional_fields: Default::default(),
+        })
+        .await?;
+    let session_output = session.raw_snapshot().to_field_output()?;
+    let account = auth
+        .store()
+        .create_account_record(CreateAccount {
+            user_id,
+            account_id: "core-fields-account".into(),
+            provider_id: "fixture".into(),
+            access_token: None,
+            refresh_token: None,
+            id_token: None,
+            access_token_expires_at: None,
+            refresh_token_expires_at: None,
+            scope: None,
+            password: None,
+            additional_fields: Default::default(),
+        })
+        .await?;
+    let account_output = account.raw_snapshot().to_field_output()?;
+    Ok(json!({
+        "fresh": fresh,
+        "upgraded": upgraded,
+        "backfilled": old_output.get("note"),
+        "enabled": created_output.get("enabled"),
+        "disabled": updated_output.get("enabled"),
+        "newNote": created_output.get("note"),
+        "tags": session_output.get("tags"),
+        "markedAt": session_output.get("markedAt"),
+        "settings": account_output.get("settings"),
+        "unsafeRejected": true,
+    }))
 }
 
 async fn exercise_users(store: &MssqlStore) -> AuthResult<(String, Value)> {

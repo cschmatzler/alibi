@@ -388,14 +388,14 @@ impl MssqlRelation<'_> {
         filter: MssqlFilter<'_>,
     ) -> AuthResult<Option<Row>> {
         let delete = |destination: Option<&str>| {
-            let mut statement = Statement::new("DELETE FROM ");
+            let mut statement = Statement::new("DELETE TOP (1) FROM ");
             statement.relation(self);
             statement.sql.push_str(" OUTPUT deleted.*");
             if let Some(destination) = destination {
                 statement.sql.push_str(" INTO ");
                 statement.identifier(destination);
             }
-            self.single_row_guard(&mut statement, filter);
+            statement.filter(filter, " WHERE ");
             statement
         };
         if !["user", "oauthClient"]
@@ -407,7 +407,8 @@ impl MssqlRelation<'_> {
 
         // OAuth migration can install delete triggers on these two tables.
         // Copy the row shape without copying IDENTITY so OUTPUT can use INTO.
-        let destination = format!("#alibi_consumed_{}", uuid::Uuid::new_v4().simple());
+        let nonce = alibi_core::utils::id::generate_id(24);
+        let destination = format!("#alibi_consumed_{nonce}");
         let delete = delete(Some(&destination));
         let mut batch = Statement::new("SELECT TOP (0) [source].* INTO ");
         batch.identifier(&destination);
@@ -415,7 +416,9 @@ impl MssqlRelation<'_> {
         batch.relation(self);
         batch
             .sql
-            .push_str(" AS [source] CROSS JOIN (SELECT 1 AS [present]) AS [shape]; ");
+            .push_str(" AS [source] UNION ALL SELECT TOP (0) [source].* FROM ");
+        batch.relation(self);
+        batch.sql.push_str(" AS [source]; ");
         batch.sql.push_str(&delete.sql);
         batch.sql.push_str("; SELECT * FROM ");
         batch.identifier(&destination);
@@ -433,7 +436,7 @@ impl MssqlRelation<'_> {
         set: &[(&str, &dyn ToSql)],
         increment: &[(&str, &dyn ToSql)],
     ) -> AuthResult<Option<Row>> {
-        let mut statement = Statement::new("UPDATE ");
+        let mut statement = Statement::new("UPDATE TOP (1) ");
         statement.relation(self);
         statement.sql.push_str(" SET ");
         let mut first = true;
@@ -454,21 +457,8 @@ impl MssqlRelation<'_> {
             ));
         }
         statement.sql.push_str(" OUTPUT inserted.*");
-        self.single_row_guard(&mut statement, filter);
-        statement.first(connection).await
-    }
-
-    fn single_row_guard<'f>(&self, statement: &mut Statement<'f>, filter: MssqlFilter<'f>) {
-        statement.sql.push_str(" WHERE ");
-        statement.identifier(self.id);
-        statement.sql.push_str(" IN (SELECT TOP (1) ");
-        statement.identifier(self.id);
-        statement.sql.push_str(" FROM ");
-        statement.relation(self);
         statement.filter(filter, " WHERE ");
-        statement.sql.push(')');
-        // The outer guard rechecks a row if a preceding writer changed it.
-        statement.filter(filter, " AND ");
+        statement.first(connection).await
     }
 }
 

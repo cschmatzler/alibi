@@ -2124,15 +2124,15 @@ impl<S: AuthSchema> PluginStore<S> {
         let physical = crate::utils::json::to_js_value(
             &self.projection_context.trusted_session_view(&session)?,
         )?;
-        let supports_json = self.inner.supports_native_json();
-        let additional = if supports_json {
+        let storage = self.inner.adapter_field_storage();
+        let additional = if storage.native_json {
             session.additional_js_fields()?
         } else {
             session.adapter_js_fields(&self.adapter_fields.exact_json_fields())?
         };
         let output = self
             .adapter_fields
-            .record_output(public, additional, physical, supports_json)
+            .record_output(public, additional, physical, storage)
             .await?;
         Ok(AdapterRecord::with_output(session, output))
     }
@@ -2206,8 +2206,8 @@ impl<S: AuthSchema> PluginStore<S> {
                 }),
         );
         let fields = self.field_policies().account.clone();
-        let supports_json = self.inner.supports_native_json();
-        let additional = if supports_json {
+        let storage = self.inner.adapter_field_storage();
+        let additional = if storage.native_json {
             account.additional_js_fields()?
         } else {
             account.adapter_js_fields(&fields.exact_json_fields())?
@@ -2217,7 +2217,7 @@ impl<S: AuthSchema> PluginStore<S> {
                 crate::utils::json::JsValue::Object(canonical.clone()),
                 additional,
                 crate::utils::json::JsValue::Object(canonical),
-                supports_json,
+                storage,
             )
             .await?;
         Ok(AdapterRecord::with_output(account, output))

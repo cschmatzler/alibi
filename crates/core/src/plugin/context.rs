@@ -452,9 +452,9 @@ impl<S: AuthSchema> AuthContext<S> {
             },
             |fields| fields.user.clone(),
         );
-        let supports_json = self.database.supports_native_json();
+        let storage = self.database.adapter_field_storage();
         let base = UserView::without_private_metadata(&user);
-        let additional = if supports_json {
+        let additional = if storage.native_json {
             user.additional_js_fields()?
         } else {
             user.adapter_js_fields(&fields.exact_json_fields())?
@@ -469,7 +469,7 @@ impl<S: AuthSchema> AuthContext<S> {
                 crate::utils::json::to_js_value(&base)?,
                 additional,
                 crate::utils::json::to_js_value(&physical)?,
-                supports_json,
+                storage,
             )
             .await?;
         Ok(AdapterRecord::with_output(user, output))

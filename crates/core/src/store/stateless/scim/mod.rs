@@ -747,7 +747,7 @@ impl ScimManagedStore for StatelessStore {
 
 fn page_size(offset: i64, limit: i64) -> AuthResult<(usize, usize)> {
     let count =
-        |value| usize::try_from(value).map_err(|error| AuthError::internal(error.to_string()));
+        |value: i64| usize::try_from(value).map_err(|error| AuthError::internal(error.to_string()));
     Ok((count(offset)?, count(limit)?))
 }
 

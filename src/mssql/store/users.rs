@@ -1,6 +1,6 @@
 use super::{
     MssqlSchema, MssqlStore, filter,
-    values::{Bindings, Value, additional_fields, id, optional_text},
+    values::{Bindings, FIELD_STORAGE, Value, additional_fields, id, optional_text},
 };
 use crate::mssql::{
     MssqlComparison as Compare, MssqlConnection, MssqlOrder, MssqlRelation, Row, ToSql, query_error,
@@ -135,7 +135,9 @@ impl MssqlStore {
         id: &str,
         mut input: PreparedUserUpdate,
     ) -> AuthResult<UserView> {
-        input.apply_adapter_transforms_with_json_text().await?;
+        input
+            .apply_adapter_transforms_with_storage(FIELD_STORAGE)
+            .await?;
         let mut bindings = Bindings::default();
         for (column, value) in &input.data {
             if let Some(column) = column.as_str() {
@@ -246,7 +248,7 @@ impl MssqlStore {
             .and_then(|field| field.schema.get("type"))
             .and_then(serde_json::Value::as_str)
         {
-            Some("number") => Column::Number,
+            Some("number" | "integer") => Column::Number,
             Some("boolean") => Column::Boolean,
             _ => Column::Other,
         }
@@ -266,6 +268,10 @@ impl MssqlStore {
 impl UserStore<MssqlSchema> for MssqlStore {
     fn supports_native_json(&self) -> bool {
         false
+    }
+
+    fn adapter_field_storage(&self) -> alibi_core::field_policy::AdapterFieldStorage {
+        FIELD_STORAGE
     }
 
     async fn native_user_output_for(

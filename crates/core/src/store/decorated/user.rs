@@ -11,6 +11,10 @@ impl<S: AuthSchema> UserStore<S> for PluginStore<S> {
     fn supports_native_json(&self) -> bool {
         self.inner.supports_native_json()
     }
+
+    fn adapter_field_storage(&self) -> crate::field_policy::AdapterFieldStorage {
+        self.inner.adapter_field_storage()
+    }
     async fn native_user_output_for(
         &self,
         user: &S::User,

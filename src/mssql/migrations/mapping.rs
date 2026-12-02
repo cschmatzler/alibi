@@ -73,7 +73,7 @@ impl MigrationTable {
     ) -> AuthResult<MappedColumns<'a>> {
         let columns = self.columns(connection, property).await?;
         let sources = column_sources(&columns, layout, canonical_source);
-        let nonce = uuid::Uuid::new_v4().simple();
+        let nonce = alibi_core::utils::id::generate_id(24);
         let mut renames = Vec::new();
         let mut names = columns
             .iter()
@@ -81,7 +81,7 @@ impl MigrationTable {
             .collect::<HashSet<_>>();
         for (field, source) in &sources {
             let Some(source) = source else { continue };
-            names.remove(&source.name.to_lowercase());
+            _ = names.remove(&source.name.to_lowercase());
             if source.name != field.physical {
                 let temporary = format!("__alibi_rename_{nonce}_{}", renames.len());
                 self.rename_column(connection, &source.name, &temporary)
@@ -96,7 +96,7 @@ impl MigrationTable {
         let mut missing = Vec::new();
         for (field, source) in sources {
             if let Some(source) = source {
-                names.insert(field.physical.to_lowercase());
+                _ = names.insert(field.physical.to_lowercase());
                 if source.logical.is_none() {
                     self.mark_column(connection, field.physical, field.logical, property)
                         .await?;
@@ -220,7 +220,7 @@ fn column_sources<'a, 'b>(
             .iter()
             .find(|column| column.logical.as_deref() == Some(field.logical));
         if let Some(column) = marker {
-            claimed.insert(column.name.as_str());
+            _ = claimed.insert(column.name.as_str());
         }
         result.push((field, marker));
     }

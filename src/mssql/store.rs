@@ -68,11 +68,9 @@ impl MssqlStore {
         &self.database
     }
 
-    /// Install missing core tables using this store's configured ID strategy.
+    /// Install core tables and declared fields using this store's ID strategy.
     pub async fn migrate_core(&self) -> alibi_core::AuthResult<()> {
-        self.database
-            .migrate_core_with_ids(self.config.advanced.database.serial_ids())
-            .await
+        self.database.migrate_configured_core(&self.config).await
     }
 
     fn new_id(&self, model: &str) -> AuthResult<Option<String>> {

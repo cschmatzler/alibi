@@ -2,16 +2,17 @@ mod migration;
 
 use super::{
     MssqlStore, default_page, filter, first,
-    values::{Bindings, additional_fields, id, optional_boolean, optional_text, required},
+    values::{
+        Bindings, FIELD_STORAGE, additional_fields, id, optional_boolean, optional_text, required,
+    },
 };
 use crate::mssql::{MssqlComparison as Compare, MssqlConnection, MssqlRelation, Row};
 use alibi_core::{
     AuthError, AuthResult,
     store::{
-        SsoFieldType, SsoProvider, SsoProviderStore, SsoProviderUpdate, SsoProviderUpdateWork,
-        prepare_sso_field_bindings, project_sso_native_provider, sso_field_column,
+        SsoProvider, SsoProviderStore, SsoProviderUpdate, SsoProviderUpdateWork,
+        prepare_sso_field_bindings_with_storage, project_sso_native_provider_with_storage,
     },
-    utils::json::JsValue,
 };
 use async_trait::async_trait;
 use serde_json::{Map, Value};
@@ -92,17 +93,8 @@ impl MssqlStore {
         };
         let builtin: Vec<_> = COLUMNS.iter().map(|name| column(name)).collect();
         let policy = &self.config.advanced.database.sso_provider_fields;
-        let mut extra = additional_fields(&row, &builtin)?;
-        for (name, field) in &policy.0 {
-            let storage = sso_field_column(name, field);
-            if SsoFieldType::from_config(field) == SsoFieldType::Boolean
-                && extra.get(storage).is_some()
-            {
-                let value = optional_boolean(&row, storage)?.map_or(JsValue::Null, JsValue::Bool);
-                _ = extra.insert(storage.into(), value);
-            }
-        }
-        project_sso_native_provider(policy, provider, extra, false).await
+        let extra = additional_fields(&row, &builtin)?;
+        project_sso_native_provider_with_storage(policy, provider, extra, FIELD_STORAGE).await
     }
 
     async fn project_sso_optional(&self, row: Option<Row>) -> AuthResult<Option<SsoProvider>> {
@@ -138,8 +130,13 @@ impl MssqlStore {
         create: bool,
     ) -> AuthResult<()> {
         let config = &self.config.advanced.database;
-        let fields =
-            prepare_sso_field_bindings(&config.sso_provider_fields, fields, create, true).await?;
+        let fields = prepare_sso_field_bindings_with_storage(
+            &config.sso_provider_fields,
+            fields,
+            create,
+            FIELD_STORAGE,
+        )
+        .await?;
         for (name, value) in &fields {
             let physical = fields.binding_name(name);
             if COLUMNS.iter().any(|key| {

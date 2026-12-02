@@ -120,23 +120,31 @@ impl PreparedUserUpdate {
 
     /// Runs once, after both application and physical before hooks.
     pub async fn apply_adapter_transforms(&mut self) -> AuthResult<()> {
-        self.apply_adapter_transforms_with_storage(false).await
+        self.apply_adapter_transforms_with_storage(
+            crate::field_policy::AdapterFieldStorage::with_native_json(true),
+        )
+        .await
     }
 
     /// Bind object-valued JSON as text after the configured input transforms.
     pub async fn apply_adapter_transforms_with_json_text(&mut self) -> AuthResult<()> {
-        self.apply_adapter_transforms_with_storage(true).await
+        self.apply_adapter_transforms_with_storage(
+            crate::field_policy::AdapterFieldStorage::with_native_json(false),
+        )
+        .await
     }
 
-    async fn apply_adapter_transforms_with_storage(&mut self, json_text: bool) -> AuthResult<()> {
+    /// Apply input policy and encode declared values for the target adapter.
+    pub async fn apply_adapter_transforms_with_storage(
+        &mut self,
+        storage: crate::field_policy::AdapterFieldStorage,
+    ) -> AuthResult<()> {
         let mut data = std::mem::take(&mut self.data);
         data.retain(|key, _| key.as_str().is_some_and(|key| self.declares(key)));
         let mut fields = FieldValues::from_user_update(data, self.metadata.clone())?;
-        if json_text {
-            fields.apply_adapter_transforms_with_json_text().await?;
-        } else {
-            fields.apply_adapter_transforms_async().await?;
-        }
+        fields
+            .apply_adapter_transforms_with_storage(storage)
+            .await?;
         self.data = fields.update_own_properties();
         // The source ID input transform omits falsy values, including null/NaN.
         self.data

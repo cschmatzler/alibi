@@ -229,7 +229,7 @@ impl ReferenceTargets {
                     matching = true;
                 } else {
                     let name = values::required::<&str>(row, "constraint_name")?;
-                    previous_name.get_or_insert(name);
+                    _ = previous_name.get_or_insert(name);
                     drop.push((reference.child, name));
                 }
             }
@@ -347,16 +347,21 @@ async fn install_trigger(
     body: &str,
 ) -> AuthResult<()> {
     let name = qualified(schema, name);
-    execute(
-        connection,
-        format!(
-            "CREATE OR ALTER TRIGGER {name} ON {table} INSTEAD OF DELETE AS
+    let sql = format!(
+        "CREATE OR ALTER TRIGGER {name} ON {table} INSTEAD OF DELETE AS
          BEGIN
              IF ROWCOUNT_BIG() = 0 RETURN;
              SET NOCOUNT ON;
              {body}
          END"
-        ),
-    )
-    .await
+    );
+    // Send trigger definitions as a batch so CREATE is its first statement.
+    _ = connection
+        .simple_query(sql)
+        .await
+        .map_err(query_error)?
+        .into_results()
+        .await
+        .map_err(query_error)?;
+    Ok(())
 }

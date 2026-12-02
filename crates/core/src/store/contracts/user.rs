@@ -1,4 +1,5 @@
 use crate::AdapterRecord;
+use crate::field_policy::AdapterFieldStorage;
 use crate::user_validation::{PreparedUserCreation, UserValidationSource};
 use crate::{AuthError, AuthResult, AuthSchema, CreateUser, ListUsersParams, UpdateUser};
 use async_trait::async_trait;
@@ -15,6 +16,11 @@ pub trait UserStore<S: AuthSchema>: Send + Sync {
     /// Whether JSON fields reach output transforms as native values rather than encoded cells.
     fn supports_native_json(&self) -> bool {
         true
+    }
+
+    /// Storage encodings used to normalize declared fields after output transforms.
+    fn adapter_field_storage(&self) -> AdapterFieldStorage {
+        AdapterFieldStorage::with_native_json(self.supports_native_json())
     }
 
     /// Build an undecorated retained record without discarding physical scalar output.
