@@ -222,6 +222,7 @@ function validateRun(
     }
   }
 
+  const suiteValid = errors.length === 0;
   const candidates = new Map(sourceCandidates);
 
   // The candidate artifact cannot shrink the independently established denominator.
@@ -350,7 +351,16 @@ function validateRun(
       errors.push(`Exact JSON mutation evidence is invalid: ${String(error)}`);
     }
   }
-  return { suite, hits, candidates, detections, exactJsonMutationIds, campaignValid, errors };
+  return {
+    suite,
+    suiteValid,
+    hits,
+    candidates,
+    detections,
+    exactJsonMutationIds,
+    campaignValid,
+    errors,
+  };
 }
 
 /** This is a gap report, not a weighted score that can hide missing evidence. */
@@ -421,7 +431,7 @@ export function assuranceReportForRuns(
     validated.errors.forEach(record);
     for (const [id, candidate] of validated.candidates) candidates.set(id, candidate);
     for (const name of validated.suite.registered) registered.add(name);
-    if (validated.errors.length) continue;
+    if (!validated.suiteValid) continue;
 
     hasValidCampaign ||= !!validated.campaignValid;
     for (const id of validated.exactJsonMutationIds) exactJsonMutationIds.add(id);

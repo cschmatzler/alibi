@@ -15,6 +15,7 @@ export const UPSTREAM_VERSION: string = z
 
 const healthSchema = z.object({
   ok: z.literal(true),
+  backend: z.enum(["sqlx", "seaorm"]).optional(),
   oauthBaseURL: z.string().url().optional(),
   // Every fixture server must state which better-auth release it reproduces.
   upstreamVersion: z.literal(UPSTREAM_VERSION),

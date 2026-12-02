@@ -76,6 +76,7 @@ import { createTracingFetch, requestWindow, type TraceEntry } from "./trace";
 
 type ScenarioServerContext = {
   baseURL: string;
+  implementation: "typescript" | "rust";
   actor(
     name?: string,
     profile?: FixtureProfile,
@@ -210,6 +211,7 @@ async function runScenario(
 
   const context: ScenarioServerContext = {
     baseURL,
+    implementation: health.backend === undefined ? "typescript" : "rust",
     actor(name = "primary", profile) {
       const actorKey = `${profile ?? "default"}:${name}`;
       const existing = actors.get(actorKey);

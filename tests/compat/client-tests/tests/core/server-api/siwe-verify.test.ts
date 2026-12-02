@@ -10,6 +10,7 @@ compatScenario(
   async (ctx) => {
     const actor = ctx.actor("siwe-server", "siwe");
     const issued = await ctx.rawRequest({
+      actor: "siwe-server",
       path: "/__test/server-api/siwe-nonce",
       method: "POST",
       json: { operation: "getSiweNonce" },
@@ -30,9 +31,16 @@ compatScenario(
       return { response, status: response.status, body: await response.json() };
     }
     async function state() {
-      return stateSchema.parse((await ctx.rawRequest({ path: "/__test/siwe-state" })).body);
+      const response = await ctx.rawRequest({ actor: "siwe-server", path: "/__test/siwe-state" });
+      expect(response.status).toBe(200);
+      return stateSchema.parse(response.body);
     }
     const before = await state();
+    expect(before.proofs).toHaveLength(1);
+    const proof = before.proofs[0]!;
+    const proofLifetime = Date.parse(proof.expiresAt) - Date.parse(proof.createdAt);
+    expect(proofLifetime).toBeGreaterThan(899_000);
+    expect(proofLifetime).toBeLessThanOrEqual(900_000);
     const denied = [];
     for (const body of [
       undefined,
@@ -70,6 +78,13 @@ compatScenario(
     expect(after.accounts).toHaveLength(1);
     expect(after.wallets).toHaveLength(1);
     expect(after.sessions).toHaveLength(1);
+    const stored = after.sessions[0]!;
+    expect(session.session).toMatchObject({
+      createdAt: stored.createdAt,
+      updatedAt: stored.updatedAt,
+      expiresAt: stored.expiresAt,
+    });
+    expect(Date.parse(stored.expiresAt) - Date.parse(stored.createdAt)).toBe(604_800_000);
     expect(after.proofs).toEqual([]);
     expect(after.sessions[0]).toMatchObject({
       userId: accepted.body.user.id,
@@ -82,6 +97,7 @@ compatScenario(
     expect(replay.response.headers.getSetCookie()).toEqual([]);
     expect(await state()).toEqual(after);
     const freshNonce = await ctx.rawRequest({
+      actor: "siwe-server",
       path: "/__test/server-api/siwe-nonce",
       method: "POST",
       json: { operation: "getSiweNonce" },

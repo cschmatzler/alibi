@@ -14,7 +14,6 @@ import type * as AlibiNode from "../../../../../../packages/frameworks/node.mjs"
 import type * as AlibiSolid from "../../../../../../packages/frameworks/solid-start.mjs";
 import type * as AlibiSvelte from "../../../../../../packages/frameworks/svelte-kit.mjs";
 import type * as AlibiTanstack from "../../../../../../packages/frameworks/tanstack-start.mjs";
-import { TS_BASE_URL } from "../../../support/config";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 
@@ -134,7 +133,7 @@ compatScenario(
       ]),
     );
     try {
-      const reference = ctx.baseURL === TS_BASE_URL;
+      const reference = ctx.implementation === "typescript";
       const { toNextJsHandler } = reference
         ? await import("better-auth/next-js")
         : await frameworkModule<typeof AlibiNext>("/next-js");
@@ -233,7 +232,7 @@ function cookieHeaders() {
 compatScenario(
   "Node, SolidStart, and SvelteKit adapters preserve requests, redirects, and cookies",
   async (ctx) => {
-    const reference = ctx.baseURL === TS_BASE_URL;
+    const reference = ctx.implementation === "typescript";
     const loader = registerFrameworkModules(new Map());
     try {
       const node = reference
@@ -358,7 +357,7 @@ compatScenario(
 compatScenario(
   "framework logical cookie stores receive all cookies and tolerate a blocked write",
   async (ctx) => {
-    const reference = ctx.baseURL === TS_BASE_URL;
+    const reference = ctx.implementation === "typescript";
     const key = "alibi.compat.framework-cookies.host";
     const scopeSymbol = Symbol.for(key);
     const moduleSource = `const host = () => globalThis[Symbol.for(${JSON.stringify(key)})];

@@ -947,6 +947,8 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
       "Mutation campaign did not have matching provenance and clean baseline/confirmation",
     );
     expect(rejected.unresolvedMutations).toContain(sourceMutation.id);
+    expect(rejected.summary.passed).toBe(1);
+    expect(rejected.summary.reachedBranchArms).toBe(1);
     expect(rejected.summary.mutationDetections).toBe(0);
   }
 

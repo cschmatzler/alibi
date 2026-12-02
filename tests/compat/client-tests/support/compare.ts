@@ -922,6 +922,87 @@ export function compareValues(
         })
       : [];
 
+  // The SIWE state fixture reads rows later than the direct calls that write them.
+  const siweCalls = tracePairs.filter(
+    ({ a, b, path }) =>
+      a.method === "POST" &&
+      a.responseStatus === 200 &&
+      b.responseStatus === 200 &&
+      (path === "/__test/server-api/siwe-nonce" || path === "/__test/server-api/siwe-verify"),
+  );
+  for (const { a, b, left, right, path } of tracePairs) {
+    if (path !== "/__test/siwe-state" || a.method !== "GET") continue;
+    const leftState = a.responseBody;
+    const rightState = b.responseBody;
+    if (!record(leftState) || !record(rightState)) continue;
+    for (const call of siweCalls) {
+      if (call.left.finishedAt > left.startedAt || call.right.finishedAt > right.startedAt)
+        continue;
+      const x = call.a.responseBody;
+      const y = call.b.responseBody;
+      if (!record(x) || !record(y)) continue;
+      if (call.path === "/__test/server-api/siwe-nonce") {
+        if (typeof x.nonce !== "string" || typeof y.nonce !== "string") continue;
+        const proof = (state: Record<string, unknown>, nonce: string) =>
+          Array.isArray(state.proofs)
+            ? state.proofs.find(
+                (row) => record(row) && row.value === nonce && row.identifier === `siwe:${nonce}`,
+              )
+            : undefined;
+        const lp = proof(leftState, x.nonce);
+        const rp = proof(rightState, y.nonce);
+        if (!record(lp) || !record(rp)) continue;
+        collectResponseDates(lp, rp, call.left, call.right);
+        if (
+          isDate(lp.expiresAt) &&
+          isDate(rp.expiresAt) &&
+          inWindows(
+            Date.parse(lp.expiresAt) - 900_000,
+            Date.parse(rp.expiresAt) - 900_000,
+            call.left,
+            call.right,
+          )
+        ) {
+          approveDate(dateOwners(lp, rp), "expiresAt", lp.expiresAt, rp.expiresAt);
+        }
+        continue;
+      }
+      if (
+        x.success !== true ||
+        y.success !== true ||
+        !record(x.user) ||
+        !record(y.user) ||
+        typeof x.user.id !== "string" ||
+        typeof y.user.id !== "string" ||
+        typeof x.token !== "string" ||
+        typeof y.token !== "string" ||
+        !issuedCookie(call.left.issuedSessionCookie, x.token) ||
+        !issuedCookie(call.right.issuedSessionCookie, y.token)
+      )
+        continue;
+      const leftUser = x.user.id;
+      const rightUser = y.user.id;
+      for (const kind of ["users", "accounts", "wallets", "sessions"] as const) {
+        const owned = (state: Record<string, unknown>, user: string, token: unknown) => {
+          const rows = state[kind];
+          if (!Array.isArray(rows)) return [];
+          return rows.filter(
+            (row) =>
+              record(row) &&
+              (kind === "users" ? row.id === user : row.userId === user) &&
+              (kind !== "sessions" || row.token === token),
+          );
+        };
+        collectResponseDates(
+          owned(leftState, leftUser, x.token),
+          owned(rightState, rightUser, y.token),
+          call.left,
+          call.right,
+        );
+      }
+    }
+  }
+
   const rotationTraceActors = new Map(
     tracePairs
       .filter(

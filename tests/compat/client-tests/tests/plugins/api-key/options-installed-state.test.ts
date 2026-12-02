@@ -4,7 +4,6 @@ import { apiKeyClient } from "@better-auth/api-key/client";
 import { createAuthClient } from "better-auth/client";
 import { expect } from "vitest";
 
-import { TS_BASE_URL } from "../../../support/config";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 
@@ -421,7 +420,7 @@ compatScenario(
       const disabled = configId === "start-disabled";
       // Node stores U+FFFD for an unpaired UTF-16 unit; native SQLite retains
       // WTF-8, which decodes to three replacement characters on readback.
-      const node = ctx.baseURL === TS_BASE_URL;
+      const node = ctx.implementation === "typescript";
       const start = split ? (node ? "�" : "���") : all ? key.key : disabled ? null : "";
       expect(key.start).toBe(start);
       expect(stored.start).toBe(start);

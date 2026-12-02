@@ -478,6 +478,12 @@ export function createTracingFetch(
         ...(url.pathname === "/__test/server-api/bearer" ||
         isApplicationKeyVerification ||
         url.pathname === "/__test/api-key/create" ||
+        (actor === "siwe-server" &&
+          [
+            "/__test/siwe-state",
+            "/__test/server-api/siwe-nonce",
+            "/__test/server-api/siwe-verify",
+          ].includes(url.pathname)) ||
         (request.method === "GET" && url.pathname === "/__test/verification-publications") ||
         (request.method === "POST" &&
           [
