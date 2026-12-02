@@ -1,6 +1,6 @@
 use super::{ApiKeyConfig, ApiKeyPlugin};
 use alibi_core::store::{ApiKeyStore, CacheAdapter};
-use alibi_core::utils::json::{JsValue, parse_value};
+use alibi_core::utils::json::{JsString, JsValue, parse_value};
 use alibi_core::wire::ApiKeyView;
 use alibi_core::{
     ApiKey, AuthContext, AuthError, AuthResult, AuthSchema, CreateApiKey, UpdateApiKey,
@@ -336,12 +336,15 @@ impl ApiKeyConfig {
         }
         let storage = self.secondary();
         if let Some(storage) = &storage {
-            let ids = reference_ids(storage.as_ref(), reference).await?;
-            if !ids.is_empty() {
+            let raw = reference_value(storage.as_ref(), reference).await?;
+            if let Some(ids) = reference_slots(raw, self.fallback_to_database)? {
                 let storage = Arc::clone(storage);
                 let keys = storage_map(ids, move |id| {
                     let storage = Arc::clone(&storage);
-                    async move { read_storage(storage.as_ref(), &id, false).await }
+                    async move {
+                        let id = id.coerce_js_string().map_err(reference_shape_error)?;
+                        read_storage(storage.as_ref(), &id.to_utf8_binding(), false).await
+                    }
                 })
                 .await?;
                 return sorted(keys.into_iter().flatten().collect(), false);
@@ -355,7 +358,7 @@ impl ApiKeyConfig {
             && !keys.is_empty()
         {
             let cache = Arc::clone(&storage);
-            _ = storage_map(keys.clone(), move |key| {
+            _ = storage_map(keys.clone().into_iter(), move |key| {
                 let storage = Arc::clone(&cache);
                 async move { write_storage(storage, &key, true).await }
             })
@@ -633,7 +636,10 @@ async fn storage_results<T: Send + 'static>(operations: Vec<StorageTask<T>>) -> 
     }
     Ok(results.into_iter().flatten().collect())
 }
-async fn storage_map<T, R, F, Fut>(items: Vec<T>, mapper: F) -> AuthResult<Vec<R>>
+async fn storage_map<T, R, F, Fut>(
+    items: impl Iterator<Item = T> + Send,
+    mapper: F,
+) -> AuthResult<Vec<R>>
 where
     T: Send + 'static,
     R: Send + 'static,
@@ -641,8 +647,7 @@ where
     Fut: std::future::Future<Output = AuthResult<R>> + Send + 'static,
 {
     use futures_util::StreamExt as _;
-    let mut results: Vec<Option<R>> = std::iter::repeat_with(|| None).take(items.len()).collect();
-    let mut items = items.into_iter().enumerate();
+    let mut items = items.enumerate();
     let mapper = Arc::new(mapper);
     let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let launch = |(index, item)| {
@@ -660,6 +665,9 @@ where
     };
     let mut pending = futures_util::stream::FuturesUnordered::new();
     let initial: Vec<_> = items.by_ref().take(10).map(&launch).collect();
+    let mut results: Vec<Option<R>> = std::iter::repeat_with(|| None)
+        .take(initial.len())
+        .collect();
     for (started, handle) in initial {
         started
             .await
@@ -675,6 +683,7 @@ where
             && let Some(item) = items.next()
         {
             let (started, handle) = launch(item);
+            results.push(None);
             started
                 .await
                 .map_err(|error| AuthError::internal(error.to_string()))?;
@@ -683,12 +692,113 @@ where
     }
     Ok(results.into_iter().flatten().collect())
 }
-async fn reference_ids(storage: &dyn ApiKeyStorage, reference: &str) -> AuthResult<Vec<String>> {
+async fn reference_value(storage: &dyn ApiKeyStorage, reference: &str) -> AuthResult<JsValue> {
     Ok(storage
         .get(&ref_index(reference))
         .await?
-        .and_then(|data| serde_json::from_str(&data).ok())
-        .unwrap_or_default())
+        .and_then(|data| parse_value(&data).ok())
+        .unwrap_or_else(|| JsValue::Array(Vec::new())))
+}
+
+type ReferenceSlots = Box<dyn Iterator<Item = JsValue> + Send>;
+
+fn reference_shape_error(message: impl Into<String>) -> AuthError {
+    AuthError::CallbackFailure(Box::new(AuthError::plugin("api-key", message)))
+}
+
+pub(super) fn reference_mutation_response(error: AuthError) -> AuthError {
+    if let AuthError::CallbackFailure(cause) = &error
+        && let AuthError::Plugin { plugin, message } = cause.as_ref()
+        && plugin == "api-key"
+    {
+        return AuthError::Api {
+            status: 500,
+            code: None,
+            message: message.clone(),
+        };
+    }
+    error
+}
+
+fn reference_slots(raw: JsValue, fallback: bool) -> AuthResult<Option<ReferenceSlots>> {
+    if let JsValue::Array(ids) = raw {
+        return Ok((!ids.is_empty()).then(|| Box::new(ids.into_iter()) as ReferenceSlots));
+    }
+    let length = raw
+        .property("length")
+        .map_err(|_| reference_shape_error("Cannot read properties of null (reading 'length')"))?;
+    let count = match &length {
+        JsValue::Null | JsValue::Bool(false) => 0.0,
+        JsValue::Bool(true) => 1.0,
+        JsValue::Number(count) => *count,
+        _ => alibi_core::utils::javascript::string_to_number(
+            &length.coerce_string().map_err(reference_shape_error)?,
+        )
+        .unwrap_or(f64::NAN),
+    };
+    if fallback && count.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return Ok(None);
+    }
+    // mapConcurrent creates an array from the original length, then compares
+    // worker indices with its numeric coercion.
+    if length.as_f64().is_some()
+        && (!(0.0..=f64::from(u32::MAX)).contains(&count) || count.fract() != 0.0)
+    {
+        return Err(reference_shape_error("Invalid array length"));
+    }
+    let count = if count >= 1.0 { count.ceil() } else { 0.0 };
+    if count > f64::from(u32::MAX) {
+        return Err(reference_shape_error("Invalid array length"));
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "The rounded count is bounded by the JavaScript array length"
+    )]
+    let count = count as u32;
+    let indices = (0..count).map(move |index| {
+        raw.property(&index.to_string())
+            .unwrap_or(JsValue::Undefined)
+    });
+    Ok(Some(Box::new(indices)))
+}
+
+fn update_reference(raw: JsValue, id: &str, add: bool) -> AuthResult<JsValue> {
+    match raw {
+        JsValue::Array(mut values) => {
+            if add {
+                if !values.iter().any(|entry| entry.as_str() == Some(id)) {
+                    values.push(JsValue::String(id.into()));
+                }
+            } else {
+                values.retain(|entry| entry.as_str() != Some(id));
+            }
+            Ok(JsValue::Array(values))
+        }
+        JsValue::String(value) if add => {
+            if value.contains(&JsString::from(id)) {
+                return Ok(JsValue::String(value));
+            }
+            let mut values: Vec<_> = char::decode_utf16(value.code_units().iter().copied())
+                .map(|codepoint| {
+                    JsValue::String(match codepoint {
+                        Ok(character) => character.to_string().into(),
+                        Err(error) => JsString::from_code_units(vec![error.unpaired_surrogate()]),
+                    })
+                })
+                .collect();
+            values.push(JsValue::String(id.into()));
+            Ok(JsValue::Array(values))
+        }
+        _ => {
+            let operation = if add { "includes" } else { "filter" };
+            Err(reference_shape_error(if raw.is_null() {
+                format!("Cannot read properties of null (reading '{operation}')")
+            } else {
+                format!("ids.{operation} is not a function")
+            }))
+        }
+    }
 }
 async fn modify_reference(
     storage: &dyn ApiKeyStorage,
@@ -712,19 +822,15 @@ async fn modify_reference(
         }
     };
     let _guard = lock.lock().await;
-    let mut ids = reference_ids(storage, reference).await?;
-    if add {
-        if !ids.iter().any(|value| value == id) {
-            ids.push(id.to_owned());
-        }
-    } else {
-        ids.retain(|value| value != id);
-    }
-    if ids.is_empty() {
+    let raw = reference_value(storage, reference).await?;
+    let updated = update_reference(raw, id, add)?;
+    if updated.as_array().is_some_and(<[_]>::is_empty)
+        || updated.as_js_string().is_some_and(JsString::is_empty)
+    {
         storage.delete(&index).await
     } else {
         storage
-            .set(&index, &serde_json::to_string(&ids)?, None)
+            .set(&index, &alibi_core::utils::json::to_string(&updated)?, None)
             .await
     }
 }

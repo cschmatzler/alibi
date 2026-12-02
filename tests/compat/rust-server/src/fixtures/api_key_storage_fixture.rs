@@ -725,10 +725,27 @@ pub(crate) async fn router(
                                     input["referenceId"].as_str().unwrap()
                                 ),
                                 Entry {
-                                    value: serde_json::to_string(&vec![&input["keyId"]]).unwrap(),
+                                    value: input["raw"].as_str().map_or_else(
+                                        || serde_json::to_string(&vec![&input["keyId"]]).unwrap(),
+                                        str::to_owned,
+                                    ),
                                     expires_at: None,
                                 },
                             );
+                    }
+                    "reference-value" => {
+                        let state = app.state.lock().unwrap();
+                        let value = state
+                            .maps
+                            .get(input["store"].as_str().unwrap())
+                            .and_then(|map| {
+                                map.get(&format!(
+                                    "api-key:by-ref:{}",
+                                    input["referenceId"].as_str().unwrap()
+                                ))
+                            })
+                            .map(|entry| &entry.value);
+                        return Json(json!({ "value": value }));
                     }
                     _ => panic!("unknown storage control"),
                 }

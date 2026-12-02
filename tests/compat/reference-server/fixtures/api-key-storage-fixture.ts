@@ -385,10 +385,14 @@ export async function apiKeyStorageFixture(
         case "misindex": {
           const map = maps.get(input.store)!;
           map.set(`api-key:by-ref:${input.referenceId}`, {
-            value: JSON.stringify([input.keyId]),
+            value: input.raw ?? JSON.stringify([input.keyId]),
             expiresAt: null,
           });
           break;
+        }
+        case "reference-value": {
+          const value = maps.get(input.store)!.get(`api-key:by-ref:${input.referenceId}`)?.value;
+          return Response.json({ value: value ?? null });
         }
         default:
           throw new Error("unknown storage control");

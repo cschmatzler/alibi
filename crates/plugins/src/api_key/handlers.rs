@@ -659,7 +659,10 @@ pub(super) async fn update_key_for_user(
         expires_at,
         ..Default::default()
     };
-    let updated = config.update_stored_key(ctx, &body.key_id, update).await?;
+    let updated = config
+        .update_stored_key(ctx, &body.key_id, update)
+        .await
+        .map_err(super::storage::reference_mutation_response)?;
     plugin.maybe_delete_expired(ctx).await?;
     Ok(super::storage::key_view(ctx, config, &updated).await)
 }
@@ -673,7 +676,10 @@ pub(crate) async fn delete_key_core(
     let config = plugin.resolve_configuration(body.config_id.as_deref())?;
     let key =
         helpers::get_owned_api_key(ctx, config, &body.key_id, user_id.as_ref(), "delete").await?;
-    config.remove_key(ctx, &key).await?;
+    config
+        .remove_key(ctx, &key)
+        .await
+        .map_err(super::storage::reference_mutation_response)?;
     plugin.maybe_delete_expired(ctx).await?;
     Ok(serde_json::json!({ "success": true }))
 }

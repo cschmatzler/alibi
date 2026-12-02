@@ -1549,3 +1549,97 @@ compatScenario(
     return { metadata, selectedPage: list.data!.apiKeys.map((key) => key.name) };
   },
 );
+
+async function referenceControl(ctx: ScenarioContext, input: Data) {
+  const response = await fetch(new URL("/__test/api-key-storage/control", ctx.baseURL), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  expect(response.status).toBe(200);
+  return (await response.json()) as { value?: string | null };
+}
+
+for (const profile of ["api-key-storage-custom", "api-key-storage-custom-fallback"] as const) {
+  compatScenario(
+    `api-key ${profile} lists cached reference indexes using JavaScript property and ID coercion`,
+    async (ctx) => {
+      const fixture = await setup(ctx, profile);
+      const created = await fixture.owner.apiKey.create({ name: "indexed" });
+      expect(created.error).toBeNull();
+      const indexed = created.data!.id;
+      const cases = [
+        { raw: JSON.stringify([null, false, 42, [indexed], {}]), total: 1 },
+        { raw: JSON.stringify({ 0: indexed, 1: "unused", length: "2" }), total: 1 },
+        { raw: JSON.stringify({ 0: [indexed], length: 1 }), total: 1 },
+        { raw: '"unused"', total: 0 },
+        { raw: "null", total: null },
+        { raw: '{"length":1.5}', total: null },
+        { raw: "malformed JSON", total: fixture.fallback ? 1 : 0 },
+        { raw: "{}", total: fixture.fallback ? 1 : 0 },
+      ];
+      const observed = [];
+      for (const { raw, total } of cases) {
+        await referenceControl(ctx, {
+          action: "misindex",
+          store: fixture.store,
+          referenceId: fixture.ownerId,
+          raw,
+        });
+        const listed = await fixture.owner.apiKey.list();
+        if (total === null) {
+          expect(listed.error?.status).toBe(500);
+        } else {
+          expect(listed.error).toBeNull();
+          expect(listed.data?.total).toBe(total);
+          expect(listed.data?.apiKeys.map(({ id }) => id)).toEqual(total ? [indexed] : []);
+        }
+        observed.push(ctx.snapshot(listed));
+      }
+      return observed;
+    },
+    ["GET /api-key/list"],
+  );
+}
+
+compatScenario(
+  "secondary API key writes preserve reference indexes across mixed values and invalid roots",
+  async (ctx) => {
+    const fixture = await setup(ctx, "api-key-storage-custom");
+    const reference = { store: fixture.store, referenceId: fixture.ownerId };
+    const original = await fixture.owner.apiKey.create({ name: "original" });
+    expect(original.error).toBeNull();
+    const id = original.data!.id;
+    const set = (raw: string) => referenceControl(ctx, { action: "misindex", ...reference, raw });
+    const read = async () => {
+      const result = await referenceControl(ctx, { action: "reference-value", ...reference });
+      expect(typeof result.value).toBe("string");
+      return result.value!;
+    };
+    const mixed = [123, id, [id], null, true];
+    await set(JSON.stringify(mixed));
+
+    const added = await fixture.owner.apiKey.create({ name: "new" });
+    expect(added.error).toBeNull();
+    const newId = added.data!.id;
+    expect(JSON.parse(await read())).toEqual([...mixed, newId]);
+
+    const removed = await fixture.owner.apiKey.delete({ keyId: id });
+    expect(removed.error).toBeNull();
+    expect(JSON.parse(await read())).toEqual([123, [id], null, true, newId]);
+
+    for (const raw of ["null", "true", "{}"]) {
+      await set(raw);
+      const failed = await fixture.owner.apiKey.create({ name: "invalid root" });
+      expect(failed.error?.status).toBe(500);
+      expect(await read()).toBe(raw);
+    }
+
+    await set('"unsupported"');
+    const invalidDelete = await fixture.owner.apiKey.delete({ keyId: newId });
+    expect(invalidDelete.error?.status).toBe(500);
+    expect(await read()).toBe('"unsupported"');
+    return [ctx.snapshot(added), ctx.snapshot(removed), ctx.snapshot(invalidDelete)];
+  },
+  ["POST /api-key/create", "POST /api-key/delete"],
+);
