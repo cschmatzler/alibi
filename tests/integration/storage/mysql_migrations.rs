@@ -2,7 +2,7 @@ use super::{Backend, SeaOrm, TestResult};
 use alibi::AuthConfig;
 use alibi::seaorm::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use alibi::seaorm::{Database, SeaOrmRateLimitStorage};
-use alibi::store::SchemaMigrator;
+use alibi::store::{MemoryCacheAdapter, SchemaMigrator, TransactionStore};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -51,14 +51,29 @@ async fn mysql_bundled_migrations_match_actual_source_schema() -> TestResult {
     let mut url = url::Url::parse(&base)?;
     url.set_path(&format!("/{database}"));
     let connection = Database::connect(url.as_str()).await?;
-    let store = <SeaOrm as Backend>::store(
-        Arc::new(AuthConfig::new(
-            "mysql-migration-secret-at-least-32-characters",
-        )),
-        &connection,
-    );
+    let mut config = AuthConfig::new("mysql-migration-secret-at-least-32-characters");
+    config.verification.secondary_storage = Some(Arc::new(MemoryCacheAdapter::new()));
+    let cache_only = <SeaOrm as Backend>::store(Arc::new(config.clone()), &connection);
+    cache_only.migrate().await?;
+    cache_only.check_schema().await?;
+    let cache_schema = schema(&connection).await?;
+    for fields in [
+        cache_schema["columns"].as_array(),
+        cache_schema["indexes"].as_array(),
+    ] {
+        assert!(
+            fields
+                .unwrap()
+                .iter()
+                .all(|field| field["tableName"] != "verification")
+        );
+    }
+
+    config.verification.store_in_database = true;
+    let store = <SeaOrm as Backend>::store(Arc::new(config), &connection);
     let rates = SeaOrmRateLimitStorage::new(connection.clone());
     store.migrate().await?;
+    store.check_schema().await?;
     rates.migrate().await?;
     let expected: Value =
         serde_json::from_str(include_str!("../../fixtures/schema/mysql-1.7.29.json"))?;
@@ -66,6 +81,7 @@ async fn mysql_bundled_migrations_match_actual_source_schema() -> TestResult {
     store.migrate().await?;
     rates.migrate().await?;
     assert_eq!(schema(&connection).await?, expected);
+    drop(cache_only);
     drop(store);
     drop(rates);
     connection.close().await?;

@@ -314,6 +314,47 @@ pub(super) async fn exercise_upgrade(canonical: &MssqlStore) -> AuthResult<Value
     )
 }
 
+pub(super) async fn exercise_secondary_schema(
+    database: &alibi::mssql::MssqlDatabase,
+) -> AuthResult<Value> {
+    let mut config = AuthConfig::new("local-sql-server-secondary-verification-secret");
+    config.verification.secondary_storage =
+        Some(std::sync::Arc::new(alibi::store::MemoryCacheAdapter::new()));
+    let schema = database.default_schema().await?;
+    let has_verification =
+        || async {
+            Ok::<_, AuthError>(database.tables(false).await?.iter().any(|table| {
+                table.schema.as_deref() == Some(&schema) && table.name == "verification"
+            }))
+        };
+    let store = MssqlStore::new(config.clone(), database.clone());
+    store.migrate_core().await?;
+    store.check_schema().await?;
+    let cache_only = has_verification().await?;
+    let auth = alibi::Alibi::<alibi::mssql::MssqlSchema>::new(config.clone())
+        .store(store)
+        .build()
+        .await?;
+    let generated = auth
+        .context()
+        .verifications()
+        .create(CreateVerification {
+            identifier: "cache-only-verification".into(),
+            value: "proof".into(),
+            expires_at: expiry(),
+        })
+        .await?
+        .ok_or_else(|| AuthError::internal("The cache-only record was not created"))?;
+    assert_eq!(generated.id(), None);
+
+    config.verification.store_in_database = true;
+    let store = MssqlStore::new(config, database.clone());
+    store.migrate_core().await?;
+    store.check_schema().await?;
+    let mixed = has_verification().await?;
+    Ok(json!({ "cacheOnly": cache_only, "mixed": mixed }))
+}
+
 pub(super) async fn exercise_serial(store: &MssqlStore) -> AuthResult<()> {
     store.check_schema().await?;
     let row = store

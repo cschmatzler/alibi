@@ -9,6 +9,8 @@ import { getMigrations } from "better-auth/db/migration";
 import { emailOTP, magicLink, oneTimeToken, twoFactor } from "better-auth/plugins";
 import type { Database } from "better-sqlite3";
 
+import { createDatabase } from "../sqlite.ts";
+
 type Row = Record<string, unknown>;
 
 const hash = (value: string) => createHash("sha256").update(value).digest("base64url");
@@ -364,6 +366,47 @@ export async function createVerificationStorageFixture(
     },
     async handle(request: Request): Promise<Response | undefined> {
       const url = new URL(request.url);
+      if (url.pathname === "/__test/verification-storage-schema" && request.method === "POST") {
+        const primaryDb = createDatabase(":memory:");
+        const secondaryDb = createDatabase(":memory:");
+        const migrate = async (
+          database: ReturnType<typeof createDatabase>,
+          options: Partial<BetterAuthOptions>,
+        ) => {
+          await (await getMigrations({ database, ...options })).runMigrations();
+          return database
+            .prepare(
+              "SELECT name FROM sqlite_master WHERE name IN ('verification', 'verification_identifier_idx') ORDER BY name",
+            )
+            .all()
+            .map((row) => (row as { name: string }).name);
+        };
+        try {
+          const primary = await migrate(primaryDb, {});
+          const cacheOnly = await migrate(secondaryDb, { secondaryStorage });
+          const mixed = await migrate(secondaryDb, {
+            secondaryStorage,
+            verification: { storeInDatabase: true },
+          });
+          secondaryDb
+            .prepare("INSERT INTO verification VALUES ('existing', 'identifier', 'value', 0, 0, 0)")
+            .run();
+          const retained = await migrate(secondaryDb, { secondaryStorage });
+          const retainedRow = secondaryDb
+            .prepare("SELECT value FROM verification WHERE id = 'existing'")
+            .get() as { value: string } | undefined;
+          return Response.json({
+            primary,
+            cacheOnly,
+            mixed,
+            retained,
+            retainedValue: retainedRow?.value,
+          });
+        } finally {
+          primaryDb.close();
+          secondaryDb.close();
+        }
+      }
 
       if (url.pathname === "/__test/verification-publications" && request.method === "GET") {
         return Response.json({ publications });

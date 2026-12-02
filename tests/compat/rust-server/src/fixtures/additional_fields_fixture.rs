@@ -403,6 +403,33 @@ impl AuthPlugin<ApplicationSchema> for Application {
     fn session_fields(&self) -> FieldConfigs {
         plugin_fields("session", self)
     }
+    fn verification_fields(&self) -> FieldConfigs {
+        if self.mode != "verification" {
+            return FieldConfigs::new();
+        }
+        FieldConfigs::from([
+            (
+                "label".into(),
+                FieldConfig::new(json!({"type":"string"}))
+                    .field_name("plugin_label_cell")
+                    .default_value(JsValue::String("plugin-label".into())),
+            ),
+            (
+                "pluginMarker".into(),
+                FieldConfig::new(json!({"type":"string"}))
+                    .field_name("marker_cell")
+                    .default_value(JsValue::String("plugin-default".into()))
+                    .on_update(|| JsValue::String("plugin-updated".into()))
+                    .transform_output(|value| async move {
+                        Ok(value.and_then(|value| {
+                            value
+                                .as_str()
+                                .map(|text| JsValue::String(text.to_uppercase().into()))
+                        }))
+                    }),
+            ),
+        ])
+    }
     fn endpoint_hooks(&self) -> Vec<&dyn alibi::endpoint::EndpointHook<ApplicationSchema>> {
         vec![self]
     }
@@ -904,7 +931,7 @@ async fn application(config: &AuthConfig, mode: &'static str) -> AuthResult<(Rou
                             .map_err(db_error)?;
                             return Ok(Json(rows.first().map_or(Value::Null, |row| json!({
                             "label_cell":row.label,"rotated":row.rotated,"payload":row.payload,
-                            "labels":row.labels,"flag":row.flag.map(u8::from),
+                            "labels":row.labels,"flag":row.flag.map(u8::from),"marker_cell":row.plugin_marker,
                         }))));
                         }
                         _ => verification_operation(auth, input).await,

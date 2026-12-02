@@ -132,8 +132,10 @@ impl TransactionStore<MssqlSchema> for MssqlStore {
                 EntityRole::Account,
                 Some(&self.config.account.additional_fields),
             ),
-            self.verification_layout().expected_table(),
         ];
+        if self.config.verification.uses_database() {
+            expected.push(self.verification_layout().expected_table());
+        }
         expected.extend(plugin_tables.iter().cloned());
         let expected = merge_expected_tables(expected);
         let physical: Vec<_> = expected
@@ -529,12 +531,13 @@ impl AuthTransaction<MssqlSchema> for MssqlTransaction<'_> {
         publication: VerificationPublication,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         let snapshot = if publication.store_in_database {
+            let layout = self.store.verification_layout();
+            let config = layout.0.adapter_config_for(&data.additional_fields);
             let row = self
                 .store
                 .insert_verification_row(&mut **self.connection.lock().await, data)
                 .await?;
-            let layout = self.store.verification_layout();
-            layout.project(&row, layout.0).await?
+            layout.project(&row, &config).await?
         } else {
             data.snapshot()
         };

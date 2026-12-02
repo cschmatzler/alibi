@@ -246,6 +246,10 @@ pub struct FieldValues {
 }
 
 impl FieldValues {
+    pub(crate) fn adapter_policy(&self) -> Option<&FieldConfigs> {
+        self.adapter_fields.as_deref()
+    }
+
     pub(crate) fn update_own_properties(&self) -> crate::utils::json::JsObject {
         let mut data: crate::utils::json::JsObject = self
             .values

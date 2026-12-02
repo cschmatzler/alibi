@@ -181,6 +181,11 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
         crate::field_policy::FieldConfigs::new()
     }
 
+    /// Declare fields on the verification adapter schema.
+    fn verification_fields(&self) -> crate::field_policy::FieldConfigs {
+        crate::field_policy::FieldConfigs::new()
+    }
+
     /// Documentation annotations collected after all plugins initialize.
     /// Override this hook for custom endpoints and model field policies.
     fn openapi_metadata(&self, _ctx: &AuthInitContext<S>) -> crate::openapi::PluginOpenApiMetadata {

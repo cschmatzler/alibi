@@ -250,12 +250,14 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         publication: VerificationPublication,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         let snapshot = if publication.store_in_database {
+            let config = self
+                .config
+                .verification
+                .adapter_config_for(&data.additional_fields);
             let row = self
                 .insert_verification_row(&mut self.database.connect().await?, data)
                 .await?;
-            self.verification_layout()
-                .project(&row, &self.config.verification)
-                .await?
+            self.verification_layout().project(&row, &config).await?
         } else {
             data.snapshot()
         };
@@ -383,6 +385,10 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
         identifier: &str,
         data: UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
+        let config = self
+            .config
+            .verification
+            .adapter_config_for(&data.additional_fields);
         let layout = self.verification_layout();
         let mut bindings = Bindings::default();
         bindings.date(layout.column("updatedAt"), Utc::now());
@@ -404,10 +410,7 @@ impl VerificationStore<MssqlSchema> for MssqlStore {
             )
             .await?;
         match row {
-            Some(row) => layout
-                .project(&row, &self.config.verification)
-                .await
-                .map(Some),
+            Some(row) => layout.project(&row, &config).await.map(Some),
             None => Ok(None),
         }
     }

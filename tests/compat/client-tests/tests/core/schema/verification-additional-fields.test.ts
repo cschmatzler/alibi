@@ -30,6 +30,7 @@ compatScenario(
       payload: { stored: '{"z":1,"a":[true,null]}' },
       labels: ["a", "b"],
       flag: { stored: 1 },
+      pluginMarker: "PLUGIN-DEFAULT",
     });
     expect(created).not.toHaveProperty("undeclared");
     expect(await call("physical")).toEqual({
@@ -38,6 +39,7 @@ compatScenario(
       payload: '{"z":1,"a":[true,null]}',
       labels: '["a","b"]',
       flag: 1,
+      marker_cell: "plugin-default",
     });
     expect(await call("find")).toEqual(created);
 
@@ -48,6 +50,7 @@ compatScenario(
       payload: { stored: "null" },
       labels: ["a", "b"],
       flag: { stored: 0 },
+      pluginMarker: "PLUGIN-UPDATED",
     });
     expect(await call("find")).toEqual(updated);
     expect(await call("consume")).toEqual(updated);

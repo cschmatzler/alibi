@@ -785,6 +785,20 @@ pub struct BundledMigration {
     pub mysql: &'static str,
 }
 
+/// Recognize verification DDL from the bundled SQLite, PostgreSQL and MySQL schemas.
+#[must_use]
+pub fn is_verification_statement(statement: &str) -> bool {
+    let statement = statement.trim_start();
+    [
+        "create table \"verification\" ",
+        "create table `verification` ",
+        "create index \"verification_identifier_idx\" ",
+        "create index `verification_identifier_idx` ",
+    ]
+    .iter()
+    .any(|prefix| statement.starts_with(prefix))
+}
+
 pub const AUTH_MIGRATION_LEDGER: &str = "better_auth_migrations";
 pub const RATE_LIMIT_MIGRATION_LEDGER: &str = "better_auth_rate_limit_migrations";
 

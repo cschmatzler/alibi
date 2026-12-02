@@ -3,7 +3,9 @@ use ::mongodb::bson::{Bson, DateTime, Document, doc};
 use ::mongodb::error::{Error, ErrorKind, WriteFailure};
 use ::mongodb::options::IndexOptions;
 use ::mongodb::{Collection, IndexModel};
+use alibi_core::field_policy::FieldConfig;
 use futures_util::TryStreamExt;
+use serde_json::Value;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU8, Ordering},
@@ -33,39 +35,80 @@ impl FieldIndex {
         collection: &Collection<Document>,
     ) -> impl Iterator<Item = Arc<Self>> {
         model.fields.iter().filter_map(move |(logical, field)| {
-            let column = model.field_name(logical);
-            if model.disable_migrations
-                || !(field.unique || field.indexed)
-                || field.index_type == MongoIndexType::Unindexable
-                || matches!(column, "id" | "_id")
-                || model
-                    .indexes
-                    .iter()
-                    .any(|index| same_key(index, column) && (!field.unique || unique(index)))
-            {
-                return None;
-            }
-            let name = field_index_name(collection.name(), column, field.unique);
-            let mut options = IndexOptions::builder()
-                .name(name.clone())
-                .unique(field.unique)
-                .build();
-            if field.unique && field.optional {
-                options.partial_filter_expression = partial_filter(field, column);
-            }
-            let index = IndexModel::builder()
-                .keys(doc! { column: 1 })
-                .options(options)
-                .build();
-            Some(Arc::new(Self {
-                collection: collection.clone(),
-                column: column.to_owned(),
-                name,
-                index,
-                state: AtomicU8::new(PENDING),
-                warned: AtomicBool::new(false),
-            }))
+            Self::for_field(model, collection, model.field_name(logical), field)
         })
+    }
+
+    pub(super) fn for_configured_field(
+        model: &MongoModel,
+        collection: &Collection<Document>,
+        logical: &str,
+        config: &FieldConfig,
+    ) -> Option<Arc<Self>> {
+        let column = config.field_name.as_deref().unwrap_or(logical);
+        let flag = |name| config.schema.get(name).and_then(Value::as_bool) == Some(true);
+        let field = MongoField {
+            references_id: config
+                .schema
+                .pointer("/references/field")
+                .and_then(Value::as_str)
+                == Some("id"),
+            unique: flag("unique"),
+            indexed: flag("index"),
+            optional: !config.required,
+            index_type: match config.schema.get("type") {
+                Some(Value::Array(_)) => MongoIndexType::String,
+                Some(Value::String(kind)) => match kind.as_str() {
+                    "string" => MongoIndexType::String,
+                    "number" | "integer" => MongoIndexType::Number,
+                    "date" => MongoIndexType::Date,
+                    "boolean" => MongoIndexType::Boolean,
+                    _ => MongoIndexType::Unindexable,
+                },
+                _ => MongoIndexType::Unindexable,
+            },
+            ..MongoField::new(column)
+        };
+        Self::for_field(model, collection, column, &field)
+    }
+
+    fn for_field(
+        model: &MongoModel,
+        collection: &Collection<Document>,
+        column: &str,
+        field: &MongoField,
+    ) -> Option<Arc<Self>> {
+        if model.disable_migrations
+            || !(field.unique || field.indexed)
+            || field.index_type == MongoIndexType::Unindexable
+            || matches!(column, "id" | "_id")
+            || model
+                .indexes
+                .iter()
+                .any(|index| same_key(index, column) && (!field.unique || unique(index)))
+        {
+            return None;
+        }
+        let name = field_index_name(collection.name(), column, field.unique);
+        let mut options = IndexOptions::builder()
+            .name(name.clone())
+            .unique(field.unique)
+            .build();
+        if field.unique && field.optional {
+            options.partial_filter_expression = partial_filter(field, column);
+        }
+        let index = IndexModel::builder()
+            .keys(doc! { column: 1 })
+            .options(options)
+            .build();
+        Some(Arc::new(Self {
+            collection: collection.clone(),
+            column: column.to_owned(),
+            name,
+            index,
+            state: AtomicU8::new(PENDING),
+            warned: AtomicBool::new(false),
+        }))
     }
 
     pub(super) fn same_definition(&self, other: &Self) -> bool {

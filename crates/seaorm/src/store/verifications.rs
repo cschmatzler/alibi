@@ -74,10 +74,11 @@ where
     async fn verification_snapshot(
         &self,
         model: &S::Verification,
+        config: &VerificationConfig,
     ) -> AuthResult<VerificationSnapshot> {
         VerificationSnapshot::from_adapter_model(
             model,
-            &self.config().verification,
+            config,
             Some(field_storage(
                 self.scoped_connection().get_database_backend(),
             )),
@@ -93,6 +94,10 @@ where
         publication: VerificationPublication,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         let hook_context = self.hook_context(tx);
+        let config = self
+            .config()
+            .verification
+            .adapter_config_for(&data.additional_fields);
         for hook in self.hooks() {
             if hook
                 .before_create_verification_record(&mut data, &hook_context)
@@ -103,6 +108,9 @@ where
             }
         }
         let snapshot = if publication.store_in_database {
+            if matches!(config, std::borrow::Cow::Owned(_)) {
+                config.attach_adapter_policy(&mut data.additional_fields, true);
+            }
             if data.id.is_none() {
                 data.id = self
                     .generated_entity_id::<<S::Verification as SeaOrmVerificationModel>::Entity, _>(
@@ -131,10 +139,11 @@ where
                     "the verification schema cannot preserve a distinct update timestamp",
                 ));
             }
-            self.stage_verification_fields(connection, &mut active, data.additional_fields, true)
+            _ = self
+                .stage_verification_fields(connection, &mut active, data.additional_fields, true)
                 .await?;
             let model = active.insert(connection).await.map_err(map_db_err)?;
-            self.verification_snapshot(&model).await?
+            self.verification_snapshot(&model, &config).await?
         } else {
             data.snapshot()
         };
@@ -176,7 +185,8 @@ where
             .map(S::Verification::parse_id)
             .transpose()?;
         let mut active = S::Verification::new_active(id, verification, Utc::now());
-        self.stage_verification_fields(connection, &mut active, FieldValues::new(), true)
+        _ = self
+            .stage_verification_fields(connection, &mut active, FieldValues::new(), true)
             .await?;
         let verification = active.insert(connection).await.map_err(map_db_err)?;
         if tx.is_none() {
@@ -681,17 +691,20 @@ where
             verification_reservation_id(logical_identifier, &self.config().advanced.database);
         let id = S::Verification::parse_reservation_id(&encoded, digest)?;
         let mut active = S::Verification::new_active(Some(id.clone()), verification, Utc::now());
-        self.stage_verification_fields(
-            self.scoped_connection(),
-            &mut active,
-            FieldValues::new(),
-            true,
-        )
-        .await?;
+        _ = self
+            .stage_verification_fields(
+                self.scoped_connection(),
+                &mut active,
+                FieldValues::new(),
+                true,
+            )
+            .await?;
         let insert = active.insert(self.scoped_connection()).await;
         match insert {
             Ok(model) => {
-                _ = self.verification_snapshot(&model).await?;
+                _ = self
+                    .verification_snapshot(&model, &self.config().verification)
+                    .await?;
                 Ok(Some(model))
             }
             Err(error) => {
@@ -740,6 +753,10 @@ where
             }
             admitted.merge_hook_patch(&data, candidate);
         }
+        let config = self
+            .config()
+            .verification
+            .adapter_config_for(&admitted.additional_fields);
         if let Some(publication) = publication
             && !publication.store_in_database
         {
@@ -821,7 +838,7 @@ where
         let Some(model) = model else {
             return Ok(None);
         };
-        let snapshot = self.verification_snapshot(&model).await?;
+        let snapshot = self.verification_snapshot(&model, &config).await?;
         let mirror = match publication {
             Some(publication) => publication.refresh_cached(&snapshot).await,
             None => Ok(()),

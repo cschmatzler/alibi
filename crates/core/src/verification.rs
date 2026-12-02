@@ -19,7 +19,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, Utc};
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
-use std::{any::Any, fmt, sync::Arc};
+use std::{any::Any, borrow::Cow, fmt, sync::Arc};
 
 /// Application-owned asynchronous identifier transform. Errors stop the
 /// operation before any cache or database mutation.
@@ -332,6 +332,25 @@ impl VerificationConfig {
         ))
     }
 
+    /// Use the policy retained by an initialized verification service when present.
+    #[must_use]
+    pub fn adapter_config_for(&self, fields: &FieldValues) -> Cow<'_, Self> {
+        match fields.adapter_policy() {
+            Some(policy) => Cow::Owned(Self {
+                additional_fields: policy.clone(),
+                ..self.clone()
+            }),
+            None => Cow::Borrowed(self),
+        }
+    }
+
+    /// Carry the initialized adapter policy through a verification write.
+    pub fn attach_adapter_policy(&self, fields: &mut FieldValues, create: bool) {
+        if !self.additional_fields.is_empty() {
+            self.adapter_fields().attach(fields, create);
+        }
+    }
+
     /// Prepare only declared physical fields after the verification before-hooks run.
     pub async fn prepare_additional_fields(
         &self,
@@ -339,8 +358,9 @@ impl VerificationConfig {
         create: bool,
         storage: AdapterFieldStorage,
     ) -> AuthResult<FieldValues> {
-        if !self.additional_fields.is_empty() {
-            let policy = self.adapter_fields();
+        let config = self.adapter_config_for(&values);
+        if !config.additional_fields.is_empty() {
+            let policy = config.adapter_fields();
             values.retain(|name, _| policy.0.contains_key(name));
             policy.attach(&mut values, create);
             values
@@ -547,7 +567,13 @@ async fn evict_cached(cache: &dyn CacheAdapter, identifiers: &[String]) -> AuthR
 
 impl<S: AuthSchema> VerificationService<'_, S> {
     fn physical(&self) -> bool {
-        self.config.secondary_storage.is_none() || self.config.store_in_database
+        self.config.uses_database()
+    }
+
+    fn attach_adapter_policy(&self, fields: &mut FieldValues, create: bool) {
+        if self.physical() {
+            self.config.attach_adapter_policy(fields, create);
+        }
     }
 
     fn check_field_storage(&self) -> AuthResult<()> {
@@ -585,6 +611,7 @@ impl<S: AuthSchema> VerificationService<'_, S> {
     ) -> AuthResult<(VerificationCreation, VerificationPublication)> {
         self.check_field_storage()?;
         data.identifier = self.stored_identifier(&data.identifier).await?;
+        self.attach_adapter_policy(&mut data.additional_fields, true);
         let publication = self.publication(&data.identifier);
         Ok((data, publication))
     }
@@ -641,6 +668,7 @@ impl<S: AuthSchema> VerificationService<'_, S> {
             );
         }
         data.identifier.clone_from(&stored);
+        self.attach_adapter_policy(&mut data.additional_fields, true);
         match self
             .database
             .create_verification_record(data, self.publication(&stored))
@@ -819,10 +847,11 @@ impl<S: AuthSchema> VerificationService<'_, S> {
     pub async fn update(
         &self,
         identifier: &str,
-        data: UpdateVerification,
+        mut data: UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         self.check_field_storage()?;
         let stored = self.stored_identifier(identifier).await?;
+        self.attach_adapter_policy(&mut data.additional_fields, false);
         self.database
             .update_verification_record(&stored, data, Some(&self.publication(&stored)))
             .await

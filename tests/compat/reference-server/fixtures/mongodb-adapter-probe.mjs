@@ -25,7 +25,7 @@ async function observe() {
     user: { additionalFields: { uses: { type: "number", required: false } } },
     verification: { additionalFields: {
       label: {
-        type: "string", required: false, fieldName: "label_cell", defaultValue: () => "initial",
+        type: "string", required: false, fieldName: "label_cell", index: true, defaultValue: () => "initial",
         transform: {
           input: (value) => `${value}:bound`,
           output: (stored) => {
@@ -34,9 +34,9 @@ async function observe() {
           },
         },
       },
-      payload: { type: "json", required: false, transform: { output: (stored) => ({ stored }) } },
-      labels: { type: "string[]", required: false },
-      flag: { type: "boolean", required: false, transform: { output: (stored) => ({ stored }) } },
+      payload: { type: "json", required: false, index: true, transform: { output: (stored) => ({ stored }) } },
+      labels: { type: "string[]", required: false, index: true },
+      flag: { type: "boolean", required: false, unique: true, fieldName: "flag_cell", transform: { output: (stored) => ({ stored }) } },
       rotated: { type: "string", required: false, onUpdate: () => "renewed" },
     } },
   }).$context;
@@ -131,7 +131,7 @@ async function observe() {
   });
   await createVerification("newer", 1, { label: "latest" });
   const raw = await rows.findOne({ identifier, value: "older" });
-  const physical = { label: raw.label_cell, payload: raw.payload, flag: raw.flag, hasRotated: Object.hasOwn(raw, "rotated") };
+  const physical = { label: raw.label_cell, payload: raw.payload, flag: raw.flag_cell, hasRotated: Object.hasOwn(raw, "rotated") };
   const updated = await internalAdapter.updateVerificationByIdentifier(identifier, { label: "changed", payload: null, flag: false });
   const found = await internalAdapter.findVerificationValue(identifier);
   await rows.updateOne({ identifier, value: "newer" }, { $set: { label_cell: "reject" } });
@@ -145,9 +145,20 @@ async function observe() {
   const afterRejection = await rows.countDocuments({ identifier });
   await rows.updateOne({ identifier, value: "newer" }, { $set: { label_cell: "recovered" } });
   const verification = await internalAdapter.consumeVerificationValue(identifier);
+  let declaredIndexes;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    declaredIndexes = await rows.indexes();
+    if (declaredIndexes.length >= 4) break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const indexes = Object.fromEntries(declaredIndexes
+    .filter((index) => index.name !== "_id_")
+    .map((index) => [index.name, {
+      key: index.key, unique: index.unique === true, partial: index.partialFilterExpression ?? null,
+    }]));
   const verificationFields = {
     created: selected(created), updated: selected(updated), found: selected(found),
-    physical, rejected, afterRejection, consumed: selected(verification),
+    physical, indexes, rejected, afterRejection, consumed: selected(verification),
     missing: await internalAdapter.findVerificationValue(identifier) === null,
   };
   return {

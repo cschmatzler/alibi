@@ -193,13 +193,36 @@ impl MongoAdapter {
         self
     }
 
-    /// Configure typed verification fields and their BSON input and output policies.
+    /// Configure typed verification fields, their BSON policies and field indexes.
     #[must_use]
     pub fn with_verification_fields(
         mut self,
         fields: alibi_core::field_policy::FieldConfigs,
     ) -> Self {
+        if let Some(model) = self.models.get("verification") {
+            for (name, field) in &fields {
+                if matches!(
+                    name.as_str(),
+                    "id" | "identifier" | "value" | "expiresAt" | "createdAt" | "updatedAt"
+                ) {
+                    continue;
+                }
+                if let Some(index) = FieldIndex::for_configured_field(
+                    &model.definition,
+                    &model.collection,
+                    name,
+                    field,
+                ) && !self
+                    .field_indexes
+                    .iter()
+                    .any(|existing| existing.same_definition(&index))
+                {
+                    self.field_indexes.push(index);
+                }
+            }
+        }
         self.verification.additional_fields = fields;
+        self.start_field_indexes();
         self
     }
 

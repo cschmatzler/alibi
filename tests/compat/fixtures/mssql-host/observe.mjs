@@ -771,8 +771,44 @@ async function observeMappedVerification() {
   }
 }
 
+async function observeVerificationCacheSchema() {
+  const schema = await getMssqlSchema(db);
+  const names = {
+    user: "sourceCacheSchemaUser", session: "sourceCacheSchemaSession",
+    account: "sourceCacheSchemaAccount", verification: "sourceCacheSchemaVerification",
+  };
+  const secondaryStorage = {
+    get: async () => null, getAndDelete: async () => null, set: async () => {}, delete: async () => {},
+  };
+  const options = (storeInDatabase) => ({
+    baseURL: "http://fixture.example.test",
+    database: { type: "mssql", db, transaction: true },
+    secret: "local-sql-server-secondary-verification-secret",
+    logger: { disabled: true },
+    secondaryStorage,
+    user: { modelName: names.user },
+    session: { modelName: names.session, storeSessionInDatabase: true },
+    account: { modelName: names.account },
+    verification: { modelName: names.verification, storeInDatabase },
+  });
+  const hasVerification = async () => (await db.introspection.getTables()).some(
+    (table) => table.name === names.verification && table.schema === schema,
+  );
+  try {
+    await (await getMigrations(options(false))).runMigrations();
+    const cacheOnly = await hasVerification();
+    await (await getMigrations(options(true))).runMigrations();
+    return { cacheOnly, mixed: await hasVerification() };
+  } finally {
+    for (const model of ["account", "session", "verification", "user"]) {
+      await db.withSchema(schema).schema.dropTable(names[model]).ifExists().execute();
+    }
+  }
+}
+
 try {
   const observed = mode === "verification" ? await observeVerification()
+    : mode === "verification-cache-schema" ? await observeVerificationCacheSchema()
     : mode === "mapped-verification" ? await observeMappedVerification()
     : mode === "core-fields" ? await observeCoreFields()
     : mode === "organization" ? await observeOrganization()

@@ -531,8 +531,8 @@ impl Exec<'_> {
     }
 
     /// Run a fixed multi-statement script without bound arguments.
-    pub(crate) async fn execute_script(self, script: &'static str) -> AuthResult<()> {
-        let script = self.qualify(script.to_owned())?;
+    pub(crate) async fn execute_script(self, script: String) -> AuthResult<()> {
+        let script = self.qualify(script)?;
         let result = match self.connection {
             #[cfg(feature = "sqlite")]
             ExecConnection::Pool(SqlxPool::Sqlite(pool)) => sqlx::raw_sql(AssertSqlSafe(script))

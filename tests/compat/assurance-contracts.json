@@ -2204,6 +2204,109 @@
       ]
     },
     {
+      "id": "verification-schema-storage-selection",
+      "claim": "Database migrations install the verification table and identifier index for primary or mixed verification storage. Cache-only migrations omit both objects and preserve an existing verification table and its rows.",
+      "upstream": [
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.verification.storeInDatabase" },
+        { "source": "npm:@better-auth/core/dist/types/init-options.d.mts", "kind": "option", "name": "BetterAuthOptions.verification.storeInDatabase" },
+        { "source": "git:packages/core/src/db/test/get-tables.test.ts", "kind": "upstream-test", "name": "getAuthTables > should exclude verification table when secondaryStorage is configured" },
+        { "source": "git:packages/core/src/db/test/get-tables.test.ts", "kind": "upstream-test", "name": "getAuthTables > should include verification table when storeInDatabase is true" },
+        { "source": "git:packages/core/src/db/test/get-tables.test.ts", "kind": "upstream-test", "name": "getAuthTables > should include verification table when no secondaryStorage" }
+      ],
+      "scenarios": ["verification schema follows the storage mode and preserves existing tables"],
+      "mutations": [
+        "npm:@better-auth/core/dist/db/get-tables.mjs#negate-condition:7616:7682"
+      ]
+    },
+    {
+      "id": "verification-identifier-policy",
+      "claim": "Verification creation, lookup and consumption apply the configured hash or custom strategy, including prefix overrides in JavaScript enumeration order.",
+      "upstream": [
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.verification.storeIdentifier" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.verification.storeIdentifier.default" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.verification.storeIdentifier.overrides" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:16400:17663:internal adapter test > verification token storage > should hash identifier when storeIdentifier is 'hashed'" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:17668:18797:internal adapter test > verification token storage > should use overrides for specific prefixes" }
+      ],
+      "scenarios": [
+        "verification storage hashed applies real identifier policy before hooks and physical/cache publication",
+        "verification storage custom applies real identifier policy before hooks and physical/cache publication",
+        "verification storage ordered applies real identifier policy before hooks and physical/cache publication",
+        "verification storage numeric applies real identifier policy before hooks and physical/cache publication"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/db/verification-token-storage.mjs#negate-condition:472:491",
+        "npm:better-auth/dist/db/verification-token-storage.mjs#negate-condition:535:581",
+        "npm:better-auth/dist/db/verification-token-storage.mjs#negate-condition:863:892"
+      ]
+    },
+    {
+      "id": "verification-secondary-publication",
+      "claim": "Cache-only creation publishes the admitted record with its expiry-based TTL and omits the physical write. Mixed creation persists the record and mirrors its projection to the cache. Lookup returns the cached record and consumption retires the cache entry.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:57676:58433:internal adapter test > verification secondary storage > should store verification in secondary storage by default" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:58438:59180:internal adapter test > verification secondary storage > should find verification from secondary storage" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:59185:59990:internal adapter test > verification secondary storage > should NOT store in database when secondary-only mode" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:60754:61590:internal adapter test > verification secondary storage > should store in both when storeInDatabase is true" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:62399:63174:internal adapter test > verification secondary storage > should set correct TTL based on expiresAt" }
+      ],
+      "scenarios": [
+        "verification storage cache applies real identifier policy before hooks and physical/cache publication",
+        "verification storage mixed applies real identifier policy before hooks and physical/cache publication"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/db/internal-adapter.mjs#negate-condition:27823:27839",
+        "npm:better-auth/dist/db/internal-adapter.mjs#negate-condition:27946:27953"
+      ]
+    },
+    {
+      "id": "verification-cleanup-lookup",
+      "claim": "An expired newest verification remains observable to its cleanup-triggering lookup. Cleanup retires the selected identifier's expired generations and leaves unrelated records during the full-sweep window. Disabling cleanup keeps the row available.",
+      "upstream": [
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.verification.disableCleanup" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:10611:11656:internal adapter test > returns an expired verification value to only the first of sequential lookups between cleanups" }
+      ],
+      "scenarios": [
+        "verification storage plain selects the real expired newest generation before bounded hook cleanup",
+        "verification storage no-cleanup selects the real expired newest generation before bounded hook cleanup"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/db/internal-adapter.mjs#negate-condition:29526:29562"
+      ]
+    },
+    {
+      "id": "verification-atomic-consumption",
+      "claim": "Concurrent verification consumers return the selected record to only one caller over either primary or cache-only storage. Unrelated records remain available. Database delete observers run only for the winner.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:77090:77626:internal adapter test > consumeVerificationValue > returns the row to the first caller and null to subsequent reads" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:77631:78240:internal adapter test > consumeVerificationValue > yields exactly one winner under concurrent consume" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:83625:84310:internal adapter test > consumeVerificationValue > fires delete.after only for the winning racer" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:84315:84912:internal adapter test > consumeVerificationValue > consumes via the original identifier when storeIdentifier is hashed" }
+      ],
+      "scenarios": [
+        "verification global hashed real concurrent consumers admit one actual snapshot and preserve unrelated proofs",
+        "verification global cache real concurrent consumers admit one actual snapshot and preserve unrelated proofs"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/db/internal-adapter.mjs#negate-condition:32364:32422"
+      ]
+    },
+    {
+      "id": "verification-primary-reservation",
+      "claim": "Verification reservation admits the first writer, refuses the same logical identifier on repeat, and fails closed under cache-only configuration.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:90411:90925:internal adapter test > reserveVerificationValue > returns false the second time for the same identifier" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:92046:92549:internal adapter test > reserveVerificationValue > fails closed when verification reservation is secondary-storage-only" },
+        { "id": "git:packages/better-auth/src/db/internal-adapter.test.ts#upstream-test:94453:94967:internal adapter test > reserveVerificationValue > returns false the second time for the same identifier" }
+      ],
+      "scenarios": [
+        "verification storage reservation uses logical deterministic primary authority without hooks and denies cache-only storage"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/db/internal-adapter.mjs#negate-condition:36380:36438"
+      ]
+    },
+    {
       "id": "runtime-database-schema-validation",
       "claim": "HTTP and direct API dispatch report missing database tables. A migration invalidates the cached check, a fresh check reports missing and unexpected required columns, and the runtime option bypasses validation.",
       "upstream": [

@@ -97,6 +97,9 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         publication: VerificationPublication,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         let snapshot = if publication.store_in_database {
+            let config = self
+                .verification
+                .adapter_config_for(&data.additional_fields);
             let row = self.verification_row(data).await?;
             {
                 let mut state = self.lock()?;
@@ -110,7 +113,7 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
                     .verifications
                     .insert(row.model.id.clone(), row.clone());
             }
-            row.project(&self.verification).await?
+            row.project(&config).await?
         } else {
             data.snapshot()
         };
@@ -170,6 +173,9 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
         identifier: &str,
         data: crate::UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
+        let config = self
+            .verification
+            .adapter_config_for(&data.additional_fields);
         let fields = self
             .prepare_verification_fields(data.additional_fields, false)
             .await?;
@@ -197,7 +203,7 @@ impl VerificationStore<StatelessSchema> for StatelessStore {
             found
         };
         match found {
-            Some(row) => row.project(&self.verification).await.map(Some),
+            Some(row) => row.project(&config).await.map(Some),
             None => Ok(None),
         }
     }

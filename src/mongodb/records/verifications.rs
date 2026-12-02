@@ -130,8 +130,12 @@ impl MongoOperations<'_> {
         &mut self,
         data: VerificationCreation,
     ) -> AuthResult<VerificationSnapshot> {
+        let adapter = self.adapter;
+        let config = adapter
+            .verification
+            .adapter_config_for(&data.additional_fields);
         let row = self.insert_verification_document(data).await?;
-        project(row, &self.adapter.verification).await
+        project(row, &config).await
     }
 
     async fn newest_verification(
@@ -510,6 +514,9 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
         identifier: &str,
         data: UpdateVerification,
     ) -> AuthResult<Option<VerificationSnapshot>> {
+        let config = self
+            .verification
+            .adapter_config_for(&data.additional_fields);
         let patch = patch(&self.verification, data).await?;
         let row = self
             .operations()
@@ -520,7 +527,7 @@ impl VerificationStore<MongoSchema> for MongoAdapter {
             )
             .await?;
         match row {
-            Some(row) => project(row, &self.verification).await.map(Some),
+            Some(row) => project(row, &config).await.map(Some),
             None => Ok(None),
         }
     }

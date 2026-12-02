@@ -1,10 +1,12 @@
 use alibi::field_policy::{FieldConfig, FieldConfigs, FieldValues};
+use alibi::mongodb::driver::Collection;
 use alibi::mongodb::driver::bson::{Document, doc};
 use alibi::mongodb::{MongoAdapter, MongoSchema};
 use alibi::utils::json::JsValue;
 use alibi::verification::{VerificationCreation, VerificationSnapshot};
 use alibi::{Alibi, AuthConfig, AuthError, AuthResult, CreateVerification, UpdateVerification};
 use chrono::{DateTime, Duration, Utc};
+use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -22,7 +24,7 @@ pub(super) fn fields() -> FieldConfigs {
     FieldConfigs::from([
         (
             "label".into(),
-            FieldConfig::new(json!({"type":"string"}))
+            FieldConfig::new(json!({"type":"string","index":true}))
                 .field_name("label_cell")
                 .default_callback(|| JsValue::String("initial".into()))
                 .transform(|value| {
@@ -41,15 +43,17 @@ pub(super) fn fields() -> FieldConfigs {
         ),
         (
             "payload".into(),
-            FieldConfig::new(json!({"type":"json"})).transform_output(output),
+            FieldConfig::new(json!({"type":"json","index":true})).transform_output(output),
         ),
         (
             "labels".into(),
-            FieldConfig::new(json!({"type":"string[]"})),
+            FieldConfig::new(json!({"type":"string[]","index":true})),
         ),
         (
             "flag".into(),
-            FieldConfig::new(json!({"type":"boolean"})).transform_output(output),
+            FieldConfig::new(json!({"type":"boolean","unique":true}))
+                .field_name("flag_cell")
+                .transform_output(output),
         ),
         (
             "rotated".into(),
@@ -86,6 +90,37 @@ fn selected(snapshot: &VerificationSnapshot) -> AuthResult<Value> {
     Ok(output)
 }
 
+async fn field_indexes(rows: &Collection<Document>) -> Result<Value, Box<dyn std::error::Error>> {
+    let indexes = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let indexes = rows.list_indexes().await?.try_collect::<Vec<_>>().await?;
+            if indexes.len() >= 4 {
+                return Ok::<_, alibi::mongodb::driver::error::Error>(indexes);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    let mut fields = serde_json::Map::new();
+    for index in indexes {
+        let Some(options) = index.options else {
+            continue;
+        };
+        let Some(name) = options.name.filter(|name| name != "_id_") else {
+            continue;
+        };
+        _ = fields.insert(
+            name,
+            json!({
+                "key": index.keys,
+                "unique": options.unique.unwrap_or(false),
+                "partial": options.partial_filter_expression,
+            }),
+        );
+    }
+    Ok(Value::Object(fields))
+}
+
 pub(super) async fn observe(
     adapter: Arc<MongoAdapter>,
 ) -> Result<Value, Box<dyn std::error::Error>> {
@@ -115,7 +150,7 @@ pub(super) async fn observe(
         .ok_or("Missing physical MongoDB verification")?;
     let physical = json!({
         "label": raw.get_str("label_cell")?, "payload": raw.get_str("payload")?,
-        "flag": raw.get_bool("flag")?, "hasRotated": raw.contains_key("rotated"),
+        "flag": raw.get_bool("flag_cell")?, "hasRotated": raw.contains_key("rotated"),
     });
     let updated = service
         .update(
@@ -163,7 +198,8 @@ pub(super) async fn observe(
     let missing = service.find(IDENTIFIER).await?.is_none();
     Ok(json!({
         "created": selected(&created)?, "updated": selected(&updated)?, "found": selected(&found)?,
-        "physical": physical, "rejected": rejected, "afterRejection": after_rejection,
+        "physical": physical, "indexes": field_indexes(&rows).await?,
+        "rejected": rejected, "afterRejection": after_rejection,
         "consumed": selected(&consumed)?, "missing": missing,
     }))
 }

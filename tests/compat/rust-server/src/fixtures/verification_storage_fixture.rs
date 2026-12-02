@@ -619,6 +619,61 @@ impl Fixture {
         self.0.reset();
     }
 }
+async fn verification_schema(config: AuthConfig) -> AuthResult<Value> {
+    use alibi::seaorm::sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+    use alibi::store::{SchemaMigrator, TransactionStore};
+
+    async fn migrate(config: AuthConfig, database: &DatabaseConnection) -> AuthResult<Vec<String>> {
+        let store = crate::backend::store::<TestSchema>(config, database.clone());
+        store.migrate().await?;
+        store.check_schema().await?;
+        database.query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT name FROM sqlite_master WHERE name IN ('verification', 'verification_identifier_idx') ORDER BY name",
+        ))
+        .await
+        .map_err(error)?
+        .iter()
+        .map(|row| row.try_get("", "name").map_err(error))
+        .collect()
+    }
+
+    let primary_db = Database::connect(crate::sqlite_fixture::options())
+        .await
+        .map_err(error)?;
+    let primary = migrate(config.clone(), &primary_db).await?;
+    let secondary_db = Database::connect(crate::sqlite_fixture::options())
+        .await
+        .map_err(error)?;
+    let mut secondary = config;
+    secondary.verification.secondary_storage =
+        Some(Arc::new(alibi::store::MemoryCacheAdapter::new()));
+    let cache_only = migrate(secondary.clone(), &secondary_db).await?;
+    secondary.verification.store_in_database = true;
+    let mixed = migrate(secondary.clone(), &secondary_db).await?;
+    _ = secondary_db
+        .execute_unprepared(
+            "INSERT INTO verification VALUES ('existing', 'identifier', 'value', 0, 0, 0)",
+        )
+        .await
+        .map_err(error)?;
+    secondary.verification.store_in_database = false;
+    let retained = migrate(secondary, &secondary_db).await?;
+    let retained_value: Option<String> = secondary_db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT value FROM verification WHERE id = 'existing'",
+        ))
+        .await
+        .map_err(error)?
+        .map(|row| row.try_get("", "value"))
+        .transpose()
+        .map_err(error)?;
+    Ok(
+        json!({ "primary":primary, "cacheOnly":cache_only, "mixed":mixed, "retained":retained, "retainedValue":retained_value }),
+    )
+}
+
 pub(crate) async fn router(
     base: &AuthConfig,
     database: DatabaseConnection,
@@ -626,6 +681,14 @@ pub(crate) async fn router(
 ) -> AuthResult<(Router, Fixture)> {
     let app = Arc::new(Application::default());
     let mut router = Router::new().route("/__test/verification-storage/oauth/token",post(|| async {Json(json!({"access_token":"google-access-token","refresh_token":"google-refresh-token","id_token":"google-id-token","expires_in":3600,"refresh_token_expires_in":7200,"scope":"openid email profile","token_type":"Bearer"}))}));
+    let migration_config = base.clone();
+    router = router.route(
+        "/__test/verification-storage-schema",
+        post(move || {
+            let migration_config = migration_config.clone();
+            async move { verification_schema(migration_config).await.map(Json) }
+        }),
+    );
     let mut profiles = HashMap::new();
     for mode in PROFILES {
         let name = format!("verification-storage-{mode}");

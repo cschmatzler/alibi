@@ -467,6 +467,15 @@ async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error
         .await?;
     }
     serial?;
+    let secondary = Box::pin(mapped_verification::exercise_secondary_schema(&database)).await;
+    for table in ["verification", "account", "session", "user"] {
+        execute(
+            &mut connection,
+            &format!("DROP TABLE IF EXISTS [{schema}].[{table}]"),
+        )
+        .await?;
+    }
+    assert_eq!(secondary?, reference("verification-cache-schema").await?);
     Ok(())
 }
 

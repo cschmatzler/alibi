@@ -133,7 +133,9 @@ impl<S: AuthSchema> AuthBuilder<S> {
             self.config.session.cookie_refresh_cache = alibi_core::CookieRefreshCache::Disabled;
         }
         self.install_core_plugins();
+        let mut verification_fields = crate::field_policy::FieldConfigs::new();
         for plugin in &self.plugins {
+            verification_fields.extend(plugin.verification_fields());
             self.config
                 .trusted_origins
                 .extend(plugin.trusted_origins().into_iter().map(str::to_owned));
@@ -151,6 +153,12 @@ impl<S: AuthSchema> AuthBuilder<S> {
                         .push(path.into());
                 }
             }
+        }
+        if !verification_fields.is_empty() {
+            verification_fields.extend(std::mem::take(
+                &mut self.config.verification.additional_fields,
+            ));
+            self.config.verification.additional_fields = verification_fields;
         }
 
         self.config.session.secondary_storage = self

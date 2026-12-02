@@ -4,7 +4,10 @@ use crate::pool::{Engine, Exec, SqlxPool};
 use crate::sql::Sql;
 use alibi_core::config::AuthConfig;
 use alibi_core::error::{AuthError, AuthResult, DatabaseError};
-use alibi_schema_registry::{AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS, BundledMigration};
+use alibi_schema_registry::{
+    AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS, BundledMigration, POSTGRES_AUTH_SCHEMA,
+    SQLITE_AUTH_SCHEMA, is_verification_statement,
+};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,7 +17,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 ///
 /// Returns the database error; a failed migration is rolled back and not recorded.
 pub async fn run_migrations(pool: &SqlxPool) -> AuthResult<()> {
-    apply(pool, AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS).await
+    apply_scoped(pool, AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS, None).await?;
+    ensure_verification_schema(pool, None).await
 }
 
 /// Apply pending migrations in order, each in its own transaction with its
@@ -31,7 +35,62 @@ pub(crate) async fn run_migrations_scoped(
     pool: &SqlxPool,
     config: &Arc<AuthConfig>,
 ) -> AuthResult<()> {
-    apply_scoped(pool, AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS, Some(config)).await
+    apply_scoped(pool, AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS, Some(config)).await?;
+    if config.verification.uses_database() {
+        ensure_verification_schema(pool, Some(config)).await?;
+    }
+    Ok(())
+}
+
+async fn ensure_verification_schema(
+    pool: &SqlxPool,
+    config: Option<&Arc<AuthConfig>>,
+) -> AuthResult<()> {
+    let exec = Exec::pool(pool);
+    let exec = config.map_or(exec, |config| exec.with_config(config));
+    if has_table(exec, "verification").await? {
+        return Ok(());
+    }
+    let backend = pool.engine();
+    let schema = match backend {
+        Engine::Sqlite => SQLITE_AUTH_SCHEMA,
+        Engine::Postgres => POSTGRES_AUTH_SCHEMA,
+    };
+    let statements = schema
+        .split(';')
+        .map(str::trim)
+        .filter(|sql| is_verification_statement(sql));
+    #[cfg(feature = "d1")]
+    if let SqlxPool::D1(d1) = pool {
+        let statements = statements
+            .map(|statement| {
+                let sql = statement
+                    .replacen("create table ", "create table if not exists ", 1)
+                    .replacen("create index ", "create index if not exists ", 1);
+                Sql::with(backend, &sql)
+            })
+            .collect();
+        _ = exec.execute_d1_batch(d1, statements).await?;
+        return Ok(());
+    }
+    let mut transaction = pool.begin(backend == Engine::Sqlite).await?;
+    transaction.config = config.cloned();
+    let exec = Exec::tx(&transaction);
+    if backend == Engine::Postgres {
+        let mut lock = Sql::with(
+            backend,
+            "SELECT pg_advisory_xact_lock(hashtextextended(COALESCE(",
+        );
+        lock.bind(exec.schema_name());
+        lock.push(", current_schema()) || '.verification', 0))");
+        _ = exec.execute(lock).await?;
+    }
+    if !has_table(exec, "verification").await? {
+        for statement in statements {
+            _ = exec.execute(Sql::with(backend, statement)).await?;
+        }
+    }
+    transaction.commit().await
 }
 
 async fn apply_scoped(
@@ -51,6 +110,7 @@ async fn apply_scoped(
         }
         exec = exec.with_config(config.as_ref());
     }
+    let skip_verification = config.is_some_and(|config| !config.verification.uses_database());
     let backend = pool.engine();
     let applied_at = match backend {
         Engine::Sqlite => "integer",
@@ -96,10 +156,22 @@ async fn apply_scoped(
         record.push(", ");
         record.bind(i64::try_from(applied_at).unwrap_or(i64::MAX));
         record.push(")");
+        let script = match backend {
+            Engine::Sqlite => migration.sqlite,
+            Engine::Postgres => migration.postgres,
+        };
+        let script = if skip_verification {
+            script
+                .split_inclusive(';')
+                .filter(|statement| !is_verification_statement(statement))
+                .collect()
+        } else {
+            script.to_owned()
+        };
         #[cfg(feature = "d1")]
         if let SqlxPool::D1(d1) = pool {
             use alibi_core::store::d1::D1Statement;
-            let script = exec.qualify(migration.sqlite.to_owned())?;
+            let script = exec.qualify(script)?;
             let mut statements = alibi_core::database_sql::sqlite_migration_statements(&script)?
                 .into_iter()
                 .map(D1Statement::new)
@@ -123,11 +195,7 @@ async fn apply_scoped(
         let mut transaction = pool.begin(false).await?;
         transaction.config = config.cloned();
         let exec = Exec::tx(&transaction);
-        exec.execute_script(match backend {
-            Engine::Sqlite => migration.sqlite,
-            Engine::Postgres => migration.postgres,
-        })
-        .await?;
+        exec.execute_script(script).await?;
         _ = exec.execute(record).await?;
         transaction.commit().await?;
     }

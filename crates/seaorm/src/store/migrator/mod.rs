@@ -1,36 +1,128 @@
 //! Bundled migrations compiled from the pinned Better Auth TypeScript schema.
-use alibi_schema_registry::{AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS, BundledMigration};
-use sea_orm::ConnectionTrait;
+use alibi_schema_registry::{
+    AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS, BundledMigration, MYSQL_AUTH_SCHEMA,
+    POSTGRES_AUTH_SCHEMA, SQLITE_AUTH_SCHEMA, is_verification_statement,
+};
 use sea_orm::sea_query::IntoIden;
+use sea_orm::{ConnectionTrait, SqliteTransactionMode, TransactionOptions, TransactionTrait};
 use sea_orm_migration::prelude::*;
 #[derive(Debug)]
-pub struct AuthMigrator;
+pub struct SelectedAuthMigrator<const INCLUDE_VERIFICATION: bool>;
+
+pub type AuthMigrator = SelectedAuthMigrator<true>;
+
 #[async_trait::async_trait]
-impl MigratorTrait for AuthMigrator {
+impl<const INCLUDE_VERIFICATION: bool> MigratorTrait
+    for SelectedAuthMigrator<INCLUDE_VERIFICATION>
+{
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         AUTH_MIGRATIONS
             .iter()
-            .map(|migration| Box::new(AuthMigration(migration)) as Box<dyn MigrationTrait>)
+            .map(|migration| {
+                Box::new(AuthMigration::<INCLUDE_VERIFICATION>(migration))
+                    as Box<dyn MigrationTrait>
+            })
             .collect()
     }
     fn migration_table_name() -> DynIden {
         AUTH_MIGRATION_LEDGER.into_iden()
     }
 }
+
 /// # Errors
 /// Returns database or migration failures.
 pub async fn run_migrations(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
-    AuthMigrator::up(db, None).await
+    AuthMigrator::up(db, None).await?;
+    if SchemaManager::new(db).has_table("verification").await? {
+        return Ok(());
+    }
+    let transaction = db
+        .begin_with_options(TransactionOptions {
+            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+            ..Default::default()
+        })
+        .await?;
+    ensure_verification(&transaction).await?;
+    transaction.commit().await
 }
-struct AuthMigration(&'static BundledMigration);
 
-impl MigrationName for AuthMigration {
+pub(crate) async fn run_selected<'a>(
+    db: impl sea_orm_migration::IntoSchemaManagerConnection<'a> + Send,
+    physical: bool,
+) -> Result<(), DbErr> {
+    if physical {
+        AuthMigrator::up(db, None).await
+    } else {
+        SelectedAuthMigrator::<false>::up(db, None).await
+    }
+}
+
+pub(crate) async fn ensure_verification(
+    transaction: &sea_orm::DatabaseTransaction,
+) -> Result<(), DbErr> {
+    let manager = SchemaManager::new(transaction);
+    if manager.has_table("verification").await? {
+        return Ok(());
+    }
+    let backend = manager.get_database_backend();
+    let schema = match backend {
+        sea_orm::DbBackend::Sqlite => SQLITE_AUTH_SCHEMA,
+        sea_orm::DbBackend::Postgres => {
+            _ = transaction.execute_unprepared(
+                "SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || '.verification', 0))",
+            ).await?;
+            if manager.has_table("verification").await? {
+                return Ok(());
+            }
+            POSTGRES_AUTH_SCHEMA
+        }
+        sea_orm::DbBackend::MySql => MYSQL_AUTH_SCHEMA,
+        _ => {
+            return Err(DbErr::Custom(
+                "Bundled verification migrations support SQLite, PostgreSQL and MySQL".into(),
+            ));
+        }
+    };
+    let mut statements = schema
+        .split(';')
+        .map(str::trim)
+        .filter(|sql| is_verification_statement(sql));
+    if backend == sea_orm::DbBackend::MySql {
+        // MySQL DDL commits implicitly. Install both objects in one statement.
+        let invalid = || DbErr::Custom("Unexpected verification migration artifact".into());
+        let table = statements
+            .next()
+            .and_then(|sql| sql.strip_suffix(')'))
+            .ok_or_else(invalid)?;
+        let index = statements
+            .next()
+            .and_then(|sql| {
+                sql.strip_prefix("create index `verification_identifier_idx` on `verification` ")
+            })
+            .ok_or_else(invalid)?;
+        let table = table.replacen("create table ", "create table if not exists ", 1);
+        _ = transaction
+            .execute_unprepared(&format!(
+                "{table}, index `verification_identifier_idx` {index})"
+            ))
+            .await?;
+        return Ok(());
+    }
+    for statement in statements {
+        _ = transaction.execute_unprepared(statement).await?;
+    }
+    Ok(())
+}
+
+struct AuthMigration<const INCLUDE_VERIFICATION: bool>(&'static BundledMigration);
+
+impl<const INCLUDE_VERIFICATION: bool> MigrationName for AuthMigration<INCLUDE_VERIFICATION> {
     fn name(&self) -> &'static str {
         self.0.name
     }
 }
 
-impl AuthMigration {
+impl<const INCLUDE_VERIFICATION: bool> AuthMigration<INCLUDE_VERIFICATION> {
     fn sql(&self, manager: &SchemaManager<'_>) -> Result<&'static str, DbErr> {
         Ok(match manager.get_database_backend() {
             sea_orm::DbBackend::Sqlite => self.0.sqlite,
@@ -44,10 +136,15 @@ impl AuthMigration {
         })
     }
 }
-async fn apply(manager: &SchemaManager<'_>, sql: &str) -> Result<(), DbErr> {
+async fn apply(
+    manager: &SchemaManager<'_>,
+    sql: &str,
+    include_verification: bool,
+) -> Result<(), DbErr> {
     for statement in sql
         .split(';')
         .filter(|statement| !statement.trim().is_empty())
+        .filter(|statement| include_verification || !is_verification_statement(statement))
     {
         _ = manager
             .get_connection()
@@ -57,7 +154,7 @@ async fn apply(manager: &SchemaManager<'_>, sql: &str) -> Result<(), DbErr> {
     Ok(())
 }
 #[async_trait::async_trait]
-impl MigrationTrait for AuthMigration {
+impl<const INCLUDE_VERIFICATION: bool> MigrationTrait for AuthMigration<INCLUDE_VERIFICATION> {
     fn use_transaction(&self) -> Option<bool> {
         Some(true)
     }
@@ -67,7 +164,7 @@ impl MigrationTrait for AuthMigration {
         reason = "MigrationTrait requires a late-bound manager lifetime"
     )]
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        apply(manager, self.sql(manager)?).await
+        apply(manager, self.sql(manager)?, INCLUDE_VERIFICATION).await
     }
 
     #[expect(
@@ -75,7 +172,12 @@ impl MigrationTrait for AuthMigration {
         reason = "MigrationTrait requires a late-bound manager lifetime"
     )]
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        for statement in self.sql(manager)?.split(';').rev() {
+        for statement in self
+            .sql(manager)?
+            .split(';')
+            .rev()
+            .filter(|statement| INCLUDE_VERIFICATION || !is_verification_statement(statement))
+        {
             if let Some(create) = statement.split("create table ").nth(1) {
                 let name = create
                     .split_whitespace()

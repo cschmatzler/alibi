@@ -63,10 +63,11 @@ where
     async fn verification_snapshot(
         &self,
         model: &S::Verification,
+        config: &VerificationConfig,
     ) -> AuthResult<VerificationSnapshot> {
         VerificationSnapshot::from_adapter_model(
             model,
-            &self.config.verification,
+            config,
             Some(field_storage(self.exec().engine())),
         )
         .await
@@ -89,6 +90,10 @@ where
         publication: VerificationPublication,
     ) -> AuthResult<Option<VerificationSnapshot>> {
         let hook_context = self.hook_context(tx);
+        let config = self
+            .config
+            .verification
+            .adapter_config_for(&data.additional_fields);
         for hook in self.hooks() {
             if hook
                 .before_create_verification_record(&mut data, &hook_context)
@@ -99,6 +104,9 @@ where
             }
         }
         let snapshot = if publication.store_in_database {
+            if matches!(config, std::borrow::Cow::Owned(_)) {
+                config.attach_adapter_policy(&mut data.additional_fields, true);
+            }
             if data.id.is_none() {
                 data.id = self
                     .generated_id(
@@ -136,7 +144,7 @@ where
             self.stage_verification_fields(exec, &mut active, data.additional_fields, true)
                 .await?;
             let model = model::insert::<S::Verification>(exec, &active).await?;
-            self.verification_snapshot(&model).await?
+            self.verification_snapshot(&model, &config).await?
         } else {
             data.snapshot()
         };
@@ -799,7 +807,9 @@ where
             .await?;
         match model::insert::<S::Verification>(self.exec(), &active).await {
             Ok(model) => {
-                _ = self.verification_snapshot(&model).await?;
+                _ = self
+                    .verification_snapshot(&model, &self.config.verification)
+                    .await?;
                 Ok(Some(model))
             }
             Err(error) => {
@@ -857,6 +867,10 @@ where
             }
             admitted.merge_hook_patch(&data, candidate);
         }
+        let config = self
+            .config
+            .verification
+            .adapter_config_for(&admitted.additional_fields);
         if let Some(publication) = publication
             && !publication.store_in_database
         {
@@ -884,7 +898,7 @@ where
         let Some(model) = model else {
             return Ok(None);
         };
-        let snapshot = self.verification_snapshot(&model).await?;
+        let snapshot = self.verification_snapshot(&model, &config).await?;
         let mirror = match publication {
             Some(publication) => publication.refresh_cached(&snapshot).await,
             None => Ok(()),

@@ -21,8 +21,9 @@ impl MssqlDatabase {
     ) -> AuthResult<()> {
         let serial = config.advanced.database.serial_ids();
         let verification = VerificationLayout(&config.verification);
-        let mapped_verification =
-            config.verification.database.is_some() || verification.fields().next().is_some();
+        let physical_verification = config.verification.uses_database();
+        let mapped_verification = physical_verification
+            && (config.verification.database.is_some() || verification.fields().next().is_some());
         if mapped_verification {
             verification.validate()?;
         }
@@ -33,7 +34,10 @@ impl MssqlDatabase {
         ]
         .map(|(role, fields)| Ok((role.as_str(), configured_columns(role, fields)?)));
         let fields = fields.into_iter().collect::<AuthResult<Vec<_>>>()?;
-        if !mapped_verification && fields.iter().all(|(_, columns)| columns.is_empty()) {
+        if physical_verification
+            && !mapped_verification
+            && fields.iter().all(|(_, columns)| columns.is_empty())
+        {
             return self.migrate_core_with_ids(serial).await;
         }
         let artifact = if serial {
@@ -43,7 +47,7 @@ impl MssqlDatabase {
         };
         self.with_schema_migration(async |connection, schema| {
             for statement in schema_asset_statements(artifact)? {
-                if mapped_verification
+                if (!physical_verification || mapped_verification)
                     && statement.starts_with(
                         "create index \"verification_identifier_idx\" on \"verification\" ",
                     )
@@ -54,6 +58,9 @@ impl MssqlDatabase {
                     .strip_prefix("create table \"")
                     .and_then(|statement| statement.split_once('\"'))
                     .map(|(table, _)| table);
+                if !physical_verification && table == Some(VERIFICATION_TABLE) {
+                    continue;
+                }
                 if mapped_verification && table == Some(VERIFICATION_TABLE) {
                     verification::install(connection, schema, verification, statement).await?;
                 } else if let Some(table) = table

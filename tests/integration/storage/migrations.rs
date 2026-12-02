@@ -2,7 +2,7 @@
 
 use super::{Backend, Db, SeaOrm, Sqlx, TestResult, backend_tests, postgres_tests};
 use alibi::AuthConfig;
-use alibi::store::{SchemaMigrator, UserStore};
+use alibi::store::{MemoryCacheAdapter, SchemaMigrator, TransactionStore, UserStore};
 use alibi::{AuthUser, CreateUser};
 use std::sync::Arc;
 
@@ -13,6 +13,7 @@ backend_tests!(
 postgres_tests!(
     reruns_are_no_ops_recorded_once_in_the_namespaced_ledger,
     unknown_recorded_versions_fail_before_any_change,
+    postgres_verification_schema_is_installed_when_cache_only_becomes_mixed,
 );
 
 const SECRET: &str = "bundled-schema-migration-secret-32-chars";
@@ -98,6 +99,42 @@ async fn unknown_recorded_versions_fail_before_any_change<B: Backend>(db: Db) ->
         tables(&db).await?,
         Some("better_auth_migrations".to_owned())
     );
+    B::close(connection).await
+}
+
+async fn postgres_verification_schema_is_installed_when_cache_only_becomes_mixed<B: Backend>(
+    db: Db,
+) -> TestResult {
+    let url = std::env::var("BETTER_AUTH_TEST_POSTGRES_URL")?;
+    let connection = B::connect(&url, None).await?;
+    let mut config = AuthConfig::new(SECRET);
+    config.advanced.database.schema_name = db.text("SELECT current_schema()", &[]).await?;
+    config.verification.secondary_storage = Some(Arc::new(MemoryCacheAdapter::new()));
+
+    let cache_only = B::store(Arc::new(config.clone()), &connection);
+    cache_only.migrate().await?;
+    cache_only.check_schema().await?;
+    assert_eq!(
+        db.text("SELECT to_regclass('verification')::text", &[])
+            .await?,
+        None
+    );
+    let ledger = ledger_versions(&db).await?;
+
+    config.verification.store_in_database = true;
+    let mixed = B::store(Arc::new(config), &connection);
+    mixed.migrate().await?;
+    mixed.check_schema().await?;
+    assert_eq!(
+        db.text(
+            "SELECT to_regclass('verification_identifier_idx')::text",
+            &[]
+        )
+        .await?
+        .as_deref(),
+        Some("verification_identifier_idx")
+    );
+    assert_eq!(ledger_versions(&db).await?, ledger);
     B::close(connection).await
 }
 

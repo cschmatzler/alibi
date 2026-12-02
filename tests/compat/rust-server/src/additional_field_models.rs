@@ -207,6 +207,9 @@ pub(super) mod application_verification {
         pub payload: Option<String>,
         pub labels: Option<String>,
         pub flag: Option<bool>,
+        #[cfg_attr(feature = "seaorm", sea_orm(column_name = "marker_cell"))]
+        #[cfg_attr(not(feature = "seaorm"), sqlx(rename = "marker_cell"))]
+        pub plugin_marker: Option<String>,
     }
 
     #[cfg(feature = "seaorm")]
@@ -221,7 +224,7 @@ pub(super) const TABLES: [&str; 4] = [
     r#"CREATE TABLE "app_user" ( "id" varchar NOT NULL PRIMARY KEY, "display_name" varchar, "email" varchar, "emailVerified" boolean NOT NULL, "image" varchar, "createdAt" timestamp_with_timezone_text NOT NULL, "updatedAt" timestamp_with_timezone_text NOT NULL, "user_label" varchar, "hidden" varchar, "omitted" varchar, "readonly" varchar, "role" varchar, "private_column" varchar NOT NULL DEFAULT 'physical-private' )"#,
     r#"CREATE TABLE "app_session" ( "id" varchar NOT NULL PRIMARY KEY, "expiresAt" timestamp_with_timezone_text NOT NULL, "token" varchar NOT NULL, "createdAt" timestamp_with_timezone_text NOT NULL, "updatedAt" timestamp_with_timezone_text NOT NULL, "ipAddress" varchar, "userAgent" varchar, "userId" varchar NOT NULL, "label" varchar, "hidden" varchar, "omitted" varchar )"#,
     r#"CREATE TABLE "app_account" ( "id" varchar NOT NULL PRIMARY KEY, "accountId" varchar NOT NULL, "providerId" varchar NOT NULL, "userId" varchar NOT NULL, "accessToken" varchar, "refreshToken" varchar, "idToken" varchar, "accessTokenExpiresAt" timestamp_with_timezone_text, "refreshTokenExpiresAt" timestamp_with_timezone_text, "scope" varchar, "password" varchar, "createdAt" timestamp_with_timezone_text NOT NULL, "updatedAt" timestamp_with_timezone_text NOT NULL, "label" varchar, "hidden" varchar, "omitted" varchar )"#,
-    r#"CREATE TABLE "verification" ( "id" varchar NOT NULL PRIMARY KEY, "identifier" varchar NOT NULL, "value" varchar NOT NULL, "expiresAt" timestamp_with_timezone_text NOT NULL, "createdAt" timestamp_with_timezone_text NOT NULL, "updatedAt" timestamp_with_timezone_text NOT NULL, "label_cell" varchar, "rotated" varchar, "payload" text, "labels" text, "flag" boolean )"#,
+    r#"CREATE TABLE "verification" ( "id" varchar NOT NULL PRIMARY KEY, "identifier" varchar NOT NULL, "value" varchar NOT NULL, "expiresAt" timestamp_with_timezone_text NOT NULL, "createdAt" timestamp_with_timezone_text NOT NULL, "updatedAt" timestamp_with_timezone_text NOT NULL, "label_cell" varchar, "rotated" varchar, "payload" text, "labels" text, "flag" boolean, "marker_cell" varchar )"#,
 ];
 
 pub(super) struct ApplicationSchema;

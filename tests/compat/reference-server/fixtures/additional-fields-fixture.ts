@@ -348,6 +348,33 @@ export async function additionalFieldsFixture(base: BetterAuthOptions) {
       basePath: path,
       plugins: [
         openAPI(),
+        ...(mode === "verification"
+          ? [
+              {
+                id: "application-verification-fields",
+                schema: {
+                  verification: {
+                    fields: {
+                      label: {
+                        type: "string" as const,
+                        required: false,
+                        fieldName: "plugin_label_cell",
+                        defaultValue: "plugin-label",
+                      },
+                      pluginMarker: {
+                        type: "string" as const,
+                        required: false,
+                        fieldName: "marker_cell",
+                        defaultValue: "plugin-default",
+                        onUpdate: () => "plugin-updated",
+                        transform: { output: (value: string) => value.toUpperCase() },
+                      },
+                    },
+                  },
+                },
+              },
+            ]
+          : []),
         ...(mode === "issuer"
           ? [
               magicLink({
@@ -716,7 +743,7 @@ export async function additionalFieldsFixture(base: BetterAuthOptions) {
             return Response.json(
               database
                 .prepare(
-                  "SELECT label_cell, rotated, payload, labels, flag FROM app_verification WHERE identifier = ?",
+                  "SELECT label_cell, rotated, payload, labels, flag, marker_cell FROM app_verification WHERE identifier = ?",
                 )
                 .get(identifier) ?? null,
             );

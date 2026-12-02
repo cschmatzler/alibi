@@ -154,7 +154,7 @@ async fn cloudflare_d1_auth_store_matches_the_pinned_credential_flow()
     use alibi::sqlx::{
         SqlxPool, SqlxStore, store::__private_test_support::bundled_schema::BundledSchema,
     };
-    use alibi::store::{SchemaMigrator, TransactionStore, VerificationStore};
+    use alibi::store::{MemoryCacheAdapter, SchemaMigrator, TransactionStore, VerificationStore};
     use alibi::{Alibi, AuthConfig, AuthRequest, AuthVerification, HttpMethod};
     use std::{collections::HashMap, sync::Arc};
 
@@ -163,6 +163,25 @@ async fn cloudflare_d1_auth_store_matches_the_pinned_credential_flow()
     let result: Result<(), Box<dyn std::error::Error>> = async {
         let pool = SqlxPool::from_d1(binding.clone()).await?;
         let config = AuthConfig::new("local-d1-parity-signing-secret-for-both-runtimes").base_url(BASE_URL);
+        let mut cached = config.clone();
+        cached.verification.secondary_storage = Some(Arc::new(MemoryCacheAdapter::new()));
+        let cache_only = SqlxStore::<BundledSchema>::new(cached.clone(), pool.clone());
+        cache_only.migrate().await?;
+        cache_only.check_schema().await?;
+        let verification_objects = || binding.query(D1Statement::new(
+            "SELECT name FROM sqlite_master WHERE name IN ('verification', 'verification_identifier_idx') ORDER BY name",
+        ));
+        assert!(verification_objects().await?.results.is_empty());
+
+        cached.verification.store_in_database = true;
+        let mixed = SqlxStore::<BundledSchema>::new(cached, pool.clone());
+        mixed.migrate().await?;
+        mixed.check_schema().await?;
+        assert_eq!(
+            serde_json::to_value(verification_objects().await?.results)?,
+            json!([{"name":"verification"}, {"name":"verification_identifier_idx"}])
+        );
+
         let store = Arc::new(SqlxStore::<BundledSchema>::new(config.clone(), pool.clone()));
         store.migrate().await?;
         store.check_schema().await?;

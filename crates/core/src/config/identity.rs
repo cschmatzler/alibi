@@ -32,6 +32,14 @@ pub struct VerificationConfig {
     pub secondary_storage: Option<Arc<dyn crate::store::CacheAdapter>>,
 }
 
+impl VerificationConfig {
+    /// Whether verification values have a physical database model.
+    #[must_use]
+    pub fn uses_database(&self) -> bool {
+        self.secondary_storage.is_none() || self.store_in_database
+    }
+}
+
 impl std::fmt::Debug for VerificationConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VerificationConfig")

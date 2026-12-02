@@ -758,11 +758,11 @@ impl<S: AuthSchema> SeaOrmStore<S> {
 
 impl<S: AuthSchema> SeaOrmStore<S> {
     async fn migrate_bundled_schema(&self) -> AuthResult<()> {
+        let physical_verification = self.config.verification.uses_database();
         if self.db.get_database_backend() == sea_orm::DbBackend::Postgres
             && let Some(schema) = &self.db.schema
         {
             use sea_orm::{ConnectionTrait, Statement};
-            use sea_orm_migration::MigratorTrait;
             let quoted = format!("\"{}\"", schema.replace('"', "\"\""));
             _ = self
                 .db
@@ -780,14 +780,25 @@ impl<S: AuthSchema> SeaOrmStore<S> {
                 ))
                 .await
                 .map_err(map_db_err)?;
-            migrator::AuthMigrator::up(&transaction, None)
+            migrator::run_selected(&transaction, physical_verification)
                 .await
                 .map_err(map_db_err)?;
+            if physical_verification {
+                migrator::ensure_verification(&transaction)
+                    .await
+                    .map_err(map_db_err)?;
+            }
             return transaction.commit().await.map_err(map_db_err);
         }
-        migrator::run_migrations(&self.db.inner)
-            .await
-            .map_err(map_db_err)
+        if physical_verification {
+            migrator::run_migrations(&self.db.inner)
+                .await
+                .map_err(map_db_err)
+        } else {
+            migrator::run_selected(&self.db.inner, false)
+                .await
+                .map_err(map_db_err)
+        }
     }
 }
 

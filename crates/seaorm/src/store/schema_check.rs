@@ -54,9 +54,7 @@ where
         tables.push(model::<<S::Session as SeaOrmSessionModel>::Entity>());
     }
     tables.push(model::<<S::Account as SeaOrmAccountModel>::Entity>());
-    if store.config.verification.secondary_storage.is_none()
-        || store.config.verification.store_in_database
-    {
+    if store.config.verification.uses_database() {
         tables.push(model::<<S::Verification as SeaOrmVerificationModel>::Entity>());
     }
 
