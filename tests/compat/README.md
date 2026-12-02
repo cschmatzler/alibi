@@ -462,9 +462,10 @@ devenv shell -- cargo test --features mongodb --test mongodb_adapter \
 ```
 
 The standalone framework probes install their own pinned host dependencies.
-Run `npm ci` and `npm test` from either `fixtures/next-host/` or
-`fixtures/sveltekit-host/`. Each starts the actual framework server and
-compares its response and cookie writes across both integrations.
+Run `npm ci` and `npm test` from `fixtures/next-host/`,
+`fixtures/sveltekit-host/`, or `fixtures/start-hosts/`. The last fixture
+starts SolidStart and TanStack Start for React and Solid. Each host compares
+the responses or cookie writes from both integrations.
 
 The D1 probes compare schema metadata, the credential flow, and organization
 invitation acceptance against the published Kysely adapter on Miniflare. They
