@@ -18,9 +18,42 @@ type Account = {
 };
 type Receipt = { path: string; body: [string, string][] };
 
-compatScenario(
-  "generic HubSpot and Slack refresh grants preserve account ownership and token rotation",
-  async (ctx) => {
+const profiles = {
+  gumroad: (subject: string, email: string) => ({
+    success: true,
+    user: { user_id: subject, name: "Gumroad Refresh Owner", email },
+  }),
+  hubspot: (subject: string, email: string) => ({ user_id: subject, user: email }),
+  line: (subject: string, email: string) => ({ sub: subject, name: "LINE Refresh Owner", email }),
+  patreon: (subject: string, email: string) => ({
+    data: { id: subject, attributes: { full_name: "Patreon Refresh Owner", email } },
+  }),
+  slack: (subject: string, email: string) => ({ sub: subject, name: "Slack Refresh Owner", email }),
+  yandex: (subject: string, email: string) => ({
+    id: subject,
+    real_name: "Yandex Refresh Owner",
+    emails: [email],
+  }),
+} as const;
+
+type Preset = keyof typeof profiles;
+
+const scenarios: ReadonlyArray<readonly [string, readonly Preset[]]> = [
+  [
+    "generic HubSpot and Slack refresh grants preserve account ownership and token rotation",
+    ["hubspot", "slack"],
+  ],
+  ...(["gumroad", "line", "patreon", "yandex"] as const).map(
+    (provider) =>
+      [
+        `generic ${provider} refresh grants rotate, retain, and reject provider tokens`,
+        [provider],
+      ] as const,
+  ),
+];
+
+for (const [name, providers] of scenarios) {
+  compatScenario(name, async (ctx) => {
     const configuration = await fetch(`${ctx.baseURL}${profileControl}/config`);
     expect([200, 404]).toContain(configuration.status);
     await configuration.arrayBuffer();
@@ -34,7 +67,7 @@ compatScenario(
       return response.body as { users: unknown[]; accounts: Account[]; sessions: unknown[] };
     };
     const results = [];
-    for (const provider of ["hubspot", "slack"] as const) {
+    for (const provider of providers) {
       const actor = ctx.actor(`refresh-${provider}`, profile);
       const email = ctx.uniqueEmail(`refresh-${provider}`);
       const subject = ctx.uniqueToken(`refresh-${provider}`);
@@ -43,10 +76,7 @@ compatScenario(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           provider,
-          value:
-            provider === "hubspot"
-              ? { user_id: subject, user: email }
-              : { sub: subject, name: "Slack Refresh Owner", email },
+          value: profiles[provider](subject, email),
         }),
       });
       expect(configured.status).toBe(200);
@@ -144,5 +174,5 @@ compatScenario(
       results.push({ provider, refusal: refused.error?.code, update: ctx.snapshot(retained.data) });
     }
     return results;
-  },
-);
+  });
+}
