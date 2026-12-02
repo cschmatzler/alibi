@@ -467,6 +467,11 @@ Run `npm ci` and `npm test` from `fixtures/next-host/`,
 starts SolidStart and TanStack Start for React and Solid. Each host compares
 the responses or cookie writes from both integrations.
 
+The Lynx session probe runs the published client in Lynx's official test
+runtime. With both auth fixtures running, set `AUTH_BASE_URL_TS` and
+`AUTH_BASE_URL_RUST` and run `npm ci` and `npm test` from
+`fixtures/lynx-host/`.
+
 The D1 probes compare schema metadata, the credential flow, and organization
 invitation acceptance against the published Kysely adapter on Miniflare. They
 also cover the Rust store's concurrent verification, API-key, and team writes,
