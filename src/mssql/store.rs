@@ -75,7 +75,7 @@ impl MssqlStore {
     }
 
     fn verification_layout(&self) -> VerificationLayout<'_> {
-        VerificationLayout(self.config.verification.database.as_ref())
+        VerificationLayout(&self.config.verification)
     }
 
     fn new_id(&self, model: &str) -> AuthResult<Option<String>> {

@@ -14,7 +14,7 @@ pub(in crate::mssql) struct MigrationTable {
 
 #[derive(Clone, Copy)]
 pub(in crate::mssql) struct ColumnLayout<'a> {
-    pub logical: &'static str,
+    pub logical: &'a str,
     pub physical: &'a str,
     pub base: bool,
     pub enabled: bool,

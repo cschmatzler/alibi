@@ -210,6 +210,17 @@ impl VerificationSnapshot {
         Ok(snapshot)
     }
 
+    /// Apply verification output policies to fields obtained from physical columns.
+    pub async fn project_physical_fields(
+        &mut self,
+        fields: crate::utils::json::JsObject,
+        config: &VerificationConfig,
+        storage: AdapterFieldStorage,
+    ) -> AuthResult<()> {
+        self.project_fields(fields, &config.adapter_fields(), storage)
+            .await
+    }
+
     pub(crate) async fn project_fields(
         &mut self,
         mut physical: crate::utils::json::JsObject,

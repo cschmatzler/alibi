@@ -714,6 +714,15 @@ async function observeMappedVerification() {
     verification: { modelName: names.verification, fields: {
       identifier: "challengeKey", value: "secretValue", expiresAt: "deadline at",
       createdAt: "issuedAt", updatedAt: "changedAt",
+    }, additionalFields: {
+      label: {
+        type: "string", required: false, fieldName: "label cell", defaultValue: () => "initial",
+        transform: { input: (value) => `${value}:bound`, output: (stored) => ({ stored }) },
+      },
+      payload: { type: "json", required: false, transform: { output: (stored) => ({ stored }) } },
+      labels: { type: "string[]", required: false },
+      flag: { type: "boolean", required: false, transform: { output: (stored) => ({ stored }) } },
+      rotated: { type: "string", required: false, onUpdate: () => "renewed" },
     } },
   };
   try {
@@ -743,7 +752,18 @@ async function observeMappedVerification() {
       .find((table) => table.name === names.verification && table.schema === schema);
     const columns = Object.fromEntries(table.columns.map(({ name, dataType, isNullable, hasDefaultValue }) =>
       [name, [dataType, isNullable, hasDefaultValue]]));
-    return { before, winners, missing, columns };
+    const extraIdentifier = "verification-extra-fields";
+    const selected = ({ label, payload, labels, flag, rotated }) => ({ label, payload, labels, flag, rotated });
+    const created = await internalAdapter.createVerificationValue({
+      identifier: extraIdentifier, value: "proof", expiresAt,
+      payload: { z: 1, a: [true, null] }, labels: ["a", "b"], flag: true, ignored: "unknown",
+    });
+    const updated = await internalAdapter.updateVerificationByIdentifier(extraIdentifier, {
+      label: "changed", payload: null, flag: false,
+    });
+    const consumed = await internalAdapter.consumeVerificationValue(extraIdentifier);
+    const additional = { created: selected(created), updated: selected(updated), consumed: selected(consumed) };
+    return { before, winners, missing, columns, additional };
   } finally {
     for (const model of ["account", "session", "verification", "user"]) {
       await db.withSchema(schema).schema.dropTable(names[model]).ifExists().execute();

@@ -531,9 +531,10 @@ impl AuthTransaction<MssqlSchema> for MssqlTransaction<'_> {
         let snapshot = if publication.store_in_database {
             let row = self
                 .store
-                .insert_verification(&mut **self.connection.lock().await, data)
+                .insert_verification_row(&mut **self.connection.lock().await, data)
                 .await?;
-            VerificationSnapshot::from_model(&row)
+            let layout = self.store.verification_layout();
+            layout.project(&row, layout.0).await?
         } else {
             data.snapshot()
         };
@@ -548,6 +549,24 @@ impl AuthTransaction<MssqlSchema> for MssqlTransaction<'_> {
         self.store
             .consume_generation_on(&mut **self.connection.lock().await, identifier, None)
             .await
+    }
+
+    async fn consume_verification_record(
+        &self,
+        identifier: &str,
+        config: &alibi_core::config::VerificationConfig,
+        _storage: Option<alibi_core::field_policy::AdapterFieldStorage>,
+    ) -> AuthResult<Option<VerificationSnapshot>> {
+        Ok(self
+            .store
+            .claim_verification_on(
+                &mut **self.connection.lock().await,
+                identifier,
+                None,
+                Some(config),
+            )
+            .await?
+            .and_then(|(_, snapshot)| snapshot))
     }
 
     async fn get_user_by_id(&self, id: &str) -> AuthResult<Option<UserView>> {

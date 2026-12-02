@@ -1,7 +1,9 @@
 use alibi::config::{DatabaseIdStrategy, VerificationDatabaseConfig};
+use alibi::field_policy::{FieldConfig, FieldConfigs, FieldValues};
 use alibi::mssql::MssqlStore;
 use alibi::store::{TransactionStore, VerificationStore};
-use alibi::verification::{VerificationCreation, VerificationPublication};
+use alibi::utils::json::JsValue;
+use alibi::verification::{VerificationCreation, VerificationPublication, VerificationSnapshot};
 use alibi::{AuthConfig, AuthError, AuthResult, CreateVerification, UpdateVerification};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -54,6 +56,117 @@ async fn create(store: &MssqlStore, value: &str, second: u32) -> AuthResult<()> 
     Ok(())
 }
 
+fn fields() -> FieldConfigs {
+    let output = |value: Option<JsValue>| async move {
+        Ok(Some(JsValue::Object(
+            value
+                .into_iter()
+                .map(|value| ("stored".into(), value))
+                .collect(),
+        )))
+    };
+    FieldConfigs::from([
+        (
+            "label".into(),
+            FieldConfig::new(json!({"type":"string"}))
+                .field_name("label cell")
+                .default_callback(|| JsValue::String("initial".into()))
+                .transform(|value| {
+                    Ok(value
+                        .and_then(JsValue::as_str)
+                        .map(|value| JsValue::String(format!("{value}:bound").into())))
+                })
+                .transform_output(output),
+        ),
+        (
+            "payload".into(),
+            FieldConfig::new(json!({"type":"json"})).transform_output(output),
+        ),
+        (
+            "labels".into(),
+            FieldConfig::new(json!({"type":"string[]"})),
+        ),
+        (
+            "flag".into(),
+            FieldConfig::new(json!({"type":"boolean"})).transform_output(output),
+        ),
+        (
+            "rotated".into(),
+            FieldConfig::new(json!({"type":"string"}))
+                .on_update(|| JsValue::String("renewed".into())),
+        ),
+    ])
+}
+
+fn selected(snapshot: &VerificationSnapshot) -> AuthResult<Value> {
+    let mut value = snapshot.data().to_json_value()?;
+    let fields = value
+        .as_object_mut()
+        .ok_or_else(|| AuthError::internal("Expected a verification object"))?;
+    fields.retain(|name, _| {
+        matches!(
+            name.as_str(),
+            "label" | "payload" | "labels" | "flag" | "rotated"
+        )
+    });
+    Ok(value)
+}
+
+fn input_fields(value: Value) -> AuthResult<FieldValues> {
+    Ok(serde_json::from_value(value)?)
+}
+
+async fn exercise_additional_fields(store: &MssqlStore, config: &AuthConfig) -> AuthResult<Value> {
+    let identifier = "verification-extra-fields";
+    let mut data = VerificationCreation::from(CreateVerification {
+        identifier: identifier.into(),
+        value: "proof".into(),
+        expires_at: expiry(),
+    });
+    data.additional_fields = input_fields(json!({
+        "payload":{"z":1,"a":[true,null]}, "labels":["a","b"], "flag":true, "ignored":"unknown",
+    }))?;
+    let publication = VerificationPublication {
+        store_in_database: true,
+        secondary_storage: None,
+        cache_key: identifier.into(),
+    };
+    let created = store
+        .create_verification_record(data, publication)
+        .await?
+        .ok_or_else(|| AuthError::internal("Missing configured verification creation"))?;
+    let existing = store
+        .get_latest_verification_record(identifier, &config.verification)
+        .await?
+        .ok_or_else(|| AuthError::internal("Missing configured verification read"))?;
+    assert_eq!(selected(&created)?, selected(&existing)?);
+    let updated = store
+        .update_verification_by_identifier(
+            identifier,
+            UpdateVerification {
+                additional_fields: input_fields(
+                    json!({"label":"changed","payload":null,"flag":false}),
+                )?,
+                ..Default::default()
+            },
+        )
+        .await?
+        .ok_or_else(|| AuthError::internal("Missing configured verification update"))?;
+    let consumed = store
+        .consume_verification_record(identifier, &config.verification)
+        .await?
+        .ok_or_else(|| AuthError::internal("Missing configured verification consume"))?;
+    assert!(
+        store
+            .consume_verification_record(identifier, &config.verification)
+            .await?
+            .is_none()
+    );
+    Ok(
+        json!({ "created": selected(&created)?, "updated": selected(&updated)?, "consumed": selected(&consumed)? }),
+    )
+}
+
 pub(super) async fn exercise_upgrade(canonical: &MssqlStore) -> AuthResult<Value> {
     create(canonical, "older", 1).await?;
     let database = canonical.database();
@@ -77,6 +190,7 @@ pub(super) async fn exercise_upgrade(canonical: &MssqlStore) -> AuthResult<Value
     );
 
     config.verification.database = Some(mapping());
+    config.verification.additional_fields = fields();
     let store = MssqlStore::new(config.clone(), database.clone());
     assert!(matches!(
         store.check_schema().await,
@@ -85,6 +199,15 @@ pub(super) async fn exercise_upgrade(canonical: &MssqlStore) -> AuthResult<Value
     store.migrate_core().await?;
     store.migrate_core().await?;
     store.check_schema().await?;
+    _ = store
+        .update_verification_by_identifier(
+            IDENTIFIER,
+            UpdateVerification {
+                additional_fields: input_fields(json!({"label":"retained"}))?,
+                ..Default::default()
+            },
+        )
+        .await?;
     let mut swapped = mapping();
     _ = swapped
         .columns
@@ -92,14 +215,24 @@ pub(super) async fn exercise_upgrade(canonical: &MssqlStore) -> AuthResult<Value
     _ = swapped
         .columns
         .insert("value".into(), "challengeKey".into());
-    config.verification.database = Some(swapped);
-    let swapped_store = MssqlStore::new(config, database.clone());
+    let mut swap_config = config.clone();
+    swap_config.verification.database = Some(swapped);
+    swap_config.verification.additional_fields["label"].field_name = Some("alternate label".into());
+    let swapped_store = MssqlStore::new(swap_config.clone(), database.clone());
     swapped_store.migrate_core().await?;
     assert!(
         swapped_store
             .get_verification(IDENTIFIER, "older")
             .await?
             .is_some()
+    );
+    let retained = swapped_store
+        .get_latest_verification_record(IDENTIFIER, &swap_config.verification)
+        .await?
+        .ok_or_else(|| AuthError::internal("Missing renamed verification"))?;
+    assert_eq!(
+        retained.data().get("label").unwrap().to_json_value()?,
+        json!({"stored":"retained:bound"})
     );
     store.migrate_core().await?;
     create(&store, "latest", 2).await?;
@@ -175,7 +308,10 @@ pub(super) async fn exercise_upgrade(canonical: &MssqlStore) -> AuthResult<Value
         })
         .collect::<Vec<_>>();
     assert_eq!(indexes, [vec!["challengeKey".to_owned()]]);
-    Ok(json!({ "before": before, "winners": winners, "missing": missing, "columns": columns }))
+    let additional = exercise_additional_fields(&store, &config).await?;
+    Ok(
+        json!({ "before": before, "winners": winners, "missing": missing, "columns": columns, "additional": additional }),
+    )
 }
 
 pub(super) async fn exercise_serial(store: &MssqlStore) -> AuthResult<()> {

@@ -20,8 +20,9 @@ impl MssqlDatabase {
         config: &AuthConfig,
     ) -> AuthResult<()> {
         let serial = config.advanced.database.serial_ids();
-        let verification = VerificationLayout(config.verification.database.as_ref());
-        let mapped_verification = config.verification.database.is_some();
+        let verification = VerificationLayout(&config.verification);
+        let mapped_verification =
+            config.verification.database.is_some() || verification.fields().next().is_some();
         if mapped_verification {
             verification.validate()?;
         }
