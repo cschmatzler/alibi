@@ -387,11 +387,42 @@ impl MssqlRelation<'_> {
         connection: &mut MssqlConnection,
         filter: MssqlFilter<'_>,
     ) -> AuthResult<Option<Row>> {
-        let mut statement = Statement::new("DELETE FROM ");
-        statement.relation(self);
-        statement.sql.push_str(" OUTPUT deleted.*");
-        self.single_row_guard(&mut statement, filter);
-        statement.first(connection).await
+        let delete = |destination: Option<&str>| {
+            let mut statement = Statement::new("DELETE FROM ");
+            statement.relation(self);
+            statement.sql.push_str(" OUTPUT deleted.*");
+            if let Some(destination) = destination {
+                statement.sql.push_str(" INTO ");
+                statement.identifier(destination);
+            }
+            self.single_row_guard(&mut statement, filter);
+            statement
+        };
+        if !["user", "oauthClient"]
+            .iter()
+            .any(|table| table.eq_ignore_ascii_case(self.table))
+        {
+            return delete(None).first(connection).await;
+        }
+
+        // OAuth migration can install delete triggers on these two tables.
+        // Copy the row shape without copying IDENTITY so OUTPUT can use INTO.
+        let destination = format!("#alibi_consumed_{}", uuid::Uuid::new_v4().simple());
+        let delete = delete(Some(&destination));
+        let mut batch = Statement::new("SELECT TOP (0) [source].* INTO ");
+        batch.identifier(&destination);
+        batch.sql.push_str(" FROM ");
+        batch.relation(self);
+        batch
+            .sql
+            .push_str(" AS [source] CROSS JOIN (SELECT 1 AS [present]) AS [shape]; ");
+        batch.sql.push_str(&delete.sql);
+        batch.sql.push_str("; SELECT * FROM ");
+        batch.identifier(&destination);
+        batch.sql.push_str("; DROP TABLE ");
+        batch.identifier(&destination);
+        batch.args = delete.args;
+        batch.first(connection).await
     }
 
     /// Atomically increment and set fields on one matching record and return its postimage.

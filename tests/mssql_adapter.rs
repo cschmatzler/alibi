@@ -367,6 +367,10 @@ async fn sql_server_core_schema_and_verification_generations()
         exercise_sso_records(&store, &owner).await?;
         exercise_oauth_upgrade(&store).await?;
         assert_eq!(
+            exercise_oauth_references(&store).await?,
+            reference("oauth-references").await?,
+        );
+        assert_eq!(
             exercise_oauth_provider(&store, expiry).await?,
             reference("oauth-provider").await?
         );
@@ -405,10 +409,17 @@ async fn sql_server_core_schema_and_verification_generations()
         .await?;
     }
     result?;
-    let serial = exercise_serial_sso(&database).await;
+    let serial = exercise_serial_plugin_schemas(&database).await;
     for table in [
         "ssoMappedFixture",
         "twoFactorMappedFixture",
+        "oauthClientResource",
+        "oauthResource",
+        "oauthAccessToken",
+        "oauthRefreshToken",
+        "oauthConsent",
+        "oauthClientAssertion",
+        "oauthClient",
         "verification",
         "account",
         "session",
@@ -1038,6 +1049,69 @@ async fn exercise_oauth_upgrade(store: &MssqlStore) -> AuthResult<()> {
     Ok(())
 }
 
+async fn exercise_oauth_references(
+    store: &MssqlStore,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let database = store.database();
+    let mut connection = database.connect().await?;
+    let snapshots = connection
+        .simple_query(include_str!(
+            "compat/fixtures/mssql-host/oauth-deletion.sql"
+        ))
+        .await?
+        .into_results()
+        .await?;
+    let mut output = Vec::new();
+    for snapshot in snapshots {
+        let [row] = snapshot.as_slice() else {
+            return Err("Expected one OAuth deletion snapshot".into());
+        };
+        let mut data = serde_json::Map::new();
+        for column in row.columns() {
+            let name = column.name();
+            let value = if name == "step" {
+                json!(row.try_get::<&str, _>(name)?)
+            } else {
+                json!(row.try_get::<i32, _>(name)?)
+            };
+            _ = data.insert(name.into(), value);
+        }
+        output.push(data);
+    }
+
+    let owner = store
+        .create_user(
+            CreateUser::new()
+                .with_name("Consume trigger")
+                .with_email("trigger-consume@example.test"),
+        )
+        .await?;
+    let row = database
+        .transaction(async |connection| {
+            execute(connection, "SET XACT_ABORT ON").await?;
+            let users = MssqlRelation {
+                schema: None,
+                table: "user",
+                id: "id",
+            };
+            let conditions = [("id", MssqlComparison::Equal(&owner.id))];
+            users
+                .consume_one(
+                    connection,
+                    MssqlFilter {
+                        all: &conditions,
+                        any: &[],
+                    },
+                )
+                .await
+        })
+        .await?
+        .ok_or("Expected the consumed user preimage")?;
+    assert_eq!(row.try_get::<&str, _>("id")?, Some(owner.id.as_str()));
+    assert!(store.get_user_by_id(&owner.id).await?.is_none());
+    Ok(json!(output))
+}
+
 async fn exercise_oauth_provider(
     store: &MssqlStore,
     expiry: chrono::DateTime<chrono::Utc>,
@@ -1455,7 +1529,7 @@ async fn exercise_mapped_sso(
     }))
 }
 
-async fn exercise_serial_sso(database: &MssqlDatabase) -> AuthResult<()> {
+async fn exercise_serial_plugin_schemas(database: &MssqlDatabase) -> AuthResult<()> {
     let mut config = sso_fixture_config(
         "ssoMappedFixture",
         &[
@@ -1508,6 +1582,42 @@ async fn exercise_serial_sso(database: &MssqlDatabase) -> AuthResult<()> {
     assert_eq!(factor.user_id, owner.id);
     assert_eq!(factor.verified, Some(false));
     store.migrate_two_factor().await?;
+    store.migrate_oauth_provider().await?;
+    store.migrate_oauth_provider().await?;
+    let client = store
+        .create_oauth_client(CreateOAuthClient {
+            client_id: "serial-oauth-client".into(),
+            user_id: Some(owner.id.clone()),
+            client_secret: None,
+            created_at: chrono::Utc::now(),
+            metadata: json!({"redirect_uris": ["https://fixture.example.test/callback"]}),
+        })
+        .await?;
+    assert!(client.id.parse::<i32>().is_ok());
+    let users = MssqlRelation {
+        schema: None,
+        table: "user",
+        id: "id",
+    };
+    let conditions = [("id", MssqlComparison::Equal(&owner.id))];
+    let row = users
+        .consume_one(
+            &mut database.connect().await?,
+            MssqlFilter {
+                all: &conditions,
+                any: &[],
+            },
+        )
+        .await?
+        .ok_or_else(|| AuthError::internal("Expected a consumed serial ID"))?;
+    let id = row
+        .try_get::<i32, _>("id")
+        .map_err(|error| DatabaseError::Query(error.to_string()))?;
+    assert_eq!(
+        id.map(|id| id.to_string()).as_deref(),
+        Some(owner.id.as_str())
+    );
+    assert!(store.get_oauth_client(&client.client_id).await?.is_none());
     Ok(())
 }
 

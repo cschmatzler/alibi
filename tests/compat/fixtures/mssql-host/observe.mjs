@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { apiKey } from "@better-auth/api-key";
 import { diffSchema } from "@better-auth/core/db/internal";
 import { getMssqlSchema, toIntrospectedTables, toPhysicalSchema } from "@better-auth/kysely-adapter";
@@ -319,6 +321,27 @@ async function observeApiKey() {
   };
 }
 
+async function observeOAuthReferences() {
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    const migration = await getMigrations({
+      database: sqlite,
+      logger: { disabled: true },
+      plugins: [jwt(), oauthProvider({ loginPage: "/login", consentPage: "/consent" })],
+    });
+    await migration.runMigrations();
+    sqlite.exec("PRAGMA foreign_keys = ON");
+    const sql = await readFile(new URL("./oauth-deletion.sql", import.meta.url), "utf8");
+    return sql.split(";").map((statement) => statement.trim()).filter(Boolean).flatMap((statement) => {
+      if (statement.startsWith("SELECT")) return sqlite.prepare(statement).all();
+      sqlite.exec(statement);
+      return [];
+    });
+  } finally {
+    sqlite.close();
+  }
+}
+
 async function observeOAuthProvider() {
   const { adapter, internalAdapter } = await betterAuth({
     baseURL: "http://fixture.example.test",
@@ -584,6 +607,7 @@ try {
     : mode === "organization-joins" ? await observeOrganizationJoins()
     : mode === "api-key" ? await observeApiKey()
     : mode === "oauth-provider" ? await observeOAuthProvider()
+    : mode === "oauth-references" ? await observeOAuthReferences()
     : mode === "http" ? await observeHttp()
     : mode === "managed-scim" ? await observeManagedScim()
     : mode === "scim-protocol" ? await observeScimProtocol()

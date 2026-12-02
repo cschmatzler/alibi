@@ -1,3 +1,5 @@
+mod references;
+
 use crate::mssql::{
     MssqlConnection,
     migrations::{
@@ -24,6 +26,7 @@ impl MssqlStore {
         };
         self.database
             .with_schema_migration(async |connection, schema| {
+                let targets = references::ReferenceTargets::resolve(connection, schema).await?;
                 for statement in schema_asset_statements(asset)? {
                     if let Some((table, definitions)) = statement
                         .strip_prefix("create table \"")
@@ -43,7 +46,7 @@ impl MssqlStore {
                         .await
                         .map_err(query_error)?;
                 }
-                Ok(())
+                targets.install(connection, schema).await
             })
             .await
     }

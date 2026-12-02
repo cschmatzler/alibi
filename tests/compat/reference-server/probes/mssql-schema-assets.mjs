@@ -107,13 +107,19 @@ try {
           // A caller-supplied digest must fit and remain unique in every ID mode.
           return statement.replace(/"id" (?:integer identity|varchar\(36\))/, '"id" varchar(255)');
         }
+        if (statement.startsWith('create table "oauthClient" ')) {
+          // The runtime migration installs the user delete trigger and resolves cascade paths.
+          return statement.replace(/(references "user" \("id"\)) on delete cascade/, "$1");
+        }
         if (/^create table "oauth(?:AccessToken|RefreshToken|Consent)" /.test(statement)) {
-          // Keep the foreign keys. SQL Server allows only one cascade path
-          // from a table to any target, including SET NULL paths.
-          return statement.replace('"clientId" varchar(36)', '"clientId" varchar(255)')
+          // Install the base foreign keys before reconciling delete actions across existing tables.
+          const base = statement.replace('"clientId" varchar(36)', '"clientId" varchar(255)')
             .replace(/(references "user" \("id"\)) on delete cascade/, "$1")
             .replace(/(references "session" \("id"\)) on delete set null/, "$1")
             .replace(/(references "oauthRefreshToken" \("id"\)) on delete cascade/, "$1");
+          return statement.startsWith('create table "oauthAccessToken" ')
+            ? base.replace(/(references "oauthClient" \("clientId"\)) on delete cascade/, "$1")
+            : base;
         }
         return statement;
       }).join("\n\n");
