@@ -73,6 +73,7 @@ totp-rs = { workspace = true }
 tracing = { workspace = true }
 
 # HTTP client
+http = { workspace = true }
 reqwest = { workspace = true }
 
 # URL

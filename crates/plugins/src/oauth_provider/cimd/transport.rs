@@ -3,6 +3,7 @@ use super::super::{
     OAuthClientMetadataResourceFetch,
 };
 use alibi_core::{AuthError, AuthResult, Headers};
+use reqwest::ResponseBuilderExt as _;
 use reqwest::header::{COOKIE, HOST, HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
 use std::net::{SocketAddr, ToSocketAddrs};
 use tokio::sync::Semaphore;
@@ -47,11 +48,15 @@ impl DnsPinnedCimdTransport {
         if url.scheme() != "https" {
             return Err(AuthError::config("CIMD transport requires an HTTPS URL"));
         }
-        if !matches!(method, reqwest::Method::GET | reqwest::Method::HEAD) {
-            return Err(AuthError::config(
-                "CIMD transport supports only GET and HEAD",
-            ));
-        }
+        let method = match method.as_str() {
+            name if name.eq_ignore_ascii_case("GET") => reqwest::Method::GET,
+            name if name.eq_ignore_ascii_case("HEAD") => reqwest::Method::HEAD,
+            _ => {
+                return Err(AuthError::config(
+                    "CIMD transport supports only GET and HEAD",
+                ));
+            }
+        };
         if options.signal.aborted() {
             return Err(AuthError::internal("metadata request aborted"));
         }
@@ -95,9 +100,8 @@ impl DnsPinnedCimdTransport {
                 }
             })?,
         };
-        validate_status(response.status().as_u16())?;
         Ok(OAuthClientMetadataFetchResponse {
-            response,
+            response: normalize_response(response)?,
             redirected: false,
         })
     }
@@ -132,6 +136,55 @@ fn normalize_request_headers(input: Headers) -> AuthResult<HeaderMap> {
         _ = headers.insert(name, value);
     }
     Ok(headers)
+}
+
+fn normalize_response(mut response: reqwest::Response) -> AuthResult<reqwest::Response> {
+    let status = response.status().as_u16();
+    validate_status(status)?;
+    preserve_singleton_response_headers(response.headers_mut());
+    if status != 205 {
+        return Ok(response);
+    }
+
+    // Fetch exposes no body for 205. HTTP/1.1 still allows a message body on the wire.
+    let empty = http::Response::builder()
+        .url(response.url().clone())
+        .body("")
+        .map_err(|_| AuthError::internal("could not construct an empty metadata response"))?;
+    let (mut original, _) = http::Response::from(response).into_parts();
+    let (empty_parts, body) = empty.into_parts();
+    original.extensions.extend(empty_parts.extensions);
+    Ok(http::Response::from_parts(original, body).into())
+}
+
+fn preserve_singleton_response_headers(headers: &mut HeaderMap) {
+    // Node's IncomingMessage keeps the first field for these header names.
+    for name in [
+        "age",
+        "authorization",
+        "content-length",
+        "content-type",
+        "etag",
+        "expires",
+        "from",
+        "host",
+        "if-modified-since",
+        "if-unmodified-since",
+        "last-modified",
+        "location",
+        "max-forwards",
+        "proxy-authorization",
+        "referer",
+        "retry-after",
+        "server",
+        "user-agent",
+    ] {
+        let values = headers.get_all(name);
+        let mut iter = values.iter();
+        if let (Some(first), Some(_)) = (iter.next(), iter.next()) {
+            _ = headers.insert(name, first.clone());
+        }
+    }
 }
 
 fn validate_status(status: u16) -> AuthResult<()> {
@@ -204,6 +257,14 @@ mod tests {
             (Method::POST, "CIMD transport supports only GET and HEAD"),
             (Method::GET, "metadata request aborted"),
             (Method::HEAD, "metadata request aborted"),
+            (
+                Method::from_bytes(b"get").unwrap(),
+                "metadata request aborted",
+            ),
+            (
+                Method::from_bytes(b"Head").unwrap(),
+                "metadata request aborted",
+            ),
         ] {
             let error = DnsPinnedCimdTransport
                 .fetch_with_method(method, "https://metadata.invalid/", options.clone())
@@ -221,6 +282,29 @@ mod tests {
                 (200..=599).contains(&status)
             );
         }
+    }
+
+    #[tokio::test]
+    async fn reset_content_discards_the_body_and_retains_headers_and_url() {
+        let url = Url::parse("https://metadata.invalid/").unwrap();
+        let input = http::Response::builder()
+            .status(205)
+            .version(reqwest::Version::HTTP_11)
+            .url(url.clone())
+            .header("content-type", "text/first")
+            .header("content-type", "text/second")
+            .header("set-cookie", "first=1")
+            .header("set-cookie", "second=2")
+            .body("discarded")
+            .unwrap();
+        let response = normalize_response(input.into()).unwrap();
+        assert_eq!(response.url(), &url);
+        assert_eq!(response.status(), 205);
+        assert_eq!(response.version(), reqwest::Version::HTTP_11);
+        assert_eq!(response.headers().get_all("content-type").iter().count(), 1);
+        assert_eq!(response.headers()["content-type"], "text/first");
+        assert_eq!(response.headers().get_all(SET_COOKIE).iter().count(), 2);
+        assert!(response.bytes().await.unwrap().is_empty());
     }
 
     #[test]

@@ -49,6 +49,15 @@ pub struct OAuthClientMetadataFetchOptions {
     pub redirect: &'static str,
     pub signal: OAuthClientMetadataAbortSignal,
 }
+impl Default for OAuthClientMetadataFetchOptions {
+    fn default() -> Self {
+        Self {
+            headers: Headers::new(),
+            redirect: "manual",
+            signal: metadata_fetch_abort_signal().0,
+        }
+    }
+}
 /// A streaming HTTP response and its redirect history, matching a fetch Response.
 #[derive(Debug)]
 pub struct OAuthClientMetadataFetchResponse {
