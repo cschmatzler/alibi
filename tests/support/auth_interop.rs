@@ -52,6 +52,55 @@ impl Drop for Database {
     }
 }
 
+#[cfg(feature = "sqlx-postgres")]
+pub(crate) struct PostgresDatabase {
+    url: String,
+    schema: String,
+}
+
+#[cfg(feature = "sqlx-postgres")]
+impl PostgresDatabase {
+    pub(crate) fn new() -> TestResult<Self> {
+        let url = std::env::var("BETTER_AUTH_TEST_POSTGRES_URL")
+            .map_err(|_| "BETTER_AUTH_TEST_POSTGRES_URL must name a disposable database")?;
+        let schema = format!("interop_{}", uuid::Uuid::new_v4().simple());
+        Ok(Self { url, schema })
+    }
+
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub(crate) fn config(&self) -> Arc<AuthConfig> {
+        let mut config = AuthConfig::new(SECRET).base_url(ORIGIN);
+        config.advanced.database.schema_name = Some(self.schema.clone());
+        Arc::new(config)
+    }
+
+    pub(crate) fn target(&self) -> Target<'_> {
+        Target::Postgres {
+            url: &self.url,
+            schema: &self.schema,
+        }
+    }
+
+    pub(crate) async fn cleanup(&self) -> TestResult {
+        let connection = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&self.url)
+            .await?;
+        let result = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP SCHEMA IF EXISTS {} CASCADE",
+            self.schema
+        )))
+        .execute(&connection)
+        .await;
+        connection.close().await;
+        _ = result?;
+        Ok(())
+    }
+}
+
 pub(crate) enum Target<'a> {
     Sqlite {
         file: &'a Path,
@@ -234,7 +283,7 @@ async fn reference(
         #[cfg(feature = "sqlx-postgres")]
         Target::Postgres { url, schema } => {
             _ = command
-                .env("ALIBI_PRISMA_TEST_DATABASE_URL", url)
+                .env("ALIBI_INTEROP_TEST_POSTGRES_URL", url)
                 .arg(schema)
                 .arg(operation);
         }

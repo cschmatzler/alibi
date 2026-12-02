@@ -92,3 +92,46 @@ async fn drizzle_sqlite_interoperates_with_seaorm() -> TestResult {
     .await?;
     Ok(pool.close().await?)
 }
+
+#[cfg(feature = "sqlx-postgres")]
+mod postgres {
+    use super::shared::PostgresDatabase;
+    use super::{TestResult, entities, interoperate};
+    use std::sync::Arc;
+
+    const PROBE: &str = "tests/compat/fixtures/drizzle-postgres-host/probe.mjs";
+
+    #[tokio::test]
+    #[ignore = "requires BETTER_AUTH_TEST_POSTGRES_URL and the fixture's Node dependencies"]
+    async fn drizzle_postgres_interoperates_with_sqlx() -> TestResult {
+        use alibi::sqlx::{SqlxPool, SqlxStore};
+
+        let database = PostgresDatabase::new()?;
+        let config = database.config();
+        let pool = SqlxPool::connect(database.url()).await?;
+        let store =
+            SqlxStore::<entities::sqlx::postgres::Schema>::new(Arc::clone(&config), pool.clone());
+        let result = interoperate(PROBE, database.target(), config, store).await;
+        pool.close().await;
+        let cleanup = database.cleanup().await;
+        result.and(cleanup)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires BETTER_AUTH_TEST_POSTGRES_URL and the fixture's Node dependencies"]
+    async fn drizzle_postgres_interoperates_with_seaorm() -> TestResult {
+        use alibi::seaorm::{SeaOrmStore, sea_orm};
+
+        let database = PostgresDatabase::new()?;
+        let config = database.config();
+        let pool = sea_orm::Database::connect(database.url()).await?;
+        let store = SeaOrmStore::<entities::seaorm::postgres::Schema>::new(
+            Arc::clone(&config),
+            pool.clone(),
+        );
+        let result = interoperate(PROBE, database.target(), config, store).await;
+        let close = pool.close().await;
+        let cleanup = database.cleanup().await;
+        result.and(close.map_err(Into::into)).and(cleanup)
+    }
+}

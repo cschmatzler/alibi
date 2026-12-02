@@ -91,10 +91,20 @@ macro_rules! models {
 
 pub mod sqlx {
     models!(sqlx, "snake_case", i64);
+
+    #[cfg(feature = "sqlx-postgres")]
+    pub mod postgres {
+        models!(sqlx, "snake_case", chrono::NaiveDateTime);
+    }
 }
 
 pub mod seaorm {
     models!(seaorm, "snake_case", i64);
+
+    #[cfg(feature = "sqlx-postgres")]
+    pub mod postgres {
+        models!(seaorm, "snake_case", chrono::NaiveDateTime);
+    }
 }
 
 pub mod prisma_sqlx {

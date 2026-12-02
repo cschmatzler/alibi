@@ -98,84 +98,45 @@ async fn prisma_sqlite_interoperates_with_seaorm() -> TestResult {
 
 #[cfg(feature = "sqlx-postgres")]
 mod postgres {
-    use super::{AuthConfig, ORIGIN, SECRET, Target, TestResult, entities, interoperate};
+    use super::shared::PostgresDatabase;
+    use super::{TestResult, entities, interoperate};
     use std::sync::Arc;
 
     const PROBE: &str = "tests/compat/fixtures/prisma-host/postgres-probe.mjs";
 
-    fn target() -> TestResult<(String, String, Arc<AuthConfig>)> {
-        let database = std::env::var("BETTER_AUTH_TEST_POSTGRES_URL")
-            .map_err(|_| "BETTER_AUTH_TEST_POSTGRES_URL must name a disposable database")?;
-        let schema = format!("prisma_{}", uuid::Uuid::new_v4().simple());
-        let mut config = AuthConfig::new(SECRET).base_url(ORIGIN);
-        config.advanced.database.schema_name = Some(schema.clone());
-        Ok((database, schema, Arc::new(config)))
-    }
-
-    async fn drop_schema(database: &str, schema: &str) -> TestResult {
-        let connection = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(1)
-            .connect(database)
-            .await?;
-        let result = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DROP SCHEMA IF EXISTS {schema} CASCADE"
-        )))
-        .execute(&connection)
-        .await;
-        connection.close().await;
-        _ = result?;
-        Ok(())
-    }
-
     #[tokio::test]
-    #[ignore = "requires BETTER_AUTH_TEST_POSTGRES_URL and the generated Prisma PostgreSQL client"]
+    #[ignore = "requires BETTER_AUTH_TEST_POSTGRES_URL and the fixture's Node dependencies"]
     async fn prisma_postgres_interoperates_with_sqlx() -> TestResult {
         use alibi::sqlx::{SqlxPool, SqlxStore};
 
-        let (database, schema, config) = target()?;
-        let pool = SqlxPool::connect(&database).await?;
+        let database = PostgresDatabase::new()?;
+        let config = database.config();
+        let pool = SqlxPool::connect(database.url()).await?;
         let store = SqlxStore::<entities::prisma_sqlx::postgres::Schema>::new(
             Arc::clone(&config),
             pool.clone(),
         );
-        let result = interoperate(
-            PROBE,
-            Target::Postgres {
-                url: &database,
-                schema: &schema,
-            },
-            config,
-            store,
-        )
-        .await;
+        let result = interoperate(PROBE, database.target(), config, store).await;
         pool.close().await;
-        let cleanup = drop_schema(&database, &schema).await;
+        let cleanup = database.cleanup().await;
         result.and(cleanup)
     }
 
     #[tokio::test]
-    #[ignore = "requires BETTER_AUTH_TEST_POSTGRES_URL and the generated Prisma PostgreSQL client"]
+    #[ignore = "requires BETTER_AUTH_TEST_POSTGRES_URL and the fixture's Node dependencies"]
     async fn prisma_postgres_interoperates_with_seaorm() -> TestResult {
         use alibi::seaorm::{SeaOrmStore, sea_orm};
 
-        let (database, schema, config) = target()?;
-        let pool = sea_orm::Database::connect(&database).await?;
+        let database = PostgresDatabase::new()?;
+        let config = database.config();
+        let pool = sea_orm::Database::connect(database.url()).await?;
         let store = SeaOrmStore::<entities::prisma_seaorm::postgres::Schema>::new(
             Arc::clone(&config),
             pool.clone(),
         );
-        let result = interoperate(
-            PROBE,
-            Target::Postgres {
-                url: &database,
-                schema: &schema,
-            },
-            config,
-            store,
-        )
-        .await;
+        let result = interoperate(PROBE, database.target(), config, store).await;
         let close = pool.close().await;
-        let cleanup = drop_schema(&database, &schema).await;
+        let cleanup = database.cleanup().await;
         result.and(close.map_err(Into::into)).and(cleanup)
     }
 }

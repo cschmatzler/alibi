@@ -490,7 +490,17 @@ map to integer-millisecond columns. Install the pinned `reference-server`
 dependencies first.
 
 ```bash
-devenv shell -- cargo test --test drizzle_adapter -- --ignored
+devenv shell -- cargo test --test drizzle_adapter drizzle_sqlite -- --ignored
+```
+
+The Drizzle PostgreSQL probes run the pinned CLI's schema through Drizzle Kit,
+then share the resulting tables between the published adapter and each Rust
+store. Set `BETTER_AUTH_TEST_POSTGRES_URL` to a disposable database where the
+test user can create and drop schemas.
+
+```bash
+npm --prefix tests/compat/fixtures/drizzle-postgres-host ci
+devenv shell -- cargo test --test drizzle_adapter drizzle_postgres -- --ignored
 ```
 
 The Prisma probes use the pinned CLI to generate the auth schema and Prisma
