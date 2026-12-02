@@ -25,7 +25,10 @@ pub(super) async fn billing_customer<S: AuthSchema>(
     call: &EndpointCall,
     hooks: Option<&dyn StripeOrganizationCustomerHooks>,
 ) -> AuthResult<String> {
-    if let Some(id) = selected.and_then(|row| row.string(CUSTOMER_ID)) {
+    if let Some(id) = selected
+        .and_then(|row| row.string(CUSTOMER_ID))
+        .filter(|id| !id.is_empty())
+    {
         return Ok(id.to_owned());
     }
     if store.supports_stripe_customer_links()
@@ -73,25 +76,23 @@ pub(super) async fn billing_customer<S: AuthSchema>(
                 parameters.retain(|key, _| {
                     !matches!(key.as_str(), "__proto__" | "constructor" | "prototype")
                 });
-                let mut combined = parameters
-                    .get("metadata")
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default();
-                if let Some(metadata) = metadata {
-                    combined.extend(metadata.clone());
-                }
-                _ = parameters.insert("name".into(), json!(&org.name));
-                _ = parameters.insert(
-                    "metadata".into(),
-                    Value::Object(protected_metadata(
-                        Some(&combined),
-                        [
-                            ("organizationId", org.id.as_str()),
-                            ("customerType", "organization"),
-                        ],
-                    )),
+                let metadata = protected_metadata(
+                    metadata,
+                    [
+                        ("organizationId", org.id.as_str()),
+                        ("customerType", "organization"),
+                    ],
                 );
+                let defaults = parameters
+                    .remove("metadata")
+                    .and_then(|value| match value {
+                        Value::Object(object) => Some(object),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let metadata = merge_customer_metadata(metadata, defaults);
+                _ = parameters.insert("name".into(), json!(&org.name));
+                _ = parameters.insert("metadata".into(), Value::Object(metadata));
                 let customer = post(client, &["customers"], &Value::Object(parameters))
                     .await
                     .map_err(stripe_customer_error)?;
@@ -234,6 +235,27 @@ pub(super) fn protected_metadata<const N: usize>(
         _ = metadata.insert(key.into(), Value::String(value.into()));
     }
     metadata
+}
+
+fn merge_customer_metadata(
+    preferred: Map<String, Value>,
+    mut defaults: Map<String, Value>,
+) -> Map<String, Value> {
+    defaults.retain(|key, _| !matches!(key.as_str(), "__proto__" | "constructor" | "prototype"));
+    for (key, mut value) in preferred {
+        if value.is_null() || matches!(key.as_str(), "__proto__" | "constructor" | "prototype") {
+            continue;
+        }
+        match (&mut value, defaults.remove(&key)) {
+            (Value::Object(preferred), Some(Value::Object(fallback))) => {
+                *preferred = merge_customer_metadata(std::mem::take(preferred), fallback);
+            }
+            (Value::Array(preferred), Some(Value::Array(fallback))) => preferred.extend(fallback),
+            _ => {}
+        }
+        _ = defaults.insert(key, value);
+    }
+    defaults
 }
 
 async fn customers(

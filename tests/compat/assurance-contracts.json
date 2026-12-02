@@ -2750,6 +2750,21 @@
       ]
     },
     {
+      "id": "stripe-organization-customer-callbacks",
+      "claim": "Organization checkout uses callback defaults for customer creation, retains the checkout metadata and organization identity, and persists the link only after the creation callback returns. A retry can link the existing Stripe customer without rerunning the callback.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "StripeOptions.organization.getCustomerCreateParams" },
+        { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "StripeOptions.organization.onCustomerCreate" },
+        { "source": "npm:@better-auth/stripe/dist/index-CEnreyM7.d.mts", "kind": "option", "name": "StripeOptions.organization.getCustomerCreateParams" },
+        { "source": "npm:@better-auth/stripe/dist/index-CEnreyM7.d.mts", "kind": "option", "name": "StripeOptions.organization.onCustomerCreate" }
+      ],
+      "scenarios": ["Stripe organization customer callbacks preserve defaults and defer linking until accepted"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:30790:30835",
+        "npm:@better-auth/stripe/dist/index.mjs#omit-effect:31412:31604"
+      ]
+    },
+    {
       "id": "stripe-organization-seat-sync",
       "claim": "Stripe syncs a renamed organization to its existing customer and applies the configured proration when members are added or removed. Local seat counts follow the remote updates. An active subscription on a later page blocks organization deletion.",
       "upstream": [

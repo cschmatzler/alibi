@@ -409,7 +409,12 @@ export function stripeFixture(options: BetterAuthOptions) {
   });
   const handle = (request: Request, pathname: string) => {
     if (pathname === "/api/auth/__test/stripe-organization" && request.method === "GET") {
-      return stripeOrganizationFixture(options, new URL(request.url).origin);
+      const url = new URL(request.url);
+      return stripeOrganizationFixture(
+        options,
+        url.origin,
+        url.searchParams.get("scenario") === "customer",
+      );
     }
     if (pathname.startsWith(`${path}/`)) return active.handler(request);
     if (pathname.startsWith(`${noSecretPath}/`)) return noSecret.handler(request);

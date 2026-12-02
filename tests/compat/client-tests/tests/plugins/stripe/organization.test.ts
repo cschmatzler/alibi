@@ -42,3 +42,51 @@ for (const [title, query] of [
     );
   });
 }
+
+compatScenario(
+  "Stripe organization customer callbacks preserve defaults and defer linking until accepted",
+  async (ctx) => {
+    return assertExactJsonModel(
+      {
+        failed: {
+          code: "UNABLE_TO_CREATE_CUSTOMER",
+          message: "Unable to create customer",
+        },
+        linkAfterFailure: null,
+        checkout: {
+          id: "cs_org_checkout",
+          url: "https://billing.fixture.test/org-checkout",
+          redirect: false,
+        },
+        linked: "cus_org_checkout",
+        parameters: {
+          name: "Original",
+          description: "Callback description",
+          customerType: "organization",
+          organizationMatches: true,
+          fallback: "callback-fallback",
+          preferred: "checkout",
+          callbackOnly: "callback",
+          onlyNullPresent: false,
+        },
+        calls: [
+          "customer:search",
+          "customer:parameters",
+          "customer:create",
+          "customer:callback",
+          "customer:search",
+          "subscription:checkout-list",
+          "price:read",
+          "checkout:create",
+        ],
+      },
+      async () => {
+        const response = await ctx
+          .actor()
+          .fetch(`${ctx.baseURL}/api/auth/__test/stripe-organization?scenario=customer`);
+        expect(response.status).toBe(200);
+        return response;
+      },
+    );
+  },
+);

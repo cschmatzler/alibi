@@ -1,13 +1,15 @@
 use crate::TestSchema;
+use alibi::endpoint::EndpointCall;
 use alibi::middleware::RateLimitConfig;
 use alibi::plugins::{
-    EmailPasswordPlugin, OrganizationPlugin, StripeApi, StripeApiError, StripePlan, StripePlugin,
+    EmailPasswordPlugin, OrganizationPlugin, StripeApi, StripeApiError,
+    StripeOrganizationCustomerHooks, StripePlan, StripePlugin, StripeReferenceAuthorizer,
     StripeSubscriptionLookup, StripeSubscriptions,
 };
 use alibi::seaorm::Database;
 use alibi::{
     Alibi, AuthBuilder, AuthConfig, AuthError, AuthRequest, AuthResponse, AuthResult, AuthSchema,
-    HttpMethod,
+    HttpMethod, Organization, SessionView, UserView,
 };
 use axum::Json;
 use serde_json::{Map, Value, json};
@@ -16,6 +18,8 @@ use std::sync::{Arc, Mutex};
 struct RemoteState {
     quantity: u32,
     calls: Vec<String>,
+    organization_id: Option<String>,
+    customer_parameters: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -41,6 +45,54 @@ impl StripeApi for OrganizationStripe {
         };
         let mut state = self.0.lock().map_err(|_| unexpected())?;
         let (call, result) = match (&method, path) {
+            (HttpMethod::Get, ["customers", "search"])
+                if state.organization_id.as_ref().is_some_and(|id| {
+                    parameter("query").is_some_and(|query| query.contains(id))
+                        && parameter("limit") == Some("1")
+                }) =>
+            {
+                let customers = state
+                    .customer_parameters
+                    .as_ref()
+                    .map(|_| json!({"id":"cus_org_checkout"}))
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                ("customer:search".into(), json!({"data":customers}))
+            }
+            (HttpMethod::Post, ["customers"]) if state.organization_id.is_some() => {
+                let organization_matches =
+                    parameter("metadata[organizationId]") == state.organization_id.as_deref();
+                state.customer_parameters = Some(json!({
+                    "name": parameter("name"),
+                    "description": parameter("description"),
+                    "customerType": parameter("metadata[customerType]"),
+                    "organizationMatches": organization_matches,
+                    "fallback": parameter("metadata[fallback]"),
+                    "preferred": parameter("metadata[preferred]"),
+                    "callbackOnly": parameter("metadata[callbackOnly]"),
+                    "onlyNullPresent": parameter("metadata[onlyNull]").is_some(),
+                }));
+                ("customer:create".into(), json!({"id":"cus_org_checkout"}))
+            }
+            (HttpMethod::Get, ["subscriptions"])
+                if parameter("customer") == Some("cus_org_checkout") =>
+            {
+                ("subscription:checkout-list".into(), json!({"data":[]}))
+            }
+            (HttpMethod::Get, ["prices", "price_monthly"]) if state.organization_id.is_some() => (
+                "price:read".into(),
+                json!({"id":"price_monthly","recurring":{"interval":"month"}}),
+            ),
+            (HttpMethod::Post, ["checkout", "sessions"])
+                if parameter("customer") == Some("cus_org_checkout") =>
+            {
+                (
+                    "checkout:create".into(),
+                    json!({
+                        "id":"cs_org_checkout","url":"https://billing.fixture.test/org-checkout",
+                    }),
+                )
+            }
             (HttpMethod::Get, ["customers", "cus_org"]) => (
                 "customer:read".into(),
                 json!({"id": "cus_org", "name": "Original"}),
@@ -102,9 +154,81 @@ impl StripeApi for OrganizationStripe {
     }
 }
 
-pub(super) async fn probe(config: AuthConfig, memory: bool) -> AuthResult<Json<Value>> {
+#[async_trait::async_trait]
+impl StripeReferenceAuthorizer for OrganizationStripe {
+    async fn authorize(
+        &self,
+        _: &UserView,
+        _: &SessionView,
+        reference_id: &str,
+        action: &str,
+        _: &EndpointCall,
+    ) -> AuthResult<bool> {
+        let state = self
+            .0
+            .lock()
+            .map_err(|_| AuthError::internal("Fixture lock failed"))?;
+        Ok(state.organization_id.as_deref() == Some(reference_id)
+            && action == "upgrade-subscription")
+    }
+}
+
+#[async_trait::async_trait]
+impl StripeOrganizationCustomerHooks for OrganizationStripe {
+    async fn create_parameters(
+        &self,
+        _: &Organization,
+        _: &EndpointCall,
+    ) -> AuthResult<Map<String, Value>> {
+        self.0
+            .lock()
+            .map_err(|_| AuthError::internal("Fixture lock failed"))?
+            .calls
+            .push("customer:parameters".into());
+        Ok(Map::from_iter([
+            ("name".into(), json!("Callback name")),
+            ("description".into(), json!("Callback description")),
+            (
+                "metadata".into(),
+                json!({
+                    "fallback":"callback-fallback","preferred":"callback-preferred","callbackOnly":"callback",
+                }),
+            ),
+        ]))
+    }
+
+    async fn customer_created(
+        &self,
+        customer: &Value,
+        organization: &Organization,
+        _: &EndpointCall,
+    ) -> AuthResult<()> {
+        let id = field(customer, "id")?;
+        if organization.name != "Original"
+            || organization.additional_fields.get("stripeCustomerId") != Some(&json!(id))
+        {
+            return Err(AuthError::internal(
+                "Invalid organization customer callback",
+            ));
+        }
+        self.0
+            .lock()
+            .map_err(|_| AuthError::internal("Fixture lock failed"))?
+            .calls
+            .push("customer:callback".into());
+        Err(AuthError::internal(
+            "Fixture customer callback rejected the first link",
+        ))
+    }
+}
+
+pub(super) async fn probe(
+    config: AuthConfig,
+    memory: bool,
+    checkout: bool,
+) -> AuthResult<Json<Value>> {
     if memory {
-        return Box::pin(probe_store(AuthBuilder::in_memory(config))).await;
+        return Box::pin(probe_store(AuthBuilder::in_memory(config), checkout)).await;
     }
     let database = Database::connect(crate::sqlite_fixture::options())
         .await
@@ -116,14 +240,20 @@ pub(super) async fn probe(config: AuthConfig, memory: bool) -> AuthResult<Json<V
     store.migrate_stripe(true).await?;
     Box::pin(probe_store(
         AuthBuilder::<TestSchema>::new(config).store(store),
+        checkout,
     ))
     .await
 }
 
-async fn probe_store<S: AuthSchema>(builder: AuthBuilder<S>) -> AuthResult<Json<Value>> {
+async fn probe_store<S: AuthSchema>(
+    builder: AuthBuilder<S>,
+    checkout: bool,
+) -> AuthResult<Json<Value>> {
     let remote = OrganizationStripe(Arc::new(Mutex::new(RemoteState {
         quantity: 1,
         calls: Vec::new(),
+        organization_id: None,
+        customer_parameters: None,
     })));
     let auth = builder
         .rate_limit(RateLimitConfig::new().enabled(false))
@@ -140,7 +270,9 @@ async fn probe_store<S: AuthSchema>(builder: AuthBuilder<S>) -> AuthResult<Json<
                         proration_behavior: Some("always_invoice".into()),
                         ..Default::default()
                     }])
-                    .organizations(true),
+                    .organizations(true)
+                    .authorize_reference(remote.clone())
+                    .organization_customer_hooks(remote.clone()),
                 ),
         )
         .build()
@@ -164,6 +296,9 @@ async fn probe_store<S: AuthSchema>(builder: AuthBuilder<S>) -> AuthResult<Json<
     )
     .await?;
     let organization_id = field(&created, "id")?;
+    if checkout {
+        return probe_checkout(&auth, &remote, organization_id, &cookie).await;
+    }
     let database = &auth.context().database;
     let subscriptions = database
         .stripe_subscriptions()
@@ -243,6 +378,47 @@ async fn probe_store<S: AuthSchema>(builder: AuthBuilder<S>) -> AuthResult<Json<
         "seatsAfterRemove": seats_after_remove,
         "blocked": blocked,
         "organizationStillExists": retained,
+        "calls": state.calls,
+    })))
+}
+
+async fn probe_checkout<S: AuthSchema>(
+    auth: &Alibi<S>,
+    remote: &OrganizationStripe,
+    organization_id: &str,
+    cookie: &str,
+) -> AuthResult<Json<Value>> {
+    remote
+        .0
+        .lock()
+        .map_err(|_| AuthError::internal("Fixture lock failed"))?
+        .organization_id = Some(organization_id.to_owned());
+    let store = auth
+        .store()
+        .stripe_subscriptions()
+        .ok_or_else(|| AuthError::internal("Missing fixture Stripe storage"))?;
+    let request = json!({
+        "plan":"Standard","customerType":"organization","referenceId":organization_id,
+        "disableRedirect":true,"successUrl":"/success","cancelUrl":"/cancel",
+        "metadata":{
+            "fallback":null,"preferred":"checkout","onlyNull":null,
+            "organizationId":"ignored-id","customerType":"ignored-type",
+        },
+    });
+    let (_, failed) = post(auth, "subscription/upgrade", request.clone(), cookie, 400).await?;
+    let link_after_failure = store.stripe_customer_id(organization_id, true).await?;
+    let (_, checkout) = post(auth, "subscription/upgrade", request, cookie, 200).await?;
+    let linked = store.stripe_customer_id(organization_id, true).await?;
+    let state = remote
+        .0
+        .lock()
+        .map_err(|_| AuthError::internal("Fixture lock failed"))?;
+    Ok(Json(json!({
+        "failed": failed,
+        "linkAfterFailure": link_after_failure,
+        "checkout": checkout,
+        "linked": linked,
+        "parameters": state.customer_parameters,
         "calls": state.calls,
     })))
 }

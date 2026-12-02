@@ -581,7 +581,10 @@ pub(crate) async fn router(
                 let memory = query
                     .get("storage")
                     .is_some_and(|storage| storage == "memory");
-                organization::probe(organization_config.clone(), memory)
+                let checkout = query
+                    .get("scenario")
+                    .is_some_and(|scenario| scenario == "customer");
+                organization::probe(organization_config.clone(), memory, checkout)
             },
         ),
     );
