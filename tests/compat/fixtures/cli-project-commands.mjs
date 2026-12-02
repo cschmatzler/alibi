@@ -8,6 +8,8 @@ import { promisify } from "node:util";
 
 const published = new URL("../reference-server/node_modules/", import.meta.url);
 const execute = promisify(execFile);
+const instrumentedDateUpdate =
+  /\.\$onUpdate\(\(\) => \{\s+(cov_[a-z0-9]+)\(\)\.f\[\d+\]\+\+;\s+\1\(\)\.s\[\d+\]\+\+;\s+return \/\* @__PURE__ \*\/ new Date\(\);\s+\}\)/g;
 
 export async function observeProjectCommands(run) {
   const root = await mkdtemp(join(tmpdir(), "alibi-cli-project-"));
@@ -69,7 +71,14 @@ export const auth = betterAuth({
           const result = normalize(
             await run(root, ["generate", ...cwd, ...options, "--output", output]),
           );
-          const schema = result.code === 0 ? await readFile(join(project, output), "utf8") : null;
+          let schema = result.code === 0 ? await readFile(join(project, output), "utf8") : null;
+          if (adapter === "drizzle" && schema !== null) {
+            // Drizzle serializes update callbacks into the schema, including the oracle's counters.
+            schema = schema.replaceAll(
+              instrumentedDateUpdate,
+              ".$onUpdate(() => /* @__PURE__ */ new Date())",
+            );
+          }
           return { ...result, schema };
         }),
       );
