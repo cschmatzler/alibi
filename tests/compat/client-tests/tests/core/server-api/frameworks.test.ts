@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { createServer, type RequestListener } from "node:http";
 import { createRequire, registerHooks } from "node:module";
 import type { AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
@@ -43,9 +43,22 @@ function registerFrameworkModules(modules: ReadonlyMap<string, string>) {
 }
 
 async function frameworkModule<Module>(subpath = ""): Promise<Module> {
-  const resolved = requireFrameworks.resolve(`@alibi-auth/frameworks${subpath}`);
-  const url = pathToFileURL(resolved).href;
-  return import(/* @vite-ignore */ url) as Promise<Module>;
+  return requireFrameworks(`@alibi-auth/frameworks${subpath}`) as Module;
+}
+
+async function throughNode<T>(listener: RequestListener, observe: (port: number) => Promise<T>) {
+  const server = createServer(listener);
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  try {
+    await listening;
+    return await observe((server.address() as AddressInfo).port);
+  } finally {
+    const closed = once(server, "close");
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  }
 }
 
 type SessionBody = { session: { token: string }; needsRefresh?: boolean };
@@ -206,7 +219,9 @@ compatScenario(
 );
 
 const firstCookie = "first=value; Max-Age=120; Path=/nested; Secure; HttpOnly; SameSite=Lax";
-const secondCookie = "second=other; Expires=Wed, 21 Oct 2037 07:28:00 GMT";
+const cookieExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+cookieExpiry.setMilliseconds(0);
+const secondCookie = `second=other; Expires=${cookieExpiry.toUTCString()}`;
 const fixtureCookies = [firstCookie, secondCookie];
 
 function cookieHeaders() {
@@ -312,39 +327,28 @@ compatScenario(
 
       const nodeHeaders = node.fromNodeHeaders({ "x-list": ["alpha", "beta"], absent: undefined });
       expect([...nodeHeaders]).toEqual([["x-list", "alpha, beta"]]);
-      const server = createServer(node.toNodeHandler({ handler: async (req) => handler(req) }));
-      const listening = once(server, "listening");
-      server.listen(0, "127.0.0.1");
-      try {
-        await listening;
-        const { port } = server.address() as AddressInfo;
-        const response = await fetch(
-          request("POST", `http://127.0.0.1:${port}${basePath}/enter?q=a%2Bb`),
-          {
+      const response = await throughNode(node.toNodeHandler({ handler }), (port) =>
+        ctx
+          .actor("framework-node")
+          .fetch(request("POST", `http://127.0.0.1:${port}${basePath}/enter?q=a%2Bb`), {
             redirect: "manual",
-          },
-        );
-        const nodeResponse = observe(response);
-        expect(calls).toEqual([
-          {
-            method: "POST",
-            path: `${basePath}/enter?q=a%2Bb`,
-            header: "present",
-            body: "body:POST",
-          },
-        ]);
-        return {
-          solid: methods,
-          svelte: resolution,
-          node: nodeResponse,
-          headers: [...nodeHeaders],
-        };
-      } finally {
-        const closed = once(server, "close");
-        server.close();
-        server.closeAllConnections();
-        await closed;
-      }
+          }),
+      );
+      const nodeResponse = observe(response);
+      expect(calls).toEqual([
+        {
+          method: "POST",
+          path: `${basePath}/enter?q=a%2Bb`,
+          header: "present",
+          body: "body:POST",
+        },
+      ]);
+      return {
+        solid: methods,
+        svelte: resolution,
+        node: nodeResponse,
+        headers: [...nodeHeaders],
+      };
     } finally {
       loader.deregister();
     }
@@ -379,6 +383,15 @@ compatScenario(
       const modes = ["next", "svelte", "react-start", "solid-start"] as const;
       const getEvent = () => ({ cookies: { set } });
       const cookieWrites = [];
+      const node = reference
+        ? await import("better-auth/node")
+        : await frameworkModule<typeof AlibiNode>("/node");
+      const observeHttp = (mode: string, handler: (request: Request) => Promise<Response>) =>
+        throughNode(node.toNodeHandler({ handler }), (port) =>
+          ctx.actor(mode).fetch(`http://127.0.0.1:${port}/api/auth/framework-cookie-fixture`, {
+            headers: { host: "localhost:3000" },
+          }),
+        );
       for (const mode of modes) {
         attempted.length = 0;
         written.length = 0;
@@ -402,7 +415,7 @@ compatScenario(
                 httpOnly: true,
                 sameSite: "lax",
               });
-              call.setCookie("second", "other", { expires: new Date("2037-10-21T07:28:00Z") });
+              call.setCookie("second", "other", { expires: cookieExpiry });
               return call.json({ ok: true });
             },
           );
@@ -414,10 +427,8 @@ compatScenario(
               plugin,
             ],
           });
-          const physical = await auth.handler(
-            new Request("http://localhost:3000/api/auth/framework-cookie-fixture"),
-          );
-          expect(physical.status).toBe(200);
+          const physical = await observeHttp(mode, (request) => auth.handler(request));
+          expect(physical.status, mode).toBe(200);
           expect(physical.headers.getSetCookie().map((entry) => entry.split("=", 1)[0])).toEqual([
             "first",
             "second",
@@ -452,7 +463,7 @@ compatScenario(
             () => Response.json({ ok: true }, { headers: cookieHeaders() }),
             [plugin],
           );
-          const physical = await call({ transport: "http" });
+          const physical = await observeHttp(mode, () => call({ transport: "http" }));
           expect(physical.headers.getSetCookie()).toEqual(fixtureCookies);
           expect(attempted).toEqual([]);
           const response = await call({ transport: "direct" });
@@ -469,7 +480,7 @@ compatScenario(
             "second",
             "other",
             {
-              expires: new Date("2037-10-21T07:28:00Z"),
+              expires: cookieExpiry,
               path: mode === "svelte" ? "/" : undefined,
             },
           ],
