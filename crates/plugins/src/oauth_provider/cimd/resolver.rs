@@ -271,7 +271,7 @@ impl<S: AuthSchema> OAuthClientDiscovery for Resolver<S> {
                 if failure.error.status_code() == 400
                     && self.permit_stale(&cache, client_id, existing.as_ref())
                 {
-                    cache.record_terminal(client_id, self.options.max_cache_entries);
+                    cache.record_terminal(client_id, Utc::now(), &self.options);
                 }
                 return Err(failure.error);
             }
@@ -418,7 +418,7 @@ impl<S: AuthSchema> Resolver<S> {
                 false
             }
             FailureKind::Rejected => {
-                cache.record_terminal(client_id, self.options.max_cache_entries);
+                cache.record_terminal(client_id, Utc::now(), &self.options);
                 false
             }
             FailureKind::Transport => false,
@@ -544,11 +544,26 @@ impl Cache {
         }
     }
 
-    fn record_terminal(&mut self, client: &str, limit: usize) {
+    fn record_terminal(&mut self, client: &str, now: DateTime<Utc>, options: &CimdOptions) {
+        let Some(stale_bound) = options.metadata_stale_if_error else {
+            return;
+        };
         if self.terminal.contains_key(client) {
             return;
         }
-        let now = Utc::now();
+        let limit = options.max_cache_entries;
+        if self.terminal.len() >= limit {
+            let expired = self
+                .terminal
+                .values()
+                .take_while(|failed_at| {
+                    (now - **failed_at)
+                        .to_std()
+                        .is_ok_and(|age| age > stale_bound)
+                })
+                .count();
+            drop(self.terminal.drain(..expired));
+        }
         if self.terminal.len() >= limit {
             _ = self.terminal.shift_remove_index(0);
             self.last_terminal_eviction = Some(now);
@@ -580,4 +595,30 @@ fn log_stale(client_id: &str, reason: &str) {
         reason,
         "CIMD is serving a previously validated stored client"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::oauth_provider::cimd::DnsPinnedCimdTransport;
+    use chrono::TimeDelta;
+
+    #[test]
+    fn terminal_eviction_advances_the_watermark_only_for_live_records() {
+        let mut cache = Cache::default();
+        let mut options = CimdOptions::new(Arc::new(DnsPinnedCimdTransport));
+        options.max_cache_entries = 1;
+        options.metadata_stale_if_error = Some(Duration::from_secs(300));
+        let original = DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+        let expired = original + TimeDelta::seconds(301);
+        cache.record_terminal("expired", original, &options);
+        cache.record_terminal("live", expired, &options);
+        assert_eq!(cache.last_terminal_eviction, None);
+        assert!(!cache.terminal.contains_key("expired"));
+
+        let boundary = expired + TimeDelta::seconds(300);
+        cache.record_terminal("replacement", boundary, &options);
+        assert_eq!(cache.last_terminal_eviction, Some(boundary));
+        assert_eq!(cache.terminal.keys().collect::<Vec<_>>(), ["replacement"]);
+    }
 }

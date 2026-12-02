@@ -5,10 +5,14 @@ import { jwt } from "better-auth/plugins";
 
 const prefix = "/__test/profiles/cimd/api/auth";
 const governorPrefix = "/__test/profiles/cimd-governor/api/auth";
+const boundedPrefix = "/__test/profiles/cimd-bounded/api/auth";
 const redirect = "https://cimd-client.example/callback";
 
 export function cimdDiscoveryFixture(options: BetterAuthOptions) {
-  const requests = new Map<string, { etag: string | null; redirect: RequestRedirect }[]>();
+  const requests = new Map<
+    string,
+    { etag: string | null; redirect: RequestRedirect; lastModified?: string | null }[]
+  >();
   const events = new Map<string, string[]>();
   const pending = new Map<string, () => void>();
   const record = (id: string, event: string) => {
@@ -20,6 +24,7 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
     basePath: string,
     metadataFetchPolicy: CimdMetadataFetchPolicy,
     metadataStaleIfError?: number,
+    maxCacheEntries?: number,
   ) =>
     betterAuth({
       ...options,
@@ -34,12 +39,26 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
         cimd({
           metadataStaleIfError,
           metadataFetchPolicy,
+          maxCacheEntries,
           isMetadataDocumentUrlAllowed: (id) => !id.endsWith("/policy-denied"),
           async fetchClientMetadataResource(id, options) {
             const trail = requests.get(id) ?? [];
             if (!requests.has(id)) requests.set(id, trail);
+            const path = new URL(id).pathname;
+            const encoded = /^\/freshness\/([^/]+)$/.exec(path)?.[1];
+            const plan = encoded
+              ? (JSON.parse(Buffer.from(encoded, "base64url").toString()) as {
+                  status?: number;
+                  headers: Record<string, string>;
+                }[])
+              : undefined;
+            const reply = plan?.[trail.length] ?? plan?.at(-1);
             const etag = options.headers.get("if-none-match");
-            trail.push({ etag, redirect: options.redirect });
+            trail.push({
+              etag,
+              redirect: options.redirect,
+              ...(plan ? { lastModified: options.headers.get("if-modified-since") } : {}),
+            });
             if (id.endsWith("/cached")) await new Promise((resolve) => setTimeout(resolve, 120));
             if (id.endsWith("/hold") || id.endsWith("/hold-failure")) {
               await new Promise<void>((resolve, reject) => {
@@ -65,11 +84,13 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
             ) {
               return new Response(null, { status: 503 });
             }
-            const headers = new Headers({
-              ETag: '"cimd-revision"',
-              "Cache-Control": id.endsWith("/cached") ? "max-age=300" : "no-cache",
-            });
-            switch (new URL(id).pathname) {
+            const headers = new Headers(
+              reply?.headers ?? {
+                ETag: '"cimd-revision"',
+                "Cache-Control": id.endsWith("/cached") ? "max-age=300" : "no-cache",
+              },
+            );
+            switch (path) {
               case "/length-equal":
                 headers.set("Content-Length", "5120");
                 break;
@@ -80,8 +101,8 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
                 headers.set("Content-Length", "-6000");
                 break;
             }
-            if (etag && id.endsWith("/revalidated")) {
-              return new Response(null, { status: 304, headers });
+            if (reply?.status || (etag && id.endsWith("/revalidated"))) {
+              return new Response(null, { status: reply?.status ?? 304, headers });
             }
             return Response.json(
               {
@@ -110,9 +131,11 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
     maximumFetchesPerMinute: 4,
     maximumFetchesPerOriginPerMinute: 2,
   });
+  const bounded = build(boundedPrefix, { minimumFetchInterval: 0 }, 300, 2);
   return async (request: Request, url: URL): Promise<Response | undefined> => {
     if (url.pathname.startsWith(`${prefix}/`)) return auth.handler(request);
     if (url.pathname.startsWith(`${governorPrefix}/`)) return governor.handler(request);
+    if (url.pathname.startsWith(`${boundedPrefix}/`)) return bounded.handler(request);
     if (url.pathname === "/__test/cimd/release" && request.method === "POST") {
       const resume = pending.get(url.searchParams.get("clientId")!);
       resume?.();

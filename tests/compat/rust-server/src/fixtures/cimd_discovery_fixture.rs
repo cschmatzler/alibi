@@ -16,6 +16,7 @@ use axum::{
     extract::Query,
     routing::{get, post},
 };
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -23,10 +24,10 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-
 use tokio::sync::Notify;
 
 const GOVERNOR_PREFIX: &str = "/__test/profiles/cimd-governor/api/auth";
+const BOUNDED_PREFIX: &str = "/__test/profiles/cimd-bounded/api/auth";
 const PREFIX: &str = "/__test/profiles/cimd/api/auth";
 const REDIRECT: &str = "https://cimd-client.example/callback";
 
@@ -75,6 +76,23 @@ impl OAuthClientMetadataResourceFetch for Fixture {
         id: &str,
         options: OAuthClientMetadataFetchOptions,
     ) -> AuthResult<OAuthClientMetadataFetchResponse> {
+        #[derive(Deserialize)]
+        struct Reply {
+            status: Option<u16>,
+            headers: HashMap<String, String>,
+        }
+
+        let url = url::Url::parse(id).map_err(|error| AuthError::internal(error.to_string()))?;
+        let plan = url
+            .path()
+            .strip_prefix("/freshness/")
+            .map(|encoded| -> AuthResult<Vec<Reply>> {
+                let bytes = URL_SAFE_NO_PAD
+                    .decode(encoded)
+                    .map_err(|error| AuthError::internal(error.to_string()))?;
+                Ok(serde_json::from_slice(&bytes)?)
+            })
+            .transpose()?;
         let etag = options.headers.get("if-none-match");
         let fail = id.ends_with("/hold-failure");
         let hold = (id.ends_with("/hold") || fail).then(|| {
@@ -91,7 +109,11 @@ impl OAuthClientMetadataResourceFetch for Fixture {
                 .lock()
                 .map_err(|_| AuthError::internal("fixture requests unavailable"))?;
             let trail = requests.entry(id.to_owned()).or_default();
-            trail.push(json!({"etag":etag,"redirect":options.redirect}));
+            let mut observed = json!({"etag":etag,"redirect":options.redirect});
+            if plan.is_some() {
+                observed["lastModified"] = json!(options.headers.get("if-modified-since"));
+            }
+            trail.push(observed);
             trail.len()
         };
         if id.ends_with("/cached") {
@@ -102,7 +124,12 @@ impl OAuthClientMetadataResourceFetch for Fixture {
             self.pending.lock().unwrap().remove(id);
         }
         let terminal = id.ends_with("/terminal") && count == 2;
-        let status = if fail
+        let reply = plan
+            .as_ref()
+            .and_then(|plan| plan.get(count - 1).or(plan.last()));
+        let status = if let Some(reply) = reply {
+            reply.status.unwrap_or(200)
+        } else if fail
             || id.ends_with("/transient") && count > 1
             || id.ends_with("/terminal") && count > 2
         {
@@ -123,22 +150,27 @@ impl OAuthClientMetadataResourceFetch for Fixture {
         } else {
             Vec::new()
         };
-        let response = axum::http::Response::builder()
+        let mut response = axum::http::Response::builder()
             .status(status)
-            .header("etag", "\"cimd-revision\"")
-            .header(
+            .header("content-type", "application/json");
+        if let Some(reply) = reply {
+            for (name, value) in &reply.headers {
+                response = response.header(name.as_str(), value.as_str());
+            }
+        } else {
+            response = response.header("etag", "\"cimd-revision\"").header(
                 "cache-control",
                 if id.ends_with("/cached") {
                     "max-age=300"
                 } else {
                     "no-cache"
                 },
-            )
-            .header("content-type", "application/json");
-        let response = match url::Url::parse(id).ok().as_ref().map(url::Url::path) {
-            Some("/length-equal") => response.header("content-length", "5120"),
-            Some("/length-large") => response.header("content-length", "+5121 bytes"),
-            Some("/length-negative") => response.header("content-length", "-6000"),
+            );
+        }
+        let response = match url.path() {
+            "/length-equal" => response.header("content-length", "5120"),
+            "/length-large" => response.header("content-length", "+5121 bytes"),
+            "/length-negative" => response.header("content-length", "-6000"),
             _ => response,
         };
         let response = response
@@ -200,7 +232,13 @@ pub(crate) async fn router(
         maximum_fetches_per_minute: 4,
         maximum_fetches_per_origin_per_minute: 2,
     };
-    let governor = build(config, database, GOVERNOR_PREFIX, options).await?;
+    let governor = build(config, database.clone(), GOVERNOR_PREFIX, options).await?;
+    let mut options = CimdOptions::new(fixture.clone());
+    options.metadata_stale_if_error = Some(Duration::from_secs(300));
+    options.fetch_policy.minimum_fetch_interval = Duration::ZERO;
+    options.max_cache_entries = 2;
+    options.hooks = Some(fixture.clone());
+    let bounded = build(config, database, BOUNDED_PREFIX, options).await?;
     let release = fixture.clone();
     let state = auth.clone();
     Ok(Router::new()
@@ -249,6 +287,10 @@ pub(crate) async fn router(
             }),
         )
         .nest(PREFIX, auth.clone().axum_router().with_state(auth))
+        .nest(
+            BOUNDED_PREFIX,
+            bounded.clone().axum_router().with_state(bounded),
+        )
         .nest(
             GOVERNOR_PREFIX,
             governor.clone().axum_router().with_state(governor),

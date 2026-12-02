@@ -4,6 +4,216 @@ import { compatScenario } from "../../../support/scenario";
 
 const provider = "/__test/profiles/cimd/api/auth";
 const redirect = "https://cimd-client.example/callback";
+const revision = '"first-revision"';
+const lastModified = "Tue, 02 Jan 2024 00:00:00 GMT";
+
+type CacheReply = { status?: number; headers: Record<string, string> };
+
+function freshnessClient(baseURL: string, origin: string, replies: CacheReply[], mount = provider) {
+  const plan = Buffer.from(JSON.stringify(replies)).toString("base64url");
+  const id = `${origin}/freshness/${plan}`;
+  const query = new URLSearchParams({
+    response_type: "code",
+    client_id: id,
+    redirect_uri: redirect,
+    scope: "openid",
+    code_challenge: "a".repeat(43),
+    code_challenge_method: "S256",
+  });
+  return {
+    id,
+    authorize: () =>
+      fetch(`${baseURL}${mount}/oauth2/authorize?${query}`, {
+        redirect: "manual",
+        headers: { accept: "application/json" },
+      }),
+    state: `${baseURL}/__test/cimd/discovery-state?clientId=${encodeURIComponent(id)}`,
+  };
+}
+
+const sentValidators = (etag: string | null, modified: string | null = null) => ({
+  etag,
+  lastModified: modified,
+  redirect: "manual",
+});
+
+compatScenario(
+  "CIMD evicts the least recently used document and bounds origin state",
+  async (ctx) => {
+    const mount = "/__test/profiles/cimd-bounded/api/auth";
+    const origin = `https://${ctx.uniqueToken("bounded")}.cimd-client.example`;
+    const client = (name: string, at = origin) =>
+      freshnessClient(
+        ctx.baseURL,
+        at,
+        [{ headers: { etag: `"${name}"`, "cache-control": "max-age=300" } }],
+        mount,
+      );
+    const first = client("first");
+    const second = client("second");
+    const third = client("third");
+    const otherOrigin = client(
+      "other",
+      `https://other-${ctx.uniqueToken("bounded")}.cimd-client.example`,
+    );
+    const refused = client(
+      "refused",
+      `https://refused-${ctx.uniqueToken("bounded")}.cimd-client.example`,
+    );
+    for (const visit of [first, second, first, third, second, otherOrigin]) {
+      const response = await visit.authorize();
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(new URL(body.url, ctx.baseURL).searchParams.get("client_id")).toBe(visit.id);
+    }
+    const response = await refused.authorize();
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({
+      error: "temporarily_unavailable",
+      error_description: "metadata fetch origin state is at capacity",
+    });
+    const state = async (probe: typeof first) => {
+      const response = await ctx.actor().fetch(probe.state);
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await state(first)).toEqual({
+      stored: true,
+      requests: [sentValidators(null)],
+      events: ["created"],
+    });
+    expect(await state(second)).toEqual({
+      stored: true,
+      requests: [sentValidators(null), sentValidators(null)],
+      events: ["created", "refreshed"],
+    });
+    expect(await state(refused)).toEqual({ stored: false, requests: [], events: [] });
+  },
+);
+
+compatScenario("CIMD computes freshness from cache directives, age and HTTP dates", async (ctx) => {
+  const nonce = ctx.uniqueToken("freshness");
+  const cases: [string, Record<string, string>, (string | null)[]][] = [
+    ["implicit lifetime", {}, [null]],
+    ["quoted lifetime", { "cache-control": 'max-age="300"' }, [null]],
+    ["extra quotes", { "cache-control": 'max-age=""300""' }, [null, revision]],
+    ["duplicates", { "cache-control": "max-age=300, MAX-AGE=300" }, [null, revision]],
+    ["shared override", { "cache-control": "max-age=0, s-maxage=300" }, [null]],
+    [
+      "invalid shared override",
+      { "cache-control": "max-age=300, s-maxage=true" },
+      [null, revision],
+    ],
+    [
+      "invalid private ignored",
+      { "cache-control": "max-age=bad, max-age=0, s-maxage=300" },
+      [null],
+    ],
+    ["duplicate shared", { "cache-control": "s-maxage=300, s-maxage=300" }, [null, revision]],
+    ["any vary field", { vary: "Accept-Encoding, *" }, [null, null]],
+    ["named vary fields", { vary: "Accept-Encoding, Accept" }, [null]],
+    ["private", { "cache-control": "private, max-age=300" }, [null, null]],
+    ["no-store", { "cache-control": "no-store, max-age=300" }, [null, null]],
+    ["no-cache", { "cache-control": "no-cache, max-age=300" }, [null, revision]],
+    ["age equals lifetime", { age: "300", "cache-control": "max-age=300" }, [null, revision]],
+    ["invalid age", { age: "9007199254740992", "cache-control": "max-age=300" }, [null]],
+    ["invalid lifetime", { "cache-control": "max-age=9007199254740992" }, [null, revision]],
+    [
+      "legacy response date",
+      { date: "01/02/2024 GMT", "cache-control": "max-age=300" },
+      [null, revision],
+    ],
+    ["legacy expiry", { expires: "01/02/2024 GMT" }, [null, revision]],
+    ["future expiry", { expires: "2099-01-02T00:00:00Z" }, [null]],
+    ["invalid expiry", { expires: "invalid" }, [null]],
+    [
+      "invalid date and expired expiry",
+      { date: "invalid", expires: "2024-01-02T00:00:00Z" },
+      [null, revision],
+    ],
+  ];
+  const observations: Record<string, unknown> = {};
+  for (const [index, [name, headers, validators]] of cases.entries()) {
+    const client = freshnessClient(ctx.baseURL, `https://${index}-${nonce}.cimd-client.example`, [
+      { headers: { etag: revision, ...headers } },
+    ]);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await client.authorize();
+      expect(response.status, name).toBe(200);
+      const body = await response.json();
+      expect(new URL(body.url, ctx.baseURL).searchParams.get("client_id")).toBe(client.id);
+    }
+    const response = await ctx.actor().fetch(client.state);
+    expect(response.status).toBe(200);
+    const state = await response.json();
+    expect(state, name).toEqual({
+      stored: true,
+      events: validators.length === 1 ? ["created"] : ["created", "refreshed"],
+      requests: validators.map((etag) => sentValidators(etag)),
+    });
+    observations[name] = state;
+  }
+  return observations;
+});
+
+compatScenario(
+  "CIMD replaces validators on revalidation and omits empty validators",
+  async (ctx) => {
+    const nonce = ctx.uniqueToken("validators");
+    for (const [name, first, second, after] of [
+      ["drop-etag", { etag: revision }, { etag: "" }, sentValidators(null)],
+      [
+        "drop-last-modified",
+        { "last-modified": lastModified },
+        { "last-modified": "" },
+        sentValidators(null),
+      ],
+      [
+        "preserve-last-modified",
+        { etag: revision, "last-modified": lastModified },
+        { etag: "" },
+        sentValidators(null, lastModified),
+      ],
+    ] as const) {
+      const client = freshnessClient(ctx.baseURL, `https://${name}-${nonce}.cimd-client.example`, [
+        { headers: { "cache-control": "no-cache", ...first } },
+        { status: 304, headers: second },
+      ]);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await client.authorize();
+        expect(response.status, name).toBe(200);
+        const body = await response.json();
+        expect(new URL(body.url, ctx.baseURL).searchParams.get("client_id")).toBe(client.id);
+      }
+      const response = await client.authorize();
+      const hasValidator = after.lastModified !== null;
+      expect(response.status, name).toBe(hasValidator ? 200 : 400);
+      if (!hasValidator) {
+        expect(await response.json()).toEqual({
+          error: "invalid_client",
+          error_description: "Metadata document returned 304 without a conditional validator",
+        });
+      } else {
+        const body = await response.json();
+        expect(new URL(body.url, ctx.baseURL).searchParams.get("client_id")).toBe(client.id);
+      }
+      const observed = await ctx.actor().fetch(client.state);
+      expect(observed.status).toBe(200);
+      expect(await observed.json(), name).toEqual({
+        stored: true,
+        events: hasValidator ? ["created", "refreshed", "refreshed"] : ["created", "refreshed"],
+        requests: [
+          sentValidators(null),
+          sentValidators(
+            "etag" in first ? first.etag : null,
+            "last-modified" in first ? first["last-modified"] : null,
+          ),
+          after,
+        ],
+      });
+    }
+  },
+);
 
 compatScenario("CIMD applies metadata fetch policy and the declared size limit", async (ctx) => {
   const origin = `https://${ctx.uniqueToken("policy")}.cimd-client.example`;

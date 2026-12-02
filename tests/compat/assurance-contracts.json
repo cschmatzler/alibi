@@ -397,6 +397,50 @@
       ]
     },
     {
+      "id": "cimd-metadata-freshness-and-validators",
+      "claim": "Compute metadata freshness from cache directives, safe ages and HTTP date parsing. Merge 304 response headers and omit empty validators when revalidating.",
+      "upstream": [
+        { "id": "git:packages/cimd/src/types.ts#option:3342:3389:CimdOptions.metadataRevalidationInterval" },
+        { "id": "npm:@better-auth/cimd/dist/index.d.mts#option:3383:3430:CimdOptions.metadataRevalidationInterval" }
+      ],
+      "scenarios": [
+        "CIMD computes freshness from cache directives, age and HTTP dates",
+        "CIMD replaces validators on revalidation and omits empty validators"
+      ],
+      "mutations": [
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:14909:14932",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:14943:14989",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:22980:23000",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:23350:23379",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:23663:23740",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:23901:23927",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:24070:24087",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:24150:24179",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:24597:24612",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:24753:24768",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:24806:24834",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:24866:24881",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:24950:24970",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:25032:25056"
+      ]
+    },
+    {
+      "id": "cimd-metadata-cache-bound",
+      "claim": "Evict the least recently used metadata document and keep independent origin fetch state within the configured cache bound.",
+      "upstream": [
+        { "id": "git:packages/cimd/src/types.ts#option:5031:5056:CimdOptions.maxCacheEntries" },
+        { "id": "npm:@better-auth/cimd/dist/index.d.mts#option:5109:5134:CimdOptions.maxCacheEntries" }
+      ],
+      "scenarios": ["CIMD evicts the least recently used document and bounds origin state"],
+      "mutations": [
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:27449:27455",
+        "npm:@better-auth/cimd/dist/index.mjs#boundary:27655:27692",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:27775:27820",
+        "npm:@better-auth/cimd/dist/index.mjs#boundary:30836:30878",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:31056:31138"
+      ]
+    },
+    {
       "id": "generic-oauth-gumroad-userinfo",
       "claim": "The Gumroad preset reads the bearer-authenticated user endpoint and projects the user ID, name, email, and profile image from the successful response.",
       "upstream": [

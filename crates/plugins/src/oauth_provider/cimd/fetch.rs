@@ -1,6 +1,7 @@
 use super::super::client_jwks::{FetchFailure as TransportKind, transport_failure};
 use super::{CimdOptions, validate_cimd_metadata, validate_client_id_url};
 use crate::oauth_provider::{OAuthClientMetadata, OAuthClientMetadataFetchOptions};
+use alibi_core::utils::{datetime::parse_date_millis, javascript::trim};
 use alibi_core::{AuthError, CallbackContext, Headers};
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt as _;
@@ -83,14 +84,22 @@ impl CacheHeaders {
     fn read(headers: &reqwest::header::HeaderMap) -> Self {
         let mut result = Headers::new();
         for name in CACHE_HEADERS {
-            let value = headers
-                .get_all(name)
-                .iter()
-                .filter_map(|value| value.to_str().ok())
-                .collect::<Vec<_>>()
-                .join(", ");
-            if !value.is_empty() {
-                result.append(name, value);
+            let mut values = headers.get_all(name).iter().map(|value| {
+                value
+                    .as_bytes()
+                    .iter()
+                    .copied()
+                    .map(char::from)
+                    .collect::<String>()
+            });
+            if let Some(first) = values.next() {
+                let http_whitespace = [' ', '\t', '\r', '\n'];
+                let mut joined = first.trim_matches(http_whitespace).to_owned();
+                for value in values {
+                    joined.push_str(", ");
+                    joined.push_str(value.trim_matches(http_whitespace));
+                }
+                result.append(name, joined);
             }
         }
         Self(result)
@@ -109,16 +118,16 @@ impl CacheHeaders {
         let mut directives = HashMap::new();
         let mut duplicates = HashSet::new();
         for directive in self.value("cache-control").unwrap_or_default().split(',') {
-            let directive = directive.trim();
+            let directive = trim(directive);
             let (name, value) = directive.split_once('=').unwrap_or((directive, ""));
             if name.is_empty() {
                 continue;
             }
             let name = name.to_ascii_lowercase();
-            if directives
-                .insert(name.clone(), value.trim().trim_matches('"'))
-                .is_some()
-            {
+            let value = trim(value);
+            let value = value.strip_prefix('"').unwrap_or(value);
+            let value = value.strip_suffix('"').unwrap_or(value);
+            if directives.insert(name.clone(), value).is_some() {
                 _ = duplicates.insert(name);
             }
         }
@@ -126,7 +135,7 @@ impl CacheHeaders {
             || directives.contains_key("private")
             || self
                 .value("vary")
-                .is_some_and(|value| value.split(',').any(|field| field.trim() == "*"))
+                .is_some_and(|value| value.split(',').any(|field| trim(field) == "*"))
         {
             return None;
         }
@@ -134,10 +143,9 @@ impl CacheHeaders {
             return Some(Duration::ZERO);
         }
         let age = self.value("age").and_then(seconds).unwrap_or_default();
-        let response_date = self.value("date").and_then(date);
-        let apparent_age = response_date.map_or(Duration::ZERO, |date| {
-            (now - date).to_std().unwrap_or_default()
-        });
+        let now = now.timestamp_millis();
+        let response_date = self.value("date").and_then(parse_date_millis);
+        let apparent_age = response_date.map_or(Duration::ZERO, |date| elapsed_ms(now, date));
         let current_age = age.max(apparent_age);
         let key = if directives.contains_key("s-maxage") {
             "s-maxage"
@@ -152,11 +160,8 @@ impl CacheHeaders {
                     .unwrap_or_default()
                     .saturating_sub(current_age)
             }
-        } else if let Some(expires) = self.value("expires").and_then(date) {
-            (expires - response_date.unwrap_or(now))
-                .to_std()
-                .unwrap_or_default()
-                .saturating_sub(current_age)
+        } else if let Some(expires) = self.value("expires").and_then(parse_date_millis) {
+            elapsed_ms(expires, response_date.unwrap_or(now)).saturating_sub(current_age)
         } else {
             cap
         };
@@ -164,11 +169,8 @@ impl CacheHeaders {
     }
 }
 
-fn date(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc2822(value)
-        .or_else(|_| DateTime::parse_from_rfc3339(value))
-        .ok()
-        .map(|value| value.to_utc())
+fn elapsed_ms(later: i64, earlier: i64) -> Duration {
+    Duration::from_millis(u64::try_from(later - earlier).unwrap_or_default())
 }
 
 fn seconds(value: &str) -> Option<Duration> {
@@ -238,7 +240,7 @@ pub(super) async fn fetch_document(
             ("If-None-Match", "etag"),
             ("If-Modified-Since", "last-modified"),
         ] {
-            if let Some(value) = cache.value(validator) {
+            if let Some(value) = cache.value(validator).filter(|value| !value.is_empty()) {
                 headers.append(name, value);
             }
         }
