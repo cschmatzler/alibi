@@ -1,11 +1,15 @@
 use super::super::{
-    OAuthClientMetadataFetchOptions, OAuthClientMetadataFetchResponse,
-    OAuthClientMetadataResourceFetch,
+    OAuthClientMetadataAbortSignal, OAuthClientMetadataFetchOptions,
+    OAuthClientMetadataFetchResponse, OAuthClientMetadataResourceFetch,
 };
 use alibi_core::{AuthError, AuthResult, Headers};
+use hyper::body::{Body as _, Bytes, Frame, SizeHint};
 use reqwest::ResponseBuilderExt as _;
-use reqwest::header::{COOKIE, HOST, HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
+use reqwest::header::{CONNECTION, COOKIE, HOST, HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
+use std::future::Future;
 use std::net::{SocketAddr, ToSocketAddrs};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use tokio::sync::Semaphore;
 use url::{Host, Url};
 
@@ -44,7 +48,7 @@ impl DnsPinnedCimdTransport {
                 "CIMD metadata URL must not contain credentials",
             ));
         }
-        let headers = normalize_request_headers(options.headers)?;
+        let mut headers = normalize_request_headers(options.headers)?;
         if url.scheme() != "https" {
             return Err(AuthError::config("CIMD transport requires an HTTPS URL"));
         }
@@ -63,6 +67,7 @@ impl DnsPinnedCimdTransport {
         let mut client = reqwest::Client::builder()
             .no_proxy()
             .http1_only()
+            .pool_max_idle_per_host(0)
             .redirect(reqwest::redirect::Policy::none());
         let hostname = url
             .host_str()
@@ -88,6 +93,9 @@ impl DnsPinnedCimdTransport {
         let client = client
             .build()
             .map_err(|_| AuthError::internal("metadata TLS transport unavailable"))?;
+        headers
+            .entry(CONNECTION)
+            .or_insert(HeaderValue::from_static("close"));
         let request = client.request(method, url).headers(headers);
         let response = tokio::select! {
             biased;
@@ -101,7 +109,7 @@ impl DnsPinnedCimdTransport {
             })?,
         };
         Ok(OAuthClientMetadataFetchResponse {
-            response: normalize_response(response)?,
+            response: normalize_response(response, options.signal)?,
             redirected: false,
         })
     }
@@ -138,12 +146,24 @@ fn normalize_request_headers(input: Headers) -> AuthResult<HeaderMap> {
     Ok(headers)
 }
 
-fn normalize_response(mut response: reqwest::Response) -> AuthResult<reqwest::Response> {
+fn normalize_response(
+    mut response: reqwest::Response,
+    signal: OAuthClientMetadataAbortSignal,
+) -> AuthResult<reqwest::Response> {
     let status = response.status().as_u16();
     validate_status(status)?;
     preserve_singleton_response_headers(response.headers_mut());
     if status != 205 {
-        return Ok(response);
+        let (parts, body) = http::Response::from(response).into_parts();
+        let body = if body.is_end_stream() {
+            body
+        } else {
+            reqwest::Body::wrap(AbortableBody {
+                body: Some(body),
+                cancelled: Box::pin(async move { signal.cancelled().await }),
+            })
+        };
+        return Ok(http::Response::from_parts(parts, body).into());
     }
 
     // Fetch exposes no body for 205. HTTP/1.1 still allows a message body on the wire.
@@ -155,6 +175,48 @@ fn normalize_response(mut response: reqwest::Response) -> AuthResult<reqwest::Re
     let (empty_parts, body) = empty.into_parts();
     original.extensions.extend(empty_parts.extensions);
     Ok(http::Response::from_parts(original, body).into())
+}
+
+/// Keep the request's abort signal in scope as the caller consumes its body.
+struct AbortableBody {
+    body: Option<reqwest::Body>,
+    cancelled: Pin<Box<dyn Future<Output = ()> + Send + Sync>>,
+}
+
+impl hyper::body::Body for AbortableBody {
+    type Data = Bytes;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let Self { body, cancelled } = &mut *self;
+        let Some(inner) = body.as_mut().filter(|body| !body.is_end_stream()) else {
+            return Poll::Ready(None);
+        };
+        if cancelled.as_mut().poll(context).is_ready() {
+            *body = None;
+            return Poll::Ready(Some(Err(Box::new(transient_transport_error(
+                "ERR_CIMD_REQUEST_ABORTED",
+            )))));
+        }
+        Pin::new(inner)
+            .poll_frame(context)
+            .map(|frame| frame.map(|value| value.map_err(Into::into)))
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body
+            .as_ref()
+            .map_or_else(|| SizeHint::with_exact(0), hyper::body::Body::size_hint)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body
+            .as_ref()
+            .is_none_or(hyper::body::Body::is_end_stream)
+    }
 }
 
 fn preserve_singleton_response_headers(headers: &mut HeaderMap) {
@@ -379,7 +441,7 @@ mod tests {
             .header("set-cookie", "second=2")
             .body("discarded")
             .unwrap();
-        let response = normalize_response(input.into()).unwrap();
+        let response = normalize_response(input.into(), metadata_fetch_abort_signal().0).unwrap();
         assert_eq!(response.url(), &url);
         assert_eq!(response.status(), 205);
         assert_eq!(response.version(), reqwest::Version::HTTP_11);
@@ -387,6 +449,58 @@ mod tests {
         assert_eq!(response.headers()["content-type"], "text/first");
         assert_eq!(response.headers().get_all(SET_COOKIE).iter().count(), 2);
         assert!(response.bytes().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_response_body_read_wakes_when_the_request_is_aborted() {
+        struct StalledBody {
+            sent_first_chunk: bool,
+            pending_read: Option<tokio::sync::oneshot::Sender<()>>,
+        }
+
+        impl hyper::body::Body for StalledBody {
+            type Data = Bytes;
+            type Error = std::convert::Infallible;
+
+            fn poll_frame(
+                mut self: Pin<&mut Self>,
+                _context: &mut Context<'_>,
+            ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+                if self.sent_first_chunk {
+                    if let Some(ready) = self.pending_read.take() {
+                        _ = ready.send(());
+                    }
+                    return Poll::Pending;
+                }
+                self.sent_first_chunk = true;
+                Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(b"first")))))
+            }
+        }
+
+        let (signal, abort) = metadata_fetch_abort_signal();
+        let (ready, pending) = tokio::sync::oneshot::channel();
+        let body = reqwest::Body::wrap(StalledBody {
+            sent_first_chunk: false,
+            pending_read: Some(ready),
+        });
+        let mut response = normalize_response(http::Response::new(body).into(), signal).unwrap();
+        assert_eq!(response.chunk().await.unwrap().unwrap(), "first");
+
+        let reader = tokio::spawn(async move { response.chunk().await });
+        tokio::time::timeout(std::time::Duration::from_secs(2), pending)
+            .await
+            .unwrap()
+            .unwrap();
+        abort.send(true).unwrap();
+        let err = tokio::time::timeout(std::time::Duration::from_secs(2), reader)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(
+            crate::oauth_provider::client_jwks::transport_failure(&err, true),
+            crate::oauth_provider::client_jwks::FetchFailure::Transient
+        ));
     }
 
     #[test]
