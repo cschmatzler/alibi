@@ -279,6 +279,9 @@ export const FIXTURE_PROFILES = [
   "rate-limit-secondary-a",
   "rate-limit-secondary-b",
   "rate-limit-default",
+  "rate-limit-pinned-default",
+  "rate-limit-pinned-one",
+  "rate-limit-pinned-custom",
   ...variants("captcha-", [
     "turnstile",
     "turnstile-configured",

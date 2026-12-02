@@ -1,7 +1,7 @@
 import * as upstream from "@better-auth/core/utils/ip";
 import { expect } from "vitest";
 
-import { pinnedPureTests } from "../../../support/assurance/upstream-tests";
+import { pinnedPureTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario } from "../../../support/scenario";
 
 type Probe =
@@ -48,6 +48,21 @@ const suite = await pinnedPureTests(
   },
 );
 
+const rateCases = await selectedPinnedTests(
+  "packages/better-auth/src/api/rate-limiter/rate-limiter.test.ts",
+  "57bc38a610e86879d66e4ada35c208076b5f88c84528f95f933114aefd4ceb4a",
+  "IPv6 address normalization and rate limiting",
+  [
+    "should normalize IPv6 addresses to canonical form",
+    "should convert IPv4-mapped IPv6 to IPv4",
+    "should support IPv6 subnet rate limiting",
+    "should rate limit different IPv6 subnets separately",
+    "should handle localhost IPv6 addresses",
+    "should handle link-local IPv6 addresses",
+    "IPv6 subnet should not affect IPv4 addresses",
+  ],
+);
+
 const ignore: typeof expect = new Proxy((() => ignore) as unknown as typeof expect, {
   get: () => ignore,
 });
@@ -92,13 +107,12 @@ for (let variant = 0; variant < 16; variant++) {
 }
 
 const probes = new Map(mappedProbes.map((probe) => [JSON.stringify(probe), probe]));
-suite.run(
-  bindings((probe) => {
-    probes.set(JSON.stringify(probe), probe);
-    return evaluatePinned(probe);
-  }, ignore),
-  { record: false },
-);
+const discover = bindings((probe) => {
+  probes.set(JSON.stringify(probe), probe);
+  return evaluatePinned(probe);
+}, ignore);
+suite.run(discover, { record: false });
+for (const test of rateCases) await test.run(discover, { record: false });
 
 compatScenario("the pinned IP and proxy assertions pass for both runtimes", async (ctx) => {
   const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/ip-utilities`, {
@@ -111,12 +125,12 @@ compatScenario("the pinned IP and proxy assertions pass for both runtimes", asyn
   expect(observations).toHaveLength(probes.size);
   expect(observations.slice(0, mappedProbes.length)).toEqual(mappedProbes.map(evaluatePinned));
   const observed = new Map([...probes.keys()].map((key, index) => [key, observations[index]]));
-  suite.run(
-    bindings((probe) => {
-      const key = JSON.stringify(probe);
-      if (!observed.has(key)) throw new Error(`The pinned IP case did not request ${key}`);
-      return observed.get(key);
-    }, expect),
-  );
+  const bound = bindings((probe) => {
+    const key = JSON.stringify(probe);
+    if (!observed.has(key)) throw new Error(`The pinned IP case did not request ${key}`);
+    return observed.get(key);
+  }, expect);
+  suite.run(bound);
+  for (const test of rateCases) await test.run(bound);
   return observations;
 });

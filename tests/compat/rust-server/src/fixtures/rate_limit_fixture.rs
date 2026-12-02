@@ -283,6 +283,9 @@ pub(crate) async fn router(
     for name in [
         "ordered",
         "default",
+        "pinned-default",
+        "pinned-one",
+        "pinned-custom",
         "custom",
         "custom-memory",
         "database-first",
@@ -300,10 +303,21 @@ pub(crate) async fn router(
         let mut config = base.clone();
         config.base_path = format!("/__test/profiles/rate-limit-{name}/api/auth");
         let path = config.base_path.clone();
-        let mut limits = RateLimitConfig::new().default_limit(
-            Duration::from_secs(60),
-            if name == "ordered" { 1 } else { 10000 },
-        );
+        let default_limit = match name {
+            "pinned-default" | "pinned-custom" => (10, 20),
+            "pinned-one" => (10, 1),
+            "ordered" => (60, 1),
+            _ => (60, 10000),
+        };
+        let mut limits = RateLimitConfig::new()
+            .default_limit(Duration::from_secs(default_limit.0), default_limit.1);
+        if name == "pinned-custom" {
+            limits = limits
+                .storage(storage.clone())
+                .endpoint("/sign-in/*", Duration::from_secs(10), 2)
+                .endpoint("/sign-up/email", Duration::from_secs(10), 3)
+                .rule("/get-session", RateLimitRule::Disabled);
+        }
         if name.starts_with("database-") {
             let selected_storage = if name == "database-serial-id" {
                 serial_storage.clone()

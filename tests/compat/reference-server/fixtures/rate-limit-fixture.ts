@@ -80,6 +80,9 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
     [
       "ordered",
       "default",
+      "pinned-default",
+      "pinned-one",
+      "pinned-custom",
       "custom",
       "custom-memory",
       "database-first",
@@ -95,6 +98,8 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
       "concurrent-secondary-b",
     ].map((name) => {
       const profile = `rate-limit-${name}`;
+      const pinned = name.startsWith("pinned-");
+      const persistent = name.startsWith("database-") || name === "pinned-custom";
       let generateRecordId = base.advanced?.database?.generateId;
       if (name === "database-custom-id") {
         generateRecordId = ({ model, size }) =>
@@ -136,14 +141,23 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
             storage:
               name === "secondary-a"
                 ? undefined
-                : name.startsWith("database-")
+                : persistent
                   ? "database"
                   : name.includes("secondary") || name === "custom"
                     ? "secondary-storage"
                     : "memory",
             ...(name === "custom" ? { customStorage } : {}),
-            window: 60,
-            max: name === "ordered" ? 1 : 10000,
+            window: pinned ? 10 : 60,
+            max: name === "ordered" || name === "pinned-one" ? 1 : pinned ? 20 : 10000,
+            ...(name === "pinned-custom"
+              ? {
+                  customRules: {
+                    "/sign-in/*": { window: 10, max: 2 },
+                    "/sign-up/email": { window: 10, max: 3 },
+                    "/get-session": false,
+                  },
+                }
+              : {}),
             ...(name.startsWith("database-")
               ? {
                   customRules: {
