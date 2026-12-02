@@ -649,6 +649,10 @@ impl<S: AuthSchema> std::fmt::Debug for SeaOrmStore<S> {
     }
 }
 
+const MYSQL_ID_SEQUENCES_DDL: &str = "CREATE TABLE IF NOT EXISTS alibi_id_sequences (
+    model VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY, value BIGINT NOT NULL
+)";
+
 impl<S: AuthSchema> SeaOrmStore<S> {
     pub(crate) async fn generated_id<C: sea_orm::ConnectionTrait>(
         &self,
@@ -662,6 +666,33 @@ impl<S: AuthSchema> SeaOrmStore<S> {
             return policy.generated_id(model);
         }
         let backend = db.get_database_backend();
+        if backend == sea_orm::DbBackend::MySql {
+            let quote = |identifier: &str| format!("`{}`", identifier.replace('`', "``"));
+            let table_id = quote(table);
+            let column_id = quote(column);
+            // LAST_INSERT_ID(value) reports the assigned value through the write result.
+            // It keeps allocation and readback on one connection, including pooled callers.
+            let sql = format!(
+                "INSERT INTO alibi_id_sequences (model, value) SELECT ?, LAST_INSERT_ID(next_id)
+                 FROM (SELECT COALESCE(MAX(CAST({column_id} AS UNSIGNED)), 0) + 1 AS next_id
+                       FROM {table_id} WHERE CAST({column_id} AS CHAR) REGEXP '^[0-9]+$') AS candidate
+                 ON DUPLICATE KEY UPDATE value = LAST_INSERT_ID(GREATEST(alibi_id_sequences.value + 1, candidate.next_id))"
+            );
+            let result = db
+                .execute_raw(sea_orm::Statement::from_sql_and_values(
+                    backend,
+                    sql,
+                    [table.into()],
+                ))
+                .await
+                .map_err(map_db_err)?;
+            let value = result.last_insert_id();
+            return if value == 0 {
+                Err(AuthError::internal("ID allocation returned no value"))
+            } else {
+                Ok(Some(value.to_string()))
+            };
+        }
         let [ddl, allocate] = alibi_core::config::serial_id_statements(
             table,
             column,
@@ -817,7 +848,12 @@ impl<S: AuthSchema> SchemaMigrator for SeaOrmStore<S> {
             self.migrate_bundled_schema().await?;
             if self.config.advanced.database.serial_ids() {
                 use sea_orm::ConnectionTrait;
-                let [ddl, _] = alibi_core::config::serial_id_statements("", "", false);
+                let ddl = if self.db.get_database_backend() == sea_orm::DbBackend::MySql {
+                    MYSQL_ID_SEQUENCES_DDL.to_owned()
+                } else {
+                    let [ddl, _] = alibi_core::config::serial_id_statements("", "", false);
+                    ddl
+                };
                 _ = self.db.execute_unprepared(&ddl).await.map_err(map_db_err)?;
             }
             if let Some(mapping) = &self.config.advanced.database.two_factor {
