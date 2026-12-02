@@ -82,14 +82,15 @@ pub(super) async fn native_user_output<M: SqlxUserModel>(
         sql.compare(M::TABLE, M::id_column(), " = ", M::parse_id(id)?);
         sql.push(" LIMIT 1");
         if let Some(value) = exec.fetch_scalar::<String>(sql).await? {
-            let mut value = alibi_core::utils::json::parse_value(&value)?;
-            if date && let Some(text) = value.as_str() {
-                value = alibi_core::utils::datetime::parse_date_millis(text)
-                    .map(alibi_core::utils::datetime::json_date_millis)
-                    .map_or(alibi_core::utils::json::JsValue::Null, |value| {
-                        alibi_core::utils::json::JsValue::String(value.into())
-                    });
-            }
+            let value = alibi_core::utils::json::parse_value(&value)?;
+            let value = if date {
+                alibi_core::store::adapter::sqlite_user_date(
+                    value,
+                    M::column_kind(column) == ColumnKind::TimestampMillis,
+                )
+            } else {
+                value
+            };
             _ = output.insert(field.to_owned(), value);
         }
     }
@@ -369,7 +370,9 @@ where
             }
             let value =
                 crate::additional_fields::raw_value(&alibi_core::utils::json::JsValue::from(raw))?;
-            let value = if matches!(field.as_str(), "createdAt" | "updatedAt" | "banExpires") {
+            let value = if kind == ColumnKind::TimestampMillis {
+                SqlValue::BigInt(value.timestamp_millis()?)
+            } else if matches!(field.as_str(), "createdAt" | "updatedAt" | "banExpires") {
                 match crate::additional_fields::bind_scalar(value)? {
                     SqlValue::Text(Some(value)) if backend == Engine::Sqlite => {
                         SqlValue::Text(Some(value))

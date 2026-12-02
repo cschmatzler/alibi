@@ -24,7 +24,21 @@ pub(crate) fn model_impl(
         let name = &column.physical;
         let ty = &column.ty;
         let kind = column.kind.as_ref().map_or_else(
-            || quote! { <#ty as #sqlx_root::value::SqlxValue>::KIND },
+            || {
+                if role.is_some_and(|role| codegen::is_known_field(role, &column.ident))
+                    && codegen::is_auth_timestamp(&column.ident.to_string())
+                {
+                    quote! {
+                        if <#ty as #core_root::entity::AuthTimestamp>::STORES_MILLIS {
+                            #sqlx_root::value::ColumnKind::TimestampMillis
+                        } else {
+                            <#ty as #sqlx_root::value::SqlxValue>::KIND
+                        }
+                    }
+                } else {
+                    quote! { <#ty as #sqlx_root::value::SqlxValue>::KIND }
+                }
+            },
             |kind| quote! { #sqlx_root::value::ColumnKind::#kind },
         );
         quote! { #sqlx_root::model::ColumnDef { name: #name, kind: #kind } }

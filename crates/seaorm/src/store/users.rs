@@ -105,14 +105,15 @@ pub(super) async fn native_user_output<M: SeaOrmUserModel, C: ConnectionTrait>(
             .map_err(map_db_err)?
         {
             let value: String = row.try_get("", "native_scalar").map_err(map_db_err)?;
-            let mut value = alibi_core::utils::json::parse_value(&value)?;
-            if date && let Some(text) = value.as_str() {
-                value = alibi_core::utils::datetime::parse_date_millis(text)
-                    .map(alibi_core::utils::datetime::json_date_millis)
-                    .map_or(alibi_core::utils::json::JsValue::Null, |value| {
-                        alibi_core::utils::json::JsValue::String(value.into())
-                    });
-            }
+            let value = alibi_core::utils::json::parse_value(&value)?;
+            let value = if date {
+                alibi_core::store::adapter::sqlite_user_date(
+                    value,
+                    column.def().get_column_type() == &sea_orm::ColumnType::BigInteger,
+                )
+            } else {
+                value
+            };
             _ = output.insert(field.to_owned(), value);
         }
     }
@@ -177,7 +178,7 @@ async fn save_provider_user<M: SeaOrmUserModel, C: ConnectionTrait>(
     json_column: impl Fn(M::Column) -> bool + Send,
 ) -> AuthResult<Option<M>> {
     use sea_orm::sea_query::Query;
-    use sea_orm::{ActiveModelBehavior, ActiveValue, EntityName, Iden, Iterable};
+    use sea_orm::{ActiveModelBehavior, ActiveValue, EntityName, Iden, IdenStatic, Iterable};
     let insert = id.is_none();
     let verification = verification.filter(|value| !value.is_undefined());
     let verification =
@@ -249,6 +250,14 @@ async fn save_provider_user<M: SeaOrmUserModel, C: ConnectionTrait>(
         let raw = crate::additional_fields::raw_value(&raw)?;
         let value = if let Some(parameter) = parameter {
             parameter
+        } else if column.def().get_column_type() == &sea_orm::ColumnType::BigInteger
+            && ["createdAt", "updatedAt", "banExpires"]
+                .into_iter()
+                .any(|field| {
+                    M::list_users_column(field).is_some_and(|date| date.as_str() == column.as_str())
+                })
+        {
+            sea_orm::Value::BigInt(raw.timestamp_millis()?)
         } else if matches!(
             column.def().get_column_type(),
             sea_orm::sea_query::ColumnType::TimestampWithTimeZone

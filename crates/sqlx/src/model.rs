@@ -180,6 +180,7 @@ pub trait SqlxModel: SqlxRow + Clone + Send + Sync + 'static {
     fn timestamp_value(column: &str, value: chrono::DateTime<chrono::Utc>) -> SqlValue {
         match Self::column_kind(column) {
             ColumnKind::NaiveTimestamp => value.naive_utc().into(),
+            ColumnKind::TimestampMillis => value.timestamp_millis().into(),
             _ => value.into(),
         }
     }

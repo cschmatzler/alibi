@@ -360,6 +360,21 @@ pub enum RawFieldValue {
 }
 
 impl RawFieldValue {
+    /// Convert a configured integer-backed date to its database value.
+    ///
+    /// # Errors
+    /// Returns an error when the supplied value is neither a date, an integer, nor null.
+    pub fn timestamp_millis(self) -> AuthResult<Option<i64>> {
+        match self.revive_date_string() {
+            Self::Date(date) => Ok(Some(date.timestamp_millis())),
+            Self::Integer(millis) => Ok(Some(millis)),
+            Self::Null => Ok(None),
+            _ => Err(AuthError::internal(
+                "field value cannot be represented by its integer date column",
+            )),
+        }
+    }
+
     /// Revive representable strings only when binding a declared date field.
     #[must_use]
     pub fn revive_date_string(self) -> Self {
@@ -403,6 +418,24 @@ impl RawFieldValue {
             JsValue::Array(_) | JsValue::Object(_) => Self::Json(value.clone()),
         })
     }
+}
+
+/// Interpret SQLite user date output using the registered model representation.
+#[doc(hidden)]
+pub fn sqlite_user_date(value: JsValue, stores_millis: bool) -> JsValue {
+    use crate::utils::datetime::{json_date_millis, parse_date_millis};
+    let millis = if stores_millis {
+        value
+            .as_i64()
+            .filter(|millis| (-8_640_000_000_000_000..=8_640_000_000_000_000).contains(millis))
+    } else if let Some(text) = value.as_str() {
+        parse_date_millis(text)
+    } else {
+        return value;
+    };
+    millis.map_or(JsValue::Null, |millis| {
+        JsValue::String(json_date_millis(millis).into())
+    })
 }
 
 impl From<RawFieldValue> for JsValue {

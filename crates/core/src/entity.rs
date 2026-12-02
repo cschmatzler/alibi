@@ -18,8 +18,11 @@ use std::borrow::Cow;
 /// Conversion between an application timestamp field and the auth UTC clock.
 ///
 /// `NaiveDateTime` fields represent UTC wall-clock values, never local time.
+/// `i64` fields store Unix epoch milliseconds, as in generated Drizzle SQLite schemas.
 /// The optional implementation preserves typed absence in model mutations.
 pub trait AuthTimestamp: Sized {
+    /// Whether the database representation is a signed integer in milliseconds.
+    const STORES_MILLIS: bool = false;
     /// The core timestamp shape (`DateTime<Utc>` or its optional form).
     type UtcValue;
     /// Convert a core UTC timestamp into the model representation.
@@ -38,6 +41,17 @@ impl AuthTimestamp for chrono::NaiveDateTime {
     }
 }
 
+impl AuthTimestamp for i64 {
+    const STORES_MILLIS: bool = true;
+    type UtcValue = DateTime<Utc>;
+    fn from_utc(value: Self::UtcValue) -> Self {
+        value.timestamp_millis()
+    }
+    fn into_utc(self) -> Self::UtcValue {
+        DateTime::from_timestamp_millis(self).unwrap_or(DateTime::UNIX_EPOCH)
+    }
+}
+
 impl<Tz: chrono::TimeZone> AuthTimestamp for DateTime<Tz>
 where
     Self: From<DateTime<Utc>>,
@@ -52,6 +66,7 @@ where
 }
 
 impl<T: AuthTimestamp> AuthTimestamp for Option<T> {
+    const STORES_MILLIS: bool = T::STORES_MILLIS;
     type UtcValue = Option<T::UtcValue>;
     fn from_utc(value: Self::UtcValue) -> Self {
         value.map(T::from_utc)

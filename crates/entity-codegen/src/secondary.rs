@@ -2,6 +2,34 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::FieldsNamed;
 
+fn snapshot_values(
+    fields: &FieldsNamed,
+    clocks: &[&str],
+    core_root: &TokenStream,
+) -> Vec<TokenStream> {
+    fields
+        .named
+        .iter()
+        .filter_map(|field| {
+            let name = field.ident.as_ref()?;
+            let ty = &field.ty;
+            let physical = quote! { #core_root::utils::json::to_js_value(&self.#name)? };
+            Some(if clocks.iter().any(|clock| name == *clock) {
+                quote! {
+                    if <#ty as #core_root::entity::AuthTimestamp>::STORES_MILLIS {
+                        let date = #core_root::entity::AuthTimestamp::into_utc(self.#name.clone());
+                        #core_root::utils::json::to_js_value(&date)?
+                    } else {
+                        #physical
+                    }
+                }
+            } else {
+                physical
+            })
+        })
+        .collect()
+}
+
 /// Generate the secondary-storage snapshot codec over every model field.
 #[must_use]
 pub fn secondary_codec(fields: &FieldsNamed, core_root: &TokenStream) -> TokenStream {
@@ -50,6 +78,11 @@ pub(crate) fn session_secondary_codec(
             .clone()
     };
     let keys: Vec<_> = names.iter().map(|ident| key(ident)).collect();
+    let values = snapshot_values(
+        fields,
+        &["created_at", "updated_at", "expires_at"],
+        core_root,
+    );
     let legacy_bindings: Vec<_> = names
         .iter()
         .zip(&keys)
@@ -114,7 +147,7 @@ pub(crate) fn session_secondary_codec(
     quote! {
         fn secondary_snapshot(&self) -> #core_root::AuthResult<#core_root::utils::json::JsValue> {
             let mut snapshot = #core_root::utils::json::JsObject::new();
-            #(_ = snapshot.insert(#keys.into(), #core_root::utils::json::to_js_value(&self.#names)?);)*
+            #(_ = snapshot.insert(#keys.into(), #values);)*
             Ok(#core_root::utils::json::JsValue::Object(snapshot))
         }
         fn from_secondary_snapshot(snapshot: #core_root::utils::json::JsValue) -> #core_root::AuthResult<Self> {
@@ -314,6 +347,11 @@ pub fn user_secondary_codec(
         .filter_map(|field| field.ident.as_ref())
         .collect();
     let keys: Vec<_> = names.iter().map(std::string::ToString::to_string).collect();
+    let values = snapshot_values(
+        fields,
+        &["created_at", "updated_at", "ban_expires"],
+        core_root,
+    );
     let legacy_bindings = entity_fields.iter().filter_map(|field| {
         let key = field.ident.to_string();
         let wire = &field.camel;
@@ -346,7 +384,7 @@ pub fn user_secondary_codec(
     quote! {
         fn secondary_snapshot(&self) -> #core_root::AuthResult<#core_root::utils::json::JsValue> {
             let mut snapshot = #core_root::utils::json::JsObject::new();
-            #(_ = snapshot.insert(#keys.into(), #core_root::utils::json::to_js_value(&self.#names)?);)*
+            #(_ = snapshot.insert(#keys.into(), #values);)*
             Ok(#core_root::utils::json::JsValue::Object(snapshot))
         }
         fn secondary_snapshot_with_native_output(

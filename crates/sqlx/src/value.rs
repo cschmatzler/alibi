@@ -140,6 +140,8 @@ pub enum ColumnKind {
     Timestamp,
     /// UTC wall-clock timestamps, bound as PostgreSQL `TIMESTAMP`.
     NaiveTimestamp,
+    /// Auth timestamps stored as integer Unix epoch milliseconds.
+    TimestampMillis,
 }
 
 /// Failure to represent a bound value as a model field.

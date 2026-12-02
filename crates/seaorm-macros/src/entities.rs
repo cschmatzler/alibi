@@ -66,28 +66,39 @@ pub(crate) fn new_active(
 }
 
 /// Configured additional-field bindings and staging, keyed by wire and physical names.
-pub(crate) fn additional_fields(fields: &[Field], roots: &ExpansionPaths) -> TokenStream {
+pub(crate) fn additional_fields(
+    fields: &[Field],
+    role: EntityRole,
+    roots: &ExpansionPaths,
+) -> TokenStream {
     let seaorm_root = &roots.adapter;
     let core_root = &roots.core;
     let mut bindings = Vec::new();
     let mut stages = Vec::new();
     for field in fields {
         let (name, camel, column) = (&field.ident, &field.camel, &field.column);
+        let ty = &field.ty;
+        let raw = if codegen::is_known_field(role, name)
+            && codegen::is_auth_timestamp(&name.to_string())
+        {
+            quote! { #seaorm_root::additional_fields::raw_timestamp::<#ty>(value)? }
+        } else {
+            quote! { #seaorm_root::additional_fields::raw_value(value)? }
+        };
         if let Some(physical) = field
             .physical
             .as_ref()
             .filter(|physical| *physical != camel)
         {
             bindings.push(quote! {
-                #physical => (Column::#column, #seaorm_root::additional_fields::raw_value(value)?),
+                #physical => (Column::#column, #raw),
             });
         }
         bindings.push(quote! {
-            #camel => (Column::#column, #seaorm_root::additional_fields::raw_value(value)?),
+            #camel => (Column::#column, #raw),
         });
         // Only metadata documents have a backend-specific binding; other
         // `sea_orm` value types bind as themselves.
-        let ty = &field.ty;
         let json_metadata = quote!(#ty).to_string().contains("JsonMetadata");
         let binding = if json_metadata {
             quote! {
@@ -156,7 +167,7 @@ pub(crate) fn user_impl(
     let has = |name: &str| codegen::has_field(fields, name);
     let new_active = new_active(EntityRole::User, fields, roots, generated_id);
     let updates = codegen::update_statements(EntityRole::User, fields, &set_field(roots));
-    let additional = additional_fields(model_fields, roots);
+    let additional = additional_fields(model_fields, EntityRole::User, roots);
     let list_columns = model_fields.iter().map(|field| {
         let (camel, column) = (&field.camel, &field.column);
         quote! { #camel => Some(Column::#column), }
@@ -251,7 +262,7 @@ pub(crate) fn session_impl(
     let core_root = &roots.core;
     let has = |name: &str| codegen::has_field(fields, name);
     let new_active = new_active(EntityRole::Session, fields, roots, generated_id);
-    let additional = additional_fields(model_fields, roots);
+    let additional = additional_fields(model_fields, EntityRole::Session, roots);
     let set = set_field(roots);
     // Secondary-only sessions never touch the database, so optional columns
     // the insert would have defaulted materialize as `None`.
@@ -380,7 +391,7 @@ pub(crate) fn account_impl(
     let core_root = &roots.core;
     let new_active = new_active(EntityRole::Account, fields, roots, generated_id);
     let updates = codegen::update_statements(EntityRole::Account, fields, &set_field(roots));
-    let additional = additional_fields(model_fields, roots);
+    let additional = additional_fields(model_fields, EntityRole::Account, roots);
     quote! {
         impl #seaorm_root::SeaOrmAccountModel for #ident {
             #additional
@@ -431,7 +442,7 @@ pub(crate) fn verification_impl(
     let seaorm_root = &roots.adapter;
     let core_root = &roots.core;
     let new_active = new_active(EntityRole::Verification, fields, roots, generated_id);
-    let additional = additional_fields(model_fields, roots);
+    let additional = additional_fields(model_fields, EntityRole::Verification, roots);
     quote! {
         impl #seaorm_root::SeaOrmVerificationModel for #ident {
             #additional

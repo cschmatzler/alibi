@@ -20,6 +20,20 @@ pub fn raw_value(value: &JsValue) -> AuthResult<RawFieldValue> {
     Ok(RawFieldValue::from_js(value)?)
 }
 
+/// Bind a generated date field using its model's storage representation.
+#[doc(hidden)]
+pub fn raw_timestamp<T: alibi_core::entity::AuthTimestamp>(
+    value: &JsValue,
+) -> AuthResult<RawFieldValue> {
+    let value = raw_value(value)?;
+    if T::STORES_MILLIS {
+        return Ok(value
+            .timestamp_millis()?
+            .map_or(RawFieldValue::Null, RawFieldValue::Integer));
+    }
+    Ok(value)
+}
+
 pub(crate) fn bind_scalar(value: RawFieldValue) -> AuthResult<Value> {
     Ok(match value {
         RawFieldValue::Null => Value::String(None),
@@ -108,6 +122,7 @@ pub(crate) async fn prepare_value<C: ConnectionTrait>(
         ));
     }
     match (column.def().get_column_type(), &value) {
+        (ColumnType::BigInteger, RawFieldValue::Null) => return Ok(Value::BigInt(None)),
         (ColumnType::TimestampWithTimeZone, RawFieldValue::Date(date)) => {
             return Ok(Value::ChronoDateTimeUtc(Some(*date)));
         }

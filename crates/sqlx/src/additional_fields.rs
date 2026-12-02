@@ -72,6 +72,9 @@ pub(crate) async fn prepare_value(
     if kind == ColumnKind::Json {
         return Ok(JsonMetadata::for_backend(JsValue::from(value), backend)?.into_sql_value());
     }
+    if kind == ColumnKind::TimestampMillis {
+        return Ok(SqlValue::BigInt(value.timestamp_millis()?));
+    }
     let value = if matches!(kind, ColumnKind::Timestamp | ColumnKind::NaiveTimestamp) {
         value.revive_date_string()
     } else {
@@ -120,6 +123,7 @@ pub(crate) async fn prepare_value(
         | ColumnKind::BigInt
         | ColumnKind::Other
         | ColumnKind::Timestamp
+        | ColumnKind::TimestampMillis
         | ColumnKind::NaiveTimestamp
         | ColumnKind::Json => Ok(value),
     }

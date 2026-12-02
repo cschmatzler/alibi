@@ -371,6 +371,7 @@ pub trait SeaOrmVerificationModel:
 pub fn timestamp_value<C: ColumnTrait>(column: C, value: DateTime<Utc>) -> Value {
     match column.def().get_column_type() {
         sea_orm::ColumnType::DateTime | sea_orm::ColumnType::Timestamp => value.naive_utc().into(),
+        sea_orm::ColumnType::BigInteger => value.timestamp_millis().into(),
         _ => value.into(),
     }
 }
