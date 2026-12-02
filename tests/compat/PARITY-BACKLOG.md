@@ -36,6 +36,8 @@ The reference is Better Auth **1.7.29**, including its published companion packa
 
 ## Targeted verification
 
+- SeaORM on MySQL moved the SSO provider table and swapped its mapped columns in one DDL statement. The live test ran two migrations concurrently for both the original and a renamed table and verified that typed reads and physical columns retained the original record. [MySQL mapping scenario](../mysql_sso_migrations.rs)
+
 - The SeaORM MySQL SSO migration retained an existing provider, installed a required boolean with its backfill and added mapped JSON and millisecond timestamp columns. Both Alibi and the published Kysely adapter rejected a required column without a backfill and returned MySQL’s error for a literal text default. Two successive migrations preserved the row. [MySQL SSO migration scenario](../mysql_sso_migrations.rs)
 
 - SeaORM on MySQL 8.4.13 matches the pinned SSO provider registration, update, unchanged update, list and deletion workflow. The native regression verified mapped boolean and JSON fields, a nullable millisecond timestamp and the unchanged stored provider ID. [MySQL SSO scenario](../integration/storage/plugin_flows/mysql_sso.rs)
