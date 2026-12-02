@@ -20,7 +20,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -28,6 +28,7 @@ use tokio::sync::Notify;
 
 const GOVERNOR_PREFIX: &str = "/__test/profiles/cimd-governor/api/auth";
 const BOUNDED_PREFIX: &str = "/__test/profiles/cimd-bounded/api/auth";
+const LEASE_PREFIX: &str = "/__test/profiles/cimd-lease/api/auth";
 const PREFIX: &str = "/__test/profiles/cimd/api/auth";
 const REDIRECT: &str = "https://cimd-client.example/callback";
 
@@ -36,6 +37,7 @@ struct Fixture {
     requests: Mutex<HashMap<String, Vec<Value>>>,
     events: Mutex<HashMap<String, Vec<&'static str>>>,
     pending: Mutex<HashMap<String, Arc<Notify>>>,
+    delayed_policies: Mutex<HashSet<String>>,
 }
 
 impl Fixture {
@@ -57,6 +59,22 @@ impl CimdHooks for Fixture {
         client_id: &str,
         _context: &alibi::CallbackContext,
     ) -> AuthResult<bool> {
+        if client_id.contains("/lease-hold")
+            && self
+                .delayed_policies
+                .lock()
+                .unwrap()
+                .insert(client_id.into())
+        {
+            let gate = Arc::new(Notify::new());
+            _ = self
+                .pending
+                .lock()
+                .unwrap()
+                .insert(client_id.into(), gate.clone());
+            gate.notified().await;
+            _ = self.pending.lock().unwrap().remove(client_id);
+        }
         Ok(!client_id.ends_with("/policy-denied"))
     }
 
@@ -83,6 +101,7 @@ impl OAuthClientMetadataResourceFetch for Fixture {
         }
 
         let url = url::Url::parse(id).map_err(|error| AuthError::internal(error.to_string()))?;
+        let lease_document = url.path().starts_with("/lease-");
         let plan = url
             .path()
             .strip_prefix("/freshness/")
@@ -140,9 +159,14 @@ impl OAuthClientMetadataResourceFetch for Fixture {
             200
         };
         let body = if status == 200 {
+            let client_name = if lease_document {
+                format!("Lease revision {count}")
+            } else {
+                "CIMD App".into()
+            };
             serde_json::to_vec(&json!({
                 "client_id": if terminal || id.ends_with("/invalid") { "https://wrong.example/client" } else { id },
-                "client_name": "CIMD App",
+                "client_name":client_name,
                 "redirect_uris": [REDIRECT],
                 "token_endpoint_auth_method": "none",
                 "scope": "openid",
@@ -160,7 +184,7 @@ impl OAuthClientMetadataResourceFetch for Fixture {
         } else {
             response = response.header("etag", "\"cimd-revision\"").header(
                 "cache-control",
-                if id.ends_with("/cached") {
+                if id.ends_with("/cached") || lease_document {
                     "max-age=300"
                 } else {
                     "no-cache"
@@ -238,7 +262,12 @@ pub(crate) async fn router(
     options.fetch_policy.minimum_fetch_interval = Duration::ZERO;
     options.max_cache_entries = 2;
     options.hooks = Some(fixture.clone());
-    let bounded = build(config, database, BOUNDED_PREFIX, options).await?;
+    let bounded = build(config, database.clone(), BOUNDED_PREFIX, options).await?;
+    let mut options = CimdOptions::new(fixture.clone());
+    options.hooks = Some(fixture.clone());
+    options.fetch_policy.minimum_fetch_interval = Duration::ZERO;
+    options.fetch_policy.maximum_concurrent_fetches = 3;
+    let lease = build(config, database, LEASE_PREFIX, options).await?;
     let release = fixture.clone();
     let state = auth.clone();
     Ok(Router::new()
@@ -261,14 +290,13 @@ pub(crate) async fn router(
             "/__test/cimd/discovery-state",
             get(move |Query(selection): Query<Selection>| async move {
                 let id = selection.client_id;
-                let stored = state
+                let client = state
                     .context()
                     .database
                     .get_oauth_client(&id)
                     .await
                     .ok()
-                    .flatten()
-                    .is_some();
+                    .flatten();
                 let requests = fixture
                     .requests
                     .lock()
@@ -283,10 +311,20 @@ pub(crate) async fn router(
                     .get(&id)
                     .cloned()
                     .unwrap_or_default();
-                Json(json!({"stored":stored,"requests":requests,"events":events}))
+                let mut observation =
+                    json!({"stored":client.is_some(),"requests":requests,"events":events});
+                if id.contains("/lease-") {
+                    observation["policyWaiting"] =
+                        json!(fixture.pending.lock().unwrap().contains_key(&id));
+                    observation["clientName"] = client
+                        .and_then(|client| client.metadata.get("client_name").cloned())
+                        .unwrap_or_default();
+                }
+                Json(observation)
             }),
         )
         .nest(PREFIX, auth.clone().axum_router().with_state(auth))
+        .nest(LEASE_PREFIX, lease.clone().axum_router().with_state(lease))
         .nest(
             BOUNDED_PREFIX,
             bounded.clone().axum_router().with_state(bounded),

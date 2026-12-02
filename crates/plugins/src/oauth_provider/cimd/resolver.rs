@@ -7,13 +7,13 @@ use crate::oauth_provider::{
 use alibi_core::store::OAuthClient;
 use alibi_core::{AuthError, AuthResult, AuthSchema, CallbackContext};
 use chrono::{DateTime, Utc};
-use futures_util::future::{BoxFuture, FutureExt as _, Shared};
+use futures_util::future::{AbortHandle, Abortable, BoxFuture, FutureExt as _, Shared};
 use indexmap::IndexMap;
 use std::{
     collections::VecDeque,
     fmt,
     marker::PhantomData,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -24,7 +24,7 @@ const REFRESH_COOLDOWN: Duration = Duration::from_secs(60);
 const REFUSAL_WINDOW: Duration = Duration::from_secs(300);
 const FETCH_LEASE: Duration = Duration::from_secs(10);
 
-type FetchResult = Result<Arc<Metadata>, FetchFailure>;
+type FetchResult = Result<Option<Arc<Metadata>>, FetchFailure>;
 type FetchTask = Shared<BoxFuture<'static, FetchResult>>;
 
 #[derive(Debug)]
@@ -43,13 +43,52 @@ impl Metadata {
 
 struct InFlight {
     origin: String,
+    permit: Arc<FetchPermit>,
     task: FetchTask,
+}
+
+struct FetchPermit {
+    started_at: Instant,
+    abort: AbortHandle,
+    state: AtomicU8,
+}
+
+impl FetchPermit {
+    const DISCARDED: u8 = 1;
+    const STARTER_CLOSED: u8 = 2;
+
+    fn update(&self, flag: u8) {
+        // A live request still observes its own callback finish before resolving again.
+        // Once it ends, an abandoned fetch no longer needs a background task.
+        let state = self.state.fetch_or(flag, Ordering::AcqRel) | flag;
+        if state == Self::DISCARDED | Self::STARTER_CLOSED {
+            self.abort.abort();
+        }
+    }
+}
+
+struct StartedFetch {
+    permit: Arc<FetchPermit>,
+    task: FetchTask,
+}
+
+impl StartedFetch {
+    async fn wait(self) -> FetchResult {
+        self.task.clone().await
+    }
+}
+
+impl Drop for StartedFetch {
+    fn drop(&mut self) {
+        self.permit.update(FetchPermit::STARTER_CLOSED);
+    }
 }
 
 #[derive(Default)]
 struct Cache {
     documents: IndexMap<String, Arc<Metadata>>,
     pending: IndexMap<String, InFlight>,
+    retired: IndexMap<String, Arc<FetchPermit>>,
     attempted: IndexMap<String, Instant>,
     origins: IndexMap<String, VecDeque<Instant>>,
     starts: VecDeque<Instant>,
@@ -178,50 +217,52 @@ impl<S: AuthSchema> OAuthClientDiscovery for Resolver<S> {
             .map_err(|_| FetchFailure::rejected("client_id is not a valid URL").into_auth_error())?
             .origin()
             .ascii_serialization();
-        let prepared = {
-            let mut cache = self
-                .cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let now = Instant::now();
-            let cached = cache.documents.shift_remove(client_id);
-            if let Some(entry) = &cached {
-                _ = cache.documents.insert(client_id.into(), entry.clone());
-            }
-            if let Some(entry) = cached.as_ref().filter(|entry| entry.fresh(now)) {
-                if existing.is_some() && entry.saved.load(Ordering::Acquire) {
-                    return Ok(existing);
+        let mut resolving_again = false;
+        let metadata = loop {
+            let prepared = {
+                let mut cache = self
+                    .cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let now = Instant::now();
+                let cached = cache.documents.shift_remove(client_id);
+                if let Some(entry) = &cached {
+                    _ = cache.documents.insert(client_id.into(), entry.clone());
                 }
-                Lookup::Document(entry.clone())
-            } else if self.permit_stale(&cache, client_id, existing.as_ref())
-                && let Some((failed_at, reason)) = cache.transient.get(client_id)
-                && now.saturating_duration_since(*failed_at) < REFRESH_COOLDOWN
-            {
-                log_stale(client_id, reason);
-                return Ok(existing);
-            } else if let Some(pending) = cache.pending.get(client_id) {
-                Lookup::Pending(Ok(pending.task.clone()))
-            } else {
-                Lookup::Pending(
-                    self.start_fetch(&mut cache, context, client_id, origin, cached, now),
-                )
-            }
-        };
-        let metadata = match prepared {
-            Lookup::Document(entry) => entry,
-            Lookup::Pending(task) => {
-                let outcome = match task {
-                    Ok(task) => task.await,
-                    Err(error) => Err(error),
-                };
-                match outcome {
-                    Ok(entry) => entry,
-                    Err(error) => {
-                        if self.handle_fetch_failure(client_id, existing.as_ref(), &error) {
-                            return Ok(existing);
-                        }
-                        return Err(error.into_auth_error());
+                if let Some(entry) = cached.as_ref().filter(|entry| entry.fresh(now)) {
+                    if !resolving_again && existing.is_some() && entry.saved.load(Ordering::Acquire)
+                    {
+                        return Ok(existing);
                     }
+                    Lookup::Document(entry.clone())
+                } else if self.permit_stale(&cache, client_id, existing.as_ref())
+                    && let Some((failed_at, reason)) = cache.transient.get(client_id)
+                    && now.saturating_duration_since(*failed_at) < REFRESH_COOLDOWN
+                {
+                    log_stale(client_id, reason);
+                    return Ok(existing);
+                } else if let Some(pending) = cache.pending.get(client_id) {
+                    Lookup::Join(pending.permit.clone(), pending.task.clone())
+                } else {
+                    Lookup::Start(
+                        self.start_fetch(&mut cache, context, client_id, &origin, cached, now),
+                    )
+                }
+            };
+            let outcome = match prepared {
+                Lookup::Document(entry) => break entry,
+                Lookup::Start(Ok(task)) => task.wait().await,
+                Lookup::Start(Err(error)) => Err(error),
+                Lookup::Join(permit, task) => self.join_fetch(client_id, &permit, task).await,
+            };
+            match outcome {
+                Ok(Some(entry)) => break entry,
+                Ok(None) => resolving_again = true,
+                Err(error) => {
+                    if self.handle_fetch_failure(client_id, existing.as_ref(), &error) {
+                        return Ok(existing);
+                    }
+                    return Err(error.into_auth_error());
                 }
             }
         };
@@ -300,42 +341,71 @@ impl<S: AuthSchema> OAuthClientDiscovery for Resolver<S> {
 
 enum Lookup {
     Document(Arc<Metadata>),
-    Pending(Result<FetchTask, FetchFailure>),
+    Start(Result<StartedFetch, FetchFailure>),
+    Join(Arc<FetchPermit>, FetchTask),
 }
 
 impl<S: AuthSchema> Resolver<S> {
+    async fn join_fetch(
+        &self,
+        id: &str,
+        permit: &Arc<FetchPermit>,
+        task: FetchTask,
+    ) -> FetchResult {
+        match tokio::time::timeout(FETCH_LEASE, task).await {
+            Ok(result) => result,
+            Err(_) => {
+                let mut cache = self
+                    .cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if cache.take_pending(id, permit).is_some() {
+                    _ = cache.attempted.shift_remove(id);
+                    permit.update(FetchPermit::DISCARDED);
+                }
+                Ok(None)
+            }
+        }
+    }
+
     fn start_fetch(
         &self,
         cache: &mut Cache,
         context: &CallbackContext,
         client_id: &str,
-        origin: String,
+        origin: &str,
         cached: Option<Arc<Metadata>>,
         now: Instant,
-    ) -> Result<FetchTask, FetchFailure> {
-        cache.reserve(client_id, &origin, now, &self.options)?;
+    ) -> Result<StartedFetch, FetchFailure> {
+        cache.retire_expired(now, self.options.max_cache_entries);
+        cache.reserve(client_id, origin, now, &self.options)?;
+        if let Some(old) = cache.retired.shift_remove(client_id) {
+            old.update(FetchPermit::DISCARDED);
+        }
         let options = self.options.clone();
         let state = Arc::downgrade(&self.cache);
         let context = context.clone();
         let id = client_id.to_owned();
-        let task = async move {
-            let fetch = fetch_document(
-                &options,
-                &context,
-                &id,
-                cached.as_ref().map(|entry| &entry.headers),
-            );
-            let result = tokio::time::timeout(FETCH_LEASE, fetch)
+        let (abort, registration) = AbortHandle::new_pair();
+        let permit = Arc::new(FetchPermit {
+            started_at: now,
+            abort,
+            state: AtomicU8::new(0),
+        });
+        let owner = permit.clone();
+        let fetch = async move {
+            let result =
+                fetch_document(
+                    &options,
+                    &context,
+                    &id,
+                    cached.as_ref().map(|entry| &entry.headers),
+                )
                 .await
-                .unwrap_or_else(|_| {
-                    Err(FetchFailure::capacity(
-                        "metadata fetch wait exceeded its lease",
-                    ))
-                })
                 .and_then(|reply| match reply {
                     DocumentReply::Modified(document, headers) => Ok((document, headers)),
                     DocumentReply::NotModified(headers) => {
-                        let cached = cached.ok_or_else(|| FetchFailure::rejected(
+                        let cached = cached.as_ref().ok_or_else(|| FetchFailure::rejected(
                             "Metadata document returned 304 without a validated cached document",
                         ))?;
                         Ok((
@@ -348,27 +418,30 @@ impl<S: AuthSchema> Resolver<S> {
                 state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .settle(&id, &options, result)
+                    .complete_fetch(&id, &owner, cached.as_deref(), &options, result)
             } else {
                 Err(FetchFailure::capacity(
                     "metadata discovery state was discarded",
                 ))
             };
             result
-        }
-        .boxed()
-        .shared();
+        };
+        let task = Abortable::new(fetch, registration)
+            .map(|result| result.unwrap_or(Ok(None)))
+            .boxed()
+            .shared();
         _ = cache.pending.insert(
             client_id.into(),
             InFlight {
-                origin,
+                origin: origin.into(),
+                permit: permit.clone(),
                 task: task.clone(),
             },
         );
         // The fetch belongs to the discovery instance from this point. Dropping
         // any waiting request does not strand the shared budget permit.
         _ = tokio::spawn(task.clone());
-        Ok(task)
+        Ok(StartedFetch { permit, task })
     }
 
     fn permit_stale(&self, cache: &Cache, client_id: &str, existing: Option<&OAuthClient>) -> bool {
@@ -427,6 +500,39 @@ impl<S: AuthSchema> Resolver<S> {
 }
 
 impl Cache {
+    fn take_pending(&mut self, id: &str, permit: &Arc<FetchPermit>) -> Option<InFlight> {
+        if self
+            .pending
+            .get(id)
+            .is_some_and(|pending| Arc::ptr_eq(&pending.permit, permit))
+        {
+            self.pending.shift_remove(id)
+        } else {
+            None
+        }
+    }
+
+    fn retire_expired(&mut self, now: Instant, limit: usize) {
+        let expired: Vec<_> = self
+            .pending
+            .iter()
+            .filter_map(|(id, pending)| {
+                (now.saturating_duration_since(pending.permit.started_at) >= FETCH_LEASE)
+                    .then(|| (id.clone(), pending.permit.clone()))
+            })
+            .collect();
+        for (id, permit) in expired {
+            _ = self.pending.shift_remove(&id);
+            _ = self.attempted.shift_remove(&id);
+            if self.retired.len() >= limit
+                && let Some((_, oldest)) = self.retired.shift_remove_index(0)
+            {
+                oldest.update(FetchPermit::DISCARDED);
+            }
+            _ = self.retired.insert(id, permit);
+        }
+    }
+
     fn reserve(
         &mut self,
         id: &str,
@@ -494,13 +600,31 @@ impl Cache {
         Ok(())
     }
 
-    fn settle(
+    fn complete_fetch(
         &mut self,
         id: &str,
+        permit: &Arc<FetchPermit>,
+        cached: Option<&Metadata>,
         options: &CimdOptions,
         fetched: Result<(OAuthClientMetadata, CacheHeaders), FetchFailure>,
     ) -> FetchResult {
-        _ = self.pending.shift_remove(id);
+        if self.take_pending(id, permit).is_none() {
+            if !self
+                .retired
+                .get(id)
+                .is_some_and(|retired| Arc::ptr_eq(retired, permit))
+            {
+                return Ok(None);
+            }
+            _ = self.retired.shift_remove(id);
+            let current = self.documents.get(id).map(Arc::as_ptr);
+            if fetched.is_err()
+                || self.pending.contains_key(id)
+                || current != cached.map(std::ptr::from_ref)
+            {
+                return Ok(None);
+            }
+        }
         let (document, headers) = match fetched {
             Ok(value) => value,
             Err(error) => {
@@ -534,7 +658,7 @@ impl Cache {
                 options.max_cache_entries,
             );
         }
-        Ok(entry)
+        Ok(Some(entry))
     }
 
     fn record_attempt(&mut self, client: &str, when: Instant, limit: usize) {

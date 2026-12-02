@@ -441,6 +441,22 @@
       ]
     },
     {
+      "id": "cimd-metadata-fetch-lease",
+      "claim": "Retire stalled fetch permits and let a waiter retry. Use a late document only when no replacement has started and the cache entry still belongs to the original fetch.",
+      "upstream": [
+        { "id": "git:packages/cimd/src/types.ts#option:6705:6829:CimdOptions.isMetadataDocumentUrlAllowed" },
+        { "id": "npm:@better-auth/cimd/dist/index.d.mts#option:6819:6935:CimdOptions.isMetadataDocumentUrlAllowed" }
+      ],
+      "scenarios": ["CIMD releases expired fetch permits and only accepts a late document without a replacement"],
+      "mutations": [
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:31913:31965",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:35050:35068",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:36335:36498",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:36528:36554",
+        "npm:@better-auth/cimd/dist/index.mjs#negate-condition:37208:37230"
+      ]
+    },
+    {
       "id": "generic-oauth-gumroad-userinfo",
       "claim": "The Gumroad preset reads the bearer-authenticated user endpoint and projects the user ID, name, email, and profile image from the successful response.",
       "upstream": [

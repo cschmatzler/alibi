@@ -6,6 +6,7 @@ import { jwt } from "better-auth/plugins";
 const prefix = "/__test/profiles/cimd/api/auth";
 const governorPrefix = "/__test/profiles/cimd-governor/api/auth";
 const boundedPrefix = "/__test/profiles/cimd-bounded/api/auth";
+const leasePrefix = "/__test/profiles/cimd-lease/api/auth";
 const redirect = "https://cimd-client.example/callback";
 
 export function cimdDiscoveryFixture(options: BetterAuthOptions) {
@@ -15,6 +16,7 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
   >();
   const events = new Map<string, string[]>();
   const pending = new Map<string, () => void>();
+  const delayedPolicies = new Set<string>();
   const record = (id: string, event: string) => {
     const previous = events.get(id) ?? [];
     if (!events.has(id)) events.set(id, previous);
@@ -40,11 +42,23 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
           metadataStaleIfError,
           metadataFetchPolicy,
           maxCacheEntries,
-          isMetadataDocumentUrlAllowed: (id) => !id.endsWith("/policy-denied"),
+          async isMetadataDocumentUrlAllowed(id) {
+            if (new URL(id).pathname.startsWith("/lease-hold") && !delayedPolicies.has(id)) {
+              delayedPolicies.add(id);
+              await new Promise<void>((resolve) => {
+                pending.set(id, () => {
+                  pending.delete(id);
+                  resolve();
+                });
+              });
+            }
+            return !id.endsWith("/policy-denied");
+          },
           async fetchClientMetadataResource(id, options) {
             const trail = requests.get(id) ?? [];
             if (!requests.has(id)) requests.set(id, trail);
             const path = new URL(id).pathname;
+            const leaseDocument = path.startsWith("/lease-");
             const encoded = /^\/freshness\/([^/]+)$/.exec(path)?.[1];
             const plan = encoded
               ? (JSON.parse(Buffer.from(encoded, "base64url").toString()) as {
@@ -87,7 +101,8 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
             const headers = new Headers(
               reply?.headers ?? {
                 ETag: '"cimd-revision"',
-                "Cache-Control": id.endsWith("/cached") ? "max-age=300" : "no-cache",
+                "Cache-Control":
+                  id.endsWith("/cached") || leaseDocument ? "max-age=300" : "no-cache",
               },
             );
             switch (path) {
@@ -108,7 +123,7 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
               {
                 client_id:
                   id.endsWith("/invalid") || terminal ? "https://wrong.example/client" : id,
-                client_name: "CIMD App",
+                client_name: leaseDocument ? `Lease revision ${trail.length}` : "CIMD App",
                 redirect_uris: [redirect],
                 token_endpoint_auth_method: "none",
                 scope: "openid",
@@ -132,10 +147,12 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
     maximumFetchesPerOriginPerMinute: 2,
   });
   const bounded = build(boundedPrefix, { minimumFetchInterval: 0 }, 300, 2);
+  const lease = build(leasePrefix, { minimumFetchInterval: 0, maximumConcurrentFetches: 3 });
   return async (request: Request, url: URL): Promise<Response | undefined> => {
     if (url.pathname.startsWith(`${prefix}/`)) return auth.handler(request);
     if (url.pathname.startsWith(`${governorPrefix}/`)) return governor.handler(request);
     if (url.pathname.startsWith(`${boundedPrefix}/`)) return bounded.handler(request);
+    if (url.pathname.startsWith(`${leasePrefix}/`)) return lease.handler(request);
     if (url.pathname === "/__test/cimd/release" && request.method === "POST") {
       const resume = pending.get(url.searchParams.get("clientId")!);
       resume?.();
@@ -144,7 +161,7 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
     if (url.pathname !== "/__test/cimd/discovery-state") return;
     const id = url.searchParams.get("clientId")!;
     const context = await auth.$context;
-    const row = await context.adapter.findOne({
+    const row = await context.adapter.findOne<{ name?: string }>({
       model: "oauthClient",
       where: [{ field: "clientId", value: id }],
     });
@@ -152,6 +169,9 @@ export function cimdDiscoveryFixture(options: BetterAuthOptions) {
       stored: row !== null,
       requests: requests.get(id) ?? [],
       events: events.get(id) ?? [],
+      ...(new URL(id).pathname.startsWith("/lease-")
+        ? { policyWaiting: pending.has(id), clientName: row?.name ?? null }
+        : {}),
     });
   };
 }
