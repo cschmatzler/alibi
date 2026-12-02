@@ -122,20 +122,7 @@ pub(super) fn migration_statement<'a>(sql: &str, schema: &'a str) -> AuthResult<
         .and_then(|rest| rest.split_once("\" add \""))
         .and_then(|(table, rest)| rest.split_once('"').map(|(column, _)| (table, column)))
     {
-        let mut query = Query::new(format!(
-            r#"
-            SET QUOTED_IDENTIFIER ON;
-            IF NOT EXISTS (
-                SELECT 1 FROM sys.columns AS c INNER JOIN sys.tables AS t ON c.object_id = t.object_id
-                INNER JOIN sys.schemas AS s ON s.schema_id = t.schema_id
-                WHERE s.name = @P1 AND t.name = @P2 AND c.name = @P3
-            ) BEGIN {sql}; END;
-        "#
-        ));
-        query.bind(schema);
-        query.bind(table.to_owned());
-        query.bind(column.to_owned());
-        return Ok(query);
+        return Ok(add_column_statement(sql, schema, table, column));
     }
     if let Some((table, _)) = sql
         .strip_prefix("create table \"")
@@ -201,4 +188,26 @@ pub(super) fn migration_statement<'a>(sql: &str, schema: &'a str) -> AuthResult<
     Err(AuthError::internal(
         "Unexpected statement in the SQL Server migration",
     ))
+}
+
+pub(super) fn add_column_statement<'a>(
+    sql: &str,
+    schema: &'a str,
+    table: &str,
+    column: &str,
+) -> Query<'a> {
+    let mut query = Query::new(format!(
+        r#"
+        SET QUOTED_IDENTIFIER ON;
+        IF NOT EXISTS (
+            SELECT 1 FROM sys.columns AS c INNER JOIN sys.tables AS t ON c.object_id = t.object_id
+            INNER JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+            WHERE s.name = @P1 AND t.name = @P2 AND c.name = @P3
+        ) BEGIN {sql}; END;
+    "#
+    ));
+    query.bind(schema);
+    query.bind(table.to_owned());
+    query.bind(column.to_owned());
+    query
 }

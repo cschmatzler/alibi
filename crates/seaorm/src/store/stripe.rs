@@ -17,9 +17,10 @@ use sea_orm::{
 use serde_json::{Map, Value};
 
 const TABLE: &str = "subscription";
+const CUSTOMER: &str = "stripeCustomerId";
 
 impl<S: AuthSchema> SeaOrmStore<S> {
-    /// Install the default Stripe columns and subscription table after the auth schema.
+    /// Install Stripe customer columns and the subscription table after the auth schema.
     ///
     /// # Errors
     /// Returns migration or connection errors.
@@ -31,17 +32,17 @@ impl<S: AuthSchema> SeaOrmStore<S> {
             DbBackend::MySql => (alibi_schema_registry::MYSQL_STRIPE_SCHEMA, '`'),
             _ => return Err(AuthError::config("Unsupported Stripe migration dialect")),
         };
-        for table in ["user", "organization"]
-            .into_iter()
-            .take(if organizations { 2 } else { 1 })
+        for (table, column) in [
+            ("user", self.configured_customer_field()),
+            ("organization", CUSTOMER),
+        ]
+        .into_iter()
+        .take(if organizations { 2 } else { 1 })
         {
-            if !tx
-                .has_column(table, "stripeCustomerId")
-                .await
-                .map_err(map_db_err)?
-            {
+            if !tx.has_column(table, column).await.map_err(map_db_err)? {
+                let column = column.replace(quote, &format!("{quote}{quote}"));
                 let sql = format!(
-                    "ALTER TABLE {quote}{table}{quote} ADD COLUMN {quote}stripeCustomerId{quote} text"
+                    "ALTER TABLE {quote}{table}{quote} ADD COLUMN {quote}{column}{quote} text"
                 );
                 let _ = tx.execute_unprepared(&sql).await.map_err(map_db_err)?;
             }
@@ -49,6 +50,15 @@ impl<S: AuthSchema> SeaOrmStore<S> {
         let schema = schema.replacen("create table ", "create table if not exists ", 1);
         let _ = tx.execute_unprepared(&schema).await.map_err(map_db_err)?;
         tx.commit().await.map_err(map_db_err)
+    }
+
+    fn configured_customer_field(&self) -> &str {
+        self.config
+            .user
+            .additional_fields
+            .get(CUSTOMER)
+            .and_then(|field| field.field_name.as_deref())
+            .unwrap_or(CUSTOMER)
     }
 }
 
@@ -311,18 +321,11 @@ where
     S::User: SeaOrmUserModel,
 {
     fn stripe_customer_model(&self, organization: bool) -> (String, String, String) {
-        const FIELD: &str = "stripeCustomerId";
         if organization {
-            return ("organization".into(), "id".into(), FIELD.into());
+            return ("organization".into(), "id".into(), CUSTOMER.into());
         }
         let model = <S::User as SeaOrmUserModel>::Entity::default();
-        let field = self
-            .config
-            .user
-            .additional_fields
-            .get(FIELD)
-            .and_then(|config| config.field_name.as_deref())
-            .unwrap_or(FIELD);
+        let field = self.configured_customer_field();
         let column = S::User::list_users_column(field)
             .map_or_else(|| field.into(), |column| column.as_str().into());
         (

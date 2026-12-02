@@ -312,6 +312,31 @@ async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error
         store.migrate_two_factor().await?;
         store.migrate_device_authorization().await?;
         store.migrate_siwe().await?;
+        let mut mapped = AuthConfig::new("local-sql-server-mapped-stripe-customer");
+        _ = mapped.user.additional_fields.insert(
+            "stripeCustomerId".into(),
+            alibi::field_policy::FieldConfig::new(json!({"type":"string"}))
+                .field_name("billing customer"),
+        );
+        let mapped = MssqlStore::new(mapped, database.clone());
+        mapped.migrate_stripe(false).await?;
+        mapped.migrate_stripe(false).await?;
+        let tables = database.tables(false).await?;
+        let columns = &tables
+            .iter()
+            .find(|table| table.name == "user" && table.schema.as_deref() == Some(&schema))
+            .ok_or("Missing Stripe customer table")?
+            .columns;
+        assert!(
+            columns
+                .iter()
+                .any(|column| column.name == "billing customer")
+        );
+        assert!(
+            !columns
+                .iter()
+                .any(|column| column.name == "stripeCustomerId")
+        );
         store.migrate_stripe(false).await?;
         store.migrate_api_key().await?;
         exercise_typed_transaction(&store).await?;

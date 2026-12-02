@@ -12,17 +12,27 @@ use alibi_core::{AuthResult, AuthSchema};
 use serde_json::{Map, Value};
 
 const TABLE: &str = Model::TABLE;
+const CUSTOMER: &str = "stripeCustomerId";
 
 impl<S: AuthSchema> SqlxStore<S> {
-    /// Install the default Stripe columns and subscription table after the auth schema.
+    /// Install Stripe customer columns and the subscription table after the auth schema.
     ///
     /// # Errors
     /// Returns database errors and leaves the transaction unapplied.
     pub async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
+        let organization = &self.organization_models.organization;
+        let targets = [
+            ("user", self.configured_customer_field()),
+            (
+                organization.table(),
+                organization.physical(CUSTOMER).unwrap_or(CUSTOMER),
+            ),
+        ];
+        let targets = &targets[..if organizations { 2 } else { 1 }];
         #[cfg(feature = "d1")]
         if let crate::SqlxPool::D1(pool) = self.pool() {
             let exec = self.exec();
-            let statements = stripe_migration_statements(exec, organizations).await?;
+            let statements = stripe_migration_statements(exec, targets).await?;
             if let Err(error) = exec.execute_d1_batch(pool, statements).await {
                 if !error
                     .to_string()
@@ -32,36 +42,47 @@ impl<S: AuthSchema> SqlxStore<S> {
                     return Err(error);
                 }
                 // Another installer may have added a column between introspection and the batch.
-                let statements = stripe_migration_statements(exec, organizations).await?;
+                let statements = stripe_migration_statements(exec, targets).await?;
                 _ = exec.execute_d1_batch(pool, statements).await?;
             }
             return Ok(());
         }
         self.in_transaction(true, async move |tx| {
             let exec = Exec::tx(tx);
-            for statement in stripe_migration_statements(exec, organizations).await? {
+            for statement in stripe_migration_statements(exec, targets).await? {
                 _ = exec.execute(statement).await?;
             }
             Ok(())
         })
         .await
     }
+
+    fn configured_customer_field(&self) -> &str {
+        self.config
+            .user
+            .additional_fields
+            .get(CUSTOMER)
+            .and_then(|field| field.field_name.as_deref())
+            .unwrap_or(CUSTOMER)
+    }
 }
 
-async fn stripe_migration_statements(exec: Exec<'_>, organizations: bool) -> AuthResult<Vec<Sql>> {
+async fn stripe_migration_statements(
+    exec: Exec<'_>,
+    targets: &[(&str, &str)],
+) -> AuthResult<Vec<Sql>> {
     let schema = match exec.engine() {
         Engine::Sqlite => alibi_schema_registry::SQLITE_STRIPE_SCHEMA,
         Engine::Postgres => alibi_schema_registry::POSTGRES_STRIPE_SCHEMA,
     };
     let mut statements = Vec::new();
-    for table in ["user", "organization"]
-        .into_iter()
-        .take(if organizations { 2 } else { 1 })
-    {
-        if !super::migrator::has_column(exec, table, "stripeCustomerId").await? {
+    for &(table, column) in targets {
+        if !super::migrator::has_column(exec, table, column).await? {
             let mut sql = Sql::with(exec.engine(), "ALTER TABLE ");
             sql.ident(table);
-            sql.push(r#" ADD COLUMN "stripeCustomerId" text"#);
+            sql.push(" ADD COLUMN ");
+            sql.ident(column);
+            sql.push(" text");
             statements.push(sql);
         }
     }
@@ -297,22 +318,15 @@ where
     S::User: SqlxUserModel,
 {
     fn stripe_customer_model(&self, organization: bool) -> (&'static str, &'static str, &str) {
-        const FIELD: &str = "stripeCustomerId";
         if organization {
             let model = &self.organization_models.organization;
             return (
                 model.table(),
                 model.physical("id").unwrap_or("id"),
-                model.physical(FIELD).unwrap_or(FIELD),
+                model.physical(CUSTOMER).unwrap_or(CUSTOMER),
             );
         }
-        let field = self
-            .config
-            .user
-            .additional_fields
-            .get(FIELD)
-            .and_then(|config| config.field_name.as_deref())
-            .unwrap_or(FIELD);
+        let field = self.configured_customer_field();
         (
             S::User::TABLE,
             S::User::id_column(),

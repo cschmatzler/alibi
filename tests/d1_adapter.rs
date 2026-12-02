@@ -312,6 +312,21 @@ async fn cloudflare_d1_guards_combined_usage_and_batches_stripe_schema()
                 },
             ])
             .await?;
+        let mut mapped = AuthConfig::new("local-d1-mapped-stripe-customer-policy");
+        _ = mapped.user.additional_fields.insert(
+            "stripeCustomerId".into(),
+            alibi::field_policy::FieldConfig::new(json!({"type":"string"}))
+                .field_name("billing_customer"),
+        );
+        let mapped = SqlxStore::<BundledSchema>::new(mapped, pool.clone());
+        mapped.migrate_stripe(false).await?;
+        mapped.migrate_stripe(false).await?;
+        let mapped_column = binding
+            .query(D1Statement::new(
+                "SELECT name FROM pragma_table_info('user') WHERE name = 'billing_customer'",
+            ))
+            .await?;
+        assert_eq!(mapped_column.results.len(), 1);
 
         binding
             .query(D1Statement::new(

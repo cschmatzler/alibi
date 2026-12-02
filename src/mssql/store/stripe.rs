@@ -3,6 +3,14 @@ use super::{
     values::{Bindings, additional_fields, id, iso, optional_text, required},
 };
 use crate::mssql::{MssqlComparison as Compare, MssqlFilter, MssqlRelation, Row, ToSql};
+use crate::mssql::{
+    migrations::{
+        add_column_statement,
+        mapping::{MigrationTable, valid_identifier},
+        quote_identifier,
+    },
+    query_error,
+};
 use alibi_core::{
     AuthResult,
     config::FindManyLimit,
@@ -64,21 +72,48 @@ fn bindings(fields: impl IntoIterator<Item = (String, Value)>) -> AuthResult<Bin
 }
 
 impl MssqlStore {
-    /// Install the default SQL Server Stripe model and customer reference columns.
+    /// Install the SQL Server Stripe model and customer reference columns.
     pub async fn migrate_stripe(&self, organizations: bool) -> AuthResult<()> {
+        const USER_COLUMN: &str = r#"alter table "user" add "stripeCustomerId" varchar(8000);"#;
         let artifact = if self.config.advanced.database.serial_ids() {
             MSSQL_STRIPE_SERIAL_SCHEMA
         } else {
             MSSQL_STRIPE_SCHEMA
         };
-        if organizations {
-            let artifact = format!(
-                "{artifact}\n\nalter table \"organization\" add \"stripeCustomerId\" varchar(8000);"
-            );
-            self.database.apply_schema_asset(&artifact).await
-        } else {
-            self.database.apply_schema_asset(artifact).await
+        let column = self.physical_user_field(CUSTOMER);
+        let mapped = column != CUSTOMER;
+        if mapped && !valid_identifier(column) {
+            return Err(alibi_core::AuthError::config(
+                "Invalid SQL Server Stripe customer column",
+            ));
         }
+        let mut artifact = std::borrow::Cow::Borrowed(artifact);
+        if mapped {
+            artifact = std::borrow::Cow::Owned(artifact.replacen(USER_COLUMN, "", 1));
+        }
+        if organizations {
+            artifact.to_mut().push_str(
+                "\n\nalter table \"organization\" add \"stripeCustomerId\" varchar(8000);",
+            );
+        }
+        self.database
+            .apply_schema_assets_after(&[&artifact], async |connection, schema| {
+                if mapped {
+                    let (table, _) = MigrationTable::adopt(connection, schema, "user", "user")
+                        .await?
+                        .ok_or_else(|| {
+                            alibi_core::AuthError::config("Missing SQL Server user table")
+                        })?;
+                    let name = quote_identifier(column);
+                    let ddl = format!("ALTER TABLE {} ADD {name} varchar(8000)", table.sql());
+                    _ = add_column_statement(&ddl, &table.schema, &table.name, column)
+                        .execute(connection)
+                        .await
+                        .map_err(query_error)?;
+                }
+                Ok(())
+            })
+            .await
     }
 
     fn stripe_model(&self, organizations: bool) -> (MssqlRelation<'_>, &str) {

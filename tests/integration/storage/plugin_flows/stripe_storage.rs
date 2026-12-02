@@ -1,17 +1,60 @@
 use super::*;
+use alibi::AuthUser as _;
 use alibi::plugins::{StripePlan, StripePlugin, StripeSubscriptionLookup, StripeSubscriptions};
-use alibi::store::{SchemaMigrator as _, TransactionStore as _};
+use alibi::store::{SchemaMigrator as _, TransactionStore as _, UserStore as _};
 
 backend_tests!(
     stripe_subscription_rows_support_checkout_and_active_lookup,
     stripe_signup_links_customer_before_the_application_callback,
     stripe_organization_hooks_sync_seats_and_guard_deletion,
+    stripe_migration_uses_the_mapped_user_customer_column,
 );
 postgres_tests!(
     stripe_subscription_rows_support_checkout_and_active_lookup,
     stripe_signup_links_customer_before_the_application_callback,
     stripe_organization_hooks_sync_seats_and_guard_deletion,
+    stripe_migration_uses_the_mapped_user_customer_column,
 );
+
+async fn stripe_migration_uses_the_mapped_user_customer_column<B: Backend>(db: Db) -> TestResult {
+    let (connection, _original) = db.migrated::<B>(SECRET).await?;
+    let mut config = AuthConfig::new(SECRET);
+    _ = config.user.additional_fields.insert(
+        "stripeCustomerId".into(),
+        alibi::field_policy::FieldConfig::new(json!({"type":"string"}))
+            .field_name("billing_customer")
+            .read_only(),
+    );
+    let store = B::store(Arc::new(config), &connection);
+    store.migrate_stripe(false).await?;
+    store.migrate_stripe(false).await?;
+    let account = store
+        .create_user(alibi::CreateUser::new().with_email("mapped-customer@example.test"))
+        .await?;
+    let stripe = store.stripe_subscriptions().unwrap();
+    stripe
+        .link_stripe_customer(account.id().as_ref(), false, "cus_mapped")
+        .await?;
+    assert_eq!(
+        stripe
+            .stripe_customer_id(account.id().as_ref(), false)
+            .await?
+            .as_deref(),
+        Some("cus_mapped")
+    );
+    assert_eq!(
+        db.text(r#"SELECT billing_customer FROM "user""#, &[])
+            .await?
+            .as_deref(),
+        Some("cus_mapped")
+    );
+    assert!(
+        db.text(r#"SELECT "user"."stripeCustomerId" FROM "user""#, &[])
+            .await
+            .is_err()
+    );
+    B::close(connection).await
+}
 
 async fn stripe_subscription_rows_support_checkout_and_active_lookup<B: Backend>(
     db: Db,
