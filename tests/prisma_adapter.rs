@@ -130,7 +130,7 @@ mod postgres {
         let database = PostgresDatabase::new()?;
         let config = database.config();
         let pool = sea_orm::Database::connect(database.url()).await?;
-        let store = SeaOrmStore::<entities::prisma_seaorm::postgres::Schema>::new(
+        let store = SeaOrmStore::<entities::prisma_seaorm::naive::Schema>::new(
             Arc::clone(&config),
             pool.clone(),
         );
@@ -139,4 +139,25 @@ mod postgres {
         let cleanup = database.cleanup().await;
         result.and(close.map_err(Into::into)).and(cleanup)
     }
+}
+
+#[cfg(feature = "seaorm-mysql")]
+#[tokio::test]
+#[ignore = "requires BETTER_AUTH_TEST_MYSQL_URL and the fixture's Node dependencies"]
+async fn prisma_mysql_interoperates_with_seaorm() -> TestResult {
+    use alibi::seaorm::{SeaOrmStore, sea_orm};
+    use shared::MysqlDatabase;
+
+    const PROBE: &str = "tests/compat/fixtures/prisma-host/mysql-probe.mjs";
+    let database = MysqlDatabase::new().await?;
+    let config = Arc::new(AuthConfig::new(SECRET).base_url(ORIGIN));
+    let pool = sea_orm::Database::connect(database.url()).await?;
+    let store = SeaOrmStore::<entities::prisma_seaorm::naive::Schema>::new(
+        Arc::clone(&config),
+        pool.clone(),
+    );
+    let result = interoperate(PROBE, database.target("datetime(3)"), config, store).await;
+    let close = pool.close().await;
+    let cleanup = database.cleanup().await;
+    result.and(close.map_err(Into::into)).and(cleanup)
 }

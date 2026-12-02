@@ -55,7 +55,7 @@ export async function runAuthProbe(auth, operation, inspect) {
       email: "reference-owner@example.test",
       password,
     });
-    const expiresAt = new Date("2099-01-02T03:04:05.678Z");
+    const expiresAt = new Date("2035-01-02T03:04:05.678Z");
     const verification = await adapter.create({
       model: "verification",
       data: { identifier: "reference-proof", value: "reference-value", expiresAt },

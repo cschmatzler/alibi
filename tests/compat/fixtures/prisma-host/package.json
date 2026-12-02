@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "prepare-probe": "node prepare-schema.mjs && prisma generate && prisma migrate diff --from-empty --to-schema .tmp/${PRISMA_PROBE_PROVIDER:-sqlite}/schema.prisma --script > .tmp/${PRISMA_PROBE_PROVIDER:-sqlite}/schema.sql",
-    "prepare-postgres-probe": "PRISMA_PROBE_PROVIDER=postgresql npm run prepare-probe"
+    "prepare-postgres-probe": "PRISMA_PROBE_PROVIDER=postgresql npm run prepare-probe",
+    "prepare-mysql-probe": "PRISMA_PROBE_PROVIDER=mysql npm run prepare-probe"
   },
   "dependencies": {
     "@prisma/adapter-better-sqlite3": "7.10.1",
+    "@prisma/adapter-mariadb": "7.10.1",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "better-sqlite3": "12.11.1",

@@ -499,7 +499,7 @@ store. Set `BETTER_AUTH_TEST_POSTGRES_URL` to a disposable database where the
 test user can create and drop schemas.
 
 ```bash
-npm --prefix tests/compat/fixtures/drizzle-postgres-host ci
+npm --prefix tests/compat/fixtures/drizzle-host ci
 devenv shell -- cargo test --test drizzle_adapter drizzle_postgres -- --ignored
 ```
 
@@ -523,6 +523,19 @@ to a disposable database where the test user can create and drop schemas.
 ```bash
 npm --prefix tests/compat/fixtures/prisma-host run prepare-postgres-probe
 devenv shell -- cargo test --test prisma_adapter prisma_postgres -- --ignored
+```
+
+The MySQL probes use SeaORM with the pinned CLI's Drizzle and Prisma schemas.
+Model Drizzle's `TIMESTAMP(3)` fields as `chrono::DateTime<chrono::Utc>` and
+Prisma's `DATETIME(3)` fields as `chrono::NaiveDateTime`. Set
+`BETTER_AUTH_TEST_MYSQL_URL` to a disposable database where the test user can
+create and drop databases.
+
+```bash
+npm --prefix tests/compat/fixtures/drizzle-host ci
+npm --prefix tests/compat/fixtures/prisma-host ci
+npm --prefix tests/compat/fixtures/prisma-host run prepare-mysql-probe
+devenv shell -- cargo test --features seaorm-mysql --test drizzle_adapter --test prisma_adapter mysql -- --ignored
 ```
 
 Prisma uses its platform schema engine during preparation. On NixOS, set

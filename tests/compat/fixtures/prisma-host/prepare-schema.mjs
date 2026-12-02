@@ -7,7 +7,7 @@ import { authOptions } from "../../reference-server/probes/auth-interop.mjs";
 const require = createRequire(new URL("../../reference-server/package.json", import.meta.url));
 const { generatePrismaSchema } = await import(pathToFileURL(require.resolve("auth/api")));
 const provider = process.env.PRISMA_PROBE_PROVIDER ?? "sqlite";
-if (provider !== "sqlite" && provider !== "postgresql")
+if (!["sqlite", "postgresql", "mysql"].includes(provider))
   throw new Error("Unsupported Prisma probe provider");
 const directory = `.tmp/${provider}`;
 const { code } = await generatePrismaSchema({

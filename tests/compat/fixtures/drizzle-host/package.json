@@ -1,10 +1,11 @@
 {
-  "name": "alibi-drizzle-postgres-interop",
+  "name": "alibi-drizzle-interop",
   "private": true,
   "type": "module",
   "dependencies": {
     "drizzle-kit": "0.31.11",
     "drizzle-orm": "0.45.4",
+    "mysql2": "3.24.2",
     "pg": "8.23.1"
   }
 }

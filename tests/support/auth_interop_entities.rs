@@ -101,8 +101,13 @@ pub mod sqlx {
 pub mod seaorm {
     models!(seaorm, "snake_case", i64);
 
-    #[cfg(feature = "sqlx-postgres")]
-    pub mod postgres {
+    #[cfg(feature = "seaorm-mysql")]
+    pub mod mysql {
+        models!(seaorm, "snake_case", chrono::DateTime<chrono::Utc>);
+    }
+
+    #[cfg(any(feature = "sqlx-postgres", feature = "seaorm-mysql"))]
+    pub mod naive {
         models!(seaorm, "snake_case", chrono::NaiveDateTime);
     }
 }
@@ -127,8 +132,8 @@ pub mod prisma_seaorm {
         models!(seaorm, "camelCase", i64);
     }
 
-    #[cfg(feature = "sqlx-postgres")]
-    pub mod postgres {
+    #[cfg(any(feature = "sqlx-postgres", feature = "seaorm-mysql"))]
+    pub mod naive {
         models!(seaorm, "camelCase", chrono::NaiveDateTime);
     }
 

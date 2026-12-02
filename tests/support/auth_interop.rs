@@ -101,7 +101,60 @@ impl PostgresDatabase {
     }
 }
 
+#[cfg(feature = "seaorm-mysql")]
+pub(crate) struct MysqlDatabase {
+    admin: alibi::seaorm::sea_orm::DatabaseConnection,
+    url: url::Url,
+    name: String,
+}
+
+#[cfg(feature = "seaorm-mysql")]
+impl MysqlDatabase {
+    pub(crate) async fn new() -> TestResult<Self> {
+        use alibi::seaorm::sea_orm::{ConnectionTrait as _, Database};
+
+        let base = std::env::var("BETTER_AUTH_TEST_MYSQL_URL")
+            .map_err(|_| "BETTER_AUTH_TEST_MYSQL_URL must name a disposable database")?;
+        let name = format!("interop_{}", uuid::Uuid::new_v4().simple());
+        let mut url = url::Url::parse(&base)?;
+        url.set_path(&format!("/{name}"));
+        let admin = Database::connect(&base).await?;
+        _ = admin
+            .execute_unprepared(&format!("CREATE DATABASE `{name}` CHARACTER SET utf8mb4"))
+            .await?;
+        Ok(Self { admin, url, name })
+    }
+
+    pub(crate) fn url(&self) -> &str {
+        self.url.as_str()
+    }
+
+    pub(crate) fn target<'a>(&'a self, timestamp: &'a str) -> Target<'a> {
+        Target::Mysql {
+            url: self.url(),
+            timestamp,
+        }
+    }
+
+    pub(crate) async fn cleanup(self) -> TestResult {
+        use alibi::seaorm::sea_orm::ConnectionTrait as _;
+
+        let result = self
+            .admin
+            .execute_unprepared(&format!("DROP DATABASE `{}`", self.name))
+            .await;
+        let close = self.admin.close().await;
+        _ = result?;
+        Ok(close?)
+    }
+}
+
 pub(crate) enum Target<'a> {
+    #[cfg(feature = "seaorm-mysql")]
+    Mysql {
+        url: &'a str,
+        timestamp: &'a str,
+    },
     Sqlite {
         file: &'a Path,
         timestamp: &'a str,
@@ -117,6 +170,8 @@ impl Target<'_> {
     fn date_kind(&self) -> &str {
         match self {
             Self::Sqlite { timestamp, .. } => timestamp,
+            #[cfg(feature = "seaorm-mysql")]
+            Self::Mysql { timestamp, .. } => timestamp,
             #[cfg(feature = "sqlx-postgres")]
             Self::Postgres { .. } => "timestamp without time zone",
         }
@@ -139,15 +194,20 @@ pub(crate) async fn interoperate<S: AuthSchema>(
         .plugin(SessionManagementPlugin::new())
         .build()
         .await?;
+    let store = auth.store();
     let session = auth
         .handle_request(request("get-session", None, seed["cookie"].as_str()))
         .await?;
-    assert_eq!(session.status, 200);
+    assert_eq!(
+        session.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&session.body)
+    );
     let session: Value = serde_json::from_slice(&session.body)?;
     assert_eq!(session["user"]["id"], id);
     assert_eq!(session["user"]["createdAt"], seed["createdAt"]);
     let expires_at = date(&session["session"]["expiresAt"])?;
-    let store = auth.store();
     if date_kind != "text" {
         let active = store
             .find_user_sessions(id, Some(expires_at - TimeDelta::milliseconds(1)), 10)
@@ -277,6 +337,12 @@ async fn reference(
     let mut command = tokio::process::Command::new("node");
     _ = command.arg(probe);
     match target {
+        #[cfg(feature = "seaorm-mysql")]
+        Target::Mysql { url, .. } => {
+            _ = command
+                .env("ALIBI_INTEROP_TEST_MYSQL_URL", url)
+                .arg(operation);
+        }
         Target::Sqlite { file, timestamp } => {
             _ = command.arg(file).arg(operation).arg(timestamp);
         }

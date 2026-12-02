@@ -99,7 +99,7 @@ mod postgres {
     use super::{TestResult, entities, interoperate};
     use std::sync::Arc;
 
-    const PROBE: &str = "tests/compat/fixtures/drizzle-postgres-host/probe.mjs";
+    const PROBE: &str = "tests/compat/fixtures/drizzle-host/postgres-probe.mjs";
 
     #[tokio::test]
     #[ignore = "requires BETTER_AUTH_TEST_POSTGRES_URL and the fixture's Node dependencies"]
@@ -125,13 +125,30 @@ mod postgres {
         let database = PostgresDatabase::new()?;
         let config = database.config();
         let pool = sea_orm::Database::connect(database.url()).await?;
-        let store = SeaOrmStore::<entities::seaorm::postgres::Schema>::new(
-            Arc::clone(&config),
-            pool.clone(),
-        );
+        let store =
+            SeaOrmStore::<entities::seaorm::naive::Schema>::new(Arc::clone(&config), pool.clone());
         let result = interoperate(PROBE, database.target(), config, store).await;
         let close = pool.close().await;
         let cleanup = database.cleanup().await;
         result.and(close.map_err(Into::into)).and(cleanup)
     }
+}
+
+#[cfg(feature = "seaorm-mysql")]
+#[tokio::test]
+#[ignore = "requires BETTER_AUTH_TEST_MYSQL_URL and the fixture's Node dependencies"]
+async fn drizzle_mysql_interoperates_with_seaorm() -> TestResult {
+    use alibi::seaorm::{SeaOrmStore, sea_orm};
+    use shared::MysqlDatabase;
+
+    const PROBE: &str = "tests/compat/fixtures/drizzle-host/mysql-probe.mjs";
+    let database = MysqlDatabase::new().await?;
+    let config = Arc::new(AuthConfig::new(SECRET).base_url(ORIGIN));
+    let pool = sea_orm::Database::connect(database.url()).await?;
+    let store =
+        SeaOrmStore::<entities::seaorm::mysql::Schema>::new(Arc::clone(&config), pool.clone());
+    let result = interoperate(PROBE, database.target("timestamp(3)"), config, store).await;
+    let close = pool.close().await;
+    let cleanup = database.cleanup().await;
+    result.and(close.map_err(Into::into)).and(cleanup)
 }
