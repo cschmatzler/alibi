@@ -618,8 +618,12 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   expect(complete.summary.mutationDetections).toBe(1);
   expect(complete.branches).toEqual({ total: 1, reached: 1, missing: [] });
 
-  const testText =
-    'import { it } from "vitest"; it("upstream", () => {}); it("another", () => {});';
+  const testText = [
+    'import { it } from "vitest";',
+    'it("upstream", () => {});',
+    'it("another", () => {});',
+    'it.each([["a"], ["b"]])("matrix %s", (argument) => {});',
+  ].join("\n");
   const pinnedSource = {
     id: "git:packages/example/src/pinned.test.ts",
     package: "example",
@@ -633,6 +637,7 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
     id: surface.id,
     sourceSha256: pinnedSource.sha256,
     snippetSha256: surface.snippetHash!,
+    ...(surface.literalRows ? { rows: surface.literalRows } : {}),
   }));
   const pinnedInventory = {
     ...inventory,
@@ -645,8 +650,13 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
       candidateBuiltByRun: true,
     });
   expect(pinnedReport().pinnedTestMappings).toEqual([
-    ...pinnedSurfaces.map(({ id }) => ({ id, scenarios: ["owner"] })),
+    ...pinnedSurfaces.map(({ id }) => ({ id, scenarios: ["owner"] })).sort((a, b) => a.id.localeCompare(b.id)),
   ]);
+  const matrix = nativeSuite.outcomes[0]!.pinnedTests.find((proof) => proof.rows === 2)!;
+  expect(matrix.id).toContain("matrix %s");
+  matrix.rows = 1;
+  expect(pinnedReport().errors).toContain("owner: invalid pinned upstream test identity");
+  matrix.rows = 2;
   nativeSuite.outcomes[0]!.pinnedTests[1]!.snippetSha256 = "0".repeat(64);
   const mismatched = pinnedReport();
   expect(mismatched.pinnedTestMappings).toEqual([]);

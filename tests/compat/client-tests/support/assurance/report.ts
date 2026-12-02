@@ -424,9 +424,12 @@ export function assuranceReportForRuns(
         proofs.every((proof) => {
           const surface = surfaces.get(proof.id);
           const source = surface && sources.get(surface.source);
+          const matchingRows = surface?.dynamic
+            ? surface.literalRows !== undefined && proof.rows === surface.literalRows
+            : proof.rows === undefined;
           return (
             surface?.kind === "upstream-test" &&
-            !surface.dynamic &&
+            matchingRows &&
             source?.origin === "repository" &&
             source.sha256 === proof.sourceSha256 &&
             surface.snippetHash === proof.snippetSha256

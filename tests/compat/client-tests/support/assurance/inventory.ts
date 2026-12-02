@@ -45,6 +45,7 @@ export type Surface = {
   snippetHash?: string;
   declarationHash?: string;
   dynamic?: boolean;
+  literalRows?: number;
   reexport?: { specifier: string; name: string };
   localExport?: { name: string; types: boolean; declaration: boolean };
   controlProbe?: ControlProbe;
@@ -168,6 +169,52 @@ function surface(
     end: value.end,
     snippetHash: digest(text.slice(value.start, value.end)),
   };
+}
+
+function literalStringRowCount(call: Node): number | undefined {
+  const { callee, arguments: args } = call;
+  if (!node(callee) || callee.type !== "CallExpression" || !Array.isArray(args)) return;
+  const member = callee.callee;
+  if (
+    !node(member) ||
+    member.type !== "MemberExpression" ||
+    member.computed ||
+    !node(member.object) ||
+    member.object.type !== "Identifier" ||
+    named(member.property) !== "each" ||
+    !Array.isArray(callee.arguments) ||
+    callee.arguments.length !== 1 ||
+    args.length !== 2 ||
+    args[0]?.type !== "StringLiteral"
+  ) {
+    return;
+  }
+  const [matrix] = callee.arguments;
+  const callback = args[1];
+  if (
+    matrix?.type !== "ArrayExpression" ||
+    !Array.isArray(matrix.elements) ||
+    !matrix.elements.length ||
+    callback?.type !== "ArrowFunctionExpression" ||
+    callback.async ||
+    !Array.isArray(callback.params) ||
+    !callback.params.length ||
+    !callback.params.every((param: unknown) => node(param) && param.type === "Identifier")
+  ) {
+    return;
+  }
+  const width = callback.params.length;
+  if (
+    matrix.elements.every((row: unknown) =>
+      node(row) &&
+      row.type === "ArrayExpression" &&
+      Array.isArray(row.elements) &&
+      row.elements.length === width &&
+      row.elements.every((item: unknown) => node(item) && item.type === "StringLiteral")
+    )
+  ) {
+    return matrix.elements.length;
+  }
 }
 
 /** Extract from upstream alone. Test templates stay templates; no guessed parameter expansion. */
@@ -326,9 +373,11 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
         const name =
           title.type === "StringLiteral" ? String(title.value) : text.slice(title.start, title.end);
         if (kind === "case") {
+          const literalRows = literalStringRowCount(value);
           result.push({
             ...surface(source, text, value, "upstream-test", [...suites, name].join(" > ")),
             dynamic: title.type !== "StringLiteral" || (value.callee as Node).type !== "Identifier",
+            ...(literalRows === undefined ? {} : { literalRows }),
           });
         } else {
           nested = [...suites, name];

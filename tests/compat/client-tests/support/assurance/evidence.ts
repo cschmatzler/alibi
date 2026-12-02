@@ -26,6 +26,7 @@ export const pinnedTestSchema = z
     id: z.string().min(1),
     sourceSha256: z.string().regex(/^[0-9a-f]{64}$/),
     snippetSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    rows: z.number().int().positive().optional(),
   })
   .strict();
 export type PinnedTestEvidence = z.infer<typeof pinnedTestSchema>;

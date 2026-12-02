@@ -271,9 +271,14 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
   type Statement = (typeof parsed.program.body)[number];
   const inputs = new Set<string>();
   const names = new Set<string>();
-  const cases: { callback: string; rows: string[][]; proof: ReturnType<typeof proofFor> }[] = [];
+  const cases: { callback: string; rows: string[][]; proof: ReturnType<typeof proofFor> & { rows?: number } }[] = [];
 
-  function collect(statements: readonly Statement[], suites: readonly string[]) {
+  function collect(
+    statements: readonly Statement[],
+    suites: readonly string[],
+    inherited: readonly string[] = [],
+  ) {
+    const setup = [...inherited];
     for (const statement of statements) {
       if (suites.length === 0 && statement.type === "ImportDeclaration") {
         const allowed = statement.source.value === "vitest"
@@ -283,6 +288,17 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
           specifier.imported.name === specifier.local.name && allowed.includes(specifier.local.name)
         )) continue;
         throw new Error(`Unsupported pure-suite import in ${path}`);
+      }
+      if (
+        statement.type === "VariableDeclaration" && statement.kind === "const" &&
+        statement.start != null && statement.end != null &&
+        statement.declarations.every(({ id, init }) =>
+          id.type === "Identifier" && init?.type === "ArrayExpression" &&
+          init.elements.every((item) => item?.type === "StringLiteral")
+        )
+      ) {
+        setup.push(text.slice(statement.start, statement.end));
+        continue;
       }
       if (statement.type !== "ExpressionStatement" || statement.expression.type !== "CallExpression") {
         throw new Error(`Unsupported pure-suite statement in ${path}`);
@@ -295,7 +311,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
         throw new Error(`Unsupported pure-suite callback in ${path}`);
       }
       if (callee.type === "Identifier" && callee.name === "describe" && !body.params.length) {
-        collect(body.body.body, [...suites, title.value]);
+        collect(body.body.body, [...suites, title.value], setup);
         continue;
       }
       const name = [...suites, title.value].join(" > ");
@@ -329,10 +345,12 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
       }
       names.add(name);
       literalStrings(body.body, inputs);
+      const callback = text.slice(body.start, body.end);
+      const proof = proofFor(path, sha256, text, name, statement.expression);
       cases.push({
-        callback: text.slice(body.start, body.end),
+        callback: setup.length ? `(() => { ${setup.join("\n")}\nreturn (${callback}); })()` : callback,
         rows,
-        proof: proofFor(path, sha256, text, name, statement.expression),
+        proof: callee.type === "Identifier" ? proof : { ...proof, rows: rows.length },
       });
     }
   }

@@ -16,6 +16,74 @@
   ],
   "contracts": [
     {
+      "id": "core-host-classification",
+      "claim": "Host classification and its loopback and routability predicates match the pinned assertions for names, IPv4, IPv6, mapped addresses, and special-use ranges.",
+      "upstream": [
+        { "source": "git:packages/core/src/utils/host.ts", "kind": "export", "name": "classifyHost" },
+        { "source": "git:packages/core/src/utils/host.ts", "kind": "export", "name": "isLoopbackHost" },
+        { "source": "git:packages/core/src/utils/host.ts", "kind": "export", "name": "isLoopbackIP" },
+        { "source": "git:packages/core/src/utils/host.ts", "kind": "export", "name": "isPublicRoutableHost" },
+        { "source": "npm:@better-auth/core/dist/utils/host.mjs", "kind": "export", "name": "classifyHost" },
+        { "source": "npm:@better-auth/core/dist/utils/host.mjs", "kind": "export", "name": "isLoopbackHost" },
+        { "source": "npm:@better-auth/core/dist/utils/host.mjs", "kind": "export", "name": "isLoopbackIP" },
+        { "source": "npm:@better-auth/core/dist/utils/host.mjs", "kind": "export", "name": "isPublicRoutableHost" }
+      ],
+      "scenarios": ["the pinned host classification assertions pass for both runtimes"],
+      "mutations": [
+        "npm:@better-auth/core/dist/utils/host.mjs#negate-condition:8794:8808",
+        "npm:@better-auth/core/dist/utils/host.mjs#negate-condition:6467:6521"
+      ]
+    },
+    {
+      "id": "core-ip-utilities",
+      "claim": "IP parsing, subnet normalization, rate-limit keys, proxy-chain selection, and proxy configuration diagnostics match the pinned utility assertions.",
+      "upstream": [
+        { "source": "git:packages/core/src/utils/ip.ts", "kind": "export", "name": "isValidIP" },
+        { "source": "git:packages/core/src/utils/ip.ts", "kind": "export", "name": "normalizeIP" },
+        { "source": "git:packages/core/src/utils/ip.ts", "kind": "export", "name": "createRateLimitKey" },
+        { "source": "git:packages/core/src/utils/ip.ts", "kind": "export", "name": "getIPFromHeader" },
+        { "source": "git:packages/core/src/utils/ip.ts", "kind": "export", "name": "findInvalidTrustedProxies" },
+        { "source": "npm:@better-auth/core/dist/utils/ip.mjs", "kind": "export", "name": "isValidIP" },
+        { "source": "npm:@better-auth/core/dist/utils/ip.mjs", "kind": "export", "name": "normalizeIP" },
+        { "source": "npm:@better-auth/core/dist/utils/ip.mjs", "kind": "export", "name": "createRateLimitKey" },
+        { "source": "npm:@better-auth/core/dist/utils/ip.mjs", "kind": "export", "name": "getIPFromHeader" },
+        { "source": "npm:@better-auth/core/dist/utils/ip.mjs", "kind": "export", "name": "findInvalidTrustedProxies" }
+      ],
+      "scenarios": ["the pinned IP utility assertions pass for both runtimes"],
+      "mutations": [
+        "npm:@better-auth/core/dist/utils/ip.mjs#negate-condition:2826:2871",
+        "npm:@better-auth/core/dist/utils/ip.mjs#negate-condition:7108:7133"
+      ]
+    },
+    {
+      "id": "core-string-casing",
+      "claim": "The five casing helpers match the pinned literal cases for capitalization, acronyms, separators, and Unicode text.",
+      "upstream": [
+        { "source": "git:packages/core/src/utils/string.ts", "kind": "export", "name": "capitalizeFirstLetter" },
+        { "source": "git:packages/core/src/utils/string.ts", "kind": "export", "name": "toCamelCase" },
+        { "source": "git:packages/core/src/utils/string.ts", "kind": "export", "name": "toKebabCase" },
+        { "source": "git:packages/core/src/utils/string.ts", "kind": "export", "name": "toPascalCase" },
+        { "source": "git:packages/core/src/utils/string.ts", "kind": "export", "name": "toSnakeCase" },
+        { "source": "npm:@better-auth/core/dist/utils/string.mjs", "kind": "export", "name": "capitalizeFirstLetter" },
+        { "source": "npm:@better-auth/core/dist/utils/string.mjs", "kind": "export", "name": "toCamelCase" },
+        { "source": "npm:@better-auth/core/dist/utils/string.mjs", "kind": "export", "name": "toKebabCase" },
+        { "source": "npm:@better-auth/core/dist/utils/string.mjs", "kind": "export", "name": "toPascalCase" },
+        { "source": "npm:@better-auth/core/dist/utils/string.mjs", "kind": "export", "name": "toSnakeCase" }
+      ],
+      "scenarios": ["the pinned string casing assertions pass for both runtimes"],
+      "mutations": ["npm:@better-auth/core/dist/utils/string.mjs#negate-condition:647:654"]
+    },
+    {
+      "id": "core-placeholder-email",
+      "claim": "Placeholder email generation uses the reserved domain, isolates namespaces, and rejects an invalid namespace.",
+      "upstream": [
+        { "source": "git:packages/core/src/utils/email.ts", "kind": "export", "name": "createPlaceholderEmail" },
+        { "source": "npm:@better-auth/core/dist/utils/email.mjs", "kind": "export", "name": "createPlaceholderEmail" }
+      ],
+      "scenarios": ["the pinned placeholder email assertions pass for both runtimes"],
+      "mutations": ["npm:@better-auth/core/dist/utils/email.mjs#negate-condition:479:494"]
+    },
+    {
       "id": "framework-next-session-context",
       "claim": "Next.js Server Component calls suppress session refresh. Server actions and HTTP routing preserve the deferred refresh decision, and an HTTP refresh writes the expiry and returns the session cookie.",
       "upstream": [
@@ -2217,6 +2285,15 @@
       "mutations": [
         "npm:@better-auth/core/dist/db/get-tables.mjs#negate-condition:7616:7682"
       ]
+    },
+    {
+      "id": "verification-reservation-field-policy",
+      "claim": "Verification reservation creates the configured verification fields with application and plugin defaults, and a duplicate reservation leaves the existing record available for consumption.",
+      "upstream": [
+        { "source": "git:packages/core/src/db/test/get-tables.test.ts", "kind": "upstream-test", "name": "getAuthTables > should merge additionalFields into verification table metadata" }
+      ],
+      "scenarios": ["verification adapter projects configured fields from their physical values"],
+      "mutations": ["npm:better-auth/dist/db/internal-adapter.mjs#omit-effect:36640:36950"]
     },
     {
       "id": "verification-identifier-policy",
