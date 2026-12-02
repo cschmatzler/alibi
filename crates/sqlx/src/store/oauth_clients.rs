@@ -88,7 +88,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
                 "id",
                 self.generated_id(exec, "oauthClient", "oauthClient", "id")
                     .await?
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
             );
             active.set("clientId", data.client.client_id.clone());
             active.set("userId", data.client.user_id);
@@ -169,7 +169,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
                 "id",
                 self.generated_id(exec, "oauthClientResource", "oauthClientResource", "id")
                     .await?
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
             );
             link.set("clientId", data.client.client_id.clone());
             link.set("resourceId", resource_id.clone());
@@ -401,7 +401,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
                     "id",
                     self.generated_id(self.exec(), "oauthAccessToken", "oauthAccessToken", "id")
                         .await?
-                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                        .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
                 );
                 active.set("token", data.token);
                 active.set("clientId", data.client_id);
@@ -441,7 +441,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
                     "id",
                     self.generated_id(self.exec(), "oauthRefreshToken", "oauthRefreshToken", "id")
                         .await?
-                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                        .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
                 );
                 active.set("token", data.token);
                 active.set("clientId", data.client_id);
@@ -594,7 +594,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
                 "id",
             )
             .await?
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("clientId", data.client_id);
         active.set("resourceId", data.resource_id);
@@ -693,7 +693,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
             "id",
             self.generated_id(self.exec(), "oauthResource", "oauthResource", "id")
                 .await?
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("identifier", data.identifier);
         let fields = super::entities::oauth_resource::Model::columns_from_metadata(
@@ -740,7 +740,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
             "id",
             self.generated_id(self.exec(), "oauthConsent", "oauthConsent", "id")
                 .await?
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("clientId", data.client_id);
         active.set("userId", data.user_id);
@@ -810,7 +810,7 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
             "id",
             self.generated_id(self.exec(), "oauthClient", "oauthClient", "id")
                 .await?
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32)),
         );
         active.set("clientId", data.client_id);
         active.set("userId", data.user_id);

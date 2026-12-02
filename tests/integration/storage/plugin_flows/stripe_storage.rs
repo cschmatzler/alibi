@@ -159,7 +159,8 @@ async fn stripe_subscription_rows_support_checkout_and_active_lookup<B: Backend>
     let row = subscriptions
         .create_subscription(None, reference, "standard", "cus_fixture", json!(3))
         .await?;
-    assert!(!row.id.is_empty());
+    assert_eq!(row.id.len(), 32);
+    assert!(row.id.bytes().all(|byte| byte.is_ascii_alphanumeric()));
     assert_eq!(row.status, "incomplete");
     assert_eq!(row.fields["cancelAtPeriodEnd"], false);
     assert_eq!(

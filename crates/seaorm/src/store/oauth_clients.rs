@@ -91,7 +91,7 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
                 id: Set(self
                     .generated_id(&tx, "oauthClient", "oauthClient", "id")
                     .await?
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())),
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
                 client_id: Set(data.client.client_id.clone()),
                 user_id: Set(data.client.user_id),
                 client_secret: Set(data.client.client_secret),
@@ -169,7 +169,7 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
                 id: Set(self
                     .generated_id(&tx, "oauthClientResource", "oauthClientResource", "id")
                     .await?
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())),
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
                 client_id: Set(data.client.client_id.clone()),
                 resource_id: Set(resource_id.clone()),
                 metadata: Set(None),
@@ -419,7 +419,7 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
                     id: Set(self
                         .generated_id(&self.db, "oauthAccessToken", "oauthAccessToken", "id")
                         .await?
-                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())),
+                        .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
                     token: Set(data.token),
                     client_id: Set(data.client_id),
                     user_id: Set(data.user_id),
@@ -445,7 +445,7 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
                     id: Set(self
                         .generated_id(&self.db, "oauthRefreshToken", "oauthRefreshToken", "id")
                         .await?
-                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())),
+                        .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
                     token: Set(data.token),
                     client_id: Set(data.client_id),
                     user_id: Set(data.user_id.ok_or_else(|| {
@@ -532,7 +532,7 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
             id: Set(self
                 .generated_id(&self.db, "oauthClientResource", "oauthClientResource", "id")
                 .await?
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             client_id: Set(data.client_id),
             resource_id: Set(data.resource_id),
             metadata: Set(None),
@@ -622,7 +622,7 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
             id: Set(self
                 .generated_id(&self.db, "oauthResource", "oauthResource", "id")
                 .await?
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             identifier: Set(data.identifier),
             created_at: Set(Some(data.created_at)),
             updated_at: Set(Some(data.created_at)),
@@ -659,7 +659,7 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
             id: Set(self
                 .generated_id(&self.db, "oauthConsent", "oauthConsent", "id")
                 .await?
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             client_id: Set(data.client_id),
             user_id: Set(data.user_id),
             created_at: Set(data.created_at),
@@ -724,7 +724,7 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
             id: Set(self
                 .generated_id(&self.db, "oauthClient", "oauthClient", "id")
                 .await?
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())),
+                .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             client_id: Set(data.client_id),
             user_id: Set(data.user_id),
             client_secret: Set(data.client_secret),

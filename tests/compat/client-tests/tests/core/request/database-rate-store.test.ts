@@ -35,6 +35,7 @@ compatScenario(
     const before = await read();
     const bucket = before.find((row) => row.key.includes(ip));
     expect(bucket).toBeDefined();
+    expect(bucket.id).toMatch(/^[a-zA-Z0-9]{32}$/);
     expect(bucket.count).toBe(2);
     expect(bucket.lastRequest).toBeGreaterThanOrEqual(initial);
     expect(bucket.lastRequest).toBeLessThanOrEqual(Date.now());
@@ -53,6 +54,7 @@ compatScenario(
     expect(resumed).toEqual(first);
     const after = await read();
     const renewed = after.find((row) => row.key === bucket.key);
+    expect(renewed.id).toBe(bucket.id);
     expect(renewed.count).toBe(1);
     expect(renewed.lastRequest).toBeGreaterThan(bucket.lastRequest);
     const outage = await ctx.rawRequest({

@@ -88,7 +88,7 @@ impl RateLimitStorage for SqlxRateLimitStorage {
                     backend,
                     "INSERT INTO \"rateLimit\" (\"id\", \"key\", \"count\", \"lastRequest\") VALUES (",
                 );
-                insert.bind(uuid::Uuid::new_v4().to_string());
+                insert.bind(alibi_core::utils::id::generate_id(32));
                 insert.push(", ");
                 insert.bind(key);
                 insert.push(", ");

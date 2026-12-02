@@ -210,8 +210,8 @@ pub(crate) async fn router(
     let mut router = Router::new().route("/__test/rate-database-state", get(move || {
         let database = read_database.clone();
         async move {
-            let rows = database.query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT \"key\",\"count\",\"lastRequest\" FROM \"rateLimit\" ORDER BY \"key\"")).await.unwrap();
-            Json(rows.into_iter().map(|row| json!({"key": row.try_get::<String>("", "key").unwrap(), "count": row.try_get::<alibi::seaorm::Number>("", "count").unwrap(), "lastRequest": row.try_get::<i64>("", "lastRequest").unwrap()})).collect::<Vec<_>>())
+            let rows = database.query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT \"id\",\"key\",\"count\",\"lastRequest\" FROM \"rateLimit\" ORDER BY \"key\"")).await.unwrap();
+            Json(rows.into_iter().map(|row| json!({"id": row.try_get::<String>("", "id").unwrap(), "key": row.try_get::<String>("", "key").unwrap(), "count": row.try_get::<alibi::seaorm::Number>("", "count").unwrap(), "lastRequest": row.try_get::<i64>("", "lastRequest").unwrap()})).collect::<Vec<_>>())
         }
     }));
     router = router.route(

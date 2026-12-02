@@ -1,3 +1,4 @@
+import { createAuthClient } from "better-auth/client";
 import { expect } from "vitest";
 import { z } from "zod";
 
@@ -127,6 +128,78 @@ compatScenario(
     return { issued, before, deferred, refreshed, renewed, expiredGet, retained, cleaned };
   },
   ["POST /get-session"],
+);
+
+compatScenario(
+  "session atom keeps the deferred snapshot when transport fails and aborts a superseded refresh",
+  async (ctx) => {
+    const actor = ctx.actor("deferred-session-atom", "session-deferred");
+    const issued = await actor.client.signUp.email({
+      email: ctx.uniqueEmail("deferred-atom"),
+      name: "Deferred Session Owner",
+      password: "password123",
+    });
+    const credentials = signupToken.parse(issued.data);
+    const oldExpiry = await age(ctx, credentials.token);
+    const before = await persisted(ctx, credentials.user.id);
+    const pending = Promise.withResolvers<void>();
+    let mode: "fail" | "abort" | "forward" = "fail";
+    const attempts: string[] = [];
+    const client = createAuthClient({
+      baseURL: ctx.baseURL,
+      fetchOptions: {
+        async customFetchImpl(input, init) {
+          const request = new Request(input, init);
+          attempts.push(request.method);
+          if (request.method === "POST") {
+            if (mode === "fail") throw new Error("Injected refresh transport failure");
+            if (mode === "abort") {
+              return new Promise<Response>((_, reject) => {
+                request.signal.addEventListener("abort", () => reject(request.signal.reason), {
+                  once: true,
+                });
+                pending.resolve();
+              });
+            }
+          }
+          return actor.fetch(request);
+        },
+      },
+    });
+    const store = client.useSession;
+    await store.get().refetch();
+    const stale = store.get();
+    expect(stale).toMatchObject({
+      data: { needsRefresh: true, session: { token: credentials.token } },
+      error: null,
+      isPending: false,
+      isRefetching: false,
+    });
+    expect(new Date(stale.data!.session.expiresAt).toISOString()).toBe(oldExpiry);
+    expect((await persisted(ctx, credentials.user.id)).sessions).toEqual(before.sessions);
+
+    mode = "abort";
+    const superseded = store.get().refetch();
+    await pending.promise;
+    mode = "forward";
+    const replacement = store.get().refetch();
+    await Promise.all([superseded, replacement]);
+    const fresh = store.get();
+    expect(fresh).toMatchObject({
+      data: { session: { id: before.sessions[0]!.id, token: credentials.token } },
+      error: null,
+      isPending: false,
+      isRefetching: false,
+    });
+    expect(attempts).toEqual(["GET", "POST", "GET", "POST", "GET", "POST"]);
+    const after = await persisted(ctx, credentials.user.id);
+    expect(after.sessions).toHaveLength(1);
+    const expiry = new Date(fresh.data!.session.expiresAt).toISOString();
+    expect(after.sessions[0]?.expiresAt).toBe(expiry);
+    expect(Date.parse(expiry)).toBeGreaterThan(Date.parse(oldExpiry) + 6 * 86_400_000);
+    return { attempts, stale: stale.data, fresh: fresh.data, before, after };
+  },
+  ["GET /get-session", "POST /get-session"],
 );
 
 compatScenario(

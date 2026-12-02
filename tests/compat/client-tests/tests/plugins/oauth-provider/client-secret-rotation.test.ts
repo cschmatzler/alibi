@@ -56,6 +56,7 @@ compatScenario(
     const oldRow = (await (
       await control({ action: "row", clientId: clients[0].client_id })
     ).json()) as any;
+    expect(oldRow.id).toMatch(/^[a-zA-Z0-9]{32}$/);
     const r = await control({
       action: "rotate",
       body: { client_id: clients[0].client_id },

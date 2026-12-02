@@ -90,7 +90,7 @@ impl RateLimitStorage for SeaOrmRateLimitStorage {
             let now = chrono::Utc::now().timestamp_millis();
             let Some(observed) = observed else {
                 let inserted = entity::Entity::insert(entity::ActiveModel {
-                    id: Set(uuid::Uuid::new_v4().to_string()),
+                    id: Set(alibi_core::utils::id::generate_id(32)),
                     key: Set(key.to_owned()),
                     count: Set(crate::Number(1.0)),
                     last_request: Set(now),

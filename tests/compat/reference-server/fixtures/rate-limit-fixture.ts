@@ -220,14 +220,13 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
         return Response.json({ status: true });
       }
       if (url.pathname === "/__test/rate-database-state") {
-        // Quota records use different native primary-key layouts. Observe the
-        // actual shared quota contract, independently of adapter bookkeeping.
         const rows = await context.adapter.findMany({
           model: "rateLimit",
           sortBy: { field: "key", direction: "asc" },
         });
         return Response.json(
           rows.map((row: any) => ({
+            id: row.id,
             key: row.key,
             count: row.count,
             lastRequest: Number(row.lastRequest),
