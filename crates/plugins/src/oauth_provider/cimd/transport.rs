@@ -204,20 +204,35 @@ async fn lookup(
     port: u16,
     signal: &super::super::OAuthClientMetadataAbortSignal,
 ) -> AuthResult<Vec<SocketAddr>> {
-    let permit = DNS_LOOKUPS.try_acquire().map_err(|_| AuthError::Api {
+    lookup_with_limit(&DNS_LOOKUPS, signal, move || {
+        (hostname.as_str(), port)
+            .to_socket_addrs()
+            .map(|values| values.collect())
+    })
+    .await
+}
+
+async fn lookup_with_limit(
+    capacity: &'static Semaphore,
+    signal: &super::super::OAuthClientMetadataAbortSignal,
+    resolve: impl FnOnce() -> std::io::Result<Vec<SocketAddr>> + Send + 'static,
+) -> AuthResult<Vec<SocketAddr>> {
+    let permit = capacity.try_acquire().map_err(|_| AuthError::Api {
         status: 429,
         code: Some("ERR_CIMD_DNS_LOOKUP_LIMIT".into()),
         message: "metadata DNS lookup limit exceeded".into(),
     })?;
     let task = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        (hostname.as_str(), port)
-            .to_socket_addrs()
-            .map(|values| values.collect::<Vec<_>>())
+        resolve()
     });
     let addresses = tokio::select! {
         biased;
-        () = signal.cancelled() => return Err(AuthError::internal("metadata DNS lookup aborted")),
+        () = signal.cancelled() => return Err(AuthError::Api {
+            status: 503,
+            code: Some("ERR_CIMD_DNS_LOOKUP_ABORTED".into()),
+            message: "metadata DNS lookup aborted".into(),
+        }),
         result = task => result
             .map_err(|_| AuthError::internal("metadata DNS lookup failed"))?
             .map_err(|_| AuthError::internal("metadata DNS lookup failed"))?,
@@ -272,6 +287,73 @@ mod tests {
                 .unwrap_err();
             assert!(error.to_string().ends_with(message));
         }
+    }
+
+    #[tokio::test]
+    async fn abandoned_dns_lookups_hold_capacity_until_the_os_work_finishes() {
+        const LIMIT: usize = 16;
+        static TEST_CAPACITY: Semaphore = Semaphore::const_new(LIMIT);
+        let (ready, mut started) = tokio::sync::mpsc::unbounded_channel();
+        let mut aborts = Vec::new();
+        let mut releases = Vec::new();
+        let mut callers = Vec::new();
+        for _ in 0..LIMIT {
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let (signal, abort) = metadata_fetch_abort_signal();
+            let ready = ready.clone();
+            let caller = tokio::spawn(async move {
+                lookup_with_limit(&TEST_CAPACITY, &signal, move || {
+                    ready.send(()).unwrap();
+                    _ = wait.recv();
+                    Err(std::io::Error::other("the abandoned lookup failed"))
+                })
+                .await
+            });
+            aborts.push(abort);
+            releases.push(release);
+            callers.push(caller);
+        }
+        for _ in 0..LIMIT {
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(5), started.recv())
+                    .await
+                    .unwrap(),
+                Some(())
+            );
+        }
+        for abort in aborts {
+            abort.send(true).unwrap();
+        }
+        for caller in callers {
+            let failure = caller.await.unwrap().unwrap_err();
+            assert!(matches!(failure, AuthError::Api { code: Some(code), .. }
+                if code == "ERR_CIMD_DNS_LOOKUP_ABORTED"));
+        }
+        let (signal, _) = metadata_fetch_abort_signal();
+        let refused = lookup_with_limit(&TEST_CAPACITY, &signal, || {
+            panic!("a capacity refusal must not start another lookup");
+        })
+        .await
+        .unwrap_err();
+        assert!(matches!(refused, AuthError::Api { code: Some(code), .. }
+            if code == "ERR_CIMD_DNS_LOOKUP_LIMIT"));
+
+        drop(releases);
+        drop(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                TEST_CAPACITY.acquire_many(u32::try_from(LIMIT).unwrap()),
+            )
+            .await
+            .unwrap()
+            .unwrap(),
+        );
+        let addresses = lookup_with_limit(&TEST_CAPACITY, &signal, || {
+            Ok(vec!["8.8.8.8:443".parse().unwrap()])
+        })
+        .await
+        .unwrap();
+        assert_eq!(addresses, ["8.8.8.8:443".parse().unwrap()]);
     }
 
     #[test]
