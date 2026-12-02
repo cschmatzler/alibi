@@ -10,8 +10,8 @@ use alibi_core::{
 };
 use async_trait::async_trait;
 use sea_orm::{
-    ColumnTrait, EntityTrait, ExprTrait, Iterable, PaginatorTrait, QueryFilter, QuerySelect,
-    QueryTrait, Select, Set,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, ExprTrait, Iterable, PaginatorTrait,
+    QueryFilter, QuerySelect, QueryTrait, Select, Set, TransactionTrait,
 };
 #[async_trait]
 impl<S: AuthSchema> SsoProviderStore for SeaOrmStore<S>
@@ -47,7 +47,6 @@ where
         provider_id: &str,
         prepare: &alibi_core::store::SsoProviderUpdateWork,
     ) -> AuthResult<Option<SsoProvider>> {
-        use sea_orm::TransactionTrait;
         let tx = self.scoped_connection().begin().await.map_err(map_db_err)?;
         let outcome = async {
             let Some(row) = self.lock_sso_provider_with(&tx, id, provider_id).await? else {
@@ -72,7 +71,6 @@ where
         id: &str,
         provider_id: &str,
     ) -> AuthResult<bool> {
-        use sea_orm::TransactionTrait;
         let tx = self.scoped_connection().begin().await.map_err(map_db_err)?;
         let outcome = self.delete_sso_provider_with(&tx, id, provider_id).await;
         match outcome {
@@ -103,7 +101,9 @@ where
             true,
         )
         .await?;
-        let backend = self.scoped_connection().get_database_backend();
+        let connection = self.scoped_connection();
+        let backend = connection.get_database_backend();
+        let mysql_id = (backend == DbBackend::MySql).then(|| row.id.clone());
         let mut columns = Column::iter()
             .map(|column| sea_orm::sea_query::Alias::new(sea_orm::IdenStatic::as_str(&column)))
             .collect::<Vec<_>>();
@@ -131,11 +131,27 @@ where
         _ = query
             .into_table(Entity)
             .columns(columns)
-            .values_panic(values.into_iter().map(sea_orm::sea_query::Expr::value))
-            .returning(provider_returning(
-                &self.config.advanced.database.sso_provider_fields,
-                backend,
-            ));
+            .values_panic(values.into_iter().map(sea_orm::sea_query::Expr::value));
+        let fields = &self.config.advanced.database.sso_provider_fields;
+        if let Some(id) = mysql_id {
+            let tx = connection.begin().await.map_err(map_db_err)?;
+            _ = tx
+                .execute_raw(backend.build(&query))
+                .await
+                .map_err(map_db_err)?;
+            let row = provider_select(fields, backend)
+                .filter(Column::Id.eq(id))
+                .into_model::<ProviderRow>()
+                .one(&tx)
+                .await
+                .map_err(map_db_err)?
+                .ok_or_else(|| AuthError::internal("Provider was not inserted"))?
+                .project(fields)
+                .await?;
+            tx.commit().await.map_err(map_db_err)?;
+            return Ok(row);
+        }
+        _ = query.returning(provider_returning(fields, backend));
         Entity::find()
             .from_raw_sql(backend.build(&query))
             .into_model::<ProviderRow>()
@@ -190,6 +206,20 @@ where
         id: &str,
         provider_id: &str,
     ) -> AuthResult<Option<SsoProvider>> {
+        let fields = &self.config.advanced.database.sso_provider_fields;
+        let backend = connection.get_database_backend();
+        let query = provider_select(fields, backend)
+            .filter(Column::Id.eq(id))
+            .filter(Column::ProviderId.eq(provider_id));
+        if backend == DbBackend::MySql {
+            let row = query
+                .lock_exclusive()
+                .into_model::<ProviderRow>()
+                .one(connection)
+                .await
+                .map_err(map_db_err)?;
+            return project_row(row, fields).await;
+        }
         let locked = Entity::update_many()
             .col_expr(
                 Column::ProviderId,
@@ -203,18 +233,14 @@ where
         if locked.rows_affected == 0 {
             return Ok(None);
         }
-        let row: SsoProvider = provider_select(
-            &self.config.advanced.database.sso_provider_fields,
-            self.scoped_connection().get_database_backend(),
-        )
-        .filter(Column::Id.eq(id))
-        .into_model::<ProviderRow>()
-        .one(connection)
-        .await
-        .map_err(map_db_err)?
-        .ok_or_else(|| alibi_core::AuthError::not_found("Provider not found"))?
-        .project(&self.config.advanced.database.sso_provider_fields)
-        .await?;
+        let row: SsoProvider = query
+            .into_model::<ProviderRow>()
+            .one(connection)
+            .await
+            .map_err(map_db_err)?
+            .ok_or_else(|| AuthError::not_found("Provider not found"))?
+            .project(fields)
+            .await?;
         Ok(Some(row))
     }
     pub(super) async fn update_sso_provider_with<C: sea_orm::ConnectionTrait>(
@@ -268,10 +294,18 @@ where
         for (column, value) in bindings {
             _ = statement.value(sea_orm::sea_query::Alias::new(column), value);
         }
-        _ = statement.returning(provider_returning(
-            &self.config.advanced.database.sso_provider_fields,
-            backend,
-        ));
+        let fields = &self.config.advanced.database.sso_provider_fields;
+        if backend == DbBackend::MySql {
+            _ = query.exec(connection).await.map_err(map_db_err)?;
+            let row = provider_select(fields, backend)
+                .filter(Column::Id.eq(id))
+                .into_model::<ProviderRow>()
+                .one(connection)
+                .await
+                .map_err(map_db_err)?;
+            return project_row(row, fields).await;
+        }
+        _ = statement.returning(provider_returning(fields, backend));
         let row = Entity::find()
             .from_raw_sql(query.build(connection.get_database_backend()))
             .into_model::<ProviderRow>()
@@ -334,37 +368,49 @@ fn extra_projection(
     qualified: bool,
 ) -> sea_orm::sea_query::SimpleExpr {
     use alibi_core::store::{SsoFieldType, sso_field_column};
-    let postgres = backend == sea_orm::DbBackend::Postgres;
-    let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+    let quote = |name: &str| match backend {
+        DbBackend::MySql => format!("`{}`", name.replace('`', "``")),
+        _ => format!("\"{}\"", name.replace('"', "\"\"")),
+    };
     let mut args = Vec::new();
     for (name, field) in &fields.0 {
-        args.push(format!("'{}'", name.replace('\'', "''")));
+        if backend == DbBackend::MySql {
+            args.push("?".into());
+        } else {
+            args.push(format!("'{}'", name.replace('\'', "''")));
+        }
         let column = quote(sso_field_column(name, field));
         let column = if qualified {
-            format!("\"ssoProvider\".{column}")
+            format!("{}.{column}", quote("ssoProvider"))
         } else {
             column
         };
-        let value = if !postgres && SsoFieldType::from_config(field) == SsoFieldType::Boolean {
-            format!(
+        let value = match (backend, SsoFieldType::from_config(field)) {
+            (DbBackend::Sqlite, SsoFieldType::Boolean) => format!(
                 "json(CASE WHEN {column} IS NULL THEN 'null' WHEN {column} THEN 'true' ELSE 'false' END)"
-            )
-        } else if !postgres && SsoFieldType::from_config(field) == SsoFieldType::Json {
-            format!("json({column})")
-        } else {
-            column
+            ),
+            (DbBackend::Sqlite, SsoFieldType::Json) => format!("json({column})"),
+            (DbBackend::MySql, SsoFieldType::Boolean) => format!(
+                "CAST(CASE WHEN {column} IS NULL THEN 'null' WHEN {column} THEN 'true' ELSE 'false' END AS JSON)"
+            ),
+            (DbBackend::MySql, SsoFieldType::Json) => format!("CAST({column} AS JSON)"),
+            (DbBackend::MySql, SsoFieldType::Date) => format!(
+                "CONCAT(DATE_FORMAT({column}, '%Y-%m-%dT%H:%i:%s.'), LEFT(DATE_FORMAT({column}, '%f'), 3), 'Z')"
+            ),
+            _ => column,
         };
         args.push(value);
     }
-    sea_orm::sea_query::Expr::cust(format!(
-        "CAST({}({}) AS TEXT)",
-        if postgres {
-            "jsonb_build_object"
-        } else {
-            "json_object"
-        },
-        args.join(", ")
-    ))
+    let (function, projection_type) = match backend {
+        DbBackend::Postgres => ("jsonb_build_object", "TEXT"),
+        DbBackend::MySql => ("json_object", "CHAR"),
+        _ => ("json_object", "TEXT"),
+    };
+    let expression = format!("CAST({function}({}) AS {projection_type})", args.join(", "));
+    if backend == DbBackend::MySql {
+        return sea_orm::sea_query::Expr::cust_with_values(expression, fields.0.keys().cloned());
+    }
+    sea_orm::sea_query::Expr::cust(expression)
 }
 fn provider_select(
     fields: &alibi_core::field_policy::SessionFields,

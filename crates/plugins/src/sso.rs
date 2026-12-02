@@ -477,6 +477,25 @@ fn validate(input: Option<&JsValue>) -> AuthResult<JsValue> {
     }
     Ok(output)
 }
+fn validate_provider_mutation<S: AuthSchema>(
+    input: Option<&JsValue>,
+    ctx: &AuthContext<S>,
+    create: bool,
+) -> AuthResult<JsValue> {
+    let mut output = if create {
+        validate(input)?
+    } else {
+        provider_update::validate_update(input)?
+    };
+    additional_fields::validate_and_copy(
+        &ctx.config.advanced.database.sso_provider_fields,
+        input,
+        &mut output,
+        create,
+    )?;
+    Ok(output)
+}
+
 #[async_trait]
 impl<S: AuthSchema> AuthPlugin<S> for SsoPlugin {
     fn name(&self) -> &'static str {
@@ -707,16 +726,7 @@ impl<S: AuthSchema> AuthPlugin<S> for SsoPlugin {
         }
         if call.operation_id() == "updateSSOProvider" {
             return Ok(EndpointInput {
-                body: Some({
-                    let mut output = provider_update::validate_update(call.body())?;
-                    additional_fields::validate_and_copy(
-                        &ctx.config.advanced.database.sso_provider_fields,
-                        call.body(),
-                        &mut output,
-                        false,
-                    )?;
-                    output
-                }),
+                body: Some(validate_provider_mutation(call.body(), ctx, false)?),
                 query: call.query().cloned(),
             });
         }
@@ -745,16 +755,7 @@ impl<S: AuthSchema> AuthPlugin<S> for SsoPlugin {
             });
         }
         Ok(EndpointInput {
-            body: Some({
-                let mut output = validate(call.body())?;
-                additional_fields::validate_and_copy(
-                    &ctx.config.advanced.database.sso_provider_fields,
-                    call.body(),
-                    &mut output,
-                    true,
-                )?;
-                output
-            }),
+            body: Some(validate_provider_mutation(call.body(), ctx, true)?),
             query: call.query().cloned(),
         })
     }
@@ -1083,9 +1084,13 @@ impl<S: AuthSchema> AuthPlugin<S> for SsoPlugin {
                     .map_err(|_| super::endpoint::validation("Invalid JSON"))?,
             )?;
             return Ok(Some(
-                self.update(&provider_update::validate_update(Some(&input))?, req, ctx)
-                    .await?
-                    .to_response()?,
+                self.update(
+                    &validate_provider_mutation(Some(&input), ctx, false)?,
+                    req,
+                    ctx,
+                )
+                .await?
+                .to_response()?,
             ));
         }
         if req.path() == "/sso/delete-provider" && *req.method() == HttpMethod::Post {
@@ -1118,9 +1123,13 @@ impl<S: AuthSchema> AuthPlugin<S> for SsoPlugin {
                 .map_err(|_| super::endpoint::validation("Invalid JSON"))?,
         )?;
         Ok(Some(
-            self.register(&validate(Some(&input))?, req, ctx)
-                .await?
-                .to_response()?,
+            self.register(
+                &validate_provider_mutation(Some(&input), ctx, true)?,
+                req,
+                ctx,
+            )
+            .await?
+            .to_response()?,
         ))
     }
 }

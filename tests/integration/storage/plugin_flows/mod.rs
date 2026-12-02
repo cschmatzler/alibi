@@ -60,6 +60,8 @@ mod mysql_invitations;
 mod mysql_oauth_document;
 #[cfg(feature = "seaorm-mysql")]
 mod mysql_admin_pages;
+#[cfg(feature = "seaorm-mysql")]
+mod mysql_sso;
 mod organization_metadata_phases;
 mod passkey_presence;
 mod passkey_query;
