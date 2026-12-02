@@ -160,6 +160,11 @@ enum Signature {
     IgnoredKeyImportError,
 }
 
+enum ClaimValidation {
+    Valid,
+    InvalidOption(&'static str),
+}
+
 impl TokenVerifier {
     pub(super) fn new(options: McpVerificationOptions) -> AuthResult<Self> {
         let http = reqwest::Client::builder()
@@ -225,7 +230,11 @@ impl TokenVerifier {
                 && introspected.get("aud").is_none_or(|aud| {
                     !alibi_core::utils::json::JsValue::from(aud.clone()).is_truthy()
                 });
-            self.validate_claims(&introspected, skip_audience)?;
+            if let ClaimValidation::InvalidOption(message) =
+                self.validate_claims(&introspected, skip_audience)?
+            {
+                return Err(AuthError::internal(message).into());
+            }
             claims = Some(introspected);
         }
         claims.ok_or_else(|| McpHandlerError::invalid_token("no token payload"))
@@ -278,7 +287,7 @@ impl TokenVerifier {
                 .get("typ")
                 .and_then(Value::as_str)
                 .is_none_or(|present| {
-                    !normalized_type(present).eq_ignore_ascii_case(normalized_type(typ))
+                    normalized_type(present) != normalized_type(typ)
                 })
         }) {
             return Err(invalid());
@@ -287,7 +296,9 @@ impl TokenVerifier {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Map<String, Value>>(&bytes).ok())
             .ok_or_else(invalid)?;
-        self.validate_claims(&claims, false)?;
+        if let ClaimValidation::InvalidOption(_) = self.validate_claims(&claims, false)? {
+            return Ok(None);
+        }
         if let Some(azp) = claims
             .get("azp")
             .filter(|value| alibi_core::utils::json::JsValue::from((*value).clone()).is_truthy())
@@ -302,7 +313,7 @@ impl TokenVerifier {
         &self,
         claims: &Map<String, Value>,
         skip_audience: bool,
-    ) -> Result<(), McpHandlerError> {
+    ) -> Result<ClaimValidation, McpHandlerError> {
         let invalid = || McpHandlerError::invalid_token("invalid access token");
         let options = &self.options.jwt;
         let audience = &self.options.audience;
@@ -313,6 +324,7 @@ impl TokenVerifier {
         });
         if claims.get("iss").and_then(Value::as_str) != Some(self.options.issuer.as_str())
             || (!skip_audience && !matches_audience)
+            || options.maximum_token_age_seconds.is_some() && !claims.contains_key("iat")
             || options
                 .required_claims
                 .iter()
@@ -323,6 +335,10 @@ impl TokenVerifier {
                 .is_some_and(|subject| claims.get("sub").and_then(Value::as_str) != Some(subject))
         {
             return Err(invalid());
+        }
+        let tolerance = options.clock_tolerance_seconds;
+        if !tolerance.is_finite() {
+            return Ok(ClaimValidation::InvalidOption("Invalid clockTolerance option"));
         }
         for claim in ["iat", "nbf", "exp"] {
             if claims.get(claim).is_some_and(|value| !value.is_number()) {
@@ -335,7 +351,6 @@ impl TokenVerifier {
             .timestamp()
             .to_f64()
             .ok_or_else(|| AuthError::internal("invalid token verification time"))?;
-        let tolerance = options.clock_tolerance_seconds;
         if claims
             .get("nbf")
             .and_then(Value::as_f64)
@@ -352,6 +367,9 @@ impl TokenVerifier {
             return Err(expired());
         }
         if let Some(maximum_age) = options.maximum_token_age_seconds {
+            if !maximum_age.is_finite() {
+                return Ok(ClaimValidation::InvalidOption("Invalid maxTokenAge option"));
+            }
             let age = now
                 - claims
                     .get("iat")
@@ -364,7 +382,7 @@ impl TokenVerifier {
                 return Err(invalid());
             }
         }
-        Ok(())
+        Ok(ClaimValidation::Valid)
     }
 
     async fn verify_signature(
@@ -581,15 +599,12 @@ fn compact_parts(token: &str) -> Option<(Map<String, Value>, &str, &str, &str)> 
     Some((header, signed, raw_claims, signature))
 }
 
-fn normalized_type(value: &str) -> &str {
-    let prefix_length = "application/".len();
-    if value
-        .get(..prefix_length)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("application/"))
-    {
-        value.get(prefix_length..).unwrap_or_default()
-    } else {
+fn normalized_type(value: &str) -> String {
+    let value = value.to_lowercase();
+    if value.contains('/') {
         value
+    } else {
+        format!("application/{value}")
     }
 }
 

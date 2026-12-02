@@ -1,4 +1,4 @@
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 import { expect } from "vitest";
 
 import { assertExactJsonModel } from "../../../support/assurance/exact-json";
@@ -144,3 +144,148 @@ compatScenario("MCP retries expired JWKS and bounds its stale-key fallback", asy
     },
   );
 });
+
+compatScenario(
+  "MCP JWT options preserve claim presence, media types, and NumericDate validation order",
+  async (ctx) => {
+    const now = 1_800_000_000;
+    const issuer = "https://issuer.fixture.test/mcp";
+    const audience = "https://mcp.fixture.test/mcp/";
+    const invalid = "invalid access token";
+    const expired = "token expired";
+    const noPayload = "no token payload";
+    const { publicKey, privateKey } = await generateKeyPair("EdDSA", { extractable: true });
+    const key = { ...(await exportJWK(publicKey)), kid: "fixture" };
+    const claims: JWTPayload = {
+      iss: issuer,
+      aud: audience,
+      sub: "member",
+      azp: "fixture-client",
+      present: null,
+      iat: now - 10,
+      exp: now + 60,
+    };
+    const cases: {
+      mode: string;
+      expected: string | null;
+      patch?: JWTPayload;
+      policy?: string;
+      typ?: string | null;
+    }[] = [
+      { mode: "valid-null-required-claim", expected: null },
+      { mode: "missing-required-claim", patch: { present: undefined }, expected: invalid },
+      {
+        mode: "missing-required-iat-before-expiry",
+        patch: { iat: undefined, exp: now - 60 },
+        expected: invalid,
+      },
+      { mode: "iat-type", patch: { iat: "1800000000" as unknown as number }, expected: invalid },
+      { mode: "wrong-subject", patch: { sub: "other-member" }, expected: invalid },
+      { mode: "wrong-issuer", patch: { iss: "https://other.fixture.test" }, expected: invalid },
+      { mode: "wrong-audience", patch: { aud: "https://other.fixture.test" }, expected: invalid },
+      {
+        mode: "audience-list",
+        patch: { aud: ["https://other.fixture.test", audience] },
+        expected: null,
+      },
+      { mode: "absent-type", typ: null, expected: invalid },
+      { mode: "qualified-type", typ: "Application/AT+JWT", expected: null },
+      { mode: "media-type", policy: "media-type", typ: "EXAMPLE/A", expected: null },
+      {
+        mode: "media-type-with-extra-prefix",
+        policy: "media-type",
+        typ: "application/example/a",
+        expected: invalid,
+      },
+      {
+        mode: "future-iat-without-maximum-age",
+        policy: "without-age",
+        patch: { iat: now + 100 },
+        expected: null,
+      },
+      { mode: "nonfinite-tolerance", policy: "nonfinite-tolerance", expected: noPayload },
+      {
+        mode: "tolerance-option-before-expiry",
+        policy: "nonfinite-tolerance",
+        patch: { exp: now - 60 },
+        expected: noPayload,
+      },
+      { mode: "nonfinite-age", policy: "nonfinite-age", expected: noPayload },
+      {
+        mode: "expiry-before-maximum-age-option",
+        policy: "nonfinite-age",
+        patch: { exp: now - 60 },
+        expected: expired,
+      },
+      { mode: "algorithm-disallowed", policy: "deny-algorithm", expected: invalid },
+      {
+        mode: "negative-tolerance-at-iat-boundary",
+        policy: "negative-tolerance",
+        patch: { iat: now - 2 },
+        expected: null,
+      },
+      {
+        mode: "negative-tolerance-after-iat-boundary",
+        policy: "negative-tolerance",
+        patch: { iat: now - 1.99 },
+        expected: invalid,
+      },
+      {
+        mode: "negative-tolerance-at-expiry",
+        policy: "negative-tolerance",
+        patch: { exp: now + 2 },
+        expected: expired,
+      },
+    ];
+    for (const iat of [-65.25, -65, -64.75, 4.75, 5, 5.25]) {
+      for (const nbf of [undefined, 4.75, 5, 5.25]) {
+        for (const exp of [-5.25, -5, -4.75, 60]) {
+          const expected =
+            nbf !== undefined && nbf > 5
+              ? invalid
+              : exp <= -5 || iat < -65
+                ? expired
+                : iat > 5
+                  ? invalid
+                  : null;
+          cases.push({
+            mode: `clock-${iat}-${nbf ?? "absent"}-${exp}`,
+            patch: {
+              iat: now + iat,
+              nbf: nbf === undefined ? undefined : now + nbf,
+              exp: now + exp,
+            },
+            expected,
+          });
+        }
+      }
+    }
+    const input = await Promise.all(
+      cases.map(async ({ mode, policy = "standard", patch, typ = "at+jwt" }) => ({
+        mode,
+        policy,
+        token: await new SignJWT({ ...claims, ...patch })
+          .setProtectedHeader({ alg: "EdDSA", kid: "fixture", ...(typ === null ? {} : { typ }) })
+          .sign(privateKey),
+        key,
+      })),
+    );
+    return assertExactJsonModel(
+      cases.map(({ mode, expected }) => ({
+        mode,
+        status: expected ? 401 : 204,
+        invalid: expected !== null,
+        message: expected,
+      })),
+      async () => {
+        const response = await ctx.actor().fetch(`${ctx.baseURL}/api/auth/__test/mcp-jwt-options`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(input),
+        });
+        expect(response.status).toBe(200);
+        return response;
+      },
+    );
+  },
+);

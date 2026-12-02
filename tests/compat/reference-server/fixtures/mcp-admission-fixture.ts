@@ -2,7 +2,7 @@ import { createMcpProtectedRequestHandler, requireMcpAuth } from "@better-auth/m
 import type { betterAuth } from "better-auth";
 import { createInsufficientScopeError } from "better-auth/oauth2";
 import type { jwt } from "better-auth/plugins";
-import { errors } from "jose";
+import { errors, type JWTVerifyOptions } from "jose";
 
 const path = "/__test/mcp";
 const issuer = "https://issuer.fixture.test/mcp";
@@ -77,6 +77,21 @@ export function mcpAdmissionFixture(createAuth: () => McpAuth, baseURL: string) 
           await auth.api.getJwks(),
           request.url,
         );
+      case "/api/auth/__test/mcp-jwt-options": {
+        const cases = (await request.json()) as {
+          mode: string;
+          policy: string;
+          token: string;
+          key: object;
+        }[];
+        const result = [];
+        for (const { mode, policy, token, key } of cases) {
+          result.push(
+            await observeKeySelection(request.url, mode, token, [key], jwtOptions(policy)),
+          );
+        }
+        return Response.json(result);
+      }
       case `${path}/local`:
         return local(request);
       case `${path}/remote`:
@@ -181,9 +196,52 @@ async function keySelection(signed: { token: string }, jwks: { keys: object[] },
   return Response.json(result);
 }
 
-async function observeKeySelection(url: string, mode: string, token: string, keys: object[]) {
+function jwtOptions(policy: string): JWTVerifyOptions {
+  const options: JWTVerifyOptions = {
+    currentDate: new Date(1_800_000_000_000),
+    requiredClaims: ["present"],
+    subject: "member",
+    algorithms: ["EdDSA"],
+    typ: "at+jwt",
+    clockTolerance: 5,
+    maxTokenAge: 60,
+  };
+  switch (policy) {
+    case "standard":
+      break;
+    case "without-age":
+      delete options.maxTokenAge;
+      break;
+    case "media-type":
+      options.typ = "example/a";
+      break;
+    case "negative-tolerance":
+      options.clockTolerance = -2;
+      break;
+    case "nonfinite-tolerance":
+      options.clockTolerance = NaN;
+      break;
+    case "nonfinite-age":
+      options.maxTokenAge = Infinity;
+      break;
+    case "deny-algorithm":
+      options.algorithms = ["ES256"];
+      break;
+    default:
+      throw new Error(`Unknown JWT fixture policy ${policy}`);
+  }
+  return options;
+}
+
+async function observeKeySelection(
+  url: string,
+  mode: string,
+  token: string,
+  keys: object[],
+  jwtVerifyOptions?: JWTVerifyOptions,
+) {
   const handler = createMcpProtectedRequestHandler(
-    { issuer, audience, jwksFetch: async () => ({ keys }) },
+    { issuer, audience, jwtVerifyOptions, jwksFetch: async () => ({ keys }) },
     () => new Response(null, { status: 204 }),
   );
   try {

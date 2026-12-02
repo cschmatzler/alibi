@@ -2,7 +2,7 @@ use crate::TestSchema;
 use alibi::plugins::jwt::{JwtPlugin, JwtSignOptions};
 use alibi::plugins::oauth_provider::mcp::{
     McpAuthHandler, McpAuthOptions, McpHandlerError, McpIntrospection, McpJwksFetch,
-    McpRequestHandler, McpVerificationOptions,
+    McpJwtVerification, McpRequestHandler, McpVerificationOptions,
 };
 use alibi::{Alibi, AuthError, AuthRequest, AuthResponse, AuthResult, HttpMethod};
 use axum::{
@@ -99,6 +99,7 @@ pub(crate) fn router(auth: Arc<Alibi<TestSchema>>, jwt: JwtPlugin) -> AuthResult
     let selection_auth = auth.clone();
     let selection_jwt = jwt.clone();
     let presented_origin = origin.clone();
+    let options_origin = origin.clone();
     Ok(
         Router::new()
             .route(
@@ -111,6 +112,12 @@ pub(crate) fn router(auth: Arc<Alibi<TestSchema>>, jwt: JwtPlugin) -> AuthResult
                     render(key_selection(&selection_auth, &selection_jwt).await)
                 }).post(move |Json(cases): Json<Vec<PresentedKeyCase>>| async move {
                     render(presented_key_ids(&presented_origin, cases).await)
+                }),
+            )
+            .route(
+                "/api/auth/__test/mcp-jwt-options",
+                post(move |Json(cases): Json<Vec<PresentedJwtCase>>| async move {
+                    render(presented_jwt_options(&options_origin, cases).await)
                 }),
             )
             .route(
@@ -280,10 +287,70 @@ struct PresentedKeyCase {
     key: Value,
 }
 
+#[derive(serde::Deserialize)]
+struct PresentedJwtCase {
+    mode: String,
+    policy: String,
+    token: String,
+    key: Value,
+}
+
+fn jwt_options(policy: &str) -> AuthResult<McpJwtVerification> {
+    let mut options = McpJwtVerification {
+        current_date: chrono::DateTime::from_timestamp(1_800_000_000, 0),
+        required_claims: vec!["present".into()],
+        subject: Some("member".into()),
+        algorithms: Some(vec!["EdDSA".into()]),
+        typ: Some("at+jwt".into()),
+        clock_tolerance_seconds: 5.0,
+        maximum_token_age_seconds: Some(60.0),
+    };
+    match policy {
+        "standard" => {}
+        "without-age" => options.maximum_token_age_seconds = None,
+        "media-type" => options.typ = Some("example/a".into()),
+        "negative-tolerance" => options.clock_tolerance_seconds = -2.0,
+        "nonfinite-tolerance" => options.clock_tolerance_seconds = f64::NAN,
+        "nonfinite-age" => options.maximum_token_age_seconds = Some(f64::INFINITY),
+        "deny-algorithm" => options.algorithms = Some(vec!["ES256".into()]),
+        _ => return Err(AuthError::bad_request("Unknown JWT fixture policy")),
+    }
+    Ok(options)
+}
+
+async fn presented_jwt_options(
+    origin: &str,
+    cases: Vec<PresentedJwtCase>,
+) -> AuthResult<AuthResponse> {
+    let mut results = Vec::with_capacity(cases.len());
+    for case in cases {
+        results.push(
+            observe_key_selection(
+                origin,
+                &case.mode,
+                &case.token,
+                vec![case.key],
+                jwt_options(&case.policy)?,
+            )
+            .await?,
+        );
+    }
+    AuthResponse::json(200, &results).map_err(AuthError::from)
+}
+
 async fn presented_key_ids(origin: &str, cases: Vec<PresentedKeyCase>) -> AuthResult<AuthResponse> {
     let mut results = Vec::with_capacity(cases.len());
     for case in cases {
-        results.push(observe_key_selection(origin, &case.mode, &case.token, vec![case.key]).await?);
+        results.push(
+            observe_key_selection(
+                origin,
+                &case.mode,
+                &case.token,
+                vec![case.key],
+                McpJwtVerification::default(),
+            )
+            .await?,
+        );
     }
     AuthResponse::json(200, &results).map_err(AuthError::from)
 }
@@ -330,7 +397,14 @@ async fn key_selection(auth: &Alibi<TestSchema>, jwt: &JwtPlugin) -> AuthResult<
     let mut results = Vec::new();
     for (mode, keys) in cases {
         results.push(
-            observe_key_selection(&auth.context().config.base_url, mode, &token, keys).await?,
+            observe_key_selection(
+                &auth.context().config.base_url,
+                mode,
+                &token,
+                keys,
+                McpJwtVerification::default(),
+            )
+            .await?,
         );
     }
     AuthResponse::json(200, &results).map_err(AuthError::from)
@@ -341,6 +415,7 @@ async fn observe_key_selection(
     mode: &str,
     token: &str,
     keys: Vec<Value>,
+    jwt: McpJwtVerification,
 ) -> AuthResult<Value> {
     let url = url::Url::parse(&format!("{origin}/api/auth/__test/mcp-key-selection"))
         .map_err(|error| AuthError::internal(error.to_string()))?;
@@ -349,6 +424,7 @@ async fn observe_key_selection(
         .headers
         .insert("authorization".into(), format!("Bearer {token}"));
     let mut verification = McpVerificationOptions::new(ISSUER, AUDIENCE);
+    verification.jwt = jwt;
     verification.jwks_fetch = Some(Arc::new(FixtureKeys(keys)));
     let handler = McpRequestHandler::new(verification, McpAuthOptions::default())?;
     let response = handler

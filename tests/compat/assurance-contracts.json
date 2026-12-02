@@ -16,6 +16,21 @@
   ],
   "contracts": [
     {
+      "id": "mcp-local-jwt-verification-options",
+      "claim": "MCP local verification honors the protected type, required claim presence, subject, algorithms, fixed verification time, clock tolerance and maximum age. It distinguishes expired tokens from ill-typed claims and invalid verification settings.",
+      "upstream": [
+        { "source": "git:packages/mcp/src/handler.ts", "kind": "option", "name": "McpProtectedRequestHandlerOptions.jwtVerifyOptions" },
+        { "source": "git:packages/mcp/src/handler.ts", "kind": "export", "name": "createMcpProtectedRequestHandler" },
+        { "source": "git:packages/core/src/oauth2/verify.ts", "kind": "export", "name": "verifyAccessTokenRequest" }
+      ],
+      "scenarios": ["MCP JWT options preserve claim presence, media types, and NumericDate validation order"],
+      "mutations": [
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:9544:9601",
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:9615:9649",
+        "npm:@better-auth/core/dist/oauth2/verify.mjs#negate-condition:11301:11309"
+      ]
+    },
+    {
       "id": "access-control-resource-connectors",
       "claim": "Roles preserve ordered resource diagnostics, deny empty action lists, and support independent AND and OR connectors for a resource's actions and for the complete request.",
       "upstream": [
