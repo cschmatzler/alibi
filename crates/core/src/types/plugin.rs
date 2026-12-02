@@ -112,7 +112,7 @@ pub struct UpdateTwoFactor {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Passkey {
     pub id: String,
-    #[serde(default)]
+    #[serde(default = "crate::utils::json::JsValue::undefined")]
     pub name: crate::utils::json::JsValue,
     #[serde(rename = "publicKey")]
     pub public_key: String,
@@ -125,11 +125,11 @@ pub struct Passkey {
     pub device_type: String,
     #[serde(rename = "backedUp")]
     pub backed_up: bool,
-    #[serde(default)]
+    #[serde(default = "crate::utils::json::JsValue::undefined")]
     pub transports: crate::utils::json::JsValue,
-    #[serde(default, rename = "createdAt")]
+    #[serde(default = "crate::utils::json::JsValue::undefined", rename = "createdAt")]
     pub created_at: crate::utils::json::JsValue,
-    #[serde(default)]
+    #[serde(default = "crate::utils::json::JsValue::undefined")]
     pub aaguid: crate::utils::json::JsValue,
 }
 

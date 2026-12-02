@@ -1,4 +1,5 @@
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
+import { passkey } from "@better-auth/passkey";
 import { Binary, MongoClient, ObjectId } from "mongodb";
 
 const mode = process.argv[2];
@@ -15,6 +16,7 @@ const eq = (field, value) => ({ field, value });
 
 async function observe() {
   const adapter = mongodbAdapter(db, { client, usePlural: true })({
+    plugins: [passkey()],
     experimental: { joins: true },
     advanced: { database: { ...(mode === "uuid" ? { generateId: "uuid" } : {}) } },
     user: { additionalFields: { uses: { type: "number", required: false } } },
@@ -64,6 +66,13 @@ async function observe() {
   const persisted = await adapter.findOne({ model: "user", where: [eq("id", id(1))] });
   const rawUser = await db.collection("users").findOne({ email: "Alice+dev@example.test" });
   const rawSession = await db.collection("sessions").findOne({ token: "first" });
+  const passkeyData = {
+    userId: id(1), credentialID: "mongo-credential", publicKey: "fixture-public", counter: 1,
+    deviceType: "singleDevice", backedUp: false, name: undefined, transports: null, aaguid: undefined,
+  };
+  const createdPasskey = await adapter.create({ model: "passkey", data: passkeyData });
+  const storedPasskey = await adapter.findOne({ model: "passkey", where: [eq("id", createdPasskey.id)] });
+  const optionalPasskeyFields = ({ name, transports, createdAt, aaguid }) => ({ name, transports, createdAt, aaguid });
   const wireId = (id) => id instanceof ObjectId ? "objectId" : id instanceof Binary && id.sub_type === 4 ? "uuid" : typeof id;
   const projectSession = (session) => ({
     id: session.id, token: session.token, userId: session.userId, expiresAt: time(session.expiresAt),
@@ -77,6 +86,10 @@ async function observe() {
     remaining: await adapter.count({ model: "session", where: [eq("userId", id(1))] }),
     rolledBack,
     persisted: { name: persisted.name, emailVerified: persisted.emailVerified, uses: persisted.uses },
+    passkey: {
+      created: optionalPasskeyFields(createdPasskey),
+      stored: optionalPasskeyFields(storedPasskey),
+    },
     wire: { id: wireId(rawUser._id), owner: wireId(rawSession.userId), date: time(rawSession.expiresAt) },
   };
 }

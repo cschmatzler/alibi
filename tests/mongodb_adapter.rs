@@ -50,6 +50,9 @@ use tracing::{
 };
 use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
+#[path = "mongodb_adapter/transaction.rs"]
+mod transaction;
+
 fn disposable_database(client: &Client) -> Database {
     client.database(&format!(
         "alibi_{}",
@@ -76,7 +79,7 @@ async fn mongodb_model_operations_match_the_published_adapter()
                     use_plural: true,
                     ..Default::default()
                 },
-                MongoModel::auth_defaults(),
+                MongoModel::auth_defaults().into_iter().chain(MongoModel::security_plugin_defaults()),
             )?;
             let got = observe_mongo_model_operations(&adapter, id_type).await?;
             let expected = tokio::process::Command::new("node")
@@ -248,7 +251,7 @@ async fn observe_mongo_model_operations(
         .find_one(doc! { "token": "first" })
         .await?
         .unwrap();
-    let wire_id = |id| match id {
+    let wire_id = |id: Option<&Bson>| match id {
         Some(Bson::ObjectId(_)) => "objectId",
         Some(Bson::Binary(binary))
             if binary.subtype == alibi::mongodb::driver::bson::spec::BinarySubtype::Uuid =>
@@ -274,6 +277,25 @@ async fn observe_mongo_model_operations(
         .iter()
         .map(|row| session(row.as_document().ok_or("invalid joined session")?))
         .collect::<Result<Vec<_>, _>>()?;
+    let passkey = adapter.create_passkey(CreatePasskey {
+        user_id: id(1),
+        credential_id: "mongo-credential".into(),
+        public_key: "fixture-public".into(),
+        counter: 1,
+        device_type: "singleDevice".into(),
+        backed_up: false,
+        name: JsValue::Undefined,
+        transports: JsValue::Null,
+        created_at: JsValue::Undefined,
+        aaguid: JsValue::Undefined,
+    }).await?;
+    let stored_passkey = adapter.get_passkey_by_id(&passkey.id).await?.ok_or("Missing stored passkey")?;
+    let optional_passkey_fields = |passkey: &alibi::Passkey| -> Result<_, serde_json::Error> {
+        let value = serde_json::to_value(passkey)?;
+        Ok(["name", "transports", "createdAt", "aaguid"].into_iter()
+            .filter_map(|field| value.get(field).map(|value| (field.to_owned(), value.clone())))
+            .collect::<serde_json::Map<_, _>>())
+    };
     Ok(json!({
         "users": users, "joined": joined, "won": won, "consumed": session(&consumed)?,
         "missing": missing, "remaining": remaining,
@@ -281,6 +303,10 @@ async fn observe_mongo_model_operations(
         "persisted": {
             "name": persisted.get_str("name")?, "emailVerified": persisted.get_bool("emailVerified")?,
             "uses": persisted.get_i32("uses")?,
+        },
+        "passkey": {
+            "created": optional_passkey_fields(&passkey)?,
+            "stored": optional_passkey_fields(&stored_passkey)?,
         },
         "wire": {
             "id": wire_id(raw_user.get("_id")), "owner": wire_id(raw_session.get("userId")),

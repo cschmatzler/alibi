@@ -96,6 +96,10 @@ impl FromJsValue for JsValue {
 }
 
 impl JsValue {
+    pub(crate) const fn undefined() -> Self {
+        Self::Undefined
+    }
+
     /// JavaScript String coercion used by trusted endpoint ID schemas.
     /// # Errors
     /// Returns an error when an own toString value prevents object coercion.

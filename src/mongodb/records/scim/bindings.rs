@@ -107,7 +107,7 @@ impl MongoOperations<'_> {
         binding: ScimConnectionBinding,
     ) -> AuthResult<Option<ScimConnectionBinding>> {
         let now = Utc::now();
-        let lease = uuid::Uuid::new_v4().simple().to_string();
+        let lease = ::mongodb::bson::Uuid::new().to_string().replace('-', "");
         self.increment_one(
             MODEL,
             &[

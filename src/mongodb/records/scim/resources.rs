@@ -79,7 +79,7 @@ impl MongoOperations<'_> {
         if count == 0 {
             return Ok((total, Vec::new()));
         }
-        let page_number = |number| {
+        let page_number = |number: i64| {
             usize::try_from(number)
                 .map(|value| FindManyLimit::Integer(value).as_number())
                 .map_err(|error| AuthError::internal(error.to_string()))

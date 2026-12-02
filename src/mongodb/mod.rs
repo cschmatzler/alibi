@@ -11,6 +11,7 @@ mod records;
 
 pub use ::mongodb as driver;
 use ::mongodb::bson::{Bson, Document, doc, oid::ObjectId};
+use ::mongodb::error::{ErrorKind, RETRYABLE_WRITE_ERROR};
 use ::mongodb::options::ReturnDocument;
 use ::mongodb::{ClientSession, Collection, Database};
 use futures_util::{
@@ -44,6 +45,28 @@ pub enum MongoError {
 }
 
 pub type MongoResult<T> = Result<T, MongoError>;
+
+async fn release_failed_commit(session: &ClientSession) {
+    // The Rust driver marks the transaction committed before sending its commit
+    // command. It then rejects a local abort and does not expose the transaction
+    // number needed for a raw abort. This session belongs solely to the failed
+    // callback, so ending its server-side work also releases any open transaction.
+    let admin = session.client().database("admin");
+    let command = doc! { "killSessions": [session.id().clone()] };
+    for attempt in 0..2 {
+        match admin.run_command(command.clone()).await {
+            Ok(_) => return,
+            Err(error)
+                if attempt == 0
+                    && (error.contains_label(RETRYABLE_WRITE_ERROR)
+                        || matches!(error.kind.as_ref(), ErrorKind::Io(_))) => {}
+            Err(error) => {
+                tracing::warn!(%error, "Failed to release MongoDB work after an unsuccessful commit");
+                return;
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct MongoOptions {
@@ -213,25 +236,32 @@ impl MongoAdapter {
         }
         self.initialize_indexes().await?;
         let mut session = self.database.client().start_session().await?;
-        session
+        let mut commit_attempted = false;
+        let result = session
             .start_transaction()
-            .and_run((self, callback), |session, (adapter, callback)| {
-                Box::pin(async move {
-                    callback(adapter.in_session(session))
-                        .await
-                        .map_err(|error| match error {
+            .and_run(
+                (self, callback, &mut commit_attempted),
+                |session, (adapter, callback, commit_attempted)| {
+                    Box::pin(async move {
+                        let result = callback(adapter.in_session(session)).await;
+                        **commit_attempted = result.is_ok();
+                        result.map_err(|error| match error {
                             MongoError::Driver(error) => error,
                             other => ::mongodb::error::Error::custom(other),
                         })
-                })
-            })
-            .await
-            .map_err(|error| {
-                error
-                    .get_custom::<MongoError>()
-                    .cloned()
-                    .unwrap_or(MongoError::Driver(error))
-            })
+                    })
+                },
+            )
+            .await;
+        if result.is_err() && commit_attempted {
+            release_failed_commit(&session).await;
+        }
+        result.map_err(|error| {
+            error
+                .get_custom::<MongoError>()
+                .cloned()
+                .unwrap_or(MongoError::Driver(error))
+        })
     }
 
     fn model(&self, name: &str) -> MongoResult<&RegisteredModel> {

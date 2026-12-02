@@ -83,7 +83,7 @@ impl<T: AuthInvitation> From<&T> for InvitationView {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct PasskeyView {
     pub id: String,
-    #[serde(default)]
+    #[serde(default = "crate::utils::json::JsValue::undefined")]
     pub name: crate::utils::json::JsValue,
     #[serde(rename = "credentialID")]
     pub credential_id: String,
@@ -96,11 +96,11 @@ pub struct PasskeyView {
     pub device_type: String,
     #[serde(rename = "backedUp")]
     pub backed_up: bool,
-    #[serde(default)]
+    #[serde(default = "crate::utils::json::JsValue::undefined")]
     pub transports: crate::utils::json::JsValue,
-    #[serde(default, rename = "createdAt")]
+    #[serde(default = "crate::utils::json::JsValue::undefined", rename = "createdAt")]
     pub created_at: crate::utils::json::JsValue,
-    #[serde(default)]
+    #[serde(default = "crate::utils::json::JsValue::undefined")]
     pub aaguid: crate::utils::json::JsValue,
 }
 

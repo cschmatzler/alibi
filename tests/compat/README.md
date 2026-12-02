@@ -448,7 +448,17 @@ before running the native cases. The published adapter probe uses the same
 replica set and gets a separate database for each ID mode.
 
 ```bash
-devenv shell -- cargo test --features mongodb --test mongodb_adapter -- --ignored
+devenv shell -- cargo test --features mongodb --test mongodb_adapter -- \
+  --ignored --skip mongodb_commit_recovery_matches_the_published_adapter
+```
+
+The commit recovery probe injects command failures on an isolated replica set
+started with `enableTestCommands=1`. Set `ALIBI_MONGO_FAILPOINT_URL` to that
+replica set and run the probe with the same pinned reference dependencies.
+
+```bash
+devenv shell -- cargo test --features mongodb --test mongodb_adapter \
+  mongodb_commit_recovery_matches_the_published_adapter -- --ignored
 ```
 
 The standalone framework probes install their own pinned host dependencies.

@@ -1,5 +1,7 @@
 use super::{MongoAccount, MongoSchema, server_failure, sessions, to_bson, users};
-use crate::mongodb::{MongoAdapter, MongoError, MongoOperations, MongoPredicate};
+use crate::mongodb::{
+    MongoAdapter, MongoError, MongoOperations, MongoPredicate, release_failed_commit,
+};
 use ::mongodb::{ClientSession, error::UNKNOWN_TRANSACTION_COMMIT_RESULT};
 use alibi_core::config::FindManyLimit;
 use alibi_core::field_policy::FieldValues;
@@ -22,9 +24,9 @@ use alibi_core::verification::{
     VerificationCreation, VerificationPublication, VerificationSnapshot,
 };
 use alibi_core::{
-    AuthContext, AuthResult, CreateAccount, CreateJwk, CreateMember, CreatePasskey, CreateSession,
-    CreateUser, CreateVerification, CreateWalletAddress, Jwk, Member, Passkey, SessionView,
-    UpdateAccount, UpdateUser, UserView, VerificationView, WalletAddress,
+    AuthContext, AuthError, AuthResult, CreateAccount, CreateJwk, CreateMember, CreatePasskey,
+    CreateSession, CreateUser, CreateVerification, CreateWalletAddress, Jwk, Member, Passkey,
+    SessionView, UpdateAccount, UpdateUser, UserView, VerificationView, WalletAddress,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -125,7 +127,10 @@ pub(super) async fn finish_typed_session<T, E: From<AuthError>>(
     };
     match result {
         Ok(result) => {
-            commit(session, started).await?;
+            if let Err(error) = commit(session, started).await {
+                release_failed_commit(session).await;
+                return Err(error.into());
+            }
             Ok(result)
         }
         Err(error) => {
