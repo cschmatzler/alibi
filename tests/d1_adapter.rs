@@ -267,18 +267,29 @@ async fn cloudflare_d1_guards_combined_usage_and_batches_stripe_schema()
             .check_schema(vec![
                 ExpectedTable {
                     name: "user".into(),
-                    columns: ["id", "name", "email", "emailVerified", "createdAt", "updatedAt", "stripeCustomerId"]
-                        .map(str::to_owned).to_vec(),
+                    columns: [
+                        "id",
+                        "name",
+                        "email",
+                        "emailVerified",
+                        "createdAt",
+                        "updatedAt",
+                        "stripeCustomerId",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec(),
                 },
                 ExpectedTable {
                     name: "organization".into(),
                     columns: ["id", "name", "slug", "createdAt", "stripeCustomerId"]
-                        .map(str::to_owned).to_vec(),
+                        .map(str::to_owned)
+                        .to_vec(),
                 },
                 ExpectedTable {
                     name: "subscription".into(),
                     columns: ["id", "plan", "referenceId", "status", "stripeScheduleId"]
-                        .map(str::to_owned).to_vec(),
+                        .map(str::to_owned)
+                        .to_vec(),
                 },
             ])
             .await?;
@@ -339,11 +350,11 @@ async fn cloudflare_d1_guards_combined_usage_and_batches_stripe_schema()
 #[ignore = "requires pinned dependencies in tests/compat/fixtures/d1-host"]
 async fn cloudflare_d1_batches_team_admission_and_release() -> Result<(), Box<dyn std::error::Error>>
 {
+    use alibi::AuthConfig;
     use alibi::sqlx::{
         SqlxPool, SqlxStore, store::__private_test_support::bundled_schema::BundledSchema,
     };
     use alibi::store::{SchemaMigrator, TeamStore};
-    use alibi::AuthConfig;
     use alibi::types::AddTeamMemberResult;
     use std::sync::Arc;
 
@@ -441,12 +452,21 @@ async fn cloudflare_d1_bundled_and_mapped_migrations_converge()
                 ExpectedTable {
                     name: "factor_records".into(),
                     columns: ["id", "secret", "userId", "backup_values"]
-                        .map(str::to_owned).to_vec(),
+                        .map(str::to_owned)
+                        .to_vec(),
                 },
                 ExpectedTable {
                     name: "provider_records".into(),
-                    columns: ["id", "issuer", "userId", "providerId", "provider_domain", "tenant_hint"]
-                        .map(str::to_owned).to_vec(),
+                    columns: [
+                        "id",
+                        "issuer",
+                        "userId",
+                        "providerId",
+                        "provider_domain",
+                        "tenant_hint",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec(),
                 },
             ])
             .await?;

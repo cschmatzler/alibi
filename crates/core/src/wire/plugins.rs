@@ -98,7 +98,10 @@ pub struct PasskeyView {
     pub backed_up: bool,
     #[serde(default = "crate::utils::json::JsValue::undefined")]
     pub transports: crate::utils::json::JsValue,
-    #[serde(default = "crate::utils::json::JsValue::undefined", rename = "createdAt")]
+    #[serde(
+        default = "crate::utils::json::JsValue::undefined",
+        rename = "createdAt"
+    )]
     pub created_at: crate::utils::json::JsValue,
     #[serde(default = "crate::utils::json::JsValue::undefined")]
     pub aaguid: crate::utils::json::JsValue,

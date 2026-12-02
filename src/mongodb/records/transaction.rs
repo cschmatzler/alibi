@@ -192,7 +192,12 @@ impl TransactionStore<MongoSchema> for MongoAdapter {
                 Ok(result)
             }
             Err(error) => {
-                if !native && let Err(callback) = after_commit.into_inner().publish(AfterCommitErrorPolicy::Report).await {
+                if !native
+                    && let Err(callback) = after_commit
+                        .into_inner()
+                        .publish(AfterCommitErrorPolicy::Report)
+                        .await
+                {
                     tracing::error!(%callback, "Failed to publish completed MongoDB writes");
                 }
                 Err(error)

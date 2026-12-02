@@ -79,7 +79,9 @@ async fn mongodb_model_operations_match_the_published_adapter()
                     use_plural: true,
                     ..Default::default()
                 },
-                MongoModel::auth_defaults().into_iter().chain(MongoModel::security_plugin_defaults()),
+                MongoModel::auth_defaults()
+                    .into_iter()
+                    .chain(MongoModel::security_plugin_defaults()),
             )?;
             let got = observe_mongo_model_operations(&adapter, id_type).await?;
             let expected = tokio::process::Command::new("node")
@@ -277,23 +279,33 @@ async fn observe_mongo_model_operations(
         .iter()
         .map(|row| session(row.as_document().ok_or("invalid joined session")?))
         .collect::<Result<Vec<_>, _>>()?;
-    let passkey = adapter.create_passkey(CreatePasskey {
-        user_id: id(1),
-        credential_id: "mongo-credential".into(),
-        public_key: "fixture-public".into(),
-        counter: 1,
-        device_type: "singleDevice".into(),
-        backed_up: false,
-        name: JsValue::Undefined,
-        transports: JsValue::Null,
-        created_at: JsValue::Undefined,
-        aaguid: JsValue::Undefined,
-    }).await?;
-    let stored_passkey = adapter.get_passkey_by_id(&passkey.id).await?.ok_or("Missing stored passkey")?;
+    let passkey = adapter
+        .create_passkey(CreatePasskey {
+            user_id: id(1),
+            credential_id: "mongo-credential".into(),
+            public_key: "fixture-public".into(),
+            counter: 1,
+            device_type: "singleDevice".into(),
+            backed_up: false,
+            name: JsValue::Undefined,
+            transports: JsValue::Null,
+            created_at: JsValue::Undefined,
+            aaguid: JsValue::Undefined,
+        })
+        .await?;
+    let stored_passkey = adapter
+        .get_passkey_by_id(&passkey.id)
+        .await?
+        .ok_or("Missing stored passkey")?;
     let optional_passkey_fields = |passkey: &alibi::Passkey| -> Result<_, serde_json::Error> {
         let value = serde_json::to_value(passkey)?;
-        Ok(["name", "transports", "createdAt", "aaguid"].into_iter()
-            .filter_map(|field| value.get(field).map(|value| (field.to_owned(), value.clone())))
+        Ok(["name", "transports", "createdAt", "aaguid"]
+            .into_iter()
+            .filter_map(|field| {
+                value
+                    .get(field)
+                    .map(|value| (field.to_owned(), value.clone()))
+            })
             .collect::<serde_json::Map<_, _>>())
     };
     Ok(json!({
