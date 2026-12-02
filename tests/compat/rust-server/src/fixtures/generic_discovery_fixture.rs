@@ -121,6 +121,10 @@ pub(crate) async fn router(
         "failed",
         "fallback",
         "invalid-issuer",
+        "numeric-issuer",
+        "object-issuer",
+        "zero-issuer",
+        "empty-discovery",
         "invalid-jwks",
         "required",
         "oidc",
@@ -136,7 +140,11 @@ pub(crate) async fn router(
         let path = format!("/__test/profiles/generic-discovery-{mode}/api/auth");
         let settings = config.clone().base_path(&path);
         let mut generic = GenericOAuthConfig::new("discovery-client", "discovery-secret");
-        generic.discovery_url = Some(format!("{}/metadata/{mode}", fixture.base));
+        generic.discovery_url = Some(if mode == "empty-discovery" {
+            String::new()
+        } else {
+            format!("{}/metadata/{mode}", fixture.base)
+        });
         generic.discovery_headers = vec![("x-discovery".into(), "configured-header".into())];
         generic.authorization_headers = vec![("x-grant".into(), "configured-grant".into())];
         if ["override", "fallback", "invalid-issuer"].contains(&mode) {
@@ -302,8 +310,15 @@ async fn metadata(
         );
     }
     let mut document = json!({"authorization_endpoint":"https://discovered.example.invalid/authorize","token_endpoint":format!("{}/token/discovered",f.base),"userinfo_endpoint":format!("{}/user/discovered",f.base),"end_session_endpoint":"https://discovered.example.invalid/logout"});
-    if mode == "invalid-issuer" {
-        document["issuer"] = json!("not a url");
+    let issuer = match mode.as_str() {
+        "invalid-issuer" => Some(json!("not a url")),
+        "numeric-issuer" => Some(json!(123)),
+        "object-issuer" => Some(json!({"value":"https://issuer.example.invalid"})),
+        "zero-issuer" => Some(json!(0)),
+        _ => None,
+    };
+    if let Some(issuer) = issuer {
+        document["issuer"] = issuer;
     }
     if mode == "invalid-jwks" {
         document["issuer"] = json!("https://issuer.example.invalid");

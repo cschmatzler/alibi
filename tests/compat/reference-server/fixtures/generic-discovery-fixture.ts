@@ -44,6 +44,11 @@ export async function genericDiscoveryFixture(base: BetterAuthOptions) {
           userinfo_endpoint: `${transport.url}user/discovered`,
           end_session_endpoint: "https://discovered.example.invalid/logout",
           ...(mode === "invalid-issuer" ? { issuer: "not a url" } : {}),
+          ...(mode === "numeric-issuer" ? { issuer: 123 } : {}),
+          ...(mode === "object-issuer"
+            ? { issuer: { value: "https://issuer.example.invalid" } }
+            : {}),
+          ...(mode === "zero-issuer" ? { issuer: 0 } : {}),
           ...(mode === "invalid-jwks"
             ? { issuer: "https://issuer.example.invalid", jwks_uri: "http://[bad" }
             : {}),
@@ -103,6 +108,10 @@ export async function genericDiscoveryFixture(base: BetterAuthOptions) {
     "failed",
     "fallback",
     "invalid-issuer",
+    "numeric-issuer",
+    "object-issuer",
+    "zero-issuer",
+    "empty-discovery",
     "invalid-jwks",
     "required",
     "oidc",
@@ -140,7 +149,7 @@ export async function genericDiscoveryFixture(base: BetterAuthOptions) {
                 ...(mode === "response-type" ? { responseType: "token" } : {}),
                 clientId: "discovery-client",
                 clientSecret: "discovery-secret",
-                discoveryUrl: `${transport.url}metadata/${mode}`,
+                discoveryUrl: mode === "empty-discovery" ? "" : `${transport.url}metadata/${mode}`,
                 discoveryHeaders: { "x-discovery": "configured-header" },
                 ...(["override", "fallback", "invalid-issuer"].includes(mode)
                   ? {

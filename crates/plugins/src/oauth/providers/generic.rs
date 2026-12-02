@@ -142,7 +142,8 @@ impl GenericOAuthConfig {
     ) -> Result<Option<GenericOAuthResolved>, GenericOAuthError> {
         let mut metadata = GenericOAuthMetadata::default();
         let mut is_oidc = false;
-        let discovered = if let Some(url) = &self.discovery_url {
+        let discovery_url = self.discovery_url.as_deref().filter(|url| !url.is_empty());
+        let discovered = if let Some(url) = discovery_url {
             fetch_discovery(url, &self.discovery_headers, timeout).await
         } else {
             None
@@ -180,8 +181,7 @@ impl GenericOAuthConfig {
                 && !jwks.is_empty()
                 && !issuer.is_empty()
             {
-                let Ok(base) = url::Url::parse(self.discovery_url.as_deref().unwrap_or_default())
-                else {
+                let Ok(base) = url::Url::parse(discovery_url.unwrap_or_default()) else {
                     return Ok(None);
                 };
                 let Ok(url) = base.join(&jwks) else {
@@ -218,7 +218,7 @@ impl GenericOAuthConfig {
         policy
             .refresh_token_headers
             .extend(std::mem::take(&mut self.authorization_headers));
-        if self.discovery_url.is_some()
+        if discovery_url.is_some()
             && (self.authorization_url.as_ref().is_none_or(String::is_empty)
                 || self.token_url.as_ref().is_none_or(String::is_empty)
                     && policy.authorization_code.is_none())
@@ -226,7 +226,7 @@ impl GenericOAuthConfig {
             return Ok(None);
         }
         if self.require_id_token_verification && metadata.jwks_url.is_none() {
-            return if self.discovery_url.is_some() {
+            return if discovery_url.is_some() {
                 Ok(None)
             } else {
                 Err(GenericOAuthError::RequiredVerificationUnavailable)
@@ -363,8 +363,13 @@ async fn fetch_discovery(
         return None;
     }
     let document: Value = response.profile_json().await.ok()?;
-    if let Some(issuer) = string(&document, "issuer").filter(|issuer| !issuer.is_empty())
-        && url::Url::parse(&issuer).is_err()
+    if let Some(issuer) = document.get("issuer").filter(|issuer| issuer.is_truthy())
+        && issuer
+            .coerce_js_string()
+            .ok()
+            .as_ref()
+            .and_then(JsString::as_str)
+            .is_none_or(|issuer| url::Url::parse(issuer).is_err())
     {
         return None;
     }

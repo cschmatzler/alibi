@@ -116,7 +116,7 @@ impl From<SessionIssueError> for OAuthSignInError {
 }
 
 pub(super) struct InitiatedOAuthFlow {
-    pub(super) response: SocialSignInResponse,
+    pub(super) response: AuthResult<SocialSignInResponse>,
     pub(super) state: String,
     pub(super) payload: OAuthStatePayload,
 }

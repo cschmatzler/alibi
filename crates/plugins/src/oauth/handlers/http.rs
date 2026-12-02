@@ -91,7 +91,17 @@ pub(crate) async fn handle_social_sign_in(
         }
         result => result?,
     };
-    let response = flow.response;
+    let response = match flow.response {
+        Ok(response) => response,
+        Err(error) => {
+            return attach_flow_state_cookie(
+                error.to_auth_response(),
+                &ctx.config,
+                &flow.state,
+                &flow.payload,
+            );
+        }
+    };
     let mut auth_response = AuthResponse::json(200, &response).map_err(AuthError::from)?;
 
     if let Some(url) = response.url.as_deref()
@@ -106,26 +116,27 @@ pub(crate) async fn handle_social_sign_in(
         );
     }
 
-    match ctx.config.account.store_state_strategy {
+    if response.token.is_some() {
+        return Ok(auth_response);
+    }
+    attach_flow_state_cookie(auth_response, &ctx.config, &flow.state, &flow.payload)
+}
+
+fn attach_flow_state_cookie(
+    response: AuthResponse,
+    config: &alibi_core::AuthConfig,
+    state: &str,
+    payload: &OAuthStatePayload,
+) -> AuthResult<AuthResponse> {
+    match config.account.store_state_strategy {
         alibi_core::OAuthStateStrategy::Automatic => Err(AuthError::config(
             "OAuth state strategy has not been initialized",
         )),
         alibi_core::OAuthStateStrategy::Database => {
-            if response.token.is_some() {
-                return Ok(auth_response);
-            }
-            attach_state_cookie(
-                auth_response,
-                &ctx.config,
-                ctx.config.current_secret(),
-                &flow.state,
-            )
+            attach_state_cookie(response, config, config.current_secret(), state)
         }
         alibi_core::OAuthStateStrategy::Cookie => {
-            if response.token.is_some() {
-                return Ok(auth_response);
-            }
-            attach_cookie_state_payload(auth_response, &ctx.config, &flow.payload)
+            attach_cookie_state_payload(response, config, payload)
         }
     }
 }
@@ -220,21 +231,11 @@ pub(in crate::oauth) async fn callback_core(
                 ctx,
             ))
             .await?;
-            let response = redirect_response(flow.response.url.as_deref().unwrap_or_default());
-            return match ctx.config.account.store_state_strategy {
-                alibi_core::OAuthStateStrategy::Automatic => Err(AuthError::config(
-                    "OAuth state strategy has not been initialized",
-                )),
-                alibi_core::OAuthStateStrategy::Database => attach_state_cookie(
-                    response,
-                    &ctx.config,
-                    ctx.config.current_secret(),
-                    &flow.state,
-                ),
-                alibi_core::OAuthStateStrategy::Cookie => {
-                    attach_cookie_state_payload(response, &ctx.config, &flow.payload)
-                }
+            let response = match flow.response {
+                Ok(response) => redirect_response(response.url.as_deref().unwrap_or_default()),
+                Err(error) => error.to_auth_response(),
             };
+            return attach_flow_state_cookie(response, &ctx.config, &flow.state, &flow.payload);
         }
         return callback_failure_redirect(ctx, "state_not_found");
     };
@@ -661,29 +662,19 @@ pub(in crate::oauth) async fn handle_link_social(
         }
         result => result?,
     };
-    let response = flow.response;
-    let mut auth_response = AuthResponse::json(200, &response).map_err(AuthError::from)?;
-
-    if let Some(url) = response.url.as_deref()
-        && response.redirect
-    {
-        auth_response = auth_response.with_header("Location", url);
-    }
-
-    match ctx.config.account.store_state_strategy {
-        alibi_core::OAuthStateStrategy::Automatic => Err(AuthError::config(
-            "OAuth state strategy has not been initialized",
-        )),
-        alibi_core::OAuthStateStrategy::Database => attach_state_cookie(
-            auth_response,
-            &ctx.config,
-            ctx.config.current_secret(),
-            &flow.state,
-        ),
-        alibi_core::OAuthStateStrategy::Cookie => {
-            attach_cookie_state_payload(auth_response, &ctx.config, &flow.payload)
+    let response = match flow.response {
+        Ok(value) => {
+            let mut response = AuthResponse::json(200, &value)?;
+            if let Some(url) = value.url.as_deref()
+                && value.redirect
+            {
+                response = response.with_header("Location", url);
+            }
+            response
         }
-    }
+        Err(error) => error.to_auth_response(),
+    };
+    attach_flow_state_cookie(response, &ctx.config, &flow.state, &flow.payload)
 }
 
 pub(in crate::oauth) fn callback_post_response(

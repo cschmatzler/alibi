@@ -518,32 +518,47 @@ pub(in crate::oauth::handlers) async fn initiate_oauth_flow_core(
         alibi_core::OAuthStateStrategy::Cookie => {}
     }
 
-    let url = build_authorization_url(
-        request.provider,
-        &format!(
-            "{}{}",
-            proxy.as_ref().map_or_else(
-                || auth_base_url(ctx),
-                |flow| flow.effective_auth_base_url.clone()
+    let response = if request.provider.auth_url.is_empty()
+        && ctx
+            .extensions
+            .get::<OAuthConfig>()
+            .is_some_and(|config| config.generic_provider_ids.contains(request.provider_name))
+    {
+        // The configured provider rejects after the state cookie has been issued.
+        Err(AuthError::Upstream {
+            status: 400,
+            code: codes::INVALID_OAUTH_CONFIGURATION,
+            message: "Invalid OAuth configuration",
+        })
+    } else {
+        let url = build_authorization_url(
+            request.provider,
+            &format!(
+                "{}{}",
+                proxy.as_ref().map_or_else(
+                    || auth_base_url(ctx),
+                    |flow| flow.effective_auth_base_url.clone()
+                ),
+                oauth_callback_path(request.provider_name, request.provider)
             ),
-            oauth_callback_path(request.provider_name, request.provider)
-        ),
-        request.scopes,
-        &state,
-        &code_challenge,
-        request.login_hint,
-        Some(&additional_params),
-        payload.id_token_nonce.as_deref(),
-    )?;
-
-    Ok(InitiatedOAuthFlow {
-        response: SocialSignInResponse {
+            request.scopes,
+            &state,
+            &code_challenge,
+            request.login_hint,
+            Some(&additional_params),
+            payload.id_token_nonce.as_deref(),
+        )?;
+        Ok(SocialSignInResponse {
             url: Some(url),
             redirect: !request.disable_redirect,
             status: None,
             token: None,
             user: None,
-        },
+        })
+    };
+
+    Ok(InitiatedOAuthFlow {
+        response,
         state,
         payload,
     })

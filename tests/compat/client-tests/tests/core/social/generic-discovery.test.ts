@@ -75,7 +75,14 @@ function observed(rows: Receipt[]) {
       : {}),
   }));
 }
-for (const mode of ["success", "override", "fallback", "invalid-issuer", "mapped"] as const) {
+for (const mode of [
+  "success",
+  "override",
+  "fallback",
+  "invalid-issuer",
+  "zero-issuer",
+  "mapped",
+] as const) {
   const name = `generic discovery ${mode} resolves real grants and retains account ownership`;
   compatScenario(
     name,
@@ -211,7 +218,13 @@ for (const mode of ["success", "override", "fallback", "invalid-issuer", "mapped
     ["POST /sign-in/social", "GET /callback/{}", "POST /refresh-token", "POST /sign-out"],
   );
 }
-for (const mode of ["failed", "invalid-jwks", "required"] as const) {
+for (const mode of [
+  "failed",
+  "invalid-jwks",
+  "numeric-issuer",
+  "object-issuer",
+  "required",
+] as const) {
   const name = `generic discovery ${mode} skips unusable provider without writes`;
   compatScenario(
     name,
@@ -233,6 +246,22 @@ for (const mode of ["failed", "invalid-jwks", "required"] as const) {
     ["POST /sign-in/social"],
   );
 }
+compatScenario("generic OAuth treats an empty discovery URL as an omitted URL", async (ctx) => {
+  const actor = ctx.actor("owner", "generic-discovery-empty-discovery");
+  const before = await state(ctx);
+  const signIn = await actor.client.signIn.social({
+    provider: "discovery",
+    callbackURL: "/dashboard",
+  });
+  expect(signIn.error).toMatchObject({
+    code: "INVALID_OAUTH_CONFIGURATION",
+    message: "Invalid OAuth configuration",
+  });
+  expect(await metadataFetches(ctx, "empty-discovery")).toBe(0);
+  expect(await receipts(ctx)).toHaveLength(0);
+  expect(await state(ctx)).toEqual(before);
+  return ctx.snapshot(signIn);
+});
 compatScenario(
   "generic discovery retries a provider skipped at startup until discovery recovers",
   async (ctx) => {

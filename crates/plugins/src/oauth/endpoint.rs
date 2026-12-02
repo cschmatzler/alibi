@@ -436,7 +436,7 @@ impl OAuthPlugin {
             }
             Err(error) => return Err(error),
         };
-        flow_response(&flow, &ctx.config)
+        flow_response(flow, &ctx.config)
     }
     /// Initiate social sign-in or admit an ID token through installed server hooks.
     pub fn sign_in_social_endpoint(
@@ -504,19 +504,25 @@ pub(crate) async fn start_social_flow_response(
         }
         Err(error) => return Err(error),
     };
-    flow_response(&flow, &ctx.config)
+    flow_response(flow, &ctx.config)
 }
 
 fn flow_response(
-    flow: &super::handlers::InitiatedOAuthFlow,
+    flow: super::handlers::InitiatedOAuthFlow,
     config: &alibi_core::AuthConfig,
 ) -> AuthResult<EndpointResponse> {
-    let mut response = EndpointResponse::json(&flow.response)?;
-    if flow.response.redirect
-        && let Some(url) = &flow.response.url
-    {
-        response = response.with_header("location", url);
-    }
+    let response = match flow.response {
+        Ok(value) => {
+            let mut response = EndpointResponse::json(&value)?;
+            if value.redirect
+                && let Some(url) = &value.url
+            {
+                response = response.with_header("location", url);
+            }
+            response
+        }
+        Err(error) => EndpointResponse::error(error),
+    };
     let cookie = match config.account.store_state_strategy {
         alibi_core::OAuthStateStrategy::Automatic => {
             return Err(AuthError::config(

@@ -231,7 +231,7 @@ mod tests {
             )
             .await
             .unwrap();
-            let url = url::Url::parse(flow.response.url.as_deref().unwrap()).unwrap();
+            let url = url::Url::parse(flow.response.unwrap().url.as_deref().unwrap()).unwrap();
             let actual = url.query_pairs().find(|(key, _)| key == "prompt");
             assert_eq!(actual.as_ref().map(|(_, value)| value.as_ref()), expected);
         }
