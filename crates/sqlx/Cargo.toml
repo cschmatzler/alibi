@@ -42,7 +42,7 @@ default = ["sqlite", "postgres"]
 sqlite = ["sqlx/sqlite"]
 d1 = ["sqlite"]
 postgres = ["sqlx/postgres"]
-tls-rustls = ["sqlx/tls-rustls"]
+tls-rustls = ["sqlx/tls-rustls-aws-lc-rs"]
 tls-native-tls = ["sqlx/tls-native-tls"]
 
 [package.metadata.docs.rs]
