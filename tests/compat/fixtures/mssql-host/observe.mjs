@@ -3,7 +3,9 @@ import { diffSchema } from "@better-auth/core/db/internal";
 import { getMssqlSchema, toIntrospectedTables, toPhysicalSchema } from "@better-auth/kysely-adapter";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { scim } from "@better-auth/scim";
+import { sso } from "@better-auth/sso";
 import { betterAuth } from "better-auth";
+import { getMigrations } from "better-auth/db/migration";
 import { getOrgAdapter, jwt, organization } from "better-auth/plugins";
 import { Kysely, MssqlDialect } from "kysely";
 import * as tarn from "tarn";
@@ -399,6 +401,138 @@ async function observeManagedScim() {
   };
 }
 
+async function observeScimProtocol() {
+  const baseURL = "http://fixture.example.test";
+  const token = "source-mssql-provisioning-token";
+  const auth = betterAuth({
+    baseURL,
+    database: { type: "mssql", db, transaction: true },
+    secret: "local-sql-server-parity-secret-for-verification",
+    logger: { disabled: true },
+    plugins: [scim({
+      connections: [{
+        id: "source-mssql-provisioning",
+        provisioningDomainId: "mssql-provisioning-domain",
+        credentials: [{ id: "fixture", token }],
+      }],
+    })],
+  });
+  const userSchema = "urn:ietf:params:scim:schemas:core:2.0:User";
+  const groupSchema = "urn:ietf:params:scim:schemas:core:2.0:Group";
+  const patchSchema = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
+  const send = (method, path, body) => auth.handler(new Request(`${baseURL}/api/auth/scim/v2/${path}`, {
+    method,
+    headers: {
+      origin: baseURL,
+      authorization: `Bearer ${token}`,
+      accept: "application/scim+json",
+      ...(body && { "content-type": "application/scim+json" }),
+    },
+    body: body && JSON.stringify(body),
+  }));
+  const aliceBody = {
+    schemas: [userSchema], userName: "source-scim-alice@example.test", displayName: "Alice", externalId: "wire-alice",
+  };
+  const alice = await send("POST", "Users", aliceBody);
+  const { id: aliceId } = await alice.json();
+  const bob = await send("POST", "Users", {
+    schemas: [userSchema], userName: "source-scim-bob@example.test", displayName: "Bob",
+  });
+  const { id: bobId } = await bob.json();
+  const eve = await send("POST", "Users", {
+    schemas: [userSchema], userName: "source-scim-eve@example.test", displayName: "Eve",
+  });
+  const group = await send("POST", "Groups", {
+    schemas: [groupSchema], displayName: "Reviewers", members: [{ value: aliceId }],
+  });
+  const { id: groupId } = await group.json();
+  const groupPath = `Groups/${groupId}`;
+  const full = await send("PATCH", groupPath, {
+    schemas: [patchSchema],
+    Operations: [
+      { op: "replace", path: "displayName", value: "Readers" },
+      { op: "add", path: "members", value: [{ value: bobId }] },
+    ],
+  });
+  const fullState = await (await send("GET", groupPath)).json();
+  const remove = await send("PATCH", groupPath, {
+    schemas: [patchSchema], Operations: [{ op: "remove", path: `members[value eq "${bobId}"]` }],
+  });
+  const replaced = await send("PUT", `Users/${bobId}`, {
+    schemas: [userSchema], userName: "source-scim-bob@example.test", displayName: "Bob updated", active: false,
+  });
+  const replacedUser = await replaced.json();
+  const owner = (id) => db.selectFrom("scimUser").select("userId").where("id", "=", id).executeTakeFirstOrThrow();
+  const originalOwner = await owner(aliceId);
+  const deleted = await send("DELETE", `Users/${aliceId}`);
+  const after = await (await send("GET", groupPath)).json();
+  const recreated = await send("POST", "Users", aliceBody);
+  const { id: newId } = await recreated.json();
+  const recreatedOwner = await owner(newId);
+  const groupDeleted = await send("DELETE", groupPath);
+  const groupMissing = await send("GET", groupPath);
+  return {
+    statuses: [alice, bob, eve, group, full, remove, replaced, deleted, recreated, groupDeleted, groupMissing]
+      .map(({ status }) => status),
+    renamed: fullState.displayName,
+    membersAfterFullPatch: fullState.members?.length ?? null,
+    replacedName: replacedUser.displayName,
+    active: replacedUser.active,
+    removedFromGroup: Array.isArray(after.members) && after.members.length === 0,
+    retainedOwner: originalOwner.userId === recreatedOwner.userId,
+    newResource: aliceId !== newId,
+  };
+}
+
+async function observeSsoMigration() {
+  const table = "sourceSsoMigrationFixture";
+  const schema = await getMssqlSchema(db);
+  const options = (upgrade) => ({
+    baseURL: "http://fixture.example.test",
+    database: { type: "mssql", db, transaction: true },
+    secret: "local-sql-server-parity-secret-for-verification",
+    logger: { disabled: true },
+    advanced: { database: { generateId: "uuid" } },
+    plugins: [sso({
+      domainVerification: { enabled: upgrade },
+      schema: { ssoProvider: {
+        modelName: table,
+        fields: { providerId: "providerKey", domain: "tenantDomain", domainVerified: "domainCheck" },
+        additionalFields: {
+          label: { type: "string", required: true, fieldName: "display label", defaultValue: "application default" },
+          ...(upgrade && { note: { type: "string", required: true, fieldName: "backfilledNote", defaultValue: "it's retained" } }),
+        },
+      } },
+    })],
+  });
+  const layout = async () => {
+    const tables = await db.introspection.getTables();
+    return tables.find((row) => row.name === table && row.schema === schema).columns
+      .filter(({ name }) => ["display label", "domainCheck", "backfilledNote"].includes(name))
+      .map(({ name, dataType, isNullable, hasDefaultValue }) => [name, dataType, isNullable, hasDefaultValue]);
+  };
+  const migrate = async (upgrade) => (await getMigrations(options(upgrade))).runMigrations();
+  try {
+    await migrate(false);
+    const fresh = await layout();
+    const { id: userId } = await db.selectFrom("user").select("id").executeTakeFirstOrThrow();
+    const { adapter } = await betterAuth(options(false)).$context;
+    await adapter.create({
+      model: "ssoProvider",
+      data: { providerId: "source-mapped", userId, issuer: "https://provider.example.test", domain: "tenant.example.test" },
+    });
+    await migrate(true);
+    const upgraded = await layout();
+    const upgradedContext = await betterAuth(options(true)).$context;
+    const where = [{ field: "providerId", value: "source-mapped" }];
+    await upgradedContext.adapter.update({ model: "ssoProvider", where, update: { domainVerified: true } });
+    const { label, note, domainVerified: verified } = await upgradedContext.adapter.findOne({ model: "ssoProvider", where });
+    return { fresh, upgraded, label, note, verified };
+  } finally {
+    await db.withSchema(schema).schema.dropTable(table).ifExists().execute();
+  }
+}
+
 try {
   const observed = mode === "verification" ? await observeVerification()
     : mode === "organization" ? await observeOrganization()
@@ -406,6 +540,8 @@ try {
     : mode === "oauth-provider" ? await observeOAuthProvider()
     : mode === "http" ? await observeHttp()
     : mode === "managed-scim" ? await observeManagedScim()
+    : mode === "scim-protocol" ? await observeScimProtocol()
+    : mode === "sso-migration" ? await observeSsoMigration()
     : await observeSchema(mode);
   process.stdout.write(JSON.stringify(observed));
 } finally {

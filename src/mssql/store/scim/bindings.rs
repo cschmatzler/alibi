@@ -12,7 +12,7 @@ use alibi_core::{
 };
 use chrono::{DateTime, Duration, Utc};
 
-const MODEL: MssqlRelation<'_> = relation("scimConnectionBinding");
+pub(super) const MODEL: MssqlRelation<'_> = relation("scimConnectionBinding");
 const REVISION: &str = "decommissionRevision";
 const STATUS: &str = "decommissionStatus";
 const LEASE: &str = "decommissionLeaseId";

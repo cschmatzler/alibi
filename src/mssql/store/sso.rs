@@ -1,3 +1,5 @@
+mod migration;
+
 use super::{
     MssqlStore, default_page, filter, first,
     values::{Bindings, additional_fields, id, optional_boolean, optional_text, required},
@@ -11,21 +13,18 @@ use alibi_core::{
     },
     utils::json::JsValue,
 };
-use alibi_schema_registry::{
-    MSSQL_SSO_DOMAIN_VERIFICATION_SCHEMA, MSSQL_SSO_SCHEMA, MSSQL_SSO_SERIAL_SCHEMA,
-};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
 const COLUMNS: &[&str] = &[
     "id",
     "issuer",
-    "domain",
-    "providerId",
-    "userId",
-    "organizationId",
     "oidcConfig",
     "samlConfig",
+    "userId",
+    "providerId",
+    "organizationId",
+    "domain",
     "domainVerified",
 ];
 
@@ -38,22 +37,6 @@ fn namespace_conflict() -> AuthError {
 }
 
 impl MssqlStore {
-    /// Install default SSO storage, with optional domain verification state.
-    pub async fn migrate_sso(&self, domain_verification: bool) -> AuthResult<()> {
-        let model = if self.config.advanced.database.serial_ids() {
-            MSSQL_SSO_SERIAL_SCHEMA
-        } else {
-            MSSQL_SSO_SCHEMA
-        };
-        if domain_verification {
-            self.database
-                .apply_schema_assets(&[model, MSSQL_SSO_DOMAIN_VERIFICATION_SCHEMA])
-                .await
-        } else {
-            self.database.apply_schema_asset(model).await
-        }
-    }
-
     fn sso_model(&self) -> MssqlRelation<'_> {
         MssqlRelation {
             schema: None,
@@ -72,15 +55,7 @@ impl MssqlStore {
         let Some(mapping) = &self.config.advanced.database.sso_provider else {
             return field;
         };
-        let key = match field {
-            "providerId" => "provider_id",
-            "userId" => "user_id",
-            "organizationId" => "organization_id",
-            "oidcConfig" => "oidc_config",
-            "samlConfig" => "saml_config",
-            "domainVerified" => "domain_verified",
-            name => name,
-        };
+        let key = sso_column_key(field);
         mapping
             .columns
             .get(key)
@@ -253,6 +228,18 @@ impl MssqlStore {
             .delete_many(connection, filter(&namespace))
             .await?;
         Ok(model.delete_many(connection, filter(&scope)).await? != 0)
+    }
+}
+
+fn sso_column_key(field: &str) -> &str {
+    match field {
+        "providerId" => "provider_id",
+        "userId" => "user_id",
+        "organizationId" => "organization_id",
+        "oidcConfig" => "oidc_config",
+        "samlConfig" => "saml_config",
+        "domainVerified" => "domain_verified",
+        name => name,
     }
 }
 

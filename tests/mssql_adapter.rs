@@ -230,6 +230,8 @@ async fn sql_server_core_schema_and_verification_generations()
         "oauthClientAssertion",
         "oauthClient",
         "apikey",
+        "ssoMappedFixture",
+        "ssoMigratedFixture",
         "ssoProvider",
         "subscription",
         "teamMember",
@@ -339,8 +341,12 @@ async fn sql_server_core_schema_and_verification_generations()
             exercise_api_key_records(&store, &owner).await?,
             reference("api-key").await?,
         );
+        assert_eq!(
+            exercise_mapped_sso(&store, &database, &owner).await?,
+            reference("sso-migration").await?,
+        );
         exercise_sso_records(&store, &owner).await?;
-        store.migrate_oauth_provider().await?;
+        exercise_oauth_upgrade(&store).await?;
         assert_eq!(
             exercise_oauth_provider(&store, expiry).await?,
             reference("oauth-provider").await?
@@ -352,6 +358,10 @@ async fn sql_server_core_schema_and_verification_generations()
         assert_eq!(
             exercise_managed_scim(&store).await?,
             reference("managed-scim").await?
+        );
+        assert_eq!(
+            exercise_scim_protocol(&database).await?,
+            reference("scim-protocol").await?
         );
         let observed = json!({
             "winners": [winner.value],
@@ -375,7 +385,260 @@ async fn sql_server_core_schema_and_verification_generations()
         )
         .await?;
     }
-    result
+    result?;
+    let serial = exercise_serial_sso(&database).await;
+    for table in [
+        "ssoMappedFixture",
+        "verification",
+        "account",
+        "session",
+        "user",
+    ] {
+        execute(
+            &mut connection,
+            &format!("DROP TABLE IF EXISTS [{schema}].[{table}]"),
+        )
+        .await?;
+    }
+    serial?;
+    Ok(())
+}
+
+async fn exercise_scim_protocol(database: &MssqlDatabase) -> AuthResult<Value> {
+    use alibi::plugins::ScimPlugin;
+    use alibi::plugins::scim::{ScimConnectionOptions, ScimCredential};
+
+    const BASE: &str = "http://fixture.example.test";
+    const CONNECTION: &str = "rust-mssql-provisioning";
+    const DOMAIN: &str = "mssql-provisioning-domain";
+    const TOKEN: &str = "rust-mssql-provisioning-token";
+    const USER: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
+    const GROUP: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
+    const PATCH: &str = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
+
+    let config = AuthConfig::new("local-sql-server-parity-secret-for-verification").base_url(BASE);
+    let auth = Alibi::<MssqlSchema>::new(config.clone())
+        .store(MssqlStore::new(config, database.clone()))
+        .plugin(ScimPlugin::new().connections(vec![ScimConnectionOptions {
+            id: CONNECTION.into(),
+            provisioning_domain_id: Some(DOMAIN.into()),
+            credentials: vec![ScimCredential::new("fixture", TOKEN)],
+        }]))
+        .build()
+        .await?;
+    let request =
+        async |method, path: &str, body: Option<Value>| -> AuthResult<alibi::AuthResponse> {
+            let mut headers = HashMap::from([
+                ("origin".into(), BASE.into()),
+                ("authorization".into(), format!("Bearer {TOKEN}")),
+                ("accept".into(), "application/scim+json".into()),
+            ]);
+            if body.is_some() {
+                _ = headers.insert("content-type".into(), "application/scim+json".into());
+            }
+            let body = body.map(|body| serde_json::to_vec(&body)).transpose()?;
+            auth.handle_request(AuthRequest::from_parts(
+                method,
+                format!("/api/auth/scim/v2/{path}"),
+                headers,
+                body,
+                HashMap::new(),
+            ))
+            .await
+        };
+    let decode = |response: &alibi::AuthResponse| -> AuthResult<Value> {
+        serde_json::from_slice(&response.body).map_err(Into::into)
+    };
+    let resource_id = |body: &Value| -> AuthResult<String> {
+        body["id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| AuthError::internal("SCIM response omitted id"))
+    };
+    let alice_body = json!({"schemas":[USER], "userName":"rust-scim-alice@example.test", "displayName":"Alice", "externalId":"wire-alice"});
+    let alice = request(HttpMethod::Post, "Users", Some(alice_body.clone())).await?;
+    let alice_id = resource_id(&decode(&alice)?)?;
+    let bob = request(
+        HttpMethod::Post,
+        "Users",
+        Some(json!({
+            "schemas":[USER], "userName":"rust-scim-bob@example.test", "displayName":"Bob",
+        })),
+    )
+    .await?;
+    let bob_id = resource_id(&decode(&bob)?)?;
+    let eve = request(
+        HttpMethod::Post,
+        "Users",
+        Some(json!({
+            "schemas":[USER], "userName":"rust-scim-eve@example.test", "displayName":"Eve",
+        })),
+    )
+    .await?;
+    let group = request(
+        HttpMethod::Post,
+        "Groups",
+        Some(json!({
+            "schemas":[GROUP], "displayName":"Reviewers", "members":[{"value":alice_id}],
+        })),
+    )
+    .await?;
+    let group_id = resource_id(&decode(&group)?)?;
+
+    // Check native projection storage on the same connection used for the read and grant changes.
+    let projected_source = alice_id.clone();
+    let grant_source = group_id.clone();
+    auth.store()
+        .transaction_boxed(Box::new(move |tx| {
+            Box::pin(async move {
+                use alibi::store::CreateScimProjectionGrant;
+                let mut projection = tx
+                    .prepare_scim_projection(DOMAIN, std::slice::from_ref(&projected_source), true)
+                    .await?;
+                let source = projection
+                    .pop()
+                    .and_then(|mut user| user.role_sources.pop())
+                    .ok_or_else(|| AuthError::internal("Expected a scoped Group role source"))?;
+                let user_id = source.user_id.clone();
+                let data = CreateScimProjectionGrant {
+                    connection_id: source.connection_id,
+                    provisioning_domain_id: source.provisioning_domain_id,
+                    scim_user_id: source.scim_user_id,
+                    user_id: user_id.clone(),
+                    source_id: grant_source,
+                    source_value: "Reviewers".into(),
+                    role: "reader".into(),
+                    grant_key: "rust-mssql-reader-grant".into(),
+                    created_at: chrono::Utc::now(),
+                };
+                tx.create_scim_projection_grant(data).await?;
+                let state = tx.reconcile_scim_identity(&user_id).await?;
+                assert!(state.active);
+                assert_eq!(
+                    state.profile_source_id.as_deref(),
+                    Some(projected_source.as_str())
+                );
+                let projection = tx
+                    .prepare_scim_projection(DOMAIN, std::slice::from_ref(&projected_source), true)
+                    .await?;
+                let grant = &projection[0].removed_grant_ids;
+                assert_eq!(grant.len(), 1);
+                tx.remove_scim_projection_grants("unrelated-domain", &user_id, grant)
+                    .await?;
+                let observed = tx
+                    .prepare_scim_projection(DOMAIN, std::slice::from_ref(&projected_source), true)
+                    .await?;
+                assert_eq!(observed[0].existing_grants.len(), 1);
+                tx.remove_scim_projection_grants(DOMAIN, &user_id, grant)
+                    .await?;
+                Ok(Box::new(()) as BoxedTransactionValue)
+            })
+        }))
+        .await?;
+
+    let group_path = format!("Groups/{group_id}");
+    let failed_group = group_id.clone();
+    let failed = auth
+        .store()
+        .transaction_boxed(Box::new(move |tx| {
+            Box::pin(async move {
+                tx.delete_scim_group(&failed_group, CONNECTION, DOMAIN, true)
+                    .await?;
+                Err(AuthError::internal("Rollback SCIM Group deletion"))
+            })
+        }))
+        .await;
+    assert!(
+        matches!(failed, Err(AuthError::Internal(message)) if message == "Rollback SCIM Group deletion")
+    );
+    let before = request(HttpMethod::Get, &group_path, None).await?;
+    assert_eq!(
+        decode(&before)?["members"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    let full = request(HttpMethod::Patch, &group_path, Some(json!({
+        "schemas":[PATCH], "Operations":[{"op":"replace","path":"displayName","value":"Readers"},
+            {"op":"add","path":"members","value":[{"value":bob_id}]}],
+    }))).await?;
+    let full_read = request(HttpMethod::Get, &group_path, None).await?;
+    let full_state = decode(&full_read)?;
+    let remove = request(HttpMethod::Patch, &group_path, Some(json!({
+        "schemas":[PATCH], "Operations":[{"op":"remove","path":format!("members[value eq \"{bob_id}\"]")}],
+    }))).await?;
+    let bob_path = format!("Users/{bob_id}");
+    let replaced = request(HttpMethod::Put, &bob_path, Some(json!({
+        "schemas":[USER], "userName":"rust-scim-bob@example.test", "displayName":"Bob updated", "active":false,
+    }))).await?;
+    let replaced_user = decode(&replaced)?;
+    let alice_path = format!("Users/{alice_id}");
+    let alice_owner = scim_protocol_owner(database, &alice_id).await?;
+    let deleted = request(HttpMethod::Delete, &alice_path, None).await?;
+    let after_read = request(HttpMethod::Get, &group_path, None).await?;
+    let empty = decode(&after_read)?["members"]
+        .as_array()
+        .is_some_and(Vec::is_empty);
+    let recreated = request(HttpMethod::Post, "Users", Some(alice_body)).await?;
+    let recreated_id = resource_id(&decode(&recreated)?)?;
+    let retained_owner = scim_protocol_owner(database, &recreated_id).await? == alice_owner;
+    let group_deleted = request(HttpMethod::Delete, &group_path, None).await?;
+    let group_missing = request(HttpMethod::Get, &group_path, None).await?;
+    let statuses = [
+        alice.status,
+        bob.status,
+        eve.status,
+        group.status,
+        full.status,
+        remove.status,
+        replaced.status,
+        deleted.status,
+        recreated.status,
+        group_deleted.status,
+        group_missing.status,
+    ];
+    assert_eq!(
+        statuses,
+        [201, 201, 201, 201, 200, 200, 200, 204, 201, 204, 404]
+    );
+    assert_eq!(full_state["displayName"], "Readers");
+    assert_eq!(full_state["members"].as_array().map(Vec::len), Some(2));
+    assert_eq!(replaced_user["active"], false);
+    assert!(empty && retained_owner && alice_id != recreated_id);
+    Ok(json!({
+        "statuses":statuses,
+        "renamed":full_state["displayName"],
+        "membersAfterFullPatch":full_state["members"].as_array().map(Vec::len),
+        "replacedName":replaced_user["displayName"],"active":replaced_user["active"],
+        "removedFromGroup":empty,"retainedOwner":retained_owner,"newResource":alice_id != recreated_id,
+    }))
+}
+
+async fn scim_protocol_owner(database: &MssqlDatabase, resource: &str) -> AuthResult<String> {
+    let model = MssqlRelation {
+        table: "scimUser",
+        schema: None,
+        id: "id",
+    };
+    let scoped = [("id", MssqlComparison::Equal(&resource))];
+    let row = model
+        .find_many(
+            &mut database.connect().await?,
+            &["userId"],
+            MssqlFilter {
+                all: &scoped,
+                any: &[],
+            },
+            None,
+            Some(1),
+            None,
+        )
+        .await?
+        .pop()
+        .ok_or_else(|| AuthError::internal("Missing SCIM resource"))?;
+    row.try_get::<&str, _>("userId")
+        .map_err(|error| DatabaseError::Query(error.to_string()))?
+        .map(str::to_owned)
+        .ok_or_else(|| AuthError::internal("Missing SCIM identity"))
 }
 
 async fn exercise_managed_scim(store: &MssqlStore) -> AuthResult<Value> {
@@ -672,6 +935,89 @@ async fn exercise_http_store(database: &MssqlDatabase) -> AuthResult<Value> {
     }))
 }
 
+async fn exercise_oauth_upgrade(store: &MssqlStore) -> AuthResult<()> {
+    let database = store.database();
+    let schema = database.default_schema().await?;
+    let qualified_schema = schema.replace(']', "]]");
+    let client = format!("[{qualified_schema}].[oauthClient]");
+    let link = format!("[{qualified_schema}].[oauthClientResource]");
+    let mut connection = database.connect().await?;
+    execute(&mut connection, &format!(
+        "CREATE TABLE {client} ([id] varchar(36) NOT NULL PRIMARY KEY, [clientId] varchar(255) NOT NULL UNIQUE);
+         INSERT INTO {client} ([id], [clientId]) VALUES ('legacy-id', 'legacy-client');",
+    )).await?;
+    let required = store.migrate_oauth_provider().await.unwrap_err();
+    assert!(required.to_string().contains("redirectUris"));
+    let tables = database.tables(false).await?;
+    assert!(
+        tables
+            .iter()
+            .find(|table| table.name == "oauthClient"
+                && table.schema.as_deref() == Some(schema.as_str()))
+            .is_some_and(|table| table.columns.len() == 2)
+    );
+    execute(
+        &mut connection,
+        &format!("ALTER TABLE {client} ADD [redirectUris] varchar(8000) NOT NULL DEFAULT '[]'",),
+    )
+    .await?;
+    store.migrate_oauth_provider().await?;
+    let row = store
+        .get_oauth_client("legacy-client")
+        .await?
+        .ok_or_else(|| AuthError::internal("Expected a retained OAuth client"))?;
+    assert_eq!(row.id, "legacy-id");
+    assert_eq!(row.metadata["redirect_uris"], json!([]));
+    let row = connection
+        .query(
+            format!("SELECT [disabled] FROM {client} WHERE [id] = 'legacy-id'"),
+            &[],
+        )
+        .await
+        .map_err(|error| DatabaseError::Query(error.to_string()))?
+        .into_row()
+        .await
+        .map_err(|error| DatabaseError::Query(error.to_string()))?
+        .ok_or_else(|| AuthError::internal("Expected the legacy OAuth client"))?;
+    assert_eq!(
+        row.try_get::<i16, _>("disabled")
+            .map_err(|error| DatabaseError::Query(error.to_string()))?,
+        None
+    );
+    let metadata = database.tables(false).await?;
+    assert!(metadata.iter().any(|table| {
+        table.name == "oauthClient"
+            && table.schema.as_deref() == Some(schema.as_str())
+            && table
+                .columns
+                .iter()
+                .any(|column| column.name == "disabled" && column.has_default_value)
+    }));
+
+    let key = "[oauthClientResource_clientId_resourceId_uidx]";
+    execute(
+        &mut connection,
+        &format!(
+            "DROP INDEX {key} ON {link}; CREATE INDEX {key} ON {link} ([resourceId], [clientId]);",
+        ),
+    )
+    .await?;
+    let conflict = store.migrate_oauth_provider().await.unwrap_err();
+    assert!(
+        conflict
+            .to_string()
+            .contains("oauthClientResource_clientId_resourceId_uidx")
+    );
+    execute(&mut connection, &format!("DROP INDEX {key} ON {link}")).await?;
+    let (left, right) = tokio::join!(
+        store.migrate_oauth_provider(),
+        store.migrate_oauth_provider()
+    );
+    left?;
+    right?;
+    Ok(())
+}
+
 async fn exercise_oauth_provider(
     store: &MssqlStore,
     expiry: chrono::DateTime<chrono::Utc>,
@@ -901,6 +1247,233 @@ async fn exercise_oauth_provider(
         "resourceEnabled": resource.metadata["disabled"] == false,
         "tokenConfirmation": rotated.metadata["confirmation"], "rotationWinners": rotation_winners,
     }))
+}
+
+fn sso_fixture_provider(key: &str, owner: &str) -> SsoProvider {
+    SsoProvider {
+        id: String::new(),
+        provider_id: key.into(),
+        issuer: "https://provider.example.test".into(),
+        domain: "tenant.example.test".into(),
+        user_id: Some(owner.into()),
+        organization_id: None,
+        oidc_config: None,
+        saml_config: None,
+        domain_verified: None,
+        additional_fields: Default::default(),
+    }
+}
+
+fn sso_fixture_config(table: &str, columns: &[(&str, &str)]) -> AuthConfig {
+    let mut config = AuthConfig::new("local-sql-server-parity-secret-for-verification");
+    config.advanced.database.sso_provider = Some(alibi::config::SsoProviderDatabaseConfig {
+        table_name: table.into(),
+        columns: columns
+            .iter()
+            .map(|(from, to)| ((*from).into(), (*to).into()))
+            .collect(),
+    });
+    config
+}
+
+async fn sso_fixture_layout(database: &MssqlDatabase, table: &str) -> AuthResult<Value> {
+    let schema = database.default_schema().await?;
+    let table = database
+        .tables(false)
+        .await?
+        .into_iter()
+        .find(|row| row.name == table && row.schema.as_deref() == Some(schema.as_str()))
+        .ok_or_else(|| AuthError::internal("Expected a mapped SQL Server SSO table"))?;
+    let columns = table
+        .columns
+        .iter()
+        .filter(|column| {
+            ["display label", "domainCheck", "backfilledNote"].contains(&column.name.as_str())
+        })
+        .map(|column| {
+            json!([
+                column.name,
+                column.data_type,
+                column.is_nullable,
+                column.has_default_value
+            ])
+        })
+        .collect::<Vec<_>>();
+    Ok(json!(columns))
+}
+
+async fn exercise_mapped_sso(
+    canonical: &MssqlStore,
+    database: &MssqlDatabase,
+    owner: &str,
+) -> AuthResult<Value> {
+    use alibi::field_policy::FieldConfig;
+
+    let mut config = sso_fixture_config(
+        "ssoMappedFixture",
+        &[
+            ("provider_id", "providerKey"),
+            ("domain", "tenantDomain"),
+            ("domain_verified", "domainCheck"),
+        ],
+    );
+    let mut label = FieldConfig::new(json!({"type": "string"}))
+        .field_name("display label")
+        .default_value("application default");
+    label.required = true;
+    config
+        .advanced
+        .database
+        .sso_provider_fields
+        .0
+        .insert("label".into(), label);
+    let fresh = MssqlStore::new(config.clone(), database.clone());
+    fresh.migrate_sso(false).await?;
+    let fresh_layout = sso_fixture_layout(database, "ssoMappedFixture").await?;
+    let provider = fresh
+        .create_sso_provider(sso_fixture_provider("mapped", owner))
+        .await?;
+    assert_eq!(provider.additional_fields["label"], "application default");
+    assert_eq!(provider.domain_verified, None);
+
+    let mut note = FieldConfig::new(json!({"type": "string"}))
+        .field_name("backfilledNote")
+        .default_value("it's retained");
+    note.required = true;
+    config
+        .advanced
+        .database
+        .sso_provider_fields
+        .0
+        .insert("note".into(), note);
+    let upgraded = MssqlStore::new(config, database.clone());
+    let (left, right) = tokio::join!(upgraded.migrate_sso(true), upgraded.migrate_sso(true));
+    left?;
+    right?;
+    assert!(
+        upgraded
+            .mark_sso_domain_verified(&provider.id, &provider.domain)
+            .await?
+    );
+    let saved = upgraded
+        .get_sso_provider("mapped")
+        .await?
+        .ok_or_else(|| AuthError::internal("Expected the original mapped SSO provider"))?;
+    let upgraded_layout = sso_fixture_layout(database, "ssoMappedFixture").await?;
+
+    canonical.migrate_sso(true).await?;
+    let old = canonical
+        .create_sso_provider(sso_fixture_provider("old", owner))
+        .await?;
+    assert!(
+        canonical
+            .mark_sso_domain_verified(&old.id, &old.domain)
+            .await?
+    );
+    let swapped = sso_fixture_config(
+        "ssoMigratedFixture",
+        &[
+            ("issuer", "domain"),
+            ("domain", "issuer"),
+            ("user_id", "ownerId"),
+            ("domain_verified", "domainCheck"),
+        ],
+    );
+    let mut unsafe_config = swapped.clone();
+    let mut unsafe_column = FieldConfig::new(json!({"type": "string"}));
+    unsafe_column.required = true;
+    unsafe_config
+        .advanced
+        .database
+        .sso_provider_fields
+        .0
+        .insert("requiredWithoutDefault".into(), unsafe_column);
+    let failure = MssqlStore::new(unsafe_config, database.clone())
+        .migrate_sso(true)
+        .await;
+    assert!(
+        failure
+            .unwrap_err()
+            .to_string()
+            .contains("requiredWithoutDefault")
+    );
+    assert!(canonical.get_sso_provider("old").await?.is_some());
+
+    let swapped = MssqlStore::new(swapped, database.clone());
+    swapped.migrate_sso(false).await?;
+    swapped.migrate_sso(true).await?;
+    let swapped_row = swapped
+        .get_sso_provider("old")
+        .await?
+        .ok_or_else(|| AuthError::internal("Expected the renamed SSO provider"))?;
+    assert_eq!(
+        (swapped_row.id, swapped_row.issuer, swapped_row.domain),
+        (old.id, old.issuer, old.domain)
+    );
+    assert_eq!(swapped_row.domain_verified, Some(true));
+    assert_eq!(swapped.count_sso_providers_by_user(owner).await?, 1);
+    let restored = MssqlStore::new(
+        sso_fixture_config("ssoMigratedFixture", &[]),
+        database.clone(),
+    );
+    restored.migrate_sso(true).await?;
+    let restored_row = restored
+        .get_sso_provider("old")
+        .await?
+        .ok_or_else(|| AuthError::internal("Expected the restored SSO column layout"))?;
+    assert_eq!(
+        (restored_row.issuer, restored_row.domain),
+        (swapped_row.issuer, swapped_row.domain)
+    );
+
+    Ok(json!({
+        "fresh": fresh_layout,
+        "upgraded": upgraded_layout,
+        "label": saved.additional_fields["label"],
+        "note": saved.additional_fields["note"],
+        "verified": saved.domain_verified,
+    }))
+}
+
+async fn exercise_serial_sso(database: &MssqlDatabase) -> AuthResult<()> {
+    let mut config = sso_fixture_config(
+        "ssoMappedFixture",
+        &[
+            ("id", "provider identity"),
+            ("user_id", "ownerId"),
+            ("domain_verified", "verified"),
+        ],
+    );
+    config.advanced.database.generate_id = Some(alibi::config::DatabaseIdStrategy::Serial);
+    let store = MssqlStore::new(config, database.clone());
+    store.migrate_core().await?;
+    store.migrate_sso(false).await?;
+    let owner = store
+        .create_user(
+            CreateUser::default()
+                .with_name("Serial owner")
+                .with_email("serial-sso@example.test"),
+        )
+        .await?;
+    let provider = store
+        .create_sso_provider(sso_fixture_provider("serial", &owner.id))
+        .await?;
+    assert!(provider.id.parse::<i32>().is_ok());
+    assert_eq!(provider.user_id.as_deref(), Some(owner.id.as_str()));
+    store.migrate_sso(true).await?;
+    assert!(
+        store
+            .mark_sso_domain_verified(&provider.id, &provider.domain)
+            .await?
+    );
+    assert_eq!(
+        store
+            .get_sso_provider("serial")
+            .await?
+            .and_then(|row| row.domain_verified),
+        Some(true)
+    );
+    Ok(())
 }
 
 async fn exercise_sso_records(store: &MssqlStore, owner: &str) -> AuthResult<()> {

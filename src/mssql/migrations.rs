@@ -36,6 +36,23 @@ impl MssqlDatabase {
         artifacts: &[&str],
         prepare: impl AsyncFnOnce(&mut MssqlConnection, &str) -> AuthResult<()>,
     ) -> AuthResult<()> {
+        self.with_schema_migration(async move |connection, schema| {
+            prepare(connection, schema).await?;
+            for artifact in artifacts {
+                for statement in schema_asset_statements(artifact)? {
+                    let query = migration_statement(statement, schema)?;
+                    _ = query.execute(connection).await.map_err(query_error)?;
+                }
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub(super) async fn with_schema_migration(
+        &self,
+        work: impl AsyncFnOnce(&mut MssqlConnection, &str) -> AuthResult<()>,
+    ) -> AuthResult<()> {
         let result = self
             .transaction(async move |connection| {
                 let schema = default_schema(connection).await?;
@@ -44,24 +61,7 @@ impl MssqlDatabase {
                     &format!("Alibi Better Auth schema {schema}"),
                 )
                 .await?;
-                prepare(connection, &schema).await?;
-                for artifact in artifacts {
-                    let sql = artifact
-                        .split_once("\n\n")
-                        .map(|(_, sql)| sql)
-                        .ok_or_else(|| {
-                            AuthError::internal("Missing SQL Server migration artifact")
-                        })?;
-                    for statement in sql
-                        .split(';')
-                        .map(str::trim)
-                        .filter(|statement| !statement.is_empty())
-                    {
-                        let query = migration_statement(statement, &schema)?;
-                        _ = query.execute(connection).await.map_err(query_error)?;
-                    }
-                }
-                Ok(())
+                work(connection, &schema).await
             })
             .await;
         SchemaValidation::with_database_identity(self.config.as_ref()).invalidate();
@@ -69,7 +69,49 @@ impl MssqlDatabase {
     }
 }
 
-fn migration_statement<'a>(sql: &str, schema: &'a str) -> AuthResult<Query<'a>> {
+pub(super) fn schema_asset_statements(artifact: &str) -> AuthResult<impl Iterator<Item = &str>> {
+    let (_, sql) = artifact
+        .split_once("\n\n")
+        .ok_or_else(|| AuthError::internal("Missing SQL Server migration artifact"))?;
+    Ok(sql.split(';').map(str::trim).filter(|sql| !sql.is_empty()))
+}
+
+pub(super) fn quote_identifier(name: &str) -> String {
+    format!("[{}]", name.replace(']', "]]"))
+}
+
+pub(super) async fn require_empty_for_column(
+    connection: &mut MssqlConnection,
+    table_sql: &str,
+    table: &str,
+    column: &str,
+    populated: &mut Option<bool>,
+) -> AuthResult<()> {
+    let has_rows = match populated {
+        Some(value) => *value,
+        None => {
+            let sql = format!("SELECT TOP (1) 1 FROM {table_sql} WITH (TABLOCKX, HOLDLOCK)");
+            let found = connection
+                .query(sql, &[])
+                .await
+                .map_err(query_error)?
+                .into_row()
+                .await
+                .map_err(query_error)?
+                .is_some();
+            *populated = Some(found);
+            found
+        }
+    };
+    if has_rows {
+        return Err(AuthError::config(format!(
+            "Cannot add required column \"{column}\" to populated table \"{table}\": the schema declares no default value, so existing rows have no value to backfill."
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn migration_statement<'a>(sql: &str, schema: &'a str) -> AuthResult<Query<'a>> {
     if let Some((table, column)) = sql
         .strip_prefix("alter table \"")
         .and_then(|rest| rest.split_once("\" add \""))

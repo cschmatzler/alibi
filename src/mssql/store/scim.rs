@@ -1,6 +1,9 @@
 pub(super) mod bindings;
+pub(super) mod groups;
 mod managed;
+pub(super) mod projection;
 pub(super) mod resources;
+pub(super) mod users;
 
 use super::{MssqlStore, filter, first, relation, values};
 use crate::mssql::{MssqlConnection, query_error};
@@ -79,7 +82,9 @@ async fn upgrade_nullable_keys(connection: &mut MssqlConnection, schema: &str) -
 
 #[async_trait]
 impl ScimManagedStore for MssqlStore {
-    // The full provisioning protocol also requires transactional resource and identity mutations.
+    fn supports_scim_transactions(&self) -> bool {
+        true
+    }
 
     async fn create_scim_managed_connection(
         &self,

@@ -1,4 +1,5 @@
 pub(super) mod lifecycle;
+mod migration;
 mod values;
 
 use super::{
@@ -18,7 +19,6 @@ use alibi_core::{
         },
     },
 };
-use alibi_schema_registry::{MSSQL_OAUTH_PROVIDER_SCHEMA, MSSQL_OAUTH_PROVIDER_SERIAL_SCHEMA};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -200,16 +200,6 @@ async fn patch<T>(
 }
 
 impl MssqlStore {
-    /// Install the default OAuth Provider tables and indexes.
-    pub async fn migrate_oauth_provider(&self) -> AuthResult<()> {
-        let schema = if self.config.advanced.database.serial_ids() {
-            MSSQL_OAUTH_PROVIDER_SERIAL_SCHEMA
-        } else {
-            MSSQL_OAUTH_PROVIDER_SCHEMA
-        };
-        self.database.apply_schema_asset(schema).await
-    }
-
     async fn oauth_page<T>(
         &self,
         connection: &mut MssqlConnection,

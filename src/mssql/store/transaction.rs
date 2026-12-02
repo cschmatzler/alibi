@@ -1,5 +1,7 @@
 use super::{
-    MssqlAccount, MssqlSchema, MssqlStore, accounts, filter, sessions, users,
+    MssqlAccount, MssqlSchema, MssqlStore, accounts, filter,
+    scim::{groups as scim_groups, projection as scim_projection, users as scim_users},
+    sessions, users,
     values::{Value, iso},
 };
 use crate::mssql::{MssqlComparison as Compare, MssqlConnection, MssqlExpectedTable};
@@ -11,7 +13,10 @@ use alibi_core::{
     field_policy::{FieldConfigs, FieldValues},
     session::SessionPublication,
     store::{
-        AfterCommitErrorPolicy, AuthTransaction, BoxedTransactionValue, PreparedUserUpdate,
+        AfterCommitErrorPolicy, AuthTransaction, BoxedTransactionValue, CreateScimGroup,
+        CreateScimProjectionGrant, CreateScimUser, PreparedUserUpdate, ReplaceScimGroup,
+        ReplaceScimUser, ScimGroupKeyClaims, ScimGroupPatch, ScimIdentityState,
+        ScimProjectionPreparedUser, ScimUserAttributes, ScimUserMutationContext,
         SessionDeletionWork, SessionRevocation, SsoProvider, SsoProviderUpdate, TransactionStore,
         TransactionWork, UserCreationDefaults,
         schema_validation::{ExpectedTable, merge_expected_tables},
@@ -176,6 +181,189 @@ impl TransactionStore<MssqlSchema> for MssqlStore {
 
 #[async_trait]
 impl AuthTransaction<MssqlSchema> for MssqlTransaction<'_> {
+    async fn check_scim_user_attributes(
+        &self,
+        id: &str,
+        connection: &str,
+        attributes: &ScimUserAttributes,
+    ) -> AuthResult<()> {
+        scim_users::check_user_keys(
+            &mut **self.connection.lock().await,
+            connection,
+            Some(id),
+            attributes,
+            None,
+        )
+        .await
+    }
+
+    async fn lock_scim_user(
+        &self,
+        id: &str,
+        connection: &str,
+        domain: &str,
+        attributes: Option<&ScimUserAttributes>,
+        now: DateTime<Utc>,
+    ) -> AuthResult<ScimUserMutationContext> {
+        self.store
+            .lock_scim_user_on(
+                &mut **self.connection.lock().await,
+                id,
+                connection,
+                domain,
+                attributes,
+                now,
+            )
+            .await
+    }
+
+    async fn create_scim_user(
+        &self,
+        data: CreateScimUser,
+        roles: bool,
+    ) -> AuthResult<scim_users::UserWrite> {
+        self.store
+            .create_scim_user_on(&mut **self.connection.lock().await, data, roles)
+            .await
+    }
+
+    async fn replace_scim_user(
+        &self,
+        id: &str,
+        data: ReplaceScimUser,
+        roles: bool,
+    ) -> AuthResult<scim_users::UserWrite> {
+        scim_users::replace_user(&mut **self.connection.lock().await, id, data, roles).await
+    }
+
+    async fn delete_scim_user(
+        &self,
+        id: &str,
+        connection: &str,
+        domain: &str,
+        roles: bool,
+    ) -> AuthResult<(String, Vec<ScimProjectionPreparedUser>)> {
+        self.store
+            .delete_scim_user_on(
+                &mut **self.connection.lock().await,
+                id,
+                connection,
+                domain,
+                roles,
+            )
+            .await
+    }
+
+    async fn create_scim_group(
+        &self,
+        data: CreateScimGroup,
+        roles: bool,
+    ) -> AuthResult<scim_groups::GroupWrite> {
+        self.store
+            .create_scim_group_on(&mut **self.connection.lock().await, data, roles)
+            .await
+    }
+
+    async fn replace_scim_group(
+        &self,
+        id: &str,
+        data: ReplaceScimGroup,
+        roles: bool,
+    ) -> AuthResult<scim_groups::GroupWrite> {
+        self.store
+            .replace_scim_group_on(&mut **self.connection.lock().await, id, data, roles)
+            .await
+    }
+
+    async fn patch_scim_group(
+        &self,
+        id: &str,
+        connection: &str,
+        domain: &str,
+        patch: ScimGroupPatch,
+        roles: bool,
+    ) -> AuthResult<scim_groups::GroupWrite> {
+        self.patch_scim_group_recording_claims(id, connection, domain, patch, roles, &mut None)
+            .await
+    }
+
+    async fn patch_scim_group_recording_claims(
+        &self,
+        id: &str,
+        connection: &str,
+        domain: &str,
+        patch: ScimGroupPatch,
+        roles: bool,
+        claims: &mut Option<ScimGroupKeyClaims>,
+    ) -> AuthResult<scim_groups::GroupWrite> {
+        self.store
+            .patch_scim_group_on(
+                &mut **self.connection.lock().await,
+                id,
+                connection,
+                domain,
+                patch,
+                roles,
+                claims,
+            )
+            .await
+    }
+
+    async fn delete_scim_group(
+        &self,
+        id: &str,
+        connection: &str,
+        domain: &str,
+        roles: bool,
+    ) -> AuthResult<Vec<ScimProjectionPreparedUser>> {
+        scim_groups::delete_group(
+            &mut **self.connection.lock().await,
+            id,
+            connection,
+            domain,
+            roles,
+        )
+        .await
+    }
+
+    async fn prepare_scim_projection(
+        &self,
+        domain: &str,
+        ids: &[String],
+        roles: bool,
+    ) -> AuthResult<Vec<ScimProjectionPreparedUser>> {
+        scim_projection::prepare_projection(
+            &mut **self.connection.lock().await,
+            domain,
+            ids,
+            roles,
+            false,
+        )
+        .await
+    }
+
+    async fn create_scim_projection_grant(
+        &self,
+        data: CreateScimProjectionGrant,
+    ) -> AuthResult<()> {
+        self.store
+            .insert_scim_grant(&mut **self.connection.lock().await, data)
+            .await
+    }
+
+    async fn remove_scim_projection_grants(
+        &self,
+        domain: &str,
+        user: &str,
+        ids: &[String],
+    ) -> AuthResult<()> {
+        scim_projection::remove_grants(&mut **self.connection.lock().await, domain, user, ids).await
+    }
+
+    async fn reconcile_scim_identity(&self, user: &str) -> AuthResult<ScimIdentityState> {
+        scim_projection::reconcile_identity(&mut **self.connection.lock().await, user).await
+    }
+
     async fn get_scim_connection_binding(
         &self,
         id: &str,

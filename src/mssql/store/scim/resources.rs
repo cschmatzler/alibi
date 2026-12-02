@@ -16,12 +16,12 @@ use std::collections::BTreeMap;
 
 pub(in crate::mssql::store) const USER: MssqlRelation<'_> = relation("scimUser");
 pub(in crate::mssql::store) const GROUP: MssqlRelation<'_> = relation("scimGroup");
-const MEMBER: MssqlRelation<'_> = relation("scimGroupMember");
-const SUBJECT: MssqlRelation<'_> = relation("scimSubject");
-const TOMBSTONE: MssqlRelation<'_> = relation("scimIdentityTombstone");
-const GRANT: MssqlRelation<'_> = relation("scimProjectionGrant");
+pub(super) const MEMBER: MssqlRelation<'_> = relation("scimGroupMember");
+pub(super) const SUBJECT: MssqlRelation<'_> = relation("scimSubject");
+pub(super) const TOMBSTONE: MssqlRelation<'_> = relation("scimIdentityTombstone");
+pub(super) const GRANT: MssqlRelation<'_> = relation("scimProjectionGrant");
 
-fn text(row: &Row, column: &str) -> AuthResult<String> {
+pub(super) fn text(row: &Row, column: &str) -> AuthResult<String> {
     Ok(required::<&str>(row, column)?.to_owned())
 }
 
