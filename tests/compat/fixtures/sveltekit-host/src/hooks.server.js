@@ -1,4 +1,4 @@
-import { building } from "$app/environment";
+import { building } from "$app/env";
 import { svelteKitHandler as referenceHandler } from "better-auth/svelte-kit";
 import { svelteKitHandler as candidateHandler } from "../candidate/svelte-kit.mjs";
 import { cookieHeaders } from "./lib/auth.js";

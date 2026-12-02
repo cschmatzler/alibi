@@ -1,8 +1,8 @@
 import { betterAuth } from "better-auth";
 import { createAuthEndpoint } from "better-auth/api";
 import { nextCookies as referenceCookies, toNextJsHandler as referenceHandler } from "better-auth/next-js";
-import { withFrameworkCookies } from "../../../../../candidate/index.mjs";
-import { nextCookies, toNextJsHandler } from "../../../../../candidate/next-js.mjs";
+import { withFrameworkCookies } from "../../../candidate/index.mjs";
+import { nextCookies, toNextJsHandler } from "../../../candidate/next-js.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,11 +59,11 @@ async function route(request, variant, mode) {
   return handlers[request.method](request);
 }
 
-export async function GET(request, { params }) {
-  const { variant, mode } = await params;
-  return route(request, variant, mode);
+export async function GET(request) {
+  const { searchParams } = new URL(request.url);
+  return route(request, searchParams.get("variant"), searchParams.get("mode"));
 }
 
-export async function POST(request, context) {
-  return GET(request, context);
+export async function POST(request) {
+  return GET(request);
 }

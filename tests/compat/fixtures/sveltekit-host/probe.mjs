@@ -26,7 +26,7 @@ test("the published and Alibi integrations transfer cookies inside a real Svelte
       recursive: true,
       filter: (path) => !path.includes("node_modules"),
     });
-    for (const file of ["package.json", "svelte.config.js", "vite.config.js"]) {
+    for (const file of ["package.json", "vite.config.js"]) {
       await cp(join(fixture, file), join(project, file));
     }
     await symlink(join(fixture, "node_modules"), join(project, "node_modules"), "dir");
