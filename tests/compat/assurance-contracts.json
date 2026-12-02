@@ -17,7 +17,7 @@
   "contracts": [
     {
       "id": "mcp-local-jwt-verification-options",
-      "claim": "MCP local verification honors the protected type, required claim presence, subject, algorithms, fixed verification time, clock tolerance and maximum age. It distinguishes expired tokens from ill-typed claims and invalid verification settings.",
+      "claim": "MCP local verification honors the protected type, configured critical headers, required claim presence, subject, algorithms, fixed verification time, clock tolerance and maximum age. It distinguishes expired tokens from ill-typed claims and invalid verification settings.",
       "upstream": [
         { "source": "git:packages/mcp/src/handler.ts", "kind": "option", "name": "McpProtectedRequestHandlerOptions.jwtVerifyOptions" },
         { "source": "git:packages/mcp/src/handler.ts", "kind": "export", "name": "createMcpProtectedRequestHandler" },

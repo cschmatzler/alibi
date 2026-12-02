@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+
 import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 import { expect } from "vitest";
 
@@ -168,9 +170,11 @@ compatScenario(
     const cases: {
       mode: string;
       expected: string | null;
-      patch?: JWTPayload;
+      patch?: Record<string, unknown>;
       policy?: string;
       typ?: string | null;
+      rawHeader?: Record<string, unknown>;
+      critical?: string[];
     }[] = [
       { mode: "valid-null-required-claim", expected: null },
       { mode: "missing-required-claim", patch: { present: undefined }, expected: invalid },
@@ -179,7 +183,7 @@ compatScenario(
         patch: { iat: undefined, exp: now - 60 },
         expected: invalid,
       },
-      { mode: "iat-type", patch: { iat: "1800000000" as unknown as number }, expected: invalid },
+      { mode: "iat-type", patch: { iat: "1800000000" }, expected: invalid },
       { mode: "wrong-subject", patch: { sub: "other-member" }, expected: invalid },
       { mode: "wrong-issuer", patch: { iss: "https://other.fixture.test" }, expected: invalid },
       { mode: "wrong-audience", patch: { aud: "https://other.fixture.test" }, expected: invalid },
@@ -219,6 +223,38 @@ compatScenario(
       },
       { mode: "algorithm-disallowed", policy: "deny-algorithm", expected: invalid },
       {
+        mode: "configured-critical-header",
+        rawHeader: { crit: ["fixture"], fixture: false },
+        critical: ["fixture"],
+        expected: null,
+      },
+      {
+        mode: "unknown-critical-header",
+        rawHeader: { crit: ["fixture"], fixture: false },
+        expected: invalid,
+      },
+      {
+        mode: "missing-critical-header",
+        rawHeader: { crit: ["fixture"] },
+        critical: ["fixture"],
+        expected: noPayload,
+      },
+      {
+        mode: "empty-critical-header-list",
+        rawHeader: { crit: [] },
+        expected: noPayload,
+      },
+      {
+        mode: "nonstring-critical-header-name",
+        rawHeader: { crit: [1] },
+        expected: noPayload,
+      },
+      {
+        mode: "unencoded-jwt",
+        rawHeader: { crit: ["b64"], b64: false },
+        expected: invalid,
+      },
+      {
         mode: "negative-tolerance-at-iat-boundary",
         policy: "negative-tolerance",
         patch: { iat: now - 2 },
@@ -240,14 +276,10 @@ compatScenario(
     for (const iat of [-65.25, -65, -64.75, 4.75, 5, 5.25]) {
       for (const nbf of [undefined, 4.75, 5, 5.25]) {
         for (const exp of [-5.25, -5, -4.75, 60]) {
-          const expected =
-            nbf !== undefined && nbf > 5
-              ? invalid
-              : exp <= -5 || iat < -65
-                ? expired
-                : iat > 5
-                  ? invalid
-                  : null;
+          let expected: string | null = null;
+          if (nbf !== undefined && nbf > 5) expected = invalid;
+          else if (exp <= -5 || iat < -65) expected = expired;
+          else if (iat > 5) expected = invalid;
           cases.push({
             mode: `clock-${iat}-${nbf ?? "absent"}-${exp}`,
             patch: {
@@ -260,15 +292,28 @@ compatScenario(
         }
       }
     }
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
     const input = await Promise.all(
-      cases.map(async ({ mode, policy = "standard", patch, typ = "at+jwt" }) => ({
-        mode,
-        policy,
-        token: await new SignJWT({ ...claims, ...patch })
-          .setProtectedHeader({ alg: "EdDSA", kid: "fixture", ...(typ === null ? {} : { typ }) })
-          .sign(privateKey),
-        key,
-      })),
+      cases.map(
+        async ({ mode, policy = "standard", patch, typ = "at+jwt", rawHeader, critical }) => {
+          const header = { alg: "EdDSA", kid: "fixture", ...(typ === null ? {} : { typ }) };
+          const payload = { ...claims, ...patch };
+          let token;
+          if (rawHeader) {
+            // Keep the genuine fixture signature when testing invalid JOSE header shapes.
+            const signed = `${encode({ ...header, ...rawHeader })}.${encode(payload)}`;
+            const signature = await crypto.subtle.sign(
+              "Ed25519",
+              privateKey,
+              new TextEncoder().encode(signed),
+            );
+            token = `${signed}.${Buffer.from(signature).toString("base64url")}`;
+          } else {
+            token = await new SignJWT(payload).setProtectedHeader(header).sign(privateKey);
+          }
+          return { mode, policy, token, key, critical };
+        },
+      ),
     );
     return assertExactJsonModel(
       cases.map(({ mode, expected }) => ({

@@ -251,49 +251,71 @@ pub(in crate::jwt) fn relative_numeric_date(value: &str) -> AuthResult<f64> {
     Ok(if negative { -seconds } else { seconds })
 }
 
+pub(crate) enum CriticalHeaderError {
+    Malformed(String),
+    Unsupported(String),
+    Unencoded,
+}
+
+impl From<CriticalHeaderError> for AuthError {
+    fn from(error: CriticalHeaderError) -> Self {
+        match error {
+            CriticalHeaderError::Malformed(message) => Self::internal(message),
+            CriticalHeaderError::Unsupported(parameter) => Self::internal(format!(
+                "Extension Header Parameter \"{parameter}\" is not recognized"
+            )),
+            CriticalHeaderError::Unencoded => Self::internal("JWTs MUST NOT use unencoded payload"),
+        }
+    }
+}
+
 pub(crate) fn validate_critical_header(
     header: &Map<String, Value>,
     signing: bool,
 ) -> AuthResult<()> {
+    validate_critical_header_with(header, signing, |_| false).map_err(AuthError::from)
+}
+
+pub(crate) fn validate_critical_header_with(
+    header: &Map<String, Value>,
+    signing: bool,
+    recognized: impl Fn(&str) -> bool,
+) -> Result<(), CriticalHeaderError> {
     let Some(critical) = header.get("crit") else {
         return Ok(());
     };
     let critical = critical.as_array().filter(|values| {
         !values.is_empty() && values.iter().all(|value| value.as_str().is_some_and(|value| !value.is_empty()))
-    }).ok_or_else(|| AuthError::internal("\"crit\" (Critical) Header Parameter MUST be an array of non-empty strings when present"))?;
+    }).ok_or_else(|| CriticalHeaderError::Malformed("\"crit\" (Critical) Header Parameter MUST be an array of non-empty strings when present".into()))?;
     if signing {
         let mut seen = std::collections::HashSet::new();
         if critical
             .iter()
             .any(|value| !seen.insert(value.as_str().unwrap_or_default()))
         {
-            return Err(AuthError::internal(
-                "\"crit\" (Critical) Header Parameter MUST NOT contain duplicate values",
+            return Err(CriticalHeaderError::Malformed(
+                "\"crit\" (Critical) Header Parameter MUST NOT contain duplicate values".into(),
             ));
         }
     }
     for value in critical {
         let parameter = value.as_str().unwrap_or_default();
-        if parameter != "b64" {
-            return Err(AuthError::internal(format!(
-                "Extension Header Parameter \"{parameter}\" is not recognized"
+        if parameter != "b64" && !recognized(parameter) {
+            return Err(CriticalHeaderError::Unsupported(parameter.to_owned()));
+        }
+        if !header.contains_key(parameter) {
+            return Err(CriticalHeaderError::Malformed(format!(
+                "Extension Header Parameter \"{parameter}\" is missing"
             )));
         }
+    }
+    if critical.iter().any(|value| value.as_str() == Some("b64")) {
         match header.get("b64") {
             Some(Value::Bool(true)) => {}
-            Some(Value::Bool(false)) => {
-                return Err(AuthError::internal("JWTs MUST NOT use unencoded payload"));
-            }
-            None => {
-                return Err(AuthError::internal(
-                    "Extension Header Parameter \"b64\" is missing",
-                ));
-            }
-            _ => {
-                return Err(AuthError::internal(
-                    "The \"b64\" (base64url-encode payload) Header Parameter must be a boolean",
-                ));
-            }
+            Some(Value::Bool(false)) => return Err(CriticalHeaderError::Unencoded),
+            _ => return Err(CriticalHeaderError::Malformed(
+                "The \"b64\" (base64url-encode payload) Header Parameter must be a boolean".into(),
+            )),
         }
     }
     Ok(())

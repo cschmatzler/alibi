@@ -106,6 +106,14 @@ pub struct McpRequestHandler {
 }
 
 impl McpRequestHandler {
+    /// Recognize application-defined critical JOSE parameters in compact access tokens.
+    /// Each listed parameter must still be present in the protected header.
+    #[must_use]
+    pub fn with_critical_headers(mut self, names: impl IntoIterator<Item = String>) -> Self {
+        self.token.critical_headers = names.into_iter().collect();
+        self
+    }
+
     /// Build the protected request handler and validate its canonical resource URL.
     pub fn new(verification: McpVerificationOptions, auth: McpAuthOptions) -> AuthResult<Self> {
         let resource = McpResource::new(verification.audience.clone())?;

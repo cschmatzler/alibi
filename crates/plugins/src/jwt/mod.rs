@@ -13,7 +13,9 @@ pub use callbacks::RemoteJwtClaim;
 pub use callbacks::RemoteJwtPayload;
 pub use callbacks::SignRemoteJwt;
 use claims::decode_compact_json;
-pub(crate) use claims::{decode_compact_part, validate_critical_header};
+pub(crate) use claims::{
+    CriticalHeaderError, decode_compact_part, validate_critical_header, validate_critical_header_with,
+};
 pub use config::JwtAlgorithm;
 pub use config::JwtAudience;
 pub use config::JwtClaimsConfig;

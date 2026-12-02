@@ -4,7 +4,7 @@ use futures_util::future::BoxFuture;
 use num_traits::ToPrimitive as _;
 use serde_json::{Map, Value};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fmt,
     str::FromStr,
     sync::{Arc, LazyLock},
@@ -144,6 +144,7 @@ fn url_cache(url: &str) -> Arc<Mutex<JwksCache>> {
 }
 
 pub(super) struct TokenVerifier {
+    pub(super) critical_headers: BTreeSet<String>,
     options: McpVerificationOptions,
     http: reqwest::Client,
     jwks: Arc<Mutex<JwksCache>>,
@@ -166,7 +167,10 @@ enum ClaimValidation {
 }
 
 impl TokenVerifier {
-    pub(super) fn new(options: McpVerificationOptions) -> AuthResult<Self> {
+    pub(super) fn new(mut options: McpVerificationOptions) -> AuthResult<Self> {
+        if let Some(typ) = &mut options.jwt.typ {
+            *typ = normalized_type(typ);
+        }
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(FETCH_TIMEOUT)
@@ -179,6 +183,7 @@ impl TokenVerifier {
         }
         .unwrap_or_default();
         Ok(Self {
+            critical_headers: BTreeSet::new(),
             options,
             http,
             jwks,
@@ -250,7 +255,13 @@ impl TokenVerifier {
             return Ok(None);
         };
         let invalid = || McpHandlerError::invalid_token("invalid access token");
-        crate::jwt::validate_critical_header(&header, false).map_err(|_| invalid())?;
+        match crate::jwt::validate_critical_header_with(&header, false, |name| {
+            self.critical_headers.contains(name)
+        }) {
+            Ok(()) => {}
+            Err(crate::jwt::CriticalHeaderError::Malformed(_)) => return Ok(None),
+            Err(_) => return Err(invalid()),
+        }
         let Some(algorithm) = header
             .get("alg")
             .and_then(Value::as_str)
@@ -286,9 +297,7 @@ impl TokenVerifier {
             header
                 .get("typ")
                 .and_then(Value::as_str)
-                .is_none_or(|present| {
-                    normalized_type(present) != normalized_type(typ)
-                })
+                .is_none_or(|present| normalized_type(present) != *typ)
         }) {
             return Err(invalid());
         }

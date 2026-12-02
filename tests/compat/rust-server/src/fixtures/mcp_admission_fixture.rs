@@ -293,6 +293,8 @@ struct PresentedJwtCase {
     policy: String,
     token: String,
     key: Value,
+    #[serde(default)]
+    critical: Vec<String>,
 }
 
 fn jwt_options(policy: &str) -> AuthResult<McpJwtVerification> {
@@ -331,6 +333,7 @@ async fn presented_jwt_options(
                 &case.token,
                 vec![case.key],
                 jwt_options(&case.policy)?,
+                case.critical,
             )
             .await?,
         );
@@ -348,6 +351,7 @@ async fn presented_key_ids(origin: &str, cases: Vec<PresentedKeyCase>) -> AuthRe
                 &case.token,
                 vec![case.key],
                 McpJwtVerification::default(),
+                Vec::new(),
             )
             .await?,
         );
@@ -403,6 +407,7 @@ async fn key_selection(auth: &Alibi<TestSchema>, jwt: &JwtPlugin) -> AuthResult<
                 &token,
                 keys,
                 McpJwtVerification::default(),
+                Vec::new(),
             )
             .await?,
         );
@@ -416,6 +421,7 @@ async fn observe_key_selection(
     token: &str,
     keys: Vec<Value>,
     jwt: McpJwtVerification,
+    critical: Vec<String>,
 ) -> AuthResult<Value> {
     let url = url::Url::parse(&format!("{origin}/api/auth/__test/mcp-key-selection"))
         .map_err(|error| AuthError::internal(error.to_string()))?;
@@ -426,7 +432,8 @@ async fn observe_key_selection(
     let mut verification = McpVerificationOptions::new(ISSUER, AUDIENCE);
     verification.jwt = jwt;
     verification.jwks_fetch = Some(Arc::new(FixtureKeys(keys)));
-    let handler = McpRequestHandler::new(verification, McpAuthOptions::default())?;
+    let handler = McpRequestHandler::new(verification, McpAuthOptions::default())?
+        .with_critical_headers(critical);
     let response = handler
         .handle(&request, |_, _| async { Ok(AuthResponse::new(204)) })
         .await;

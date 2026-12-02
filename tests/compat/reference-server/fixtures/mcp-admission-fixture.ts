@@ -83,12 +83,13 @@ export function mcpAdmissionFixture(createAuth: () => McpAuth, baseURL: string) 
           policy: string;
           token: string;
           key: object;
+          critical?: string[];
         }[];
         const result = [];
-        for (const { mode, policy, token, key } of cases) {
-          result.push(
-            await observeKeySelection(request.url, mode, token, [key], jwtOptions(policy)),
-          );
+        for (const { mode, policy, token, key, critical } of cases) {
+          const options = jwtOptions(policy);
+          if (critical) options.crit = Object.fromEntries(critical.map((name) => [name, true]));
+          result.push(await observeKeySelection(request.url, mode, token, [key], options));
         }
         return Response.json(result);
       }
