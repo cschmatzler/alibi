@@ -36,6 +36,8 @@ The reference is Better Auth **1.7.29**, including its published companion packa
 
 ## Targeted verification
 
+- SeaORM on MySQL 8.4.13 matches the pinned SSO provider registration, update, unchanged update, list and deletion workflow. The native regression verified mapped boolean and JSON fields, a nullable millisecond timestamp and the unchanged stored provider ID. [MySQL SSO scenario](../integration/storage/plugin_flows/mysql_sso.rs)
+
 - SeaORM allocates serial IDs on MySQL without replacing imported IDs. The live regression covered eight simultaneous user creates, resuming after a higher imported ID, and reusing an allocation after rollback. [Serial ID scenario](../mysql_serial_ids.rs)
 
 - The published Prisma adapter and both Rust stores passed the shared-database workflow on PostgreSQL 18.7 using `TIMESTAMP(3)` fields from the pinned CLI and Prisma 7.10.1. The probes exchanged credential users and signed sessions, verified the millisecond expiry cutoff, and read verification and account expiry across runtimes. Both SQLite Prisma and both SQLite Drizzle tests passed in the same run. [Prisma probes](../prisma_adapter.rs)
