@@ -1,3 +1,4 @@
+use alibi::AuthError;
 use alibi::utils::{
     email::create_placeholder_email,
     fetch_metadata::is_browser_fetch_request,
@@ -6,9 +7,14 @@ use alibi::utils::{
         create_rate_limit_key, find_invalid_trusted_proxies, get_ip_from_header, is_valid_ip,
         normalize_ip,
     },
+    redirect_uri::{
+        is_native_private_use_redirect_uri, is_reverse_domain_private_use_redirect_uri,
+        safe_uri_issues, syntax_issue,
+    },
     string::{
         capitalize_first_letter, to_camel_case, to_kebab_case, to_pascal_case, to_snake_case,
     },
+    url::{append_query_params, is_safe_url_scheme, normalize_pathname},
 };
 use axum::{Json, Router, routing::post};
 use serde::Deserialize;
@@ -125,6 +131,70 @@ async fn observe_casing(Json(inputs): Json<Vec<String>>) -> Json<Vec<Value>> {
     )
 }
 
+#[derive(Deserialize)]
+#[serde(
+    tag = "operation",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum UrlProbe {
+    Append {
+        input: String,
+        pairs: Vec<(String, String)>,
+    },
+    Normalize {
+        input: String,
+        base_path: String,
+    },
+    SafeScheme {
+        input: String,
+    },
+    SafeUri {
+        input: String,
+    },
+    RedirectSyntax {
+        input: String,
+    },
+    NativePrivateUse {
+        input: String,
+    },
+    ReverseDomainPrivateUse {
+        input: String,
+    },
+}
+
+async fn observe_url(Json(probes): Json<Vec<UrlProbe>>) -> Json<Vec<Value>> {
+    Json(
+        probes
+            .into_iter()
+            .map(|probe| match probe {
+                UrlProbe::Append { input, pairs } => match append_query_params(&input, pairs) {
+                    Ok(value) => json!(value),
+                    Err(AuthError::CallbackFailure(error)) => match *error {
+                        AuthError::Internal(message) => json!({"error": message}),
+                        error => json!({"error": error.to_string()}),
+                    },
+                    Err(error) => json!({"error": error.to_string()}),
+                },
+                UrlProbe::Normalize { input, base_path } => {
+                    json!(normalize_pathname(&input, &base_path))
+                }
+                UrlProbe::SafeScheme { input } => json!(is_safe_url_scheme(&input)),
+                UrlProbe::SafeUri { input } => json!(safe_uri_issues(&input).is_empty()),
+                UrlProbe::RedirectSyntax { input } => json!(syntax_issue(&input).is_none()),
+                UrlProbe::NativePrivateUse { input } => json!(
+                    url::Url::parse(&input)
+                        .is_ok_and(|url| is_native_private_use_redirect_uri(&url))
+                ),
+                UrlProbe::ReverseDomainPrivateUse { input } => json!(
+                    url::Url::parse(&input)
+                        .is_ok_and(|url| is_reverse_domain_private_use_redirect_uri(&url))
+                ),
+            })
+            .collect(),
+    )
+}
+
 pub(crate) fn router() -> Router {
     Router::new()
         .route("/api/auth/__test/ip-utilities", post(observe_ip))
@@ -138,4 +208,5 @@ pub(crate) fn router() -> Router {
         )
         .route("/api/auth/__test/host-classification", post(observe_host))
         .route("/api/auth/__test/string-casing", post(observe_casing))
+        .route("/api/auth/__test/url-utilities", post(observe_url))
 }

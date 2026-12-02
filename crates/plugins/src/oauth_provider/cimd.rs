@@ -21,7 +21,12 @@ impl super::OAuthProviderPlugin {
     }
 }
 
-use alibi_core::utils::{json::JsValue, redirect_uri::loopback_host};
+use alibi_core::utils::{
+    json::JsValue,
+    redirect_uri::{
+        is_native_private_use_redirect_uri, is_reverse_domain_private_use_redirect_uri, loopback_host,
+    },
+};
 use serde_json::Value;
 use std::sync::LazyLock;
 use url::Url;
@@ -212,8 +217,9 @@ pub fn validate_cimd_metadata(
     }
     if (mcp && metadata.redirect_uris.is_none())
         || metadata.redirect_uris.as_ref().is_some_and(|uris| {
-            uris.iter()
-                .any(|uri| !Url::parse(uri).is_ok_and(|url| web(&url) || private_use(&url)))
+            uris.iter().any(|uri| {
+                !Url::parse(uri).is_ok_and(|url| web(&url) || is_native_private_use_redirect_uri(&url))
+            })
         })
     {
         return Err(
@@ -305,13 +311,13 @@ fn validate_origin_bound_field(parsed: &JsValue, field: &str, origin: &str) -> R
 fn validate_origin_bound_uri(field: &str, uri: &str, origin: &str) -> Result<(), String> {
     let url = Url::parse(uri).map_err(|_| format!("{field} contains an invalid URL: \"{uri}\""))?;
     let redirect = matches!(field, "redirect_uris" | "post_logout_redirect_uris");
-    let native = redirect && private_use(&url);
+    let native = redirect && is_native_private_use_redirect_uri(&url);
     if !web(&url) && !native {
         return Err(format!(
             "all values for {field} must use HTTP(S) or a private-use scheme"
         ));
     }
-    if native && (field == "redirect_uris" || reverse_domain_uri(&url)) {
+    if native && (field == "redirect_uris" || is_reverse_domain_private_use_redirect_uri(&url)) {
         return Ok(());
     }
     if url.origin().ascii_serialization() == origin || redirect && web(&url) && loopback_host(&url)
@@ -329,42 +335,4 @@ fn web(url: &Url) -> bool {
 
 fn has_credentials(url: &Url) -> bool {
     !url.username().is_empty() || url.password().is_some_and(|password| !password.is_empty())
-}
-
-fn reverse_domain_uri(url: &Url) -> bool {
-    static REVERSE_DOMAIN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        #[expect(clippy::expect_used, reason = "constant RFC 8252 scheme grammar")]
-        regex::Regex::new(
-            r"(?i)^[a-z](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$",
-        )
-        .expect("valid private-use scheme grammar")
-    });
-    url.host().is_none()
-        && url.path().starts_with('/')
-        && !url
-            .as_str()
-            .split_once(':')
-            .is_some_and(|(_, rest)| rest.starts_with("//"))
-        && REVERSE_DOMAIN.is_match(url.scheme())
-}
-
-fn private_use(url: &Url) -> bool {
-    reverse_domain_uri(url)
-        || (!matches!(
-            url.scheme(),
-            "http"
-                | "https"
-                | "ws"
-                | "wss"
-                | "file"
-                | "ftp"
-                | "mailto"
-                | "javascript"
-                | "data"
-                | "vbscript"
-                | "blob"
-                | "about"
-                | "view-source"
-        ) && url.host().is_some()
-            && url.path().starts_with('/'))
 }

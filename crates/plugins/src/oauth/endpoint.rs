@@ -566,13 +566,11 @@ impl OAuthPlugin {
         call: &EndpointCall,
         ctx: &AuthContext<impl AuthSchema>,
     ) -> AuthResult<EndpointResponse> {
-        let invalid =
-            || super::handlers::callback_failure_redirect(ctx, "invalid_callback_request");
         let method = call.method().unwrap_or(&HttpMethod::Get);
         let response = if !matches!(method, HttpMethod::Get | HttpMethod::Post)
             || (method == &HttpMethod::Get && call.query().is_none())
         {
-            invalid()
+            super::handlers::callback_failure_redirect(ctx, "invalid_callback_request")?
         } else {
             let provider = call
                 .params()

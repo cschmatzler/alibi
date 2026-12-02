@@ -483,15 +483,18 @@ pub(crate) async fn router(
                 ..Default::default()
             });
     if profile.starts_with("server-dispatch-dynamic") {
+        let mut allowed_hosts = vec!["dispatch-owner.example.test".into(), "tenant.example.test".into()];
+        if profile == "server-dispatch-dynamic-path" {
+            allowed_hosts.push("tenant.example.test:65536".into());
+        }
         configured.dynamic_base_url = Some(alibi::config::DynamicBaseUrl {
-            allowed_hosts: vec![
-                "dispatch-owner.example.test".into(),
-                "tenant.example.test".into(),
-            ],
+            allowed_hosts,
             protocol: Some(alibi::config::BaseUrlProtocol::Auto),
-            fallback: profile
-                .ends_with("fallback")
-                .then(|| "http://fallback.example.test".into()),
+            fallback: match profile {
+                "server-dispatch-dynamic-fallback" => Some("http://fallback.example.test".into()),
+                "server-dispatch-dynamic-path" => Some("https://fallback.example.test/other/auth".into()),
+                _ => None,
+            },
         });
     }
     let range_app = app.clone();

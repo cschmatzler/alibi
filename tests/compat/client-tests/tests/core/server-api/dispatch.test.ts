@@ -993,6 +993,69 @@ for (const fallback of [false, true]) {
   );
 }
 
+compatScenario(
+  "server dynamic baseURL uses an explicit fallback mount before direct dispatch",
+  async (ctx) => {
+    const profile = "server-dispatch-dynamic-path";
+    const observations = [];
+    const cases = [
+      [undefined, "https://fallback.example.test/other/auth"],
+      [{ host: "not-an-authority.example.test" }, "https://fallback.example.test/other/auth"],
+      [
+        { host: "tenant.example.test" },
+        "https://tenant.example.test/__test/profiles/server-dispatch-dynamic-path/api/auth",
+      ],
+    ] as const;
+    for (const [index, [headers, expected]] of cases.entries()) {
+      const response = await ctx.rawRequest({
+        path: `/__test/${profile}/call`,
+        method: "POST",
+        json: {
+          operation: "createVerificationOTP",
+          mode: "dynamic-authority",
+          headers,
+          body: { email: ctx.uniqueEmail(`dynamic-path-${index}`), type: "sign-in" },
+        },
+      });
+      expect(response.status).toBe(200);
+      const observed = response.body as any;
+      expect(observed.result.ok).toBe(true);
+      expect(observed.events.find((event: any) => event.stage === "authority")).toEqual({
+        stage: "authority",
+        baseURL: expected,
+      });
+      expect(observed.result.value.response).toBe("591307");
+      observations.push(observed);
+    }
+    const read = async () =>
+      record((await ctx.rawRequest({ path: `/__test/${profile}/state` })).body);
+    const before = await read();
+    const invalid = await ctx.rawRequest({
+      path: `/__test/${profile}/call`,
+      method: "POST",
+      json: {
+        operation: "createVerificationOTP",
+        mode: "dynamic-authority",
+        headers: { host: "tenant.example.test:65536" },
+        body: { email: ctx.uniqueEmail("invalid-port"), type: "sign-in" },
+      },
+    });
+    expect(invalid.status).toBe(200);
+    const refused = record(invalid.body);
+    expect(refused.events).toEqual([]);
+    expect(refused.result).toMatchObject({
+      ok: false,
+      status: 500,
+      body: {
+        message:
+          "Invalid base URL: https://tenant.example.test:65536. Please provide a valid base URL.",
+      },
+    });
+    expect(await read()).toEqual(before);
+    return { observations, refused };
+  },
+);
+
 for (const mode of ["ordinary", "cached", "cached-version"] as const) {
   compatScenario(
     `server endpoint ${mode} signed organization handler keeps session local while actual API key middleware shares principal`,

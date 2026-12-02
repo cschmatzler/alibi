@@ -927,6 +927,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for profile in [
         "server-dispatch-dynamic",
         "server-dispatch-dynamic-fallback",
+        "server-dispatch-dynamic-path",
     ] {
         server_endpoint_dynamic_router = server_endpoint_dynamic_router.merge(
             server_endpoint_fixture::router(

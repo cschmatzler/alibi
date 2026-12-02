@@ -1524,7 +1524,11 @@ const serverEndpointVersionFixture = await createServerEndpointFixture(
 );
 verificationProfiles.set(serverEndpointVersionFixture.path, serverEndpointVersionFixture.auth);
 const serverEndpointDynamicFixtures = await Promise.all(
-  ["server-dispatch-dynamic", "server-dispatch-dynamic-fallback"].map((profile) =>
+  [
+    "server-dispatch-dynamic",
+    "server-dispatch-dynamic-fallback",
+    "server-dispatch-dynamic-path",
+  ].map((profile) =>
     createServerEndpointFixture(database, authOptions, profile),
   ),
 );
@@ -3391,6 +3395,54 @@ const server = await serveFixture({
           pascal: toPascalCase(input),
           snake: toSnakeCase(input),
         })));
+      }
+      if (url.pathname === "/api/auth/__test/url-utilities" && request.method === "POST") {
+        const { appendQueryParams, isSafeUrlScheme, normalizePathname } =
+          await import("@better-auth/core/utils/url");
+        const {
+          isNativePrivateUseRedirectUri,
+          isReverseDomainPrivateUseRedirectUri,
+          RedirectUriSyntaxSchema,
+          SafeUrlSchema,
+        } = await import("@better-auth/core/utils/redirect-uri");
+        type Probe =
+          | { operation: "append"; input: string; pairs: [string, string][] }
+          | { operation: "normalize"; input: string; basePath: string }
+          | {
+              operation:
+                | "safeScheme"
+                | "safeUri"
+                | "redirectSyntax"
+                | "nativePrivateUse"
+                | "reverseDomainPrivateUse";
+              input: string;
+            };
+        const probes = (await request.json()) as Probe[];
+        return Response.json(
+          probes.map((probe) => {
+            switch (probe.operation) {
+              case "append":
+                try {
+                  return appendQueryParams(probe.input, new URLSearchParams(probe.pairs));
+                } catch (error) {
+                  if (!(error instanceof TypeError)) throw error;
+                  return { error: error.message };
+                }
+              case "normalize":
+                return normalizePathname(probe.input, probe.basePath);
+              case "safeScheme":
+                return isSafeUrlScheme(probe.input);
+              case "safeUri":
+                return SafeUrlSchema.safeParse(probe.input).success;
+              case "redirectSyntax":
+                return RedirectUriSyntaxSchema.safeParse(probe.input).success;
+              case "nativePrivateUse":
+                return isNativePrivateUseRedirectUri(new URL(probe.input));
+              case "reverseDomainPrivateUse":
+                return isReverseDomainPrivateUseRedirectUri(new URL(probe.input));
+            }
+          }),
+        );
       }
       if (
         url.pathname === "/.well-known/oauth-protected-resource" ||

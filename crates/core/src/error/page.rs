@@ -107,46 +107,20 @@ pub fn error_page_response(
     error_code: &str,
     error_description: Option<&str>,
 ) -> crate::AuthResult<crate::AuthResponse> {
-    use crate::{AuthError, AuthResponse};
+    use crate::AuthResponse;
     if let Some(target) = config
         .api_error_url
         .as_deref()
         .filter(|target| !target.is_empty())
     {
-        let relative = target.starts_with('/');
-        let origin = url::Url::parse("https://better-auth.invalid")
-            .map_err(|error| AuthError::internal(error.to_string()))?;
-        let mut location = if relative {
-            origin.join(target)
-        } else {
-            url::Url::parse(target)
-        }
-        .map_err(|error| {
-            AuthError::CallbackFailure(Box::new(AuthError::internal(error.to_string())))
-        })?;
-        if target.starts_with("//")
-            || target.starts_with("/\\")
-            || (relative && location.origin() != origin.origin())
-        {
-            return Err(AuthError::CallbackFailure(Box::new(AuthError::internal(
-                "Invalid error URL",
-            ))));
-        }
-        let generated = error_page_redirect_location(error_code, error_description);
-        let query = generated.strip_prefix("/?").unwrap_or_default();
-        let existing = location.query().unwrap_or_default();
-        let separator = if existing.is_empty() || existing.ends_with('&') {
-            ""
-        } else {
-            "&"
-        };
-        let combined = format!("{existing}{separator}{query}");
-        location.set_query(Some(&combined));
-        let location = if relative {
-            location[url::Position::BeforePath..].to_owned()
-        } else {
-            location.to_string()
-        };
+        let error = [("error", safe_error_code(error_code))];
+        let description = error_description
+            .filter(|value| !value.is_empty())
+            .map(|value| ("error_description", value));
+        let location = crate::utils::url::append_query_params(
+            target,
+            error.into_iter().chain(description),
+        )?;
         return Ok(AuthResponse::new(302).with_header("location", location));
     }
     if !config.render_error_page {

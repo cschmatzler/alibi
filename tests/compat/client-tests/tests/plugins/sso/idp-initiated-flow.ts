@@ -53,7 +53,10 @@ export async function idpInitiatedFlow(
           idpMetadata: { entityID: "https://idp.example.test/entity" },
           ...(global
             ? { callbackUrl: "/legacy-complete" }
-            : { idpInitiatedCallbackUrl: "/idp-complete" }),
+            : {
+                idpInitiatedCallbackUrl:
+                  "/idp-complete?keep=hello%20world&literal=~&error=old&error=older#",
+              }),
         },
       },
     });
@@ -122,7 +125,17 @@ export async function idpInitiatedFlow(
         await control({ mode, action: "saml-account-row", providerId, accountId: email })
       ).json();
       if (wrongKey || !allowed) {
-        expect(location.searchParams.get("error")).toBe(
+        if (!global && wrongKey) {
+          expect(completed.headers.get("location")).toMatch(
+            /^\/idp-complete\?keep=hello\+world&literal=%7E&error=saml_error&error_description=[^#]+$/,
+          );
+        } else if (!global) {
+          expect(completed.headers.get("location")).toBe(
+            "/idp-complete?keep=hello%20world&literal=~&error=old&error=older" +
+              "&error=unsolicited_response&error_description=IdP-initiated%20SSO%20not%20allowed",
+          );
+        }
+        expect(location.searchParams.getAll("error").at(-1)).toBe(
           wrongKey ? "saml_error" : "unsolicited_response",
         );
         expect(used).toBe(null);
@@ -133,7 +146,9 @@ export async function idpInitiatedFlow(
             .some((raw) => raw.startsWith("better-auth.session_token=")),
         ).toBe(false);
       } else {
-        expect(location.search).toBe("");
+        expect(location.search).toBe(
+          global ? "" : "?keep=hello%20world&literal=~&error=old&error=older",
+        );
         expect(account).not.toBe(null);
         expect(JSON.parse(used.value).assertionId).toBe(grant.assertionId);
         const session = (await (
@@ -178,7 +193,13 @@ export async function idpInitiatedFlow(
         });
         expect(denied.status).toBe(302);
         const failed = new URL(denied.headers.get("location")!, ctx.baseURL);
-        expect(failed.searchParams.get("error")).toBe("invalid_saml_response");
+        expect(failed.searchParams.getAll("error").at(-1)).toBe("invalid_saml_response");
+        if (!global) {
+          expect(denied.headers.get("location")).toBe(
+            "/idp-complete?keep=hello%20world&literal=~&error=old&error=older" +
+              "&error=invalid_saml_response&error_description=Unknown%20or%20expired%20request%20ID",
+          );
+        }
         expect(failed.searchParams.get("error_description")).toBe("Unknown or expired request ID");
         expect(
           await (
@@ -200,7 +221,12 @@ export async function idpInitiatedFlow(
           ).json(),
         ).toBe(null);
       }
-      observations.push({ allowed, http, wrongKey, error: location.searchParams.get("error") });
+      observations.push({
+        allowed,
+        http,
+        wrongKey,
+        error: location.searchParams.getAll("error").at(-1),
+      });
     }
   }
   return observations;

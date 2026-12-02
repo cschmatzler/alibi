@@ -9,7 +9,10 @@ use crate::oauth::{
     handlers::OAuthProcessPolicy,
     state::{OAuthStatePayload, state_cookie_name, state_verification_identifier},
 };
-use alibi_core::utils::cookie_utils::{create_clear_cookie, verify_cookie_value};
+use alibi_core::utils::{
+    cookie_utils::{create_clear_cookie, verify_cookie_value},
+    url::append_query_params,
+};
 use alibi_core::{OAuthStateStrategy, RequestMeta, session::SessionRequest};
 use std::sync::Arc;
 impl SsoPlugin {
@@ -30,7 +33,12 @@ impl SsoPlugin {
         ctx: &AuthContext<S>,
     ) -> AuthResult<EndpointResponse> {
         let base = super::sso_base(&ctx.config);
-        let default_error = format!("{base}/error");
+        let default_error = ctx
+            .config
+            .api_error_url
+            .as_deref()
+            .filter(|url| !url.is_empty())
+            .map_or_else(|| format!("{base}/error"), str::to_owned);
         let Some(state) = query
             .get("state")
             .and_then(Value::as_str)
@@ -79,6 +87,7 @@ impl SsoPlugin {
         let target = payload
             .error_url
             .as_deref()
+            .filter(|url| !url.is_empty())
             .unwrap_or(&payload.callback_url);
         let fail =
             |error: &str, description: Option<&str>| -> AuthResult<EndpointResponse> {
@@ -125,6 +134,7 @@ impl SsoPlugin {
                     query
                         .get("error_description")
                         .and_then(Value::as_str)
+                        .filter(|description| !description.is_empty())
                         .unwrap_or_else(|| error.unwrap_or("authorization_code_not_found")),
                 ),
             );
@@ -574,17 +584,12 @@ fn redirect_error(
     error: &str,
     description: Option<&str>,
 ) -> AuthResult<EndpointResponse> {
-    let mut url =
-        url::Url::parse(target).map_err(|error| AuthError::internal(error.to_string()))?;
-    {
-        let mut query = url.query_pairs_mut();
-        _ = query.append_pair("error", error);
-        if let Some(description) = description {
-            _ = query.append_pair("error_description", description);
-        }
-    }
+    let description = description
+        .filter(|value| !value.is_empty())
+        .map(|value| ("error_description", value));
+    let url = append_query_params(target, [("error", error)].into_iter().chain(description))?;
     Ok(EndpointResponse::from_http_response(
-        crate::authentication_helpers::redirect(url.as_str()),
+        crate::authentication_helpers::redirect(&url),
     ))
 }
 pub(super) async fn outbound_client<S: AuthSchema>(

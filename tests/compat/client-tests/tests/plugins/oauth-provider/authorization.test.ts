@@ -5,6 +5,23 @@ import { expect } from "vitest";
 
 import { compareValues } from "../../../support/compare";
 import { compatScenario } from "../../../support/scenario";
+
+function observeGrantLifetime(
+  {
+    createdAt,
+    expiresAt,
+    ...record
+  }: Record<string, unknown> & { createdAt: string; expiresAt: string },
+  issuedAfter: number,
+) {
+  const created = Date.parse(createdAt);
+  const lifetimeMs = Date.parse(expiresAt) - created;
+  expect(created).toBeGreaterThanOrEqual(Math.floor(issuedAfter / 1000) * 1000);
+  expect(created).toBeLessThanOrEqual(Date.now());
+  expect(lifetimeMs).toBe(600000);
+  return { ...record, lifetimeMs };
+}
+
 compatScenario(
   "OAuth authorization admits the real client and produces a signed login redirect",
   async (ctx) => {
@@ -25,6 +42,7 @@ compatScenario(
       },
     });
     expect(signup.status).toBe(200);
+    const errorCallback = "https://app.fixture.test/failed+request?keep=hello%20world&literal=~&";
     const cookie = signup.headers
       .getSetCookie()
       .filter((raw) => Boolean(Cookie.parse(raw)?.value))
@@ -34,7 +52,7 @@ compatScenario(
       headers: { cookie },
       body: {
         client_name: "Authorization client",
-        redirect_uris: ["https://app.fixture.test/callback"],
+        redirect_uris: ["https://app.fixture.test/callback", errorCallback],
         scope: "openid email",
         token_endpoint_auth_method: "none",
       },
@@ -169,7 +187,7 @@ compatScenario(
         {
           client_id: id,
           response_type: "code",
-          redirect_uri: "https://app.fixture.test/callback",
+          redirect_uri: errorCallback,
           scope: "forbidden",
           state: "caller-state",
         },
@@ -193,6 +211,11 @@ compatScenario(
       expect(response.status).toBe(200);
       const body = (await response.json()) as any;
       expect(new URL(body.url, ctx.baseURL).searchParams.get("error")).toBe(error);
+      if (query.redirect_uri === errorCallback) {
+        expect(body.url).toMatch(
+          /^https:\/\/app\.fixture\.test\/failed\+request\?keep=hello%20world&literal=~&error=invalid_scope&error_description=/,
+        );
+      }
       rejected.push(body);
     }
     const headersOnly = await control({
@@ -250,11 +273,7 @@ compatScenario(
     expect(proof.value.query.client_id).toBe(managed.client_id);
     expect(proof.value.query.state).toBe("code-state");
     expect(proof.value.resource).toEqual([]);
-    expect(new Date(proof.createdAt).getTime()).toBeGreaterThanOrEqual(
-      Math.floor(codeStart / 1000) * 1000,
-    );
-    expect(new Date(proof.createdAt).getTime()).toBeLessThanOrEqual(Date.now());
-    expect(new Date(proof.expiresAt).getTime() - new Date(proof.createdAt).getTime()).toBe(600000);
+    const observedProof = observeGrantLifetime(proof, codeStart);
     const publicQuery = {
       client_id: managed.client_id,
       response_type: "code",
@@ -264,6 +283,7 @@ compatScenario(
     };
     const callbackQueries = [];
     for (const transport of ["private", "http"] as const) {
+      const issuedAfter = Date.now();
       const response = await control({
         ...(transport === "http"
           ? { action: "protocol-http", path: "/oauth2/authorize" }
@@ -285,7 +305,11 @@ compatScenario(
       expect(stored.value.query.state).toBe("code-state");
       expect(stored.value.userId).toBe(actualSession.user.id);
       expect(stored.value.sessionId).toBe(actualSession.session.id);
-      callbackQueries.push({ transport, result, stored });
+      callbackQueries.push({
+        transport,
+        result,
+        stored: observeGrantLifetime(stored, issuedAfter),
+      });
     }
     const nativeClientResponse = await control({
       action: "admin-create",
@@ -315,6 +339,7 @@ compatScenario(
         ["http://127.1:5678/callback", false],
         ["http://127.0.0.1:5678/other/../callback", false],
       ] as const) {
+        const issuedAfter = Date.now();
         const response = await control({
           ...(transport === "http"
             ? { action: "protocol-http", path: "/oauth2/authorize" }
@@ -347,7 +372,13 @@ compatScenario(
           expect(target.searchParams.has("state")).toBe(false);
           expect(target.searchParams.has("iss")).toBe(false);
         }
-        loopbackRedirects.push({ transport, redirect_uri, allowed, result, stored });
+        loopbackRedirects.push({
+          transport,
+          redirect_uri,
+          allowed,
+          result,
+          stored: stored ? observeGrantLifetime(stored, issuedAfter) : null,
+        });
       }
     }
     const fetchRedirects = [];
@@ -668,6 +699,7 @@ compatScenario(
       }
     }
     for (const transport of ["private", "http"] as const) {
+      const issuedAfter = Date.now();
       const response = await control({
         ...(transport === "http"
           ? { action: "protocol-http", path: "/oauth2/authorize" }
@@ -686,7 +718,11 @@ compatScenario(
       expect(stored.value.query.state).toBe(publicQuery.state);
       expect(stored.value.userId).toBe(actualSession.user.id);
       expect(stored.value.sessionId).toBe(actualSession.session.id);
-      normalizedRedirects.push({ transport, result, stored });
+      normalizedRedirects.push({
+        transport,
+        result,
+        stored: observeGrantLifetime(stored, issuedAfter),
+      });
     }
     const confirmationHints = [];
     for (const transport of ["private", "http"] as const) {
@@ -909,7 +945,7 @@ compatScenario(
       publicLogin: ctx.snapshot(publicLoginValue),
       authorizationSession: ctx.snapshot(actualSession),
       code: ctx.snapshot(codeValue),
-      proof: ctx.snapshot(proof),
+      proof: ctx.snapshot(observedProof),
       redirect: ctx.snapshot(value),
       rejected: ctx.snapshot(rejected),
       headersOnly: headersOnlyBody,
@@ -1141,6 +1177,7 @@ async function assertRedirectPolicy(
         state: "policy-state",
         ...test.patch,
       };
+      const issuedAfter = Date.now();
       const response = await policy({
         ...(transport === "http"
           ? { action: "protocol-http", path: "/oauth2/authorize" }
@@ -1186,7 +1223,13 @@ async function assertRedirectPolicy(
           expect(fields.has("iss")).toBe(false);
         }
       }
-      results.push({ transport, query, result, calls, stored });
+      results.push({
+        transport,
+        query,
+        result,
+        calls,
+        stored: stored ? observeGrantLifetime(stored, issuedAfter) : null,
+      });
     }
   }
   return results;

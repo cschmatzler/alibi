@@ -171,7 +171,40 @@ function surface(
   };
 }
 
-function literalStringRowCount(call: Node): number | undefined {
+function literalTableArgument(value: unknown): boolean {
+  if (!node(value)) return false;
+  if (value.type === "StringLiteral") return true;
+  if (
+    value.type !== "NewExpression" ||
+    !node(value.callee) ||
+    value.callee.type !== "Identifier" ||
+    named(value.callee) !== "URLSearchParams" ||
+    !Array.isArray(value.arguments) ||
+    value.arguments.length > 1
+  ) {
+    return false;
+  }
+  const [argument] = value.arguments;
+  return (
+    argument === undefined ||
+    (node(argument) &&
+      argument.type === "ObjectExpression" &&
+      Array.isArray(argument.properties) &&
+      argument.properties.every(
+        (property: unknown) =>
+          node(property) &&
+          property.type === "ObjectProperty" &&
+          !property.computed &&
+          node(property.key) &&
+          property.key.type === "Identifier" &&
+          named(property.key) !== "__proto__" &&
+          node(property.value) &&
+          property.value.type === "StringLiteral",
+      ))
+  );
+}
+
+function literalRowCount(call: Node): number | undefined {
   const { callee, arguments: args } = call;
   if (!node(callee) || callee.type !== "CallExpression" || !Array.isArray(args)) return;
   const member = callee.callee;
@@ -205,13 +238,10 @@ function literalStringRowCount(call: Node): number | undefined {
   }
   const width = callback.params.length;
   if (
-    matrix.elements.every((row: unknown) =>
-      node(row) &&
-      row.type === "ArrayExpression" &&
-      Array.isArray(row.elements) &&
-      row.elements.length === width &&
-      row.elements.every((item: unknown) => node(item) && item.type === "StringLiteral")
-    )
+    matrix.elements.every((row: unknown) => {
+      const values = node(row) && row.type === "ArrayExpression" ? row.elements : [row];
+      return Array.isArray(values) && values.length === width && values.every(literalTableArgument);
+    })
   ) {
     return matrix.elements.length;
   }
@@ -373,7 +403,7 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
         const name =
           title.type === "StringLiteral" ? String(title.value) : text.slice(title.start, title.end);
         if (kind === "case") {
-          const literalRows = literalStringRowCount(value);
+          const literalRows = literalRowCount(value);
           result.push({
             ...surface(source, text, value, "upstream-test", [...suites, name].join(" > ")),
             dynamic: title.type !== "StringLiteral" || (value.callee as Node).type !== "Identifier",

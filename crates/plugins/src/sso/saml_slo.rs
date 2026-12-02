@@ -51,14 +51,15 @@ impl SsoPlugin {
         );
         let target = super::saml_acs::safe_redirect([relay], &path, ctx);
         if response.is_none() && request_data.is_none() {
-            let mut url =
-                url::Url::parse(&target).map_err(|error| AuthError::internal(error.to_string()))?;
-            _ = url
-                .query_pairs_mut()
-                .append_pair("error", "invalid_request")
-                .append_pair("error_description", "missing_logout_data");
+            let url = alibi_core::utils::url::append_query_params(
+                &target,
+                [
+                    ("error", "invalid_request"),
+                    ("error_description", "missing_logout_data"),
+                ],
+            )?;
             return Ok(EndpointResponse::from_http_response(
-                crate::authentication_helpers::redirect(url.as_str()),
+                crate::authentication_helpers::redirect(&url),
             ));
         }
         let provider = self

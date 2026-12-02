@@ -15,6 +15,7 @@ pub mod redirect_uri;
 pub mod sessions;
 pub mod string;
 pub mod username;
+pub mod url;
 pub mod wildcard;
 
 use std::sync::{Mutex, MutexGuard};

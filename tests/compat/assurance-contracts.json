@@ -16,6 +16,82 @@
   ],
   "contracts": [
     {
+      "id": "core-dynamic-base-url-fallback-path",
+      "claim": "Direct API calls use the configured auth path on an accepted authority and keep the explicit mount of a fallback URL. Invalid allowed authorities fail before hooks and writes.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/utils/url.ts", "kind": "export", "name": "resolveBaseURL" },
+        { "source": "git:packages/better-auth/src/utils/url.ts", "kind": "export", "name": "resolveDynamicBaseURL" },
+        { "source": "npm:better-auth/dist/utils/url.mjs", "kind": "export", "name": "resolveBaseURL" },
+        { "source": "npm:better-auth/dist/utils/url.mjs", "kind": "export", "name": "resolveDynamicBaseURL" }
+      ],
+      "scenarios": ["server dynamic baseURL uses an explicit fallback mount before direct dispatch"],
+      "mutations": [
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:8848:8920",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:10002:10017"
+      ]
+    },
+    {
+      "id": "sso-saml-error-query-replacement",
+      "claim": "SAML ACS signature errors replace duplicate error parameters and reserialize retained parameters. Relative destinations used by request correlation errors preserve query text and append a URI-component-encoded error. Success returns the configured destination directly.",
+      "upstream": [
+        { "source": "git:packages/sso/src/routes/saml-pipeline.ts", "kind": "export", "name": "buildSAMLRedirectUrl" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "function", "name": "buildSAMLRedirectUrl" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "function", "name": "errorRedirectUrl" }
+      ],
+      "scenarios": ["SAML IdP-initiated admission requires opt-in, trusted signatures and fresh assertions"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:119067:119081",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:62032:62036"
+      ]
+    },
+    {
+      "id": "core-url-composition",
+      "claim": "URL composition preserves existing query text, fragment markers and relative destinations while appending form-encoded parameters. Configured error pages, OAuth callbacks, email verification, OAuth authorization and SSO exercise the shared behavior.",
+      "upstream": [
+        { "source": "git:packages/core/src/utils/url.ts", "kind": "export", "name": "appendQueryParams" },
+        { "source": "npm:@better-auth/core/dist/utils/url.mjs", "kind": "export", "name": "appendQueryParams" }
+      ],
+      "scenarios": [
+        "URL composition preserves existing query text across a generated matrix",
+        "configured error URL preserves existing query and fragment and takes precedence over HTML customization",
+        "OAuth callback failure keeps its relative destination and form-encodes new parameters",
+        "email verification failure appends its error before an empty fragment",
+        "OAuth authorization admits the real client and produces a signed login redirect",
+        "SSO default callback redeems a real PKCE code and creates a usable session",
+        "SSO logout without a message preserves the selected relative error URL"
+      ],
+      "mutations": [
+        "npm:@better-auth/core/dist/utils/url.mjs#negate-condition:2009:2015",
+        "npm:@better-auth/core/dist/utils/url.mjs#negate-condition:2050:2080",
+        "npm:@better-auth/core/dist/utils/url.mjs#negate-condition:2191:2199"
+      ]
+    },
+    {
+      "id": "core-url-validation",
+      "claim": "Path normalization, scheme safety and both private-use redirect URI predicates match the pinned URL assertions. Redirect syntax rejects executable schemes and fragments, and the safe URI policy restricts HTTP to loopback hosts.",
+      "upstream": [
+        { "source": "git:packages/core/src/utils/url.ts", "kind": "export", "name": "normalizePathname" },
+        { "source": "git:packages/core/src/utils/url.ts", "kind": "export", "name": "isSafeUrlScheme" },
+        { "source": "npm:@better-auth/core/dist/utils/url.mjs", "kind": "export", "name": "normalizePathname" },
+        { "source": "npm:@better-auth/core/dist/utils/url.mjs", "kind": "export", "name": "isSafeUrlScheme" },
+        { "source": "git:packages/core/src/utils/redirect-uri.ts", "kind": "export", "name": "RedirectUriSyntaxSchema" },
+        { "source": "git:packages/core/src/utils/redirect-uri.ts", "kind": "export", "name": "SafeUrlSchema" },
+        { "source": "git:packages/core/src/utils/redirect-uri.ts", "kind": "export", "name": "isNativePrivateUseRedirectUri" },
+        { "source": "git:packages/core/src/utils/redirect-uri.ts", "kind": "export", "name": "isReverseDomainPrivateUseRedirectUri" },
+        { "source": "npm:@better-auth/core/dist/utils/redirect-uri.mjs", "kind": "export", "name": "RedirectUriSyntaxSchema" },
+        { "source": "npm:@better-auth/core/dist/utils/redirect-uri.mjs", "kind": "export", "name": "SafeUrlSchema" },
+        { "source": "npm:@better-auth/core/dist/utils/redirect-uri.mjs", "kind": "export", "name": "isNativePrivateUseRedirectUri" },
+        { "source": "npm:@better-auth/core/dist/utils/redirect-uri.mjs", "kind": "export", "name": "isReverseDomainPrivateUseRedirectUri" }
+      ],
+      "scenarios": ["the pinned URL and redirect URI assertions pass for both runtimes"],
+      "mutations": [
+        "npm:@better-auth/core/dist/utils/url.mjs#negate-condition:1026:1071",
+        "npm:@better-auth/core/dist/utils/url.mjs#negate-condition:1642:1691",
+        "npm:@better-auth/core/dist/utils/redirect-uri.mjs#negate-condition:1831:1872",
+        "npm:@better-auth/core/dist/utils/redirect-uri.mjs#negate-condition:2969:2986"
+      ]
+    },
+    {
       "id": "core-host-classification",
       "claim": "Host classification and its loopback and routability predicates match the pinned assertions for names, IPv4, IPv6, mapped addresses, and special-use ranges.",
       "upstream": [

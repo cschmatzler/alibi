@@ -38,13 +38,17 @@ impl SsoPlugin {
                 .await
                 .is_err()
             {
-                return error_redirect(
-                    &format!("{}/error", ctx.config.base_url.trim_end_matches('/')),
-                    "invalid_request",
-                    None,
-                    None,
-                    ctx,
-                );
+                let fallback = format!("{}/error", ctx.config.base_url.trim_end_matches('/'));
+                let target = ctx.config.api_error_url.as_deref()
+                    .filter(|url| !url.is_empty())
+                    .unwrap_or(&fallback);
+                let target = alibi_core::utils::url::append_query_params(
+                    target,
+                    [("error", "invalid_request")],
+                )?;
+                return Ok(EndpointResponse::from_http_response(
+                    crate::authentication_helpers::redirect(&target),
+                ));
             }
             let target = safe_redirect(
                 [query
@@ -122,6 +126,10 @@ impl SsoPlugin {
         let fail = |code: &str, message: Option<&str>| {
             error_redirect(&error_target, code, message, clear.as_deref(), ctx)
         };
+        let correlation_failure = |code: &str, message: &str| {
+            let location = correlation_error_location(&error_target, code, message);
+            Ok(saml_error_response(&location, clear.as_deref()))
+        };
         if encoded.len() > self.config.saml_max_response_size {
             return fail(
                 "saml_error",
@@ -165,28 +173,19 @@ impl SsoPlugin {
                 .and_then(|proof| proof.value().ok())
                 .and_then(|value| serde_json::from_str::<Value>(value).ok());
             let Some(proof) = proof else {
-                return fail(
-                    "invalid_saml_response",
-                    Some("Unknown or expired request ID"),
-                );
+                return correlation_failure("invalid_saml_response", "Unknown or expired request ID");
             };
             if proof.get("providerId").and_then(Value::as_str) != Some(provider_id) {
-                return fail("invalid_saml_response", Some("Provider mismatch"));
+                return correlation_failure("invalid_saml_response", "Provider mismatch");
             }
             let Some(reference) = proof.get("providerReference").cloned() else {
-                return fail(
-                    "invalid_state",
-                    Some("SSO provider reference missing or invalid"),
-                );
+                return correlation_failure("invalid_state", "SSO provider reference missing or invalid");
             };
             Some(reference)
         } else if self.config.saml_enable_in_response_to_validation
             && !self.config.saml_allow_idp_initiated
         {
-            return fail(
-                "unsolicited_response",
-                Some("IdP-initiated SSO not allowed"),
-            );
+            return correlation_failure("unsolicited_response", "IdP-initiated SSO not allowed");
         } else {
             None
         };
@@ -512,32 +511,67 @@ fn error_redirect<S: AuthSchema>(
     let mut url = origin
         .join(target)
         .map_err(|error| AuthError::internal(error.to_string()))?;
-    {
-        let mut query = url.query_pairs_mut();
-        _ = query.append_pair("error", code);
-        if let Some(message) = message {
-            _ = query.append_pair("error_description", message);
+    set_error_params(&mut url, code, message);
+    let target = if relative {
+        if url.fragment() == Some("") {
+            url.set_fragment(None);
+        }
+        url[url::Position::BeforePath..].to_owned()
+    } else {
+        url.into()
+    };
+    Ok(saml_error_response(&target, clear))
+}
+
+fn set_error_params(url: &mut url::Url, code: &str, message: Option<&str>) {
+    let mut query = url.query_pairs().into_owned().collect::<Vec<_>>();
+    let description = message.map(|value| ("error_description", value));
+    for (name, value) in [("error", code)].into_iter().chain(description) {
+        let mut replaced = false;
+        query.retain_mut(|(key, current)| {
+            if key != name {
+                return true;
+            }
+            if replaced {
+                return false;
+            }
+            value.clone_into(current);
+            replaced = true;
+            true
+        });
+        if !replaced {
+            query.push((name.to_owned(), value.to_owned()));
         }
     }
-    let target = if relative {
-        format!(
-            "{}{}{}",
-            url.path(),
-            url.query()
-                .map_or_else(String::new, |query| format!("?{query}")),
-            url.fragment()
-                .map_or_else(String::new, |fragment| format!("#{fragment}"))
-        )
+    _ = url.query_pairs_mut().clear().extend_pairs(query);
+}
+
+fn correlation_error_location(target: &str, code: &str, message: &str) -> String {
+    use alibi_core::utils::javascript::encode_uri_component;
+    if let Ok(mut url) = url::Url::parse(target) {
+        set_error_params(&mut url, code, Some(message));
+        return url.into();
+    }
+    let (path, fragment) = target.split_once('#').unwrap_or((target, ""));
+    let separator = if path.contains('?') { '&' } else { '?' };
+    let fragment = if fragment.is_empty() {
+        String::new()
     } else {
-        url.to_string()
+        format!("#{fragment}")
     };
+    let code = encode_uri_component(code);
+    let message = encode_uri_component(message);
+    format!("{path}{separator}error={code}&error_description={message}{fragment}")
+}
+
+fn saml_error_response(target: &str, clear: Option<&str>) -> EndpointResponse {
     let response =
-        EndpointResponse::from_http_response(crate::authentication_helpers::redirect(&target));
-    Ok(if let Some(clear) = clear {
+        EndpointResponse::from_http_response(crate::authentication_helpers::redirect(target));
+    if let Some(clear) = clear {
         response.with_header("Set-Cookie", clear)
     } else {
         response
-    })
+    }
 }
 pub(super) fn validate_body(input: Option<&JsValue>) -> AuthResult<Option<JsValue>> {
     input

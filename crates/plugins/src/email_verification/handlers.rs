@@ -128,37 +128,6 @@ pub(super) async fn send_verification_email_core<U: AuthUser>(
     Ok(StatusResponse { status: true })
 }
 
-fn redirect_url(callback_url: &str, error: Option<&str>) -> String {
-    let Some(error) = error else {
-        return callback_url.to_owned();
-    };
-    let relative = callback_url.starts_with('/');
-    let parsed = if relative {
-        url::Url::parse("https://verification.invalid").and_then(|base| base.join(callback_url))
-    } else {
-        url::Url::parse(callback_url)
-    };
-    let Ok(mut parsed) = parsed else {
-        return callback_url.to_owned();
-    };
-    let existing = parsed.query().unwrap_or_default();
-    let separator = if existing.is_empty() || existing.ends_with('&') {
-        ""
-    } else {
-        "&"
-    };
-    parsed.set_query(Some(&format!("{existing}{separator}error={error}")));
-    if relative {
-        parsed
-            .as_str()
-            .strip_prefix(&parsed.origin().ascii_serialization())
-            .unwrap_or(parsed.as_str())
-            .to_owned()
-    } else {
-        parsed.to_string()
-    }
-}
-
 fn verification_error(
     query: &VerifyEmailQuery,
     code: &'static str,
@@ -178,7 +147,7 @@ fn verification_error(
             },
             |callback| {
                 Ok(VerifyEmailResult::Redirect {
-                    url: redirect_url(callback, Some(code)),
+                    url: alibi_core::utils::url::append_query_params(callback, [("error", code)])?,
                     session_token: None,
                 })
             },
@@ -264,7 +233,7 @@ pub(super) async fn verify_email_core<A: alibi_core::AuthSchema>(
 
                 if let Some(callback_url) = query.callback_url.as_deref() {
                     return Ok(VerifyEmailResult::Redirect {
-                        url: redirect_url(callback_url, None),
+                        url: callback_url.to_owned(),
                         session_token: None,
                     });
                 }
@@ -311,7 +280,7 @@ pub(super) async fn verify_email_core<A: alibi_core::AuthSchema>(
 
                 if let Some(callback_url) = query.callback_url.as_deref() {
                     return Ok(VerifyEmailResult::Redirect {
-                        url: redirect_url(callback_url, None),
+                        url: callback_url.to_owned(),
                         session_token,
                     });
                 }
@@ -380,7 +349,7 @@ pub(super) async fn verify_email_core<A: alibi_core::AuthSchema>(
 
                 if let Some(callback_url) = query.callback_url.as_deref() {
                     return Ok(VerifyEmailResult::Redirect {
-                        url: redirect_url(callback_url, None),
+                        url: callback_url.to_owned(),
                         session_token,
                     });
                 }
@@ -414,7 +383,7 @@ pub(super) async fn verify_email_core<A: alibi_core::AuthSchema>(
     if user.email_verified() {
         if let Some(callback_url) = query.callback_url.as_deref() {
             return Ok(VerifyEmailResult::Redirect {
-                url: redirect_url(callback_url, None),
+                url: callback_url.to_owned(),
                 session_token: None,
             });
         }
@@ -501,7 +470,7 @@ pub(super) async fn verify_email_core<A: alibi_core::AuthSchema>(
 
     if let Some(callback_url) = query.callback_url.as_deref() {
         return Ok(VerifyEmailResult::Redirect {
-            url: redirect_url(callback_url, None),
+            url: callback_url.to_owned(),
             session_token,
         });
     }

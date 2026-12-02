@@ -244,9 +244,17 @@ export async function createServerEndpointFixture(
     ...(profile.startsWith("server-dispatch-dynamic")
       ? {
           baseURL: {
-            allowedHosts: ["dispatch-owner.example.test", "tenant.example.test"],
+            allowedHosts: [
+              "dispatch-owner.example.test",
+              "tenant.example.test",
+              ...(profile.endsWith("-path") ? ["tenant.example.test:65536"] : []),
+            ],
             protocol: "auto" as const,
-            ...(profile.endsWith("fallback") ? { fallback: "http://fallback.example.test" } : {}),
+            ...(profile.endsWith("fallback")
+              ? { fallback: "http://fallback.example.test" }
+              : profile.endsWith("-path")
+                ? { fallback: "https://fallback.example.test/other/auth" }
+                : {}),
           },
         }
       : {}),

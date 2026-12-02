@@ -19,9 +19,8 @@ use super::parse_callback_user_payload;
 use super::process_oauth_sign_in_with_account_fields;
 use super::redirects::auth_base_url;
 use super::redirects::build_default_error_url;
-use super::redirects::build_redirect_url;
-use super::redirects::callback_failure_location;
 use super::redirects::callback_failure_redirect;
+use super::redirects::redirect_error_response;
 use super::redirects::redirect_response;
 use super::require_session;
 use super::resolve_oauth_account_key;
@@ -66,7 +65,7 @@ pub(crate) async fn handle_social_sign_in(
             &body, id_token, provider, &meta, ctx,
         ).await {
             Err(AuthError::Database(alibi_core::DatabaseError::AmbiguousAccount { .. })) => {
-                return Ok(ambiguous_account_sign_in_response(ctx));
+                return ambiguous_account_sign_in_response(ctx);
             }
             result => result?,
         };
@@ -237,7 +236,7 @@ pub(in crate::oauth) async fn callback_core(
                 }
             };
         }
-        return Ok(callback_failure_redirect(ctx, "state_not_found"));
+        return callback_failure_redirect(ctx, "state_not_found");
     };
     let payload = match ctx.config.account.store_state_strategy {
         alibi_core::OAuthStateStrategy::Automatic => {
@@ -253,16 +252,10 @@ pub(in crate::oauth) async fn callback_core(
             {
                 Ok(Some(verification)) => verification,
                 Ok(None) => {
-                    return Ok(redirect_response(&callback_failure_location(
-                        ctx,
-                        "state_mismatch",
-                    )));
+                    return callback_failure_redirect(ctx, "state_mismatch");
                 }
                 Err(_) => {
-                    return Ok(redirect_response(&callback_failure_location(
-                        ctx,
-                        "internal_server_error",
-                    )));
+                    return callback_failure_redirect(ctx, "internal_server_error");
                 }
             };
 
@@ -272,29 +265,18 @@ pub(in crate::oauth) async fn callback_core(
             }) {
                 Ok(payload) => payload,
                 Err(_) => {
-                    return Ok(redirect_response(&callback_failure_location(
-                        ctx,
-                        "internal_server_error",
-                    )));
+                    return callback_failure_redirect(ctx, "internal_server_error");
                 }
             };
             let state_error_url = payload.error_url.as_deref().unwrap_or(&default_error_url);
-            let state_mismatch = || {
-                redirect_response(
-                    &build_redirect_url(
-                        &auth_base_url(ctx),
-                        Some(state_error_url),
-                        &[("error", "state_mismatch")],
-                    )
-                    .unwrap_or_else(|_| callback_failure_location(ctx, "state_mismatch")),
-                )
-            };
+            let state_mismatch =
+                || redirect_error_response(state_error_url, "state_mismatch", None);
             if payload
                 .additional_data
                 .get("oauthState")
                 .is_some_and(|value| value.as_str() != Some(state_param.as_str()))
             {
-                return Ok(state_mismatch());
+                return state_mismatch();
             }
             if !ctx.config.account.skip_state_cookie_check {
                 let persisted_state =
@@ -302,7 +284,7 @@ pub(in crate::oauth) async fn callback_core(
                         decode_database_state_cookie_value(ctx.config.current_secret(), &value).ok()
                     });
                 if persisted_state.as_deref() != Some(state_param.as_str()) {
-                    return Ok(state_mismatch());
+                    return state_mismatch();
                 }
             }
             if ctx
@@ -311,10 +293,7 @@ pub(in crate::oauth) async fn callback_core(
                 .await
                 .is_err()
             {
-                return Ok(redirect_response(&callback_failure_location(
-                    ctx,
-                    "internal_server_error",
-                ))
+                return Ok(callback_failure_redirect(ctx, "internal_server_error")?
                 .with_appended_header(
                     "Set-Cookie",
                     alibi_core::utils::cookie_utils::create_clear_cookie(
@@ -327,10 +306,7 @@ pub(in crate::oauth) async fn callback_core(
         }
         alibi_core::OAuthStateStrategy::Cookie => {
             let Some(cookie_value) = get_cookie(req, &state_cookie_name(&ctx.config)) else {
-                return Ok(redirect_response(&callback_failure_location(
-                    ctx,
-                    "please_restart_the_process",
-                )));
+                return callback_failure_redirect(ctx, "please_restart_the_process");
             };
             match decode_cookie_state_value(&ctx.config, &cookie_value) {
                 Ok(payload)
@@ -348,20 +324,10 @@ pub(in crate::oauth) async fn callback_core(
                         .as_deref()
                         .filter(|url| !url.is_empty())
                         .unwrap_or(&default_error_url);
-                    return Ok(redirect_response(
-                        &build_redirect_url(
-                            &auth_base_url(ctx),
-                            Some(error_url),
-                            &[("error", "state_mismatch")],
-                        )
-                        .unwrap_or_else(|_| callback_failure_location(ctx, "state_mismatch")),
-                    ));
+                    return redirect_error_response(error_url, "state_mismatch", None);
                 }
                 Err(_) => {
-                    return Ok(redirect_response(&callback_failure_location(
-                        ctx,
-                        "please_restart_the_process",
-                    )));
+                    return callback_failure_redirect(ctx, "please_restart_the_process");
                 }
             }
         }
@@ -371,34 +337,25 @@ pub(in crate::oauth) async fn callback_core(
         &state_cookie_name(&ctx.config),
         &ctx.config,
     )?;
-    let error_url = payload
-        .error_url
-        .clone()
-        .unwrap_or_else(|| default_error_url.clone());
+    let error_url = payload.error_url.as_deref().unwrap_or(&default_error_url);
 
     let redirect_on_error = |error_code: &str, description: Option<&str>| {
-        let mut parameters = vec![("error", error_code)];
-        if let Some(description) = description {
-            parameters.push(("error_description", description));
-        }
-        redirect_response(
-            &build_redirect_url(&auth_base_url(ctx), Some(&error_url), &parameters)
-                .unwrap_or_else(|_error| callback_failure_location(ctx, error_code)),
-        )
-        .with_appended_header("Set-Cookie", clear_state_cookie.clone())
+        redirect_error_response(error_url, error_code, description).map(|response| {
+            response.with_appended_header("Set-Cookie", clear_state_cookie.clone())
+        })
     };
 
     if payload.is_expired() {
-        return Ok(redirect_on_error("state_mismatch", None));
+        return redirect_on_error("state_mismatch", None);
     }
     if let Some(error) = error.as_deref() {
-        return Ok(redirect_on_error(
+        return redirect_on_error(
             error,
             merged_2
                 .get("error_description")
                 .filter(|value| !value.is_empty())
                 .map(String::as_str),
-        ));
+        );
     }
 
     let authenticated_state_cookie = get_cookie(req, &state_cookie_name(&ctx.config));
@@ -426,10 +383,10 @@ pub(in crate::oauth) async fn callback_core(
         .filter(|value| !value.is_empty())
         .cloned()
     else {
-        return Ok(redirect_on_error("no_code", None));
+        return redirect_on_error("no_code", None);
     };
     let Some(provider) = config.provider(provider_name) else {
-        return Ok(redirect_on_error("oauth_provider_not_found", None));
+        return redirect_on_error("oauth_provider_not_found", None);
     };
 
     if let Some(error) = super::callback_binding_error(
@@ -437,7 +394,7 @@ pub(in crate::oauth) async fn callback_core(
         merged_2.get("iss").map(String::as_str),
         payload.id_token_nonce.as_deref(),
     ) {
-        return Ok(redirect_on_error(error, None));
+        return redirect_on_error(error, None);
     }
 
     let Ok(tokens) = validate_authorization_code_via_provider(
@@ -457,11 +414,11 @@ pub(in crate::oauth) async fn callback_core(
     )
     .await
     else {
-        return Ok(redirect_on_error("invalid_code", None));
+        return redirect_on_error("invalid_code", None);
     };
 
     if !super::grant_id_token_verified(provider, &tokens, payload.id_token_nonce.as_deref()).await {
-        return Ok(redirect_on_error("unable_to_get_user_info", None));
+        return redirect_on_error("unable_to_get_user_info", None);
     }
 
     let user_info_result = fetch_user_info_from_provider(
@@ -493,7 +450,7 @@ pub(in crate::oauth) async fn callback_core(
                 // State was consumed, but its pending clear-cookie is not emitted.
                 return Ok(AuthResponse::new(500));
             }
-            return Ok(redirect_on_error("unable_to_get_user_info", None));
+            return redirect_on_error("unable_to_get_user_info", None);
         }
     };
 
@@ -501,7 +458,7 @@ pub(in crate::oauth) async fn callback_core(
         .await
         .is_err()
     {
-        return Ok(redirect_on_error("unable_to_get_user_info", None));
+        return redirect_on_error("unable_to_get_user_info", None);
     }
 
     let mut canonical_user = crate::oauth::providers::OAuthUserInfo::from_fields(
@@ -514,14 +471,14 @@ pub(in crate::oauth) async fn callback_core(
             Ok(fields) => fields,
             Err(error @ (AuthError::Api { code: Some(_), .. } | AuthError::Upstream { .. })) => {
                 let (_, code, message) = error.error_payload();
-                return Ok(redirect_on_error(
+                return redirect_on_error(
                     code.as_deref().unwrap_or("unable_to_get_user_info"),
                     Some(&message),
-                ));
+                );
             }
             Err(error) => {
                 tracing::error!(%error, "getAccountFields failed");
-                return Ok(redirect_on_error("unable_to_get_user_info", None));
+                return redirect_on_error("unable_to_get_user_info", None);
             }
         };
 
@@ -555,7 +512,7 @@ pub(in crate::oauth) async fn callback_core(
                 OAuthSignInError::Generic(message) => (message.clone(), None),
                 _ => error_3.redirect_parts(),
             };
-            return Ok(redirect_on_error(&code, description));
+            return redirect_on_error(&code, description);
         }
 
         return Ok(redirect_response(&payload.callback_url)
@@ -575,7 +532,7 @@ pub(in crate::oauth) async fn callback_core(
         return Ok(match existing_account {
             Ok(Some(_)) => AuthResponse::new(500),
             Ok(None) | Err(_) => {
-                redirect_response(&callback_failure_location(ctx, "internal_server_error"))
+                callback_failure_redirect(ctx, "internal_server_error")?
                     .with_appended_header("Set-Cookie", clear_state_cookie.clone())
             }
         });
@@ -629,14 +586,11 @@ pub(in crate::oauth) async fn callback_core(
         Ok(outcome) => outcome,
         Err(error_4) => {
             if error_4.is_ambiguous_account() {
-                return Ok(redirect_response(&callback_failure_location(
-                    ctx,
-                    "internal_server_error",
-                ))
+                return Ok(callback_failure_redirect(ctx, "internal_server_error")?
                 .with_appended_header("Set-Cookie", clear_state_cookie.clone()));
             }
             let (code_2, description) = error_4.redirect_parts();
-            return Ok(redirect_on_error(&code_2, description));
+            return redirect_on_error(&code_2, description);
         }
     };
 

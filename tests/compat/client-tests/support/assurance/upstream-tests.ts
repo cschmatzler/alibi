@@ -253,12 +253,19 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
 
 function literalStrings(node: unknown, values: Set<string>) {
   if (typeof node !== "object" || node === null) return;
-  if ("type" in node && node.type === "StringLiteral" && "value" in node && typeof node.value === "string") {
+  if (
+    "type" in node &&
+    node.type === "StringLiteral" &&
+    "value" in node &&
+    typeof node.value === "string"
+  ) {
     values.add(node.value);
     return;
   }
   for (const child of Object.values(node)) literalStrings(child, values);
 }
+
+type PureValue = string | [string, string][];
 
 /** Reuse a nested suite whose only setup is imported, synchronous functions. */
 export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
@@ -271,7 +278,11 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
   type Statement = (typeof parsed.program.body)[number];
   const inputs = new Set<string>();
   const names = new Set<string>();
-  const cases: { callback: string; rows: string[][]; proof: ReturnType<typeof proofFor> & { rows?: number } }[] = [];
+  const cases: {
+    callback: string;
+    rows: PureValue[][];
+    proof: ReturnType<typeof proofFor> & { rows?: number };
+  }[] = [];
 
   function collect(
     statements: readonly Statement[],
@@ -281,33 +292,56 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
     const setup = [...inherited];
     for (const statement of statements) {
       if (suites.length === 0 && statement.type === "ImportDeclaration") {
-        const allowed = statement.source.value === "vitest"
-          ? ["describe", "expect", "it"] : allowedImports[statement.source.value];
-        if (allowed && statement.specifiers.length && statement.specifiers.every((specifier) =>
-          specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier" &&
-          specifier.imported.name === specifier.local.name && allowed.includes(specifier.local.name)
-        )) continue;
+        const allowed =
+          statement.source.value === "vitest"
+            ? ["describe", "expect", "it"]
+            : allowedImports[statement.source.value];
+        if (
+          allowed &&
+          statement.specifiers.length &&
+          statement.specifiers.every(
+            (specifier) =>
+              specifier.type === "ImportSpecifier" &&
+              specifier.imported.type === "Identifier" &&
+              specifier.imported.name === specifier.local.name &&
+              allowed.includes(specifier.local.name),
+          )
+        )
+          continue;
         throw new Error(`Unsupported pure-suite import in ${path}`);
       }
       if (
-        statement.type === "VariableDeclaration" && statement.kind === "const" &&
-        statement.start != null && statement.end != null &&
-        statement.declarations.every(({ id, init }) =>
-          id.type === "Identifier" && init?.type === "ArrayExpression" &&
-          init.elements.every((item) => item?.type === "StringLiteral")
+        statement.type === "VariableDeclaration" &&
+        statement.kind === "const" &&
+        statement.start != null &&
+        statement.end != null &&
+        statement.declarations.every(
+          ({ id, init }) =>
+            id.type === "Identifier" &&
+            init?.type === "ArrayExpression" &&
+            init.elements.every((item) => item?.type === "StringLiteral"),
         )
       ) {
         setup.push(text.slice(statement.start, statement.end));
         continue;
       }
-      if (statement.type !== "ExpressionStatement" || statement.expression.type !== "CallExpression") {
+      if (
+        statement.type !== "ExpressionStatement" ||
+        statement.expression.type !== "CallExpression"
+      ) {
         throw new Error(`Unsupported pure-suite statement in ${path}`);
       }
       const { callee, arguments: args } = statement.expression;
       const [title, body] = args;
-      if (args.length !== 2 || title?.type !== "StringLiteral" ||
-        body?.type !== "ArrowFunctionExpression" || body.async ||
-        body.body.type !== "BlockStatement" || body.start == null || body.end == null) {
+      if (
+        args.length !== 2 ||
+        title?.type !== "StringLiteral" ||
+        body?.type !== "ArrowFunctionExpression" ||
+        body.async ||
+        body.body.type !== "BlockStatement" ||
+        body.start == null ||
+        body.end == null
+      ) {
         throw new Error(`Unsupported pure-suite callback in ${path}`);
       }
       if (callee.type === "Identifier" && callee.name === "describe" && !body.params.length) {
@@ -318,26 +352,56 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
       if (suites.length === 0 || names.has(name)) {
         throw new Error(`Unsupported pure-suite case ${name} in ${path}`);
       }
-      let rows: string[][];
+      let rows: PureValue[][];
       if (callee.type === "Identifier" && callee.name === "it" && !body.params.length) {
         rows = [[]];
       } else if (
-        callee.type === "CallExpression" && callee.arguments.length === 1 &&
-        callee.callee.type === "MemberExpression" && !callee.callee.computed &&
-        callee.callee.object.type === "Identifier" && callee.callee.object.name === "it" &&
-        callee.callee.property.type === "Identifier" && callee.callee.property.name === "each" &&
-        callee.arguments[0]?.type === "ArrayExpression" && callee.arguments[0].elements.length > 0
+        callee.type === "CallExpression" &&
+        callee.arguments.length === 1 &&
+        callee.callee.type === "MemberExpression" &&
+        !callee.callee.computed &&
+        callee.callee.object.type === "Identifier" &&
+        callee.callee.object.name === "it" &&
+        callee.callee.property.type === "Identifier" &&
+        callee.callee.property.name === "each" &&
+        callee.arguments[0]?.type === "ArrayExpression" &&
+        callee.arguments[0].elements.length > 0
       ) {
         rows = callee.arguments[0].elements.map((row) => {
-          if (row?.type !== "ArrayExpression" || row.elements.length !== body.params.length) {
+          const args = row?.type === "ArrayExpression" ? row.elements : [row];
+          if (args.length !== body.params.length) {
             throw new Error(`Unsupported pure-suite row for ${name} in ${path}`);
           }
-          return row.elements.map((value) => {
-            if (value?.type !== "StringLiteral") {
-              throw new Error(`Unsupported pure-suite argument for ${name} in ${path}`);
+          return args.map((value): PureValue => {
+            const unsupported = () =>
+              new Error(`Unsupported pure-suite argument for ${name} in ${path}`);
+            if (value?.type === "StringLiteral") {
+              inputs.add(value.value);
+              return value.value;
             }
-            inputs.add(value.value);
-            return value.value;
+            if (
+              value?.type !== "NewExpression" ||
+              value.callee.type !== "Identifier" ||
+              value.callee.name !== "URLSearchParams" ||
+              value.arguments.length > 1
+            ) {
+              throw unsupported();
+            }
+            const [argument] = value.arguments;
+            if (argument === undefined) return [];
+            if (argument.type !== "ObjectExpression") throw unsupported();
+            const properties = argument.properties.map((property): [string, string] => {
+              if (
+                property.type !== "ObjectProperty" ||
+                property.computed ||
+                property.key.type !== "Identifier" ||
+                property.key.name === "__proto__" ||
+                property.value.type !== "StringLiteral"
+              )
+                throw unsupported();
+              return [property.key.name, property.value.value];
+            });
+            return Object.entries(Object.fromEntries(properties));
           });
         });
       } else {
@@ -348,7 +412,9 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
       const callback = text.slice(body.start, body.end);
       const proof = proofFor(path, sha256, text, name, statement.expression);
       cases.push({
-        callback: setup.length ? `(() => { ${setup.join("\n")}\nreturn (${callback}); })()` : callback,
+        callback: setup.length
+          ? `(() => { ${setup.join("\n")}\nreturn (${callback}); })()`
+          : callback,
         rows,
         proof: callee.type === "Identifier" ? proof : { ...proof, rows: rows.length },
       });
@@ -368,10 +434,14 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
       const bind = new Function(
         ...values.map(([key]) => key),
         `"use strict"; ${code}\nreturn pinnedCases;`,
-      ) as (...input: unknown[]) => ((...args: string[]) => void)[];
+      ) as (...input: unknown[]) => ((...args: (string | URLSearchParams)[]) => void)[];
       const callbacks = bind(...values.map(([, value]) => value));
       cases.forEach(({ proof, rows }, index) => {
-        for (const row of rows) callbacks[index]!(...row);
+        for (const row of rows) {
+          callbacks[index]!(
+            ...row.map((value) => (typeof value === "string" ? value : new URLSearchParams(value))),
+          );
+        }
         if (options.record !== false) recordPinnedTest(proof);
       });
     },

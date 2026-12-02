@@ -284,9 +284,7 @@ impl OneTapPlugin {
                     .map_err(Into::into);
             }
             Err(OAuthSignInError::AccountLookup(_)) => {
-                return Ok(crate::oauth::handlers::ambiguous_account_sign_in_response(
-                    ctx,
-                ));
+                return crate::oauth::handlers::ambiguous_account_sign_in_response(ctx);
             }
             Err(OAuthSignInError::Generic(error)) => return message(401, &error),
             Err(OAuthSignInError::SessionAuth(error)) => return message(401, &error.to_string()),

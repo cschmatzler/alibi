@@ -107,6 +107,30 @@ for (const mode of ["default", "shared", "default-pkce", "discovery", "runtime-d
       }
       const created = await control(registration);
       expect(created.status).toBe(200);
+      if (mode === "default") {
+        const denied = await control({
+          action: "sign-in",
+          body: {
+            providerId: "callback-provider",
+            callbackURL: "/complete",
+            errorCallbackURL: "/sso+failed?keep=hello%20world&literal=~&#retry",
+          },
+        });
+        expect(denied.status).toBe(200);
+        const state = new URL((await denied.json()).url).searchParams.get("state");
+        expect(state).toBeTruthy();
+        const failed = await control({
+          action: "callback",
+          params: { providerId: "callback-provider" },
+          query: { state, error: "access denied", error_description: "" },
+          headers: { cookie: pairs(denied) },
+        });
+        expect(failed.status).toBe(302);
+        expect(failed.headers.get("location")).toBe(
+          "/sso+failed?keep=hello%20world&literal=~&error=access+denied&error_description=access+denied#retry",
+        );
+        expect(await (await control({ action: "idp-exchanges" })).json()).toHaveLength(0);
+      }
       if (mode === "discovery") {
         const row = (await (
           await control({ action: "row", providerId: "callback-provider" })

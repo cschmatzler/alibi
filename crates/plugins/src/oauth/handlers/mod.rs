@@ -445,7 +445,6 @@ enum LinkSocialOutcome {
 #[cfg(test)]
 mod tests {
     use crate::helpers::validate_redirect_target;
-    use crate::oauth::handlers::redirects::build_redirect_url;
     use crate::test_helpers;
 
     // Upstream reference: packages/better-auth/src/api/middlewares/origin-check.ts :: originCheck respects ctx.context.skipOriginCheck.
@@ -476,21 +475,6 @@ mod tests {
         let ctx = test_helpers::create_test_context().await;
 
         assert!(validate_redirect_target("/dashboard", &ctx, "Invalid callbackURL").is_ok());
-    }
-
-    #[test]
-    fn build_redirect_url_preserves_plus_in_path_and_encodes_spaces_in_query() {
-        let url = build_redirect_url(
-            "http://localhost:3000/api/auth",
-            Some("/dashboard+beta"),
-            &[("error_description", "space value")],
-        )
-        .expect("redirect URL should build");
-
-        assert_eq!(
-            url,
-            "http://localhost:3000/dashboard+beta?error_description=space%20value"
-        );
     }
 }
 // LCOV_EXCL_STOP

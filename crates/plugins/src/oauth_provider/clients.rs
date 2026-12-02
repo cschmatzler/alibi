@@ -1,4 +1,3 @@
-use alibi_core::utils::redirect_uri::{INSECURE_REDIRECT_URI, loopback_host, syntax_issue};
 use super::OAuthProviderPlugin;
 use alibi_core::endpoint::{EndpointResponse, ServerEndpoint};
 use alibi_core::session::SessionRequest;
@@ -8,6 +7,10 @@ use alibi_core::store::oauth_clients::{
 };
 use alibi_core::utils::javascript::trim as js_trim;
 use alibi_core::utils::json::JsValue;
+use alibi_core::utils::redirect_uri::{
+    INSECURE_REDIRECT_URI, is_native_private_use_redirect_uri, loopback_host, safe_uri_issues,
+    syntax_issue,
+};
 use alibi_core::{AuthContext, AuthError, AuthResult, AuthSchema, AuthUser};
 use rand::{RngExt as _, distr::Alphanumeric};
 use serde::{Deserialize, Serialize};
@@ -214,7 +217,7 @@ impl OAuthProviderPlugin {
             }
             return Some(format!("native clients may use http only on the exact loopback hosts localhost, 127.0.0.1, or [::1]: {uri}"));
         }
-        (!native_private_use(&url, uri)).then(|| format!("native private-use redirect URI schemes must not use a reserved scheme; they must be an authority-free reverse-domain URI or a custom-scheme URI with a host and a path: {uri}"))
+        (!is_native_private_use_redirect_uri(&url)).then(|| format!("native private-use redirect URI schemes must not use a reserved scheme; they must be an authority-free reverse-domain URI or a custom-scheme URI with a host and a path: {uri}"))
     }
     fn insecure_redirect_uri_allowed(&self, uri: &url::Url) -> bool {
         uri.username().is_empty()
@@ -233,46 +236,6 @@ impl OAuthProviderPlugin {
     }
 }
 
-/// RFC 8252 §7.1's authority-free reverse-domain form, or a host-bearing
-/// custom scheme with a path such as `cursor://anysphere.cursor-mcp/oauth/callback`.
-pub(super) fn native_private_use(url: &url::Url, uri: &str) -> bool {
-    let scheme = url.scheme();
-    if ["http", "https"].contains(&scheme) {
-        return false;
-    }
-    if url.host_str().is_none_or(str::is_empty) {
-        let labels = scheme.split('.').collect::<Vec<_>>();
-        return labels.len() > 1
-            && labels.iter().all(|label| {
-                !label.is_empty()
-                    && !label.starts_with('-')
-                    && !label.ends_with('-')
-                    && label
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            })
-            && uri
-                .get(scheme.len() + 1..)
-                .is_some_and(|path| path.starts_with('/') && !path.starts_with("//"));
-    }
-    // Bare-authority forms (`cursor://host`, `cursor://host?x=1`) parse an
-    // empty path and stay rejected, as do web, script and browser schemes.
-    ![
-        "ws",
-        "wss",
-        "file",
-        "ftp",
-        "mailto",
-        "javascript",
-        "data",
-        "vbscript",
-        "blob",
-        "about",
-        "view-source",
-    ]
-    .contains(&scheme)
-        && url.path().starts_with('/')
-}
 /// Server default for dynamic registrations that omit `application_type`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -701,14 +664,6 @@ fn validate_field(kind: FieldKind, value: &JsValue, path: &str, issues: &mut Vec
         }
     }
 }
-fn safe_uri_issues(uri: &str) -> Vec<&'static str> {
-    let mut issues = syntax_issue(uri).into_iter().collect::<Vec<_>>();
-    if url::Url::parse(uri).is_ok_and(|url| url.scheme() == "http" && !loopback_host(&url)) {
-        issues.push(INSECURE_REDIRECT_URI);
-    }
-    issues
-}
-
 #[derive(Debug, Deserialize)]
 pub(super) struct ReadClientInput {
     pub client_id: String,

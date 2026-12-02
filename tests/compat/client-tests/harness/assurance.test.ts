@@ -623,6 +623,8 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
     'it("upstream", () => {});',
     'it("another", () => {});',
     'it.each([["a"], ["b"]])("matrix %s", (argument) => {});',
+    'it.each(["a", "b", "c"])("scalar %s", (argument) => {});',
+    'it.each([new URLSearchParams({error: "one"}), new URLSearchParams()])("params %s", (argument) => {});',
   ].join("\n");
   const pinnedSource = {
     id: "git:packages/example/src/pinned.test.ts",
@@ -650,13 +652,21 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
       candidateBuiltByRun: true,
     });
   expect(pinnedReport().pinnedTestMappings).toEqual([
-    ...pinnedSurfaces.map(({ id }) => ({ id, scenarios: ["owner"] })).sort((a, b) => a.id.localeCompare(b.id)),
+    ...pinnedSurfaces
+      .map(({ id }) => ({ id, scenarios: ["owner"] }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
   ]);
-  const matrix = nativeSuite.outcomes[0]!.pinnedTests.find((proof) => proof.rows === 2)!;
-  expect(matrix.id).toContain("matrix %s");
-  matrix.rows = 1;
-  expect(pinnedReport().errors).toContain("owner: invalid pinned upstream test identity");
-  matrix.rows = 2;
+  for (const [title, rows] of [
+    ["matrix %s", 2],
+    ["scalar %s", 3],
+    ["params %s", 2],
+  ] as const) {
+    const proof = nativeSuite.outcomes[0]!.pinnedTests.find((proof) => proof.id.endsWith(title))!;
+    expect(proof.rows).toBe(rows);
+    proof.rows = rows - 1;
+    expect(pinnedReport().errors).toContain("owner: invalid pinned upstream test identity");
+    proof.rows = rows;
+  }
   nativeSuite.outcomes[0]!.pinnedTests[1]!.snippetSha256 = "0".repeat(64);
   const mismatched = pinnedReport();
   expect(mismatched.pinnedTestMappings).toEqual([]);

@@ -1431,20 +1431,17 @@ pub(super) fn error_url(
     state: Option<&str>,
     issuer: Option<&str>,
 ) -> AuthResult<String> {
-    let mut url =
-        url::Url::parse(target).map_err(|error| AuthError::internal(error.to_string()))?;
-    {
-        let mut params = url.query_pairs_mut();
-        _ = params.append_pair("error", error);
-        _ = params.append_pair("error_description", description);
-        if let Some(state) = state.filter(|state| !state.is_empty()) {
-            _ = params.append_pair("state", state);
-        }
-        if let Some(issuer) = issuer {
-            _ = params.append_pair("iss", issuer);
-        }
-    }
-    Ok(url.into())
+    let required = [("error", error), ("error_description", description)];
+    let state = state
+        .filter(|value| !value.is_empty())
+        .map(|value| ("state", value));
+    let issuer = issuer
+        .filter(|value| !value.is_empty())
+        .map(|value| ("iss", value));
+    alibi_core::utils::url::append_query_params(
+        target,
+        required.into_iter().chain(state).chain(issuer),
+    )
 }
 fn browser_redirect(req: &impl SessionRequest, target: &str) -> AuthResult<EndpointResponse> {
     let json = req.session_headers().iter().any(|(name, value)| {

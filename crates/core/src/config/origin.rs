@@ -139,7 +139,9 @@ impl AuthConfig {
                         })
                         .unwrap_or_else(|| if loopback(host) { "http" } else { "https" }),
                 };
-                format!("{protocol}://{host}")
+                let base = format!("{protocol}://{host}");
+                validate_base_url(&base)?;
+                base
             } else {
                 let fallback = dynamic.fallback.as_ref().filter(|fallback| !fallback.is_empty()).ok_or_else(|| {
                     AuthError::config(host.as_ref().map_or_else(
@@ -147,16 +149,16 @@ impl AuthConfig {
                         |host| format!("Host \"{host}\" is not in the allowed hosts list. Allowed hosts: {}. Add this host to your allowedHosts config or provide a fallback URL.", dynamic.allowed_hosts.join(", ")),
                     ))
                 })?;
-                let parsed = url::Url::parse(fallback)
-                    .map_err(|_| AuthError::config("Invalid base URL fallback"))?;
-                if !matches!(parsed.scheme(), "http" | "https") {
-                    return Err(AuthError::config(
-                        "Base URL fallback must use HTTP or HTTPS",
-                    ));
+                let parsed = validate_base_url(fallback)?;
+                if parsed.path().trim_end_matches('/').is_empty() {
+                    fallback.trim_end_matches('/').to_owned()
+                } else {
+                    parsed.path().clone_into(&mut config.base_path);
+                    parsed.origin().ascii_serialization()
                 }
-                fallback.clone()
             };
-            config.session.cookie_secure = config.base_url.starts_with("https://");
+            config.session.cookie_secure =
+                url::Url::parse(&config.base_url).is_ok_and(|url| url.scheme() == "https");
             if self.advanced.cross_sub_domain_cookies.is_some()
                 && self.advanced.use_secure_cookies.is_none()
             {
@@ -246,6 +248,18 @@ fn header<'a>(request: &'a AuthRequest, name: &str) -> Option<&'a str> {
         .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then_some(value.as_str()))
 }
 
+fn validate_base_url(base: &str) -> AuthResult<url::Url> {
+    let parsed = url::Url::parse(base).map_err(|_| {
+        AuthError::config(format!("Invalid base URL: {base}. Please provide a valid base URL."))
+    })?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(AuthError::config(format!(
+            "Invalid base URL: {base}. URL must include 'http://' or 'https://'"
+        )));
+    }
+    Ok(parsed)
+}
+
 fn normalize_host_pattern(value: &str) -> String {
     value
         .strip_prefix("https://")
@@ -285,7 +299,7 @@ fn trusted_loopback(host: &str) -> bool {
 /// one-to-five digit port; no whitespace, userinfo, path or delimiter tricks.
 fn valid_host(host: &str) -> bool {
     static HOST: LazyLock<Option<Regex>> = LazyLock::new(|| {
-        Regex::new(r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*|(?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?$")
+        Regex::new(r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?$")
             .ok()
     });
     !host.contains("..") && HOST.as_ref().is_some_and(|pattern| pattern.is_match(host))
