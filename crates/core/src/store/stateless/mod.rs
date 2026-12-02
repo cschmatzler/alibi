@@ -56,6 +56,7 @@ pub struct StatelessStore {
     organizations: Mutex<OrganizationState>,
     find_many_limit: crate::config::FindManyLimit,
     retain_sessions: bool,
+    preserve_undefined_user_fields: bool,
     instrument_database: bool,
     database_ids: Option<crate::config::AdvancedDatabaseConfig>,
     sso_fields: Arc<crate::field_policy::SessionFields>,
@@ -108,6 +109,7 @@ impl StatelessStore {
             organizations: Mutex::default(),
             find_many_limit: crate::config::FindManyLimit::Integer(find_many_limit),
             retain_sessions: false,
+            preserve_undefined_user_fields: false,
             instrument_database: false,
             database_ids: None,
             sso_fields: Arc::default(),
@@ -138,9 +140,18 @@ impl StatelessStore {
     pub fn with_in_memory_sessions(find_many_limit: usize) -> Self {
         Self {
             retain_sessions: true,
+            preserve_undefined_user_fields: true,
             database_ids: Some(crate::config::AdvancedDatabaseConfig::default()),
             ..Self::with_find_many_limit(find_many_limit)
         }
+    }
+
+    /// Keep missing user properties omitted in the adapter's public records.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_preserved_user_field_presence(mut self) -> Self {
+        self.preserve_undefined_user_fields = true;
+        self
     }
 
     #[doc(hidden)]

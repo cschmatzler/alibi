@@ -297,7 +297,7 @@ impl UserStore<StatelessSchema> for StatelessStore {
         user: &UserView,
     ) -> AuthResult<std::collections::BTreeMap<String, crate::utils::json::JsValue>> {
         let mut fields = user.native_user_fields();
-        if self.retain_sessions {
+        if self.preserve_undefined_user_fields {
             for name in &user.omitted_fields {
                 _ = fields
                     .entry(name.clone())

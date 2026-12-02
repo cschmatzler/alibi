@@ -25,7 +25,8 @@ compatScenario(
       expect(issued.headers.getSetCookie().map((entry) => entry.split("=", 1)[0])).toEqual([
         "better-auth.session_token",
       ]);
-      const { token } = (await issued.json()) as { token: string };
+      const { token, user } = (await issued.json()) as { token: string; user: unknown };
+      expect(user).not.toHaveProperty("image");
       const cache = async (action: "inspect" | "remove", key = token) => {
         const response = await ctx.rawRequest({
           path: "/__test/secondary-session/control",
@@ -36,7 +37,9 @@ compatScenario(
         return response.body;
       };
       expect(await cache("inspect")).toEqual({ present: true });
-      expect((await actor.client.getSession()).data?.session.token).toBe(token);
+      const cached = await actor.client.getSession();
+      expect(cached.data?.session.token).toBe(token);
+      expect(cached.data?.user).not.toHaveProperty("image");
       expect(await cache("remove")).toBeNull();
       expect(await cache("inspect")).toEqual({ present: false });
       const after = await actor.client.getSession();
@@ -56,7 +59,9 @@ compatScenario(
       expect((await actor.client.getSession()).data).toBeNull();
       results.push({ mode, fellBack: Boolean(after.data), signOutCookies: names });
       if (mode === "only") {
-        expect((await actor.client.requestPasswordReset({ email, redirectTo: "/" })).error).toBeNull();
+        expect(
+          (await actor.client.requestPasswordReset({ email, redirectTo: "/" })).error,
+        ).toBeNull();
         const delivery = await ctx.rawRequest({
           path: `/__test/reset-password-token?email=${encodeURIComponent(email)}`,
         });
@@ -70,7 +75,9 @@ compatScenario(
         expect(accepted.error).toBeNull();
         expect(accepted.data).toMatchObject({ status: true });
         expect(await cache("inspect", verification)).toEqual({ present: false });
-        expect((await actor.client.signIn.email({ email, password: newPassword })).error).toBeNull();
+        expect(
+          (await actor.client.signIn.email({ email, password: newPassword })).error,
+        ).toBeNull();
       }
     }
     return results;

@@ -81,6 +81,7 @@ impl TransactionStore<StatelessSchema> for StatelessStore {
                 organizations: std::sync::Mutex::new(organizations.clone()),
                 find_many_limit: self.find_many_limit,
                 retain_sessions: self.retain_sessions,
+                preserve_undefined_user_fields: self.preserve_undefined_user_fields,
                 instrument_database: self.instrument_database,
                 database_ids: self.database_ids.clone(),
                 sso_fields: self.sso_fields.clone(),

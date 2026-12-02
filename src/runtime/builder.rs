@@ -619,6 +619,11 @@ impl AuthBuilder<crate::store::StatelessSchema> {
             .with_sso_provider_fields(config.advanced.database.sso_provider_fields.clone())
             .with_verification_config(config.verification.clone())
             .with_database_instrumentation(config.experimental.instrumentation.enabled);
+        let store = if config.session.secondary_storage.is_some() {
+            store.with_preserved_user_field_presence()
+        } else {
+            store
+        };
         let mut builder = Self::new(config).store(store);
         builder.has_external_store = false;
         builder
