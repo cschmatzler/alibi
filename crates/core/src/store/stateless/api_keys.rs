@@ -1,9 +1,8 @@
 //! Instance-local API-key rows. Each Source write phase locks independently.
 use crate::store::ApiKeyStore;
 use crate::store::stateless::StatelessStore;
-use crate::{
-    ApiKey, ApiKeyStartText, AuthError, AuthResult, ConsumeApiKeyResult, CreateApiKey, UpdateApiKey,
-};
+use crate::utils::json::JsString;
+use crate::{ApiKey, AuthError, AuthResult, ConsumeApiKeyResult, CreateApiKey, UpdateApiKey};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
@@ -11,16 +10,10 @@ use chrono::{DateTime, Utc};
 impl ApiKeyStore for StatelessStore {
     async fn create_api_key(&self, input: CreateApiKey) -> AuthResult<ApiKey> {
         let now = Utc::now().to_rfc3339();
-        let start = input.start.map(|start| match start.storage_text() {
-            ApiKeyStartText::Utf8(text) => Ok(text),
-            ApiKeyStartText::Wtf8(_) => Err(AuthError::internal(
-                "Unpaired UTF-16 API-key starting characters cannot be represented by the native String schema",
-            )),
-        }).transpose()?;
         let row = ApiKey {
             id: self.generate_model_id("apikey")?,
             name: input.name,
-            start,
+            start: input.start.map(JsString::from),
             prefix: input.prefix,
             key_hash: input.key_hash,
             reference_id: input.reference_id,

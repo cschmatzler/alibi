@@ -448,6 +448,10 @@ pub trait AuthApiKey: Clone + Send + Sync + Serialize + std::fmt::Debug + 'stati
     fn id(&self) -> Cow<'_, str>;
     fn name(&self) -> Option<&str>;
     fn start(&self) -> Option<&str>;
+    /// Full starting characters, including isolated UTF-16 units when the store supports them.
+    fn start_js(&self) -> Option<Cow<'_, crate::utils::json::JsString>> {
+        self.start().map(|value| Cow::Owned(value.into()))
+    }
     fn prefix(&self) -> Option<&str>;
     fn key_hash(&self) -> &str;
     /// Owner of the key — a user id, or an organization id when the key's

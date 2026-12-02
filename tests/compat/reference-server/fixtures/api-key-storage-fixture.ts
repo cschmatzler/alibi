@@ -175,8 +175,8 @@ export async function apiKeyStorageFixture(
       enableSessionForAPIKeys: true,
       rateLimit: { enabled: false },
       keyExpiration: { minExpiresIn: 0 },
-      customKeyGenerator() {
-        return `public-application-storage-credential-${String(++generated).padStart(8, "0")}`;
+      customKeyGenerator({ prefix }: { prefix?: string }) {
+        return `${prefix ?? ""}public-application-storage-credential-${String(++generated).padStart(8, "0")}`;
       },
       ...(custom ? { customStorage: storage("custom") } : {}),
     };
@@ -216,6 +216,16 @@ export async function apiKeyStorageFixture(
                 { ...settings, configId: "other" },
                 { ...settings, configId: "organization", references: "organization" },
                 { ...settings, configId: "isolated", customStorage: storage("isolated") },
+                ...(name === "api-key-storage-secondary"
+                  ? [
+                      {
+                        ...settings,
+                        configId: "split-start",
+                        defaultPrefix: "😀",
+                        startingCharactersConfig: { charactersLength: 1 },
+                      },
+                    ]
+                  : []),
               ],
         ),
       ],
@@ -364,6 +374,17 @@ export async function apiKeyStorageFixture(
             for (const index of map.keys()) if (index.startsWith("api-key:")) map.delete(index);
           }
           break;
+        case "starting-characters": {
+          const map = maps.get(input.store)!;
+          const units = [`api-key:by-id:${input.keyId}`, `api-key:${input.hash}`].map((index) => {
+            const entry = map.get(index);
+            const start = entry && JSON.parse(entry.value).start;
+            return typeof start === "string"
+              ? Array.from({ length: start.length }, (_, index) => start.charCodeAt(index))
+              : null;
+          });
+          return Response.json({ units });
+        }
         case "expire-cache":
           for (const map of maps.values()) {
             for (const [index, entry] of map) {

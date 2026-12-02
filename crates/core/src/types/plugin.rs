@@ -1,4 +1,5 @@
 use crate::entity::{AuthApiKey, AuthPasskey, AuthTwoFactor};
+use crate::utils::json::JsString;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -244,7 +245,7 @@ pub struct UpdateDeviceCode {
 pub struct ApiKey {
     pub id: String,
     pub name: Option<String>,
-    pub start: Option<String>,
+    pub start: Option<JsString>,
     pub prefix: Option<String>,
     /// SHA-256 hash of the key (column name: `key` in SQL)
     #[serde(rename = "key")]
@@ -346,6 +347,12 @@ impl From<&str> for ApiKeyStartingCharacters {
     }
 }
 
+impl From<ApiKeyStartingCharacters> for JsString {
+    fn from(value: ApiKeyStartingCharacters) -> Self {
+        Self::from_code_units(value.0)
+    }
+}
+
 /// API key creation data.
 #[derive(Debug, Clone)]
 pub struct CreateApiKey {
@@ -440,7 +447,10 @@ impl AuthApiKey for ApiKey {
         self.name.as_deref()
     }
     fn start(&self) -> Option<&str> {
-        self.start.as_deref()
+        self.start.as_ref().and_then(JsString::as_str)
+    }
+    fn start_js(&self) -> Option<Cow<'_, JsString>> {
+        self.start.as_ref().map(Cow::Borrowed)
     }
     fn prefix(&self) -> Option<&str> {
         self.prefix.as_deref()
@@ -506,7 +516,7 @@ impl<T: AuthApiKey> From<&T> for ApiKey {
         Self {
             id: api_key.id().into_owned(),
             name: api_key.name().map(str::to_owned),
-            start: api_key.start().map(str::to_owned),
+            start: api_key.start_js().map(Cow::into_owned),
             prefix: api_key.prefix().map(str::to_owned),
             key_hash: api_key.key_hash().to_owned(),
             reference_id: api_key.reference_id().into_owned(),

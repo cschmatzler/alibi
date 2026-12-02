@@ -136,6 +136,52 @@ async function setup(ctx: ScenarioContext, profile: Profile) {
 }
 
 compatScenario(
+  "API key cache-only lifecycle preserves a split UTF-16 starting character in both indexes",
+  async (ctx) => {
+    const profile = "api-key-storage-secondary";
+    const { owner, store, verify } = await setup(ctx, profile);
+    const configId = "split-start";
+    const created = await owner.apiKey.create({ configId, name: "Split prefix" });
+    expect(created.error).toBeNull();
+    const key = created.data!;
+    expect(key.key.startsWith("😀")).toBe(true);
+    const start = "\ud83d";
+    expect(key.start).toBe(start);
+
+    const cachedUnits = () =>
+      control(ctx, {
+        action: "starting-characters",
+        store,
+        keyId: key.id,
+        hash: hash(key.key),
+      });
+    const expected = [[0xd83d], [0xd83d]];
+    expect((await cachedUnits()).units).toEqual(expected);
+
+    const read = await owner.apiKey.get({ query: { id: key.id, configId } });
+    expect(read.error).toBeNull();
+    expect(read.data?.start).toBe(start);
+    const listed = await owner.apiKey.list({ query: { configId, sortBy: "start" } });
+    expect(listed.error).toBeNull();
+    expect(listed.data?.apiKeys).toMatchObject([{ id: key.id, start }]);
+
+    const updated = await owner.apiKey.update({ keyId: key.id, configId, name: "Updated prefix" });
+    expect(updated.error).toBeNull();
+    expect(updated.data).toMatchObject({ name: "Updated prefix", start });
+    const checked = await verify(key.key, { configId });
+    expect(checked.status).toBe(200);
+    expect(checked.body).toMatchObject({ valid: true, key: { id: key.id, start } });
+    expect((await cachedUnits()).units).toEqual(expected);
+
+    const removed = await owner.apiKey.delete({ keyId: key.id, configId });
+    expect(removed.error).toBeNull();
+    const after = await cachedUnits();
+    expect(after.units).toEqual([null, null]);
+    return after;
+  },
+);
+
+compatScenario(
   "API key record IDs follow the configured database generator across storage modes",
   async (ctx) => {
     const profile = "api-key-storage-secondary";

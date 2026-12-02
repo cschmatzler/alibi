@@ -517,7 +517,19 @@ pub(super) fn sort_keys(
             "key" => strings(Some(&left.key_hash), Some(&right.key_hash)),
             "id" => strings(Some(&a.id), Some(&b.id)),
             "name" => strings(a.name.as_deref(), b.name.as_deref()),
-            "start" => strings(a.start.as_deref(), b.start.as_deref()),
+            "start" => {
+                let a = a.start.as_ref();
+                let b = b.start.as_ref();
+                if from_database {
+                    strings(
+                        a.and_then(|start| start.as_str()),
+                        b.and_then(|start| start.as_str()),
+                    )
+                } else {
+                    a.map(|start| start.code_units())
+                        .cmp(&b.map(|start| start.code_units()))
+                }
+            }
             "prefix" => strings(a.prefix.as_deref(), b.prefix.as_deref()),
             "referenceId" => strings(Some(&a.reference_id), Some(&b.reference_id)),
             "configId" => strings(Some(&a.config_id), Some(&b.config_id)),

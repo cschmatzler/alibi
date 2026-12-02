@@ -202,11 +202,12 @@ impl BackgroundTaskHandler for Application {
 }
 #[async_trait::async_trait]
 impl ApiKeyGenerator for Application {
-    async fn generate_key(&self, _: &ApiKeyGenerationOptions<'_>) -> AuthResult<String> {
+    async fn generate_key(&self, input: &ApiKeyGenerationOptions<'_>) -> AuthResult<String> {
         let mut state = self.state.lock().unwrap();
         state.generated += 1;
         Ok(format!(
-            "public-application-storage-credential-{:08}",
+            "{}public-application-storage-credential-{:08}",
+            input.prefix.unwrap_or_default(),
             state.generated
         ))
     }
@@ -497,6 +498,13 @@ pub(crate) async fn router(
             for group in 1..32 {
                 plugin = plugin.configuration(group_config(group));
             }
+        } else if name == "api-key-storage-secondary" {
+            plugin = plugin.configuration(ApiKeyConfig {
+                config_id: "split-start".into(),
+                prefix: Some("😀".into()),
+                starting_characters_length: 1.0,
+                ..settings
+            });
         }
         let auth = Arc::new(
             AuthBuilder::<TestSchema>::new(config.clone())
@@ -622,19 +630,49 @@ pub(crate) async fn router(
                     let (auth, plugin) = profiles.get(&query["profile"]).unwrap();
                     let input: CreateKeyRequest =
                         alibi::utils::json::from_value(input.into()).unwrap();
-                    Json(plugin.create_key(auth.context(), &input).await.unwrap())
+                    super::native_json(&plugin.create_key(auth.context(), &input).await.unwrap())
                 }
             },
         ),
     );
-    router=router.route("/__test/api-key-storage/verify",post(move |Query(query):Query<HashMap<String,String>>,Json(input):Json<Value>| {let profiles=verify_profiles.clone();async move {
-        let (auth,plugin)=profiles.get(&query["profile"]).unwrap();
-        let result=plugin.verify_api_key(&VerifyApiKey{key:input["key"].as_str().unwrap(),config_id:input["configId"].as_str(),permissions:input.get("permissions")},auth.context()).await;
-        let body=match result {
-            Ok(key)=>json!({"valid":true,"error":null,"key":key}),
-            Err(error)=>{let error=match error {ApiKeyVerificationError::Validation(error)=>serde_json::to_value(error).unwrap(),ApiKeyVerificationError::Internal(AuthError::Api{code,message,..})=>json!({"code":code,"message":message}),_=>json!({"code":ApiKeyErrorCode::InvalidApiKey,"message":{"code":ApiKeyErrorCode::InvalidApiKey,"message":ApiKeyErrorCode::InvalidApiKey.message()}})};json!({"valid":false,"error":error,"key":null})},
-        };Json(body).into_response()
-    }}));
+    router = router.route(
+        "/__test/api-key-storage/verify",
+        post(move |Query(query): Query<HashMap<String, String>>, Json(input): Json<Value>| {
+            let profiles = verify_profiles.clone();
+            async move {
+                let (auth, plugin) = profiles.get(&query["profile"]).unwrap();
+                let result = plugin
+                    .verify_api_key(
+                        &VerifyApiKey {
+                            key: input["key"].as_str().unwrap(),
+                            config_id: input["configId"].as_str(),
+                            permissions: input.get("permissions"),
+                        },
+                        auth.context(),
+                    )
+                    .await;
+                #[derive(serde::Serialize)]
+                struct VerifiedKey {
+                    valid: bool,
+                    error: Option<()>,
+                    key: alibi::wire::ApiKeyView,
+                }
+                let error = match result {
+                    Ok(key) => {
+                        return super::native_json(&VerifiedKey { valid: true, error: None, key });
+                    }
+                    Err(ApiKeyVerificationError::Validation(error)) => serde_json::to_value(error).unwrap(),
+                    Err(ApiKeyVerificationError::Internal(AuthError::Api { code, message, .. })) =>
+                        json!({"code": code, "message": message}),
+                    Err(_) => {
+                        let code = ApiKeyErrorCode::InvalidApiKey;
+                        json!({"code": code, "message": {"code": code, "message": code.message()}})
+                    }
+                };
+                Json(json!({"valid": false, "error": error, "key": null})).into_response()
+            }
+        }),
+    );
     let control_app = app.clone();
     router = router.route(
         "/__test/api-key-storage/control",
@@ -670,6 +708,24 @@ pub(crate) async fn router(
                         for map in app.state.lock().unwrap().maps.values_mut() {
                             map.retain(|index, _| !index.starts_with("api-key:"));
                         }
+                    }
+                    "starting-characters" => {
+                        use alibi::utils::json::{JsValue, parse_value};
+
+                        let store = input["store"].as_str().unwrap();
+                        let indexes = [
+                            format!("api-key:by-id:{}", input["keyId"].as_str().unwrap()),
+                            format!("api-key:{}", input["hash"].as_str().unwrap()),
+                        ];
+                        let units = indexes.map(|index| {
+                            let stored = app.read(store, &index)?;
+                            let value = parse_value(&stored).unwrap();
+                            let JsValue::String(start) = value.get("start")? else {
+                                return None;
+                            };
+                            Some(start.code_units().to_vec())
+                        });
+                        return Json(json!({"units": units}));
                     }
                     "expire-cache" => {
                         for map in app.state.lock().unwrap().maps.values_mut() {

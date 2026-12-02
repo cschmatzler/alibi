@@ -53,7 +53,7 @@ impl From<&Model> for ApiKey {
         Self {
             id: model.id.clone(),
             name: model.name.clone(),
-            start: model.start.as_ref().map(|start| start.as_str().to_owned()),
+            start: model.start.as_ref().map(|start| start.as_str().into()),
             prefix: model.prefix.clone(),
             key_hash: model.key_hash.clone(),
             reference_id: model.reference_id.clone(),

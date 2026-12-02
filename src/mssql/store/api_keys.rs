@@ -37,7 +37,7 @@ fn decode(row: Row) -> AuthResult<ApiKey> {
         reference_id: required::<&str>(&row, "referenceId")?.to_owned(),
         config_id: required::<&str>(&row, "configId")?.to_owned(),
         name: optional_text(&row, "name")?,
-        start: optional_text(&row, "start")?,
+        start: optional_text(&row, "start")?.map(Into::into),
         prefix: optional_text(&row, "prefix")?,
         refill_interval: number(&row, "refillInterval")?,
         refill_amount: number(&row, "refillAmount")?,

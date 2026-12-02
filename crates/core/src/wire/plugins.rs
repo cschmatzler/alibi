@@ -172,7 +172,7 @@ impl<T: AuthPasskey> From<&T> for PasskeyView {
 pub struct ApiKeyView {
     pub id: String,
     pub name: Option<String>,
-    pub start: Option<String>,
+    pub start: Option<crate::utils::json::JsString>,
     pub prefix: Option<String>,
     #[serde(rename = "referenceId")]
     pub reference_id: String,
@@ -230,7 +230,7 @@ impl<T: AuthApiKey> From<&T> for ApiKeyView {
         Self {
             id: ak.id().into_owned(),
             name: ak.name().map(str::to_owned),
-            start: ak.start().map(str::to_owned),
+            start: ak.start_js().map(std::borrow::Cow::into_owned),
             prefix: ak.prefix().map(str::to_owned),
             reference_id: ak.reference_id().into_owned(),
             config_id: ak.config_id().into_owned(),

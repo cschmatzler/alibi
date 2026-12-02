@@ -1,6 +1,6 @@
 use super::{ApiKeyConfig, ApiKeyPlugin};
 use alibi_core::store::{ApiKeyStore, CacheAdapter};
-use alibi_core::utils::json::{JsString, JsValue, parse_value};
+use alibi_core::utils::json::{self, JsString, JsValue, parse_value};
 use alibi_core::wire::ApiKeyView;
 use alibi_core::{
     ApiKey, AuthContext, AuthError, AuthResult, AuthSchema, CreateApiKey, UpdateApiKey,
@@ -229,11 +229,7 @@ impl ApiKeyConfig {
             ApiKey {
                 id,
                 name: input.name,
-                start: input
-                    .start
-                    .map(|start| String::from_utf16(start.as_utf16()))
-                    .transpose()
-                    .map_err(|_| AuthError::internal("Invalid UTF-16 starting characters"))?,
+                start: input.start.map(JsString::from),
                 prefix: input.prefix,
                 key_hash: input.key_hash,
                 reference_id: input.reference_id,
@@ -468,12 +464,9 @@ pub(super) async fn read_storage(
     let Some(data) = storage.get(&index).await? else {
         return Ok(None);
     };
-    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&data) else {
+    let Ok(JsValue::Object(mut fields)) = parse_value(&data) else {
         return Ok(None);
     };
-    if !value.is_object() {
-        return Ok(None);
-    }
     for name in [
         "createdAt",
         "updatedAt",
@@ -482,17 +475,15 @@ pub(super) async fn read_storage(
         "lastRequest",
     ] {
         let optional = name != "createdAt" && name != "updatedAt";
-        let date = value.get(name).cloned();
-        let revived = match date {
+        let revived = match fields.get(name) {
             Some(date) => {
-                let date: alibi_core::utils::json::JsValue = serde_json::from_value(date)?;
                 if optional && !date.is_truthy() {
-                    serde_json::Value::Null
+                    JsValue::Null
                 } else {
-                    let millis = match &date {
-                        alibi_core::utils::json::JsValue::Null => Some(0),
-                        alibi_core::utils::json::JsValue::Bool(value) => Some(i64::from(*value)),
-                        alibi_core::utils::json::JsValue::Number(value) => {
+                    let millis = match date {
+                        JsValue::Null => Some(0),
+                        JsValue::Bool(value) => Some(i64::from(*value)),
+                        JsValue::Number(value) => {
                             (value.abs() <= 8_640_000_000_000_000.0).then_some(value.trunc() as i64)
                         }
                         _ => {
@@ -502,23 +493,27 @@ pub(super) async fn read_storage(
                             alibi_core::utils::datetime::parse_date_millis(&string)
                         }
                     };
-                    serde_json::Value::String(millis.map_or_else(
-                        || "Invalid Date".to_owned(),
-                        alibi_core::utils::datetime::json_date_millis,
-                    ))
+                    JsValue::String(
+                        millis
+                            .map_or_else(
+                                || "Invalid Date".to_owned(),
+                                alibi_core::utils::datetime::json_date_millis,
+                            )
+                            .into(),
+                    )
                 }
             }
-            None if optional => serde_json::Value::Null,
-            None => serde_json::Value::String("Invalid Date".to_owned()),
+            None if optional => JsValue::Null,
+            None => JsValue::String("Invalid Date".into()),
         };
-        value[name] = revived;
+        _ = fields.insert(name.into(), revived);
     }
-    if let Some(metadata) = value.get_mut("metadata")
+    if let Some(metadata) = fields.get_mut("metadata")
         && !metadata.is_null()
     {
-        *metadata = serde_json::Value::String(serde_json::to_string(metadata)?);
+        *metadata = JsValue::String(json::to_string(metadata)?.into());
     }
-    Ok(serde_json::from_value(value).ok())
+    Ok(json::from_value(JsValue::Object(fields)).ok())
 }
 pub(super) async fn write_storage(
     storage: Arc<dyn ApiKeyStorage>,
@@ -532,7 +527,7 @@ pub(super) async fn write_storage(
         .map(|date| (date - Utc::now().timestamp_millis()).div_euclid(1000))
         .filter(|seconds| *seconds > 0)
         .map(Duration::seconds);
-    let mut value = serde_json::to_value(key)?;
+    let mut value = json::to_js_value(key)?;
     let fields = value
         .as_object_mut()
         .ok_or_else(|| AuthError::internal("Invalid API key"))?;
@@ -543,24 +538,26 @@ pub(super) async fn write_storage(
         "lastRefillAt",
         "lastRequest",
     ] {
-        if let Some(serde_json::Value::String(date)) = fields.get_mut(name) {
-            let millis = alibi_core::utils::datetime::parse_date_millis(date)
+        if let Some(JsValue::String(date)) = fields.get_mut(name) {
+            let millis = date
+                .as_str()
+                .and_then(alibi_core::utils::datetime::parse_date_millis)
                 .ok_or_else(|| AuthError::internal("Invalid time value"))?;
-            *date = alibi_core::utils::datetime::json_date_millis(millis);
+            *date = alibi_core::utils::datetime::json_date_millis(millis).into();
         }
     }
     _ = fields.insert(
-        "metadata".to_owned(),
+        "metadata".into(),
         key.metadata
             .as_deref()
-            .map(serde_json::from_str)
+            .map(parse_value)
             .transpose()?
-            .unwrap_or(serde_json::Value::Null),
+            .unwrap_or(JsValue::Null),
     );
     if !fallback && key.permissions.is_none() {
-        _ = fields.remove("permissions");
+        _ = fields.shift_remove("permissions");
     }
-    let data = serde_json::to_string(&value)?;
+    let data = json::to_string(&value)?;
     let hash = hash_index(&key.key_hash);
     let id = id_index(&key.id);
     let mut operations = vec![
