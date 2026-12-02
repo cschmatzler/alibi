@@ -625,6 +625,8 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
     'it.each([["a"], ["b"]])("matrix %s", (argument) => {});',
     'it.each(["a", "b", "c"])("scalar %s", (argument) => {});',
     'it.each([new URLSearchParams({error: "one"}), new URLSearchParams()])("params %s", (argument) => {});',
+    'const label = "fixed";',
+    'it.each([{ label }, { label: "literal" }])("object $label", ({ label }) => {});',
   ].join("\n");
   const pinnedSource = {
     id: "git:packages/example/src/pinned.test.ts",
@@ -660,6 +662,7 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
     ["matrix %s", 2],
     ["scalar %s", 3],
     ["params %s", 2],
+    ["object $label", 2],
   ] as const) {
     const proof = nativeSuite.outcomes[0]!.pinnedTests.find((proof) => proof.id.endsWith(title))!;
     expect(proof.rows).toBe(rows);

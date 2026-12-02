@@ -482,6 +482,14 @@ mapped schema changes, and Stripe migration. Run `npm ci` in
 devenv shell -- cargo test --features sqlx-d1 --test d1_adapter -- --ignored
 ```
 
+The Drizzle probe opens the same SQLite database with the published Drizzle
+adapter and each Rust store. It checks sign-up, sign-in, and session reads
+across both runtimes. Install the pinned `reference-server` dependencies first.
+
+```bash
+devenv shell -- cargo test --test integration drizzle_sqlite -- --ignored
+```
+
 The SQL Server probe compares the Rust catalog against the pinned Kysely
 adapter and compares typed core and JWT key-ring storage against the published
 Better Auth runtime. It also exercises native transactions, `OUTPUT` postimages,

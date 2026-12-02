@@ -2783,7 +2783,10 @@
         { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects when client_id != fetchUrl" },
         { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects when client_secret is present" }
       ],
-      "scenarios": ["CIMD validates public client identifiers and metadata documents"],
+      "scenarios": [
+        "CIMD validates public client identifiers and metadata documents",
+        "the pinned CIMD URL and metadata assertions pass for both runtimes"
+      ],
       "mutations": [
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:1726:1750",
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:2734:2772",
@@ -2804,7 +2807,10 @@
         { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateClientIdUrl > rejects URL with credentials" },
         { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateClientIdUrl > rejects non-https non-loopback" }
       ],
-      "scenarios": ["CIMD validates public client identifiers and metadata documents"],
+      "scenarios": [
+        "CIMD validates public client identifiers and metadata documents",
+        "the pinned CIMD URL and metadata assertions pass for both runtimes"
+      ],
       "mutations": [
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:1811:1828",
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:2117:2160",
@@ -2829,7 +2835,10 @@
         { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects empty redirect_uris" },
         { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > rejects non-object metadata" }
       ],
-      "scenarios": ["CIMD validates public client identifiers and metadata documents"],
+      "scenarios": [
+        "CIMD validates public client identifiers and metadata documents",
+        "the pinned CIMD URL and metadata assertions pass for both runtimes"
+      ],
       "mutations": [
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:4534:4606",
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:4977:5027",
@@ -2848,7 +2857,10 @@
         { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > respects custom originBoundFields parameter" },
         { "source": "git:packages/cimd/src/validate-metadata-document.test.ts", "kind": "upstream-test", "name": "validateCimdMetadata > does not enforce origin on fields outside originBoundFields" }
       ],
-      "scenarios": ["CIMD validates public client identifiers and metadata documents"],
+      "scenarios": [
+        "CIMD validates public client identifiers and metadata documents",
+        "the pinned CIMD URL and metadata assertions pass for both runtimes"
+      ],
       "mutations": [
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:8726:8820",
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:8975:9025"

@@ -1,5 +1,9 @@
-import { expect } from "vitest";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
+import { beforeAll, expect } from "vitest";
+
+import { pinnedPureTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario } from "../../../support/scenario";
 
 const clientId = "https://cimd-client.example/metadata";
@@ -163,3 +167,90 @@ compatScenario("CIMD validates public client identifiers and metadata documents"
   }
   return observed;
 });
+
+type DocumentResult = {
+  valid: boolean;
+  metadata?: Record<string, unknown>;
+  warnings?: string[];
+  error?: string;
+};
+
+type ValidationInput = { clientId: string; document: unknown; options?: unknown };
+type ValidationResult = { candidate: boolean; urlError: string | null; document: DocumentResult };
+
+const upstream = await pinnedPureTests(
+  "packages/cimd/src/validate-metadata-document.test.ts",
+  "f841cef01dcb83f64ea8cbdd0d244ae3d75d8b201fed892162b685bfc924230c",
+  {
+    "./validate-metadata-document": [
+      "isCimdClientIdUrlCandidate",
+      "validateClientIdUrl",
+      "validateCimdMetadata",
+    ],
+  },
+  ["validMetadata"],
+);
+
+const pending = new Map<string, ValidationInput>();
+
+function validationBindings(observe: (input: ValidationInput) => ValidationResult) {
+  return {
+    expect,
+    isCimdClientIdUrlCandidate: (clientId: string) =>
+      observe({ clientId, document: null }).candidate,
+    validateClientIdUrl: (clientId: string) => observe({ clientId, document: null }).urlError,
+    validateCimdMetadata: (clientId: string, document: unknown, options?: unknown) =>
+      observe({ clientId, document, options }).document,
+  };
+}
+
+beforeAll(async () => {
+  const reference = createRequire(
+    new URL("../../../../reference-server/package.json", import.meta.url),
+  );
+  const moduleUrl = pathToFileURL(reference.resolve("@better-auth/cimd")).href;
+  const published = (await import(/* @vite-ignore */ moduleUrl)) as {
+    isCimdClientIdUrlCandidate: (clientId: string) => boolean;
+    validateClientIdUrl: (clientId: string) => string | null;
+    validateCimdMetadata: (
+      clientId: string,
+      document: unknown,
+      options?: unknown,
+    ) => DocumentResult;
+  };
+  upstream.run(
+    validationBindings((input) => {
+      const { clientId, document, options } = input;
+      pending.set(JSON.stringify(input), input);
+      return {
+        candidate: published.isCimdClientIdUrlCandidate(clientId),
+        urlError: published.validateClientIdUrl(clientId),
+        document: published.validateCimdMetadata(clientId, document, options),
+      };
+    }),
+    { record: false },
+  );
+});
+
+compatScenario(
+  "the pinned CIMD URL and metadata assertions pass for both runtimes",
+  async (ctx) => {
+    const response = await ctx.rawRequest({
+      path: "/__test/cimd/validate",
+      method: "POST",
+      json: [...pending.values()],
+    });
+    expect(response.status).toBe(200);
+    const observed = response.body as ValidationResult[];
+    expect(observed).toHaveLength(pending.size);
+    const evidence = new Map([...pending.keys()].map((key, index) => [key, observed[index]!]));
+    upstream.run(
+      validationBindings((input) => {
+        const result = evidence.get(JSON.stringify(input));
+        if (!result) throw new Error("Missing batched CIMD observation");
+        return result;
+      }),
+    );
+    return observed;
+  },
+);

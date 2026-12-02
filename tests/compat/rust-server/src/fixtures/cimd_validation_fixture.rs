@@ -15,6 +15,13 @@ struct ValidationRequest {
     options: Options,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ValidationInput {
+    Single(ValidationRequest),
+    Batch(Vec<ValidationRequest>),
+}
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Options {
@@ -26,7 +33,16 @@ pub(crate) fn router() -> Router {
     Router::new().route("/__test/cimd/validate", post(validate))
 }
 
-async fn validate(Json(input): Json<ValidationRequest>) -> Json<Value> {
+async fn validate(Json(input): Json<ValidationInput>) -> Json<Value> {
+    Json(match input {
+        ValidationInput::Single(input) => validate_one(input),
+        ValidationInput::Batch(inputs) => {
+            Value::Array(inputs.into_iter().map(validate_one).collect())
+        }
+    })
+}
+
+fn validate_one(input: ValidationRequest) -> Value {
     let options = CimdMetadataValidationOptions {
         origin_bound_fields: input.options.origin_bound_fields,
         metadata_profile: if input.options.metadata_profile.as_deref() == Some("mcp-2026-07-28") {
@@ -44,9 +60,9 @@ async fn validate(Json(input): Json<ValidationRequest>) -> Json<Value> {
         }
         Err(error) => json!({"valid": false, "error": error}),
     };
-    Json(json!({
+    json!({
         "candidate": is_cimd_client_id_url_candidate(&input.client_id),
         "urlError": validate_client_id_url(&input.client_id).err(),
         "document": document,
-    }))
+    })
 }

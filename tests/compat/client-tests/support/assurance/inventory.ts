@@ -171,39 +171,6 @@ function surface(
   };
 }
 
-function literalTableArgument(value: unknown): boolean {
-  if (!node(value)) return false;
-  if (value.type === "StringLiteral") return true;
-  if (
-    value.type !== "NewExpression" ||
-    !node(value.callee) ||
-    value.callee.type !== "Identifier" ||
-    named(value.callee) !== "URLSearchParams" ||
-    !Array.isArray(value.arguments) ||
-    value.arguments.length > 1
-  ) {
-    return false;
-  }
-  const [argument] = value.arguments;
-  return (
-    argument === undefined ||
-    (node(argument) &&
-      argument.type === "ObjectExpression" &&
-      Array.isArray(argument.properties) &&
-      argument.properties.every(
-        (property: unknown) =>
-          node(property) &&
-          property.type === "ObjectProperty" &&
-          !property.computed &&
-          node(property.key) &&
-          property.key.type === "Identifier" &&
-          named(property.key) !== "__proto__" &&
-          node(property.value) &&
-          property.value.type === "StringLiteral",
-      ))
-  );
-}
-
 function literalRowCount(call: Node): number | undefined {
   const { callee, arguments: args } = call;
   if (!node(callee) || callee.type !== "CallExpression" || !Array.isArray(args)) return;
@@ -232,15 +199,23 @@ function literalRowCount(call: Node): number | undefined {
     callback.async ||
     !Array.isArray(callback.params) ||
     !callback.params.length ||
-    !callback.params.every((param: unknown) => node(param) && param.type === "Identifier")
+    !callback.params.every(
+      (param: unknown) =>
+        node(param) && ["Identifier", "ObjectPattern", "ArrayPattern"].includes(param.type),
+    )
   ) {
     return;
   }
   const width = callback.params.length;
   if (
     matrix.elements.every((row: unknown) => {
-      const values = node(row) && row.type === "ArrayExpression" ? row.elements : [row];
-      return Array.isArray(values) && values.length === width && values.every(literalTableArgument);
+      if (!node(row) || row.type === "SpreadElement") return false;
+      const values = row.type === "ArrayExpression" ? row.elements : [row];
+      return (
+        Array.isArray(values) &&
+        values.length === width &&
+        values.every((value: unknown) => node(value) && value.type !== "SpreadElement")
+      );
     })
   ) {
     return matrix.elements.length;
