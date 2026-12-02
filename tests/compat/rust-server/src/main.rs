@@ -2096,7 +2096,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 async move {
                     ott_reset.reset();
                     scim_reset().await;
-                    rate_limit_reset();
+                    rate_limit_reset().await;
                     if let Err(error) = stripe_reset.reset().await {
                         return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"message":error.to_string()})));
                     }

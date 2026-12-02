@@ -1,6 +1,7 @@
 pub mod bucket;
 
 use super::Middleware;
+use crate::config::AdvancedDatabaseConfig;
 use crate::error::{AuthError, AuthResult};
 use crate::types::{AuthRequest, AuthResponse};
 use async_trait::async_trait;
@@ -43,6 +44,16 @@ pub trait RateLimitStorage: Send + Sync + std::fmt::Debug {
     fn observe_window(&self, _window_seconds: f64) {}
 
     async fn consume(&self, key: &str, rule: &EndpointRateLimit) -> AuthResult<RateLimitDecision>;
+
+    /// Apply the auth instance's database ID policy when a bucket needs a row.
+    async fn consume_with_database_ids(
+        &self,
+        key: &str,
+        rule: &EndpointRateLimit,
+        _database: &AdvancedDatabaseConfig,
+    ) -> AuthResult<RateLimitDecision> {
+        self.consume(key, rule).await
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -331,6 +342,7 @@ pub struct RateLimitMiddleware {
     base_path: String,
     memory: MemoryRateLimitStorage,
     plugin_rules: Vec<PluginRateLimit>,
+    database_ids: AdvancedDatabaseConfig,
 }
 
 static MEMORY_RATE_LIMIT_STATE: LazyLock<Arc<Mutex<RateLimitState>>> =
@@ -413,6 +425,7 @@ impl RateLimitMiddleware {
             base_path: String::new(),
             memory,
             plugin_rules: Vec::new(),
+            database_ids: AdvancedDatabaseConfig::default(),
         }
     }
 
@@ -422,6 +435,13 @@ impl RateLimitMiddleware {
         path.into()
             .trim_end_matches('/')
             .clone_into(&mut self.base_path);
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_database_ids(mut self, database: AdvancedDatabaseConfig) -> Self {
+        self.database_ids = database;
         self
     }
 
@@ -539,7 +559,9 @@ impl Middleware for RateLimitMiddleware {
         };
         let key = crate::utils::ip::create_rate_limit_key(&ip, path);
         let decision = if let Some(storage) = &self.config.storage {
-            storage.consume(&key, &limit).await?
+            storage
+                .consume_with_database_ids(&key, &limit, &self.database_ids)
+                .await?
         } else {
             self.memory.consume(&key, &limit).await?
         };

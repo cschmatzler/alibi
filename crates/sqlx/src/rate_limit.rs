@@ -3,7 +3,9 @@
 use crate::SqlxValue;
 use crate::pool::{Exec, SqlxPool};
 use crate::sql::Sql;
+use crate::store::generated_model_id;
 use crate::store::migrator::apply;
+use alibi_core::config::AdvancedDatabaseConfig;
 use alibi_core::middleware::rate_limit::bucket::{self, PruningWindow, Step};
 use alibi_core::store::SchemaMigrator;
 use alibi_core::{AuthResult, EndpointRateLimit, RateLimitDecision, RateLimitStorage};
@@ -73,6 +75,16 @@ impl RateLimitStorage for SqlxRateLimitStorage {
     }
 
     async fn consume(&self, key: &str, rule: &EndpointRateLimit) -> AuthResult<RateLimitDecision> {
+        self.consume_with_database_ids(key, rule, &AdvancedDatabaseConfig::default())
+            .await
+    }
+
+    async fn consume_with_database_ids(
+        &self,
+        key: &str,
+        rule: &EndpointRateLimit,
+        database: &AdvancedDatabaseConfig,
+    ) -> AuthResult<RateLimitDecision> {
         let backend = self.exec().engine();
         loop {
             let mut select = Sql::with(
@@ -88,7 +100,10 @@ impl RateLimitStorage for SqlxRateLimitStorage {
                     backend,
                     "INSERT INTO \"rateLimit\" (\"id\", \"key\", \"count\", \"lastRequest\") VALUES (",
                 );
-                insert.bind(alibi_core::utils::id::generate_id(32));
+                let id = generated_model_id(database, self.exec(), "rateLimit", "rateLimit", "id")
+                    .await?
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32));
+                insert.bind(id);
                 insert.push(", ");
                 insert.bind(key);
                 insert.push(", ");

@@ -1,3 +1,4 @@
+import { generateId } from "@better-auth/core/utils/id";
 import { createKyselyAdapter, kyselyAdapter } from "@better-auth/kysely-adapter";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
@@ -9,6 +10,8 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
   const actual = await createKyselyAdapter(base);
   if (!actual.kysely) throw new Error("real SQLite Kysely connection required");
   const concurrentDatabase = kyselyAdapter(actual.kysely, { type: "sqlite" });
+  const serialDatabase = new Database(":memory:");
+  let customIds = 0;
   const shared = new Map<string, { value: string; expiresAt: number }>();
   const secondary = {
     async get(key: string) {
@@ -81,6 +84,9 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
       "custom-memory",
       "database-first",
       "database-second",
+      "database-custom-id",
+      "database-uuid-id",
+      "database-serial-id",
       "secondary-a",
       "secondary-b",
       "secondary-failure",
@@ -89,12 +95,31 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
       "concurrent-secondary-b",
     ].map((name) => {
       const profile = `rate-limit-${name}`;
+      let generateRecordId = base.advanced?.database?.generateId;
+      if (name === "database-custom-id") {
+        generateRecordId = ({ model, size }) =>
+          model === "rateLimit" && size === undefined
+            ? `configured-quota-${++customIds}`
+            : generateId(size);
+      } else if (name === "database-uuid-id") {
+        generateRecordId = "uuid";
+      } else if (name === "database-serial-id") {
+        generateRecordId = "serial";
+      }
       return [
         profile,
         betterAuth({
           ...base,
           plugins: (base.plugins ?? []).filter((plugin) => plugin.id === "email-otp"),
           basePath: `/__test/profiles/${profile}/api/auth`,
+          ...(name === "database-serial-id" ? { database: serialDatabase } : {}),
+          advanced: {
+            ...base.advanced,
+            database: {
+              ...base.advanced?.database,
+              generateId: generateRecordId,
+            },
+          },
           ...(name.includes("secondary")
             ? { secondaryStorage: name === "secondary-failure" ? failureStorage : secondary }
             : {}),
@@ -122,7 +147,7 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
             ...(name.startsWith("database-")
               ? {
                   customRules: {
-                    "/get-session": { window: 1, max: 2 },
+                    "/get-session": { window: name.endsWith("-id") ? 60 : 1, max: 2 },
                     "/ok": { window: 150, max: 2 },
                   },
                 }
@@ -169,11 +194,15 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
   const databaseAuth = profiles.get("rate-limit-database-first")!;
   const context = await databaseAuth.$context;
   await (await getMigrations(context.options)).runMigrations();
+  const serial = await profiles.get("rate-limit-database-serial-id")!.$context;
+  await (await getMigrations(serial.options)).runMigrations();
   return {
     async reset() {
       customRows.clear();
       customFailure = false;
+      customIds = 0;
       await context.adapter.deleteMany({ model: "rateLimit", where: [] });
+      await serial.adapter.deleteMany({ model: "rateLimit", where: [] });
     },
     async handle(request: Request) {
       const url = new URL(request.url);
@@ -220,7 +249,8 @@ export async function createRateLimitFixture(base: BetterAuthOptions) {
         return Response.json({ status: true });
       }
       if (url.pathname === "/__test/rate-database-state") {
-        const rows = await context.adapter.findMany({
+        const selected = url.searchParams.get("mode") === "serial" ? serial : context;
+        const rows = await selected.adapter.findMany({
           model: "rateLimit",
           sortBy: { field: "key", direction: "asc" },
         });

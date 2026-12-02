@@ -1,5 +1,7 @@
 //! Atomic rolling rate limits persisted independently of an application's auth schema.
 
+use crate::store::{MYSQL_ID_SEQUENCES_DDL, generated_model_id, map_db_err};
+use alibi_core::config::AdvancedDatabaseConfig;
 use alibi_core::middleware::rate_limit::bucket::{self, PruningWindow, Step};
 use alibi_core::store::SchemaMigrator;
 use alibi_core::{AuthResult, EndpointRateLimit, RateLimitDecision, RateLimitStorage};
@@ -81,6 +83,16 @@ impl RateLimitStorage for SeaOrmRateLimitStorage {
     }
 
     async fn consume(&self, key: &str, rule: &EndpointRateLimit) -> AuthResult<RateLimitDecision> {
+        self.consume_with_database_ids(key, rule, &AdvancedDatabaseConfig::default())
+            .await
+    }
+
+    async fn consume_with_database_ids(
+        &self,
+        key: &str,
+        rule: &EndpointRateLimit,
+        database: &AdvancedDatabaseConfig,
+    ) -> AuthResult<RateLimitDecision> {
         loop {
             let observed = entity::Entity::find()
                 .filter(entity::Column::Key.eq(key))
@@ -89,8 +101,18 @@ impl RateLimitStorage for SeaOrmRateLimitStorage {
                 .map_err(crate::store::map_db_err)?;
             let now = chrono::Utc::now().timestamp_millis();
             let Some(observed) = observed else {
+                if database.serial_ids()
+                    && self.database.get_database_backend() == sea_orm::DbBackend::MySql
+                {
+                    _ = self.database.execute_unprepared(MYSQL_ID_SEQUENCES_DDL)
+                        .await
+                        .map_err(map_db_err)?;
+                }
+                let id = generated_model_id(database, &self.database, "rateLimit", "rateLimit", "id")
+                    .await?
+                    .unwrap_or_else(|| alibi_core::utils::id::generate_id(32));
                 let inserted = entity::Entity::insert(entity::ActiveModel {
-                    id: Set(alibi_core::utils::id::generate_id(32)),
+                    id: Set(id),
                     key: Set(key.to_owned()),
                     count: Set(crate::Number(1.0)),
                     last_request: Set(now),

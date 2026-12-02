@@ -1358,21 +1358,7 @@ impl<S: AuthSchema> SqlxStore<S> {
         table: &str,
         column: &str,
     ) -> AuthResult<Option<String>> {
-        let policy = &self.config.advanced.database;
-        if !policy.serial_ids() {
-            return policy.generated_id(model);
-        }
-        let [ddl, allocate] = alibi_core::config::serial_id_statements(
-            table,
-            column,
-            exec.engine() == Engine::Postgres,
-        );
-        _ = exec.execute(Sql::with(exec.engine(), &ddl)).await?;
-        let value = exec
-            .fetch_scalar::<i64>(Sql::with(exec.engine(), &allocate))
-            .await?
-            .ok_or_else(|| alibi_core::AuthError::internal("ID allocation returned no value"))?;
-        Ok(Some(value.to_string()))
+        generated_model_id(&self.config.advanced.database, exec, model, table, column).await
     }
 
     async fn begin(&self, immediate: bool) -> AuthResult<SqlxTransaction> {
@@ -2827,4 +2813,27 @@ mod session_publication_tests {
             }
         }
     }
+}
+
+pub(crate) async fn generated_model_id(
+    policy: &alibi_core::config::AdvancedDatabaseConfig,
+    exec: Exec<'_>,
+    model: &str,
+    table: &str,
+    column: &str,
+) -> AuthResult<Option<String>> {
+    if !policy.serial_ids() {
+        return policy.generated_id(model);
+    }
+    let [ddl, allocate] = alibi_core::config::serial_id_statements(
+        table,
+        column,
+        exec.engine() == Engine::Postgres,
+    );
+    _ = exec.execute(Sql::with(exec.engine(), &ddl)).await?;
+    let value = exec
+        .fetch_scalar::<i64>(Sql::with(exec.engine(), &allocate))
+        .await?
+        .ok_or_else(|| alibi_core::AuthError::internal("ID allocation returned no value"))?;
+    Ok(Some(value.to_string()))
 }

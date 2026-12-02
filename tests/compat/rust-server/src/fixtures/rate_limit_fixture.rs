@@ -1,19 +1,26 @@
 //! Public authentication requests with the genuine enabled limiter.
 use crate::{TestSchema, otp_profiles};
+use alibi::config::DatabaseIdStrategy;
 use alibi::integrations::axum::AxumIntegration;
 use alibi::middleware::{EndpointRateLimit, RateLimitConfig, RateLimitResolver, RateLimitRule};
 use alibi::plugins::EmailPasswordPlugin;
 use alibi::seaorm::DatabaseConnection;
-use alibi::seaorm::sea_orm::{ConnectionTrait, DbBackend, Statement};
+use alibi::seaorm::sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
 use alibi::store::SchemaMigrator;
-use alibi::{Alibi, AuthBuilder, AuthConfig, AuthResult};
+use alibi::{Alibi, AuthBuilder, AuthConfig, AuthError, AuthResult};
 use axum::Router;
 use axum::{
     Json,
+    extract::Query,
     routing::{get, post},
 };
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, atomic::{AtomicUsize, Ordering}},
+    time::Duration,
+};
 
 #[derive(Clone)]
 struct CounterApplication {
@@ -190,14 +197,7 @@ impl alibi::RateLimitStorage for CustomQuota {
         Ok(alibi::RateLimitDecision::Allowed)
     }
 }
-pub(crate) async fn router(
-    base: &AuthConfig,
-    database: DatabaseConnection,
-    outbox: otp_profiles::Outbox,
-) -> AuthResult<(
-    Router<Arc<Alibi<TestSchema>>>,
-    impl Fn() + Clone + Send + Sync + 'static,
-)> {
+async fn quota_storage(database: &DatabaseConnection) -> AuthResult<Arc<dyn alibi::RateLimitStorage>> {
     #[cfg(feature = "seaorm")]
     let storage = Arc::new(alibi::seaorm::SeaOrmRateLimitStorage::new(database.clone()));
     #[cfg(not(feature = "seaorm"))]
@@ -205,10 +205,34 @@ pub(crate) async fn router(
         alibi::sqlx::SqlxPool::from(database.get_sqlite_connection_pool().clone()),
     ));
     storage.migrate().await?;
+    Ok(storage)
+}
+
+pub(crate) async fn router(
+    base: &AuthConfig,
+    database: DatabaseConnection,
+    outbox: otp_profiles::Outbox,
+) -> AuthResult<(
+    Router<Arc<Alibi<TestSchema>>>,
+    impl Fn() -> BoxFuture<'static, ()> + Clone + Send + Sync + 'static,
+)> {
+    let storage = quota_storage(&database).await?;
+    let mut sqlite = ConnectOptions::new("sqlite::memory:");
+    sqlite.max_connections(1);
+    let serial_database = Database::connect(sqlite)
+        .await
+        .map_err(|error| AuthError::internal(error.to_string()))?;
+    let serial_storage = quota_storage(&serial_database).await?;
+    let custom_ids = Arc::new(AtomicUsize::new(0));
     let control_database = database.clone();
     let read_database = database.clone();
-    let mut router = Router::new().route("/__test/rate-database-state", get(move || {
-        let database = read_database.clone();
+    let read_serial = serial_database.clone();
+    let mut router = Router::new().route("/__test/rate-database-state", get(move |Query(query): Query<HashMap<String, String>>| {
+        let database = if query.get("mode").is_some_and(|mode| mode == "serial") {
+            read_serial.clone()
+        } else {
+            read_database.clone()
+        };
         async move {
             let rows = database.query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT \"id\",\"key\",\"count\",\"lastRequest\" FROM \"rateLimit\" ORDER BY \"key\"")).await.unwrap();
             Json(rows.into_iter().map(|row| json!({"id": row.try_get::<String>("", "id").unwrap(), "key": row.try_get::<String>("", "key").unwrap(), "count": row.try_get::<alibi::seaorm::Number>("", "count").unwrap(), "lastRequest": row.try_get::<i64>("", "lastRequest").unwrap()})).collect::<Vec<_>>())
@@ -263,6 +287,9 @@ pub(crate) async fn router(
         "custom-memory",
         "database-first",
         "database-second",
+        "database-custom-id",
+        "database-uuid-id",
+        "database-serial-id",
         "secondary-a",
         "secondary-b",
         "secondary-failure",
@@ -278,9 +305,31 @@ pub(crate) async fn router(
             if name == "ordered" { 1 } else { 10000 },
         );
         if name.starts_with("database-") {
+            let selected_storage = if name == "database-serial-id" {
+                serial_storage.clone()
+            } else {
+                storage.clone()
+            };
+            config.advanced.database.generate_id = match name {
+                "database-custom-id" => {
+                    let ids = custom_ids.clone();
+                    Some(DatabaseIdStrategy::Custom(Arc::new(move |model: &str, size: Option<usize>| {
+                        let id = if model == "rateLimit" && size.is_none() {
+                            format!("configured-quota-{}", ids.fetch_add(1, Ordering::SeqCst) + 1)
+                        } else {
+                            alibi::utils::id::generate_id(size.unwrap_or(32))
+                        };
+                        Ok(Some(id))
+                    })))
+                }
+                "database-uuid-id" => Some(DatabaseIdStrategy::Uuid),
+                "database-serial-id" => Some(DatabaseIdStrategy::Serial),
+                _ => config.advanced.database.generate_id,
+            };
+            let window = if name.ends_with("-id") { 60 } else { 1 };
             limits = limits
-                .storage(storage.clone())
-                .endpoint("/get-session", Duration::from_secs(1), 2)
+                .storage(selected_storage)
+                .endpoint("/get-session", Duration::from_secs(window), 2)
                 .endpoint("/ok", Duration::from_secs(150), 2);
         }
         if name.contains("secondary") {
@@ -431,11 +480,17 @@ pub(crate) async fn router(
         use alibi::CacheAdapter;
         axum::Json(serde_json::json!({"value": cache.get(query.get("key").expect("requested key")).await.unwrap()}))
     }}));
-    let reset = move || {
+    let reset = move || -> BoxFuture<'static, ()> {
         custom.rows.lock().unwrap().clear();
         custom
             .failure
             .store(false, std::sync::atomic::Ordering::SeqCst);
+        custom_ids.store(0, Ordering::SeqCst);
+        let serial = serial_database.clone();
+        Box::pin(async move {
+            serial.execute_unprepared("DELETE FROM \"rateLimit\"").await
+                .expect("reset the serial rate-limit fixture");
+        })
     };
     Ok((router, reset))
 }

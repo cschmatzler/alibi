@@ -649,9 +649,62 @@ impl<S: AuthSchema> std::fmt::Debug for SeaOrmStore<S> {
     }
 }
 
-const MYSQL_ID_SEQUENCES_DDL: &str = "CREATE TABLE IF NOT EXISTS alibi_id_sequences (
+pub(crate) const MYSQL_ID_SEQUENCES_DDL: &str = "CREATE TABLE IF NOT EXISTS alibi_id_sequences (
     model VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY, value BIGINT NOT NULL
 )";
+
+pub(crate) async fn generated_model_id<C: sea_orm::ConnectionTrait>(
+    policy: &alibi_core::config::AdvancedDatabaseConfig,
+    db: &C,
+    model: &str,
+    table: &str,
+    column: &str,
+) -> AuthResult<Option<String>> {
+    if !policy.serial_ids() {
+        return policy.generated_id(model);
+    }
+    let backend = db.get_database_backend();
+    if backend == sea_orm::DbBackend::MySql {
+        let quote = |identifier: &str| format!("`{}`", identifier.replace('`', "``"));
+        let table_id = quote(table);
+        let column_id = quote(column);
+        // LAST_INSERT_ID(value) reports the assigned value through the write result.
+        // It keeps allocation and readback on one connection, including pooled callers.
+        let sql = format!(
+            "INSERT INTO alibi_id_sequences (model, value) SELECT ?, LAST_INSERT_ID(next_id)
+             FROM (SELECT COALESCE(MAX(CAST({column_id} AS UNSIGNED)), 0) + 1 AS next_id
+                   FROM {table_id} WHERE CAST({column_id} AS CHAR) REGEXP '^[0-9]+$') AS candidate
+             ON DUPLICATE KEY UPDATE value = LAST_INSERT_ID(GREATEST(alibi_id_sequences.value + 1, candidate.next_id))"
+        );
+        let result = db
+            .execute_raw(sea_orm::Statement::from_sql_and_values(
+                backend,
+                sql,
+                [table.into()],
+            ))
+            .await
+            .map_err(map_db_err)?;
+        let value = result.last_insert_id();
+        return if value == 0 {
+            Err(AuthError::internal("ID allocation returned no value"))
+        } else {
+            Ok(Some(value.to_string()))
+        };
+    }
+    let [ddl, allocate] = alibi_core::config::serial_id_statements(
+        table,
+        column,
+        backend == sea_orm::DbBackend::Postgres,
+    );
+    _ = db.execute_unprepared(&ddl).await.map_err(map_db_err)?;
+    let row = db
+        .query_one_raw(sea_orm::Statement::from_string(backend, allocate))
+        .await
+        .map_err(map_db_err)?
+        .ok_or_else(|| AuthError::internal("ID allocation returned no value"))?;
+    let value: i64 = row.try_get("", "value").map_err(map_db_err)?;
+    Ok(Some(value.to_string()))
+}
 
 impl<S: AuthSchema> SeaOrmStore<S> {
     pub(crate) async fn generated_id<C: sea_orm::ConnectionTrait>(
@@ -661,51 +714,7 @@ impl<S: AuthSchema> SeaOrmStore<S> {
         table: &str,
         column: &str,
     ) -> AuthResult<Option<String>> {
-        let policy = &self.config.advanced.database;
-        if !policy.serial_ids() {
-            return policy.generated_id(model);
-        }
-        let backend = db.get_database_backend();
-        if backend == sea_orm::DbBackend::MySql {
-            let quote = |identifier: &str| format!("`{}`", identifier.replace('`', "``"));
-            let table_id = quote(table);
-            let column_id = quote(column);
-            // LAST_INSERT_ID(value) reports the assigned value through the write result.
-            // It keeps allocation and readback on one connection, including pooled callers.
-            let sql = format!(
-                "INSERT INTO alibi_id_sequences (model, value) SELECT ?, LAST_INSERT_ID(next_id)
-                 FROM (SELECT COALESCE(MAX(CAST({column_id} AS UNSIGNED)), 0) + 1 AS next_id
-                       FROM {table_id} WHERE CAST({column_id} AS CHAR) REGEXP '^[0-9]+$') AS candidate
-                 ON DUPLICATE KEY UPDATE value = LAST_INSERT_ID(GREATEST(alibi_id_sequences.value + 1, candidate.next_id))"
-            );
-            let result = db
-                .execute_raw(sea_orm::Statement::from_sql_and_values(
-                    backend,
-                    sql,
-                    [table.into()],
-                ))
-                .await
-                .map_err(map_db_err)?;
-            let value = result.last_insert_id();
-            return if value == 0 {
-                Err(AuthError::internal("ID allocation returned no value"))
-            } else {
-                Ok(Some(value.to_string()))
-            };
-        }
-        let [ddl, allocate] = alibi_core::config::serial_id_statements(
-            table,
-            column,
-            backend == sea_orm::DbBackend::Postgres,
-        );
-        _ = db.execute_unprepared(&ddl).await.map_err(map_db_err)?;
-        let row = db
-            .query_one_raw(sea_orm::Statement::from_string(backend, allocate))
-            .await
-            .map_err(map_db_err)?
-            .ok_or_else(|| AuthError::internal("ID allocation returned no value"))?;
-        let value: i64 = row.try_get("", "value").map_err(map_db_err)?;
-        Ok(Some(value.to_string()))
+        generated_model_id(&self.config.advanced.database, db, model, table, column).await
     }
 
     /// `generated_id` for a model entity, naming its table and ID column.

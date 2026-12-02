@@ -237,6 +237,7 @@ impl<S: AuthSchema> AuthBuilder<S> {
             Box::new(
                 RateLimitMiddleware::new(rate_limit)
                     .with_base_path(config.base_path.clone())
+                    .with_database_ids(config.advanced.database.clone())
                     .with_plugin_rules(
                         self.plugins
                             .iter()

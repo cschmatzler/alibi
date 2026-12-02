@@ -6,6 +6,59 @@ import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
 compatScenario(
+  "database rate-limit buckets use the auth instance's custom, UUID, or serial ID strategy",
+  async (ctx) => {
+    const observed = [];
+    for (const [index, mode] of (["custom", "uuid", "serial"] as const).entries()) {
+      const profile = `rate-limit-database-${mode}-id` as const;
+      const firstIp = `198.51.100.${242 + index * 2}`;
+      const secondIp = `198.51.100.${243 + index * 2}`;
+      const { fetch } = ctx.actor(mode, profile);
+      async function send(ip: string) {
+        const response = await fetch(`${ctx.baseURL}${authProfilePath(profile)}/get-session`, {
+          headers: { "x-forwarded-for": ip },
+        });
+        return response.status;
+      }
+      const statePath = `/__test/rate-database-state?mode=${mode}`;
+      async function rows() {
+        const response = await ctx.rawRequest({ path: statePath });
+        expect(response.status).toBe(200);
+        const rows = response.body as { id: string; key: string; count: number }[];
+        return rows.filter(
+          ({ key }) => key.startsWith(`${firstIp}|`) || key.startsWith(`${secondIp}|`),
+        );
+      }
+      expect(await send(firstIp)).toBe(200);
+      const first = (await rows()).find(({ key }) => key.startsWith(`${firstIp}|`))!;
+      expect(first.count).toBe(1);
+      expect(await send(firstIp)).toBe(200);
+      expect(await send(firstIp)).toBe(429);
+      expect(await send(secondIp)).toBe(200);
+      const after = await rows();
+      expect(after).toHaveLength(2);
+      const [updated, second] = after;
+      expect(updated).toMatchObject({ id: first.id, count: 2 });
+      expect(second).toMatchObject({ count: 1 });
+      expect(second!.id).not.toBe(first.id);
+      if (mode === "custom") {
+        expect([first.id, second!.id]).toEqual(["configured-quota-1", "configured-quota-2"]);
+      } else if (mode === "serial") {
+        expect(first.id).toMatch(/^[1-9][0-9]*$/);
+        expect(Number(second!.id)).toBe(Number(first.id) + 1);
+      } else {
+        const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+        expect(first.id).toMatch(uuid);
+        expect(second!.id).toMatch(uuid);
+      }
+      observed.push({ mode, first: updated!.count, second: second!.count });
+    }
+    return observed;
+  },
+  ["GET /get-session"],
+);
+
+compatScenario(
   "database limiter shares quota across auth instances and resets persisted bucket",
   async (ctx) => {
     const ip = "198.51.100.232";
