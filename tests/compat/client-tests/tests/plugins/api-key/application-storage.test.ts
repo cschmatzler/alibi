@@ -1586,7 +1586,7 @@ for (const profile of ["api-key-storage-custom", "api-key-storage-custom-fallbac
           referenceId: fixture.ownerId,
           raw,
         });
-        const listed = await fixture.owner.apiKey.list();
+        const listed = await fixture.owner.apiKey.list({ query: { configId: "default" } });
         if (total === null) {
           expect(listed.error?.status).toBe(500);
         } else {
