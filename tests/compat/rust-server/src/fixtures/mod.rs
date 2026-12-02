@@ -167,4 +167,5 @@ pub(crate) mod redis_storage_fixture;
 pub(crate) mod schema_validation_fixture;
 pub(crate) mod telemetry_fixture;
 pub(crate) mod test_utils_fixture;
+pub(crate) mod base_url_fixture;
 pub(crate) mod utility_fixture;

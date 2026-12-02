@@ -49,19 +49,54 @@ impl std::fmt::Debug for dyn TrustedProvidersResolver {
     }
 }
 
+impl DynamicBaseUrl {
+    fn resolve_source(&self, request: &AuthRequest, trust_proxy: bool) -> AuthResult<String> {
+        let host = request_base_host(request, trust_proxy).filter(|value| !value.is_empty());
+        if let Some(host) = host.as_deref().filter(|host| {
+            self.allowed_hosts
+                .iter()
+                .any(|pattern| matches_base_host_pattern(host, pattern))
+        }) {
+            let protocol = request_base_protocol(request, self.protocol, trust_proxy);
+            return Ok(format!("{protocol}://{host}"));
+        }
+        if let Some(fallback) = self
+            .fallback
+            .as_ref()
+            .filter(|fallback| !fallback.is_empty())
+        {
+            return Ok(fallback.clone());
+        }
+        Err(AuthError::config(host.map_or_else(
+            || "Could not determine host from request headers. Please provide a fallback URL in your baseURL config.".into(),
+            |host| format!("Host \"{host}\" is not in the allowed hosts list. Allowed hosts: {}. Add this host to your allowedHosts config or provide a fallback URL.", self.allowed_hosts.join(", ")),
+        )))
+    }
+
+    /// Resolve the complete auth URL using the allowed hosts and fallback policy.
+    ///
+    /// # Errors
+    /// Fails when no permitted host or fallback exists, or when the selected URL is invalid.
+    pub fn resolve_base_url(
+        &self,
+        request: &AuthRequest,
+        path: &str,
+        trust_proxy: bool,
+    ) -> AuthResult<String> {
+        base_url_with_path(&self.resolve_source(request, trust_proxy)?, path)
+    }
+}
+
 impl AuthConfig {
     pub(crate) fn infer_request_origin(&self, request: &AuthRequest) -> Option<String> {
         if self.advanced.trust_forwarded_host
-            && let (Some(host), Some(protocol)) = (
-                header(request, "x-forwarded-host").filter(|host| valid_host(host)),
-                header(request, "x-forwarded-proto")
-                    .filter(|protocol| matches!(*protocol, "http" | "https")),
-            )
-            && let Some(origin) = super::extract_origin(&format!("{protocol}://{host}"))
+            && let Some(base) = forwarded_base_url(request)
         {
-            return Some(origin);
+            return super::extract_origin(&base);
         }
-        request.url().and_then(|url| super::extract_origin(url.as_str()))
+        request
+            .url()
+            .and_then(|url| super::extract_origin(url.as_str()))
     }
 
     #[must_use]
@@ -98,64 +133,13 @@ impl AuthConfig {
     pub async fn resolve_request(&self, request: &AuthRequest) -> AuthResult<Self> {
         let mut config = self.clone();
         if let Some(dynamic) = &self.dynamic_base_url {
-            let forwarded = self.advanced.trust_forwarded_host;
-            let host = forwarded
-                .then(|| header(request, "x-forwarded-host"))
-                .flatten()
-                .filter(|host| valid_host(host))
-                .or_else(|| header(request, "host").filter(|host| valid_host(host)))
-                .map(str::to_owned)
-                .or_else(|| {
-                    request.url().and_then(|url| {
-                        url.host_str().map(|_| {
-                            url[url::Position::BeforeHost..url::Position::AfterPort].to_owned()
-                        })
-                    })
-                });
-            let accepted = host.as_deref().filter(|host| {
-                dynamic.allowed_hosts.iter().any(|pattern| {
-                    let pattern = normalize_host_pattern(pattern);
-                    let host = normalize_host_pattern(host);
-                    if pattern.contains(['*', '?']) {
-                        wildcard::matches(&pattern, &host)
-                    } else {
-                        pattern == host
-                    }
-                })
-            });
-            config.base_url = if let Some(host) = accepted {
-                let protocol = match dynamic.protocol {
-                    Some(BaseUrlProtocol::Http) => "http",
-                    Some(BaseUrlProtocol::Https) => "https",
-                    _ => forwarded
-                        .then(|| header(request, "x-forwarded-proto"))
-                        .flatten()
-                        .filter(|value| matches!(*value, "http" | "https"))
-                        .or_else(|| {
-                            request
-                                .url()
-                                .map(url::Url::scheme)
-                                .filter(|value| matches!(*value, "http" | "https"))
-                        })
-                        .unwrap_or_else(|| if loopback(host) { "http" } else { "https" }),
-                };
-                let base = format!("{protocol}://{host}");
-                _ = validate_base_url(&base)?;
-                base
+            let base = dynamic.resolve_source(request, self.advanced.trust_forwarded_host)?;
+            let parsed = validate_base_url(&base)?;
+            config.base_url = if parsed.path().trim_end_matches('/').is_empty() {
+                base.trim_end_matches('/').to_owned()
             } else {
-                let fallback = dynamic.fallback.as_ref().filter(|fallback| !fallback.is_empty()).ok_or_else(|| {
-                    AuthError::config(host.as_ref().map_or_else(
-                        || "Could not determine host from request headers. Please provide a fallback URL in your baseURL config.".into(),
-                        |host| format!("Host \"{host}\" is not in the allowed hosts list. Allowed hosts: {}. Add this host to your allowedHosts config or provide a fallback URL.", dynamic.allowed_hosts.join(", ")),
-                    ))
-                })?;
-                let parsed = validate_base_url(fallback)?;
-                if parsed.path().trim_end_matches('/').is_empty() {
-                    fallback.trim_end_matches('/').to_owned()
-                } else {
-                    parsed.path().clone_into(&mut config.base_path);
-                    parsed.origin().ascii_serialization()
-                }
+                parsed.path().clone_into(&mut config.base_path);
+                parsed.origin().ascii_serialization()
             };
             config.session.cookie_secure =
                 url::Url::parse(&config.base_url).is_ok_and(|url| url.scheme() == "https");
@@ -248,9 +232,148 @@ fn header<'a>(request: &'a AuthRequest, name: &str) -> Option<&'a str> {
         .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then_some(value.as_str()))
 }
 
+/// Get the request host used by dynamic auth URL resolution.
+#[must_use]
+pub fn request_base_host(request: &AuthRequest, trust_proxy: bool) -> Option<String> {
+    trust_proxy
+        .then(|| header(request, "x-forwarded-host"))
+        .flatten()
+        .filter(|host| valid_host(host))
+        .or_else(|| header(request, "host").filter(|host| valid_host(host)))
+        .map(str::to_owned)
+        .or_else(|| {
+            request
+                .url()
+                .map(|url| url[url::Position::BeforeHost..url::Position::AfterPort].to_owned())
+        })
+}
+
+/// Determine the scheme used by dynamic auth URL resolution.
+#[must_use]
+pub fn request_base_protocol(
+    request: &AuthRequest,
+    configured: Option<BaseUrlProtocol>,
+    trust_proxy: bool,
+) -> &'static str {
+    fn web_scheme(value: &str) -> Option<&'static str> {
+        match value {
+            "http" => Some("http"),
+            "https" => Some("https"),
+            _ => None,
+        }
+    }
+    match configured {
+        Some(BaseUrlProtocol::Http) => "http",
+        Some(BaseUrlProtocol::Https) => "https",
+        _ => trust_proxy
+            .then(|| header(request, "x-forwarded-proto").and_then(web_scheme))
+            .flatten()
+            .or_else(|| request.url().and_then(|url| web_scheme(url.scheme())))
+            .unwrap_or_else(|| {
+                if request_base_host(request, trust_proxy)
+                    .as_deref()
+                    .is_some_and(loopback)
+                {
+                    "http"
+                } else {
+                    "https"
+                }
+            }),
+    }
+}
+
+/// Check a dynamic host against a case-insensitive exact or wildcard pattern.
+#[must_use]
+pub fn matches_base_host_pattern(host: &str, pattern: &str) -> bool {
+    if host.is_empty() || pattern.is_empty() {
+        return false;
+    }
+    let host = normalize_host_pattern(host);
+    let pattern = normalize_host_pattern(pattern);
+    if pattern.contains(['*', '?']) {
+        wildcard::matches(&pattern, &host)
+    } else {
+        pattern == host
+    }
+}
+
+fn forwarded_base_url(request: &AuthRequest) -> Option<String> {
+    let host = header(request, "x-forwarded-host").filter(|host| valid_host(host))?;
+    let protocol = header(request, "x-forwarded-proto")
+        .filter(|protocol| matches!(*protocol, "http" | "https"))?;
+    let base = format!("{protocol}://{host}");
+    validate_base_url(&base).ok()?;
+    Some(base)
+}
+
+/// Resolve an auth URL from a static URL, the Better Auth environment, or a request.
+///
+/// # Errors
+/// Fails when a selected static URL is invalid or a request has no URL origin.
+pub fn resolve_static_base_url(
+    configured: Option<&str>,
+    path: &str,
+    request: Option<&AuthRequest>,
+    load_env: bool,
+    trust_proxy: bool,
+) -> AuthResult<Option<String>> {
+    if let Some(base) = configured.filter(|value| !value.is_empty()) {
+        return base_url_with_path(base, path).map(Some);
+    }
+    if load_env {
+        const SOURCES: &[&str] = &[
+            "BETTER_AUTH_URL",
+            "NEXT_PUBLIC_BETTER_AUTH_URL",
+            "PUBLIC_BETTER_AUTH_URL",
+            "NUXT_PUBLIC_BETTER_AUTH_URL",
+            "NUXT_PUBLIC_AUTH_URL",
+            "BASE_URL",
+        ];
+        if let Some(base) = SOURCES.iter().find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .filter(|value| !value.is_empty() && (*name != "BASE_URL" || value != "/"))
+        }) {
+            return base_url_with_path(&base, path).map(Some);
+        }
+    }
+    let Some(request) = request else {
+        return Ok(None);
+    };
+    if trust_proxy && let Some(base) = forwarded_base_url(request) {
+        return base_url_with_path(&base, path).map(Some);
+    }
+    let base = request
+        .url()
+        .filter(|url| url.origin().is_tuple())
+        .map(|url| url.origin().ascii_serialization())
+        .ok_or_else(|| {
+            AuthError::config("Could not get origin from request. Please provide a valid base URL.")
+        })?;
+    base_url_with_path(&base, path).map(Some)
+}
+
+fn base_url_with_path(base: &str, path: &str) -> AuthResult<String> {
+    if !validate_base_url(base)?
+        .path()
+        .trim_end_matches('/')
+        .is_empty()
+    {
+        return Ok(base.to_owned());
+    }
+    let base = base.trim_end_matches('/');
+    match path {
+        "" | "/" => Ok(base.to_owned()),
+        path if path.starts_with('/') => Ok(format!("{base}{path}")),
+        path => Ok(format!("{base}/{path}")),
+    }
+}
+
 fn validate_base_url(base: &str) -> AuthResult<url::Url> {
     let parsed = url::Url::parse(base).map_err(|_| {
-        AuthError::config(format!("Invalid base URL: {base}. Please provide a valid base URL."))
+        AuthError::config(format!(
+            "Invalid base URL: {base}. Please provide a valid base URL."
+        ))
     })?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(AuthError::config(format!(
@@ -268,7 +391,7 @@ fn normalize_host_pattern(value: &str) -> String {
         .split('/')
         .next()
         .unwrap_or_default()
-        .to_ascii_lowercase()
+        .to_lowercase()
 }
 
 fn loopback(host: &str) -> bool {

@@ -98,6 +98,7 @@ import { naverProviderFixture } from "./fixtures/naver-provider-fixture";
 import { notionProviderFixture } from "./fixtures/notion-provider-fixture";
 import { oauthClientFixture } from "./fixtures/oauth-client-fixture";
 import { oauthMemoryFixture } from "./fixtures/oauth-memory-fixture";
+import { baseUrlUtilities } from "./fixtures/base-url-utilities";
 import { oauthRequestValues } from "./fixtures/oauth-request-values";
 import { oauthPopupFixture } from "./fixtures/oauth-popup-fixture";
 import { oauthProviderDiscovery } from "./fixtures/oauth-provider-fixture";
@@ -3373,6 +3374,9 @@ const server = await serveFixture({
             case "rateKey": return createRateLimitKey(probe.ip, probe.path);
           }
         }));
+      }
+      if (url.pathname === "/api/auth/__test/base-url-utilities" && request.method === "POST") {
+        return baseUrlUtilities(request);
       }
       if (url.pathname === "/api/auth/__test/host-classification" && request.method === "POST") {
         const { classifyHost, isLoopbackHost, isLoopbackIP, isPublicRoutableHost } =

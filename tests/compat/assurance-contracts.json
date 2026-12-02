@@ -4036,6 +4036,106 @@
         "npm:@better-auth/core/dist/oauth2/basic-credentials.mjs#negate-condition:2633:2665",
         "npm:@better-auth/core/dist/oauth2/basic-credentials.mjs#negate-condition:778:794"
       ]
+    },
+    {
+      "id": "base-url-utilities",
+      "claim": "Resolve explicit and request-derived base URLs, preserving configured mounts and rejecting invalid proxy authority. Resolve dynamic host patterns, trusted headers, request defaults and fallback URLs.",
+      "upstream": [
+        {
+          "source": "git:packages/better-auth/src/utils/url.ts",
+          "kind": "export",
+          "name": "getBaseURL"
+        },
+        {
+          "source": "git:packages/better-auth/src/utils/url.ts",
+          "kind": "export",
+          "name": "getHostFromSource"
+        },
+        {
+          "source": "git:packages/better-auth/src/utils/url.ts",
+          "kind": "export",
+          "name": "getProtocolFromSource"
+        },
+        {
+          "source": "git:packages/better-auth/src/utils/url.ts",
+          "kind": "export",
+          "name": "matchesHostPattern"
+        },
+        {
+          "source": "git:packages/better-auth/src/utils/url.ts",
+          "kind": "export",
+          "name": "resolveBaseURL"
+        },
+        {
+          "source": "git:packages/better-auth/src/utils/url.ts",
+          "kind": "export",
+          "name": "resolveDynamicBaseURL"
+        },
+        {
+          "source": "git:packages/better-auth/src/utils/url.ts",
+          "kind": "export",
+          "name": "trimTrailingSlashes"
+        },
+        {
+          "source": "npm:better-auth/dist/utils/url.mjs",
+          "kind": "export",
+          "name": "getBaseURL"
+        },
+        {
+          "source": "npm:better-auth/dist/utils/url.mjs",
+          "kind": "export",
+          "name": "getHostFromSource"
+        },
+        {
+          "source": "npm:better-auth/dist/utils/url.mjs",
+          "kind": "export",
+          "name": "getProtocolFromSource"
+        },
+        {
+          "source": "npm:better-auth/dist/utils/url.mjs",
+          "kind": "export",
+          "name": "matchesHostPattern"
+        },
+        {
+          "source": "npm:better-auth/dist/utils/url.mjs",
+          "kind": "export",
+          "name": "resolveBaseURL"
+        },
+        {
+          "source": "npm:better-auth/dist/utils/url.mjs",
+          "kind": "export",
+          "name": "resolveDynamicBaseURL"
+        },
+        {
+          "source": "npm:better-auth/dist/utils/url.mjs",
+          "kind": "export",
+          "name": "trimTrailingSlashes"
+        }
+      ],
+      "scenarios": [
+        "the pinned base URL resolution assertions pass for both runtimes"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:1960:1977",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:3372:3426",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:3436:3526",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:5621:5642",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:5675:5694",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:5761:5820",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:5887:5928",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:5948:5969",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:6330:6385",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:6481:6500",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:6569:6631",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:7668:7685",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:7884:7950",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:8848:8920",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:9038:9053",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:9871:9901",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:9911:9917",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:10002:10017",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:10206:10232"
+      ]
     }
   ]
 }

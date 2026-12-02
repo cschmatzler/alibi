@@ -19,6 +19,7 @@ pub use id::{DatabaseIdGenerator, DatabaseIdStrategy};
 pub use identity::{PasswordConfig, UserConfig, VerificationConfig, VerificationDatabaseConfig};
 pub use origin::{
     BaseUrlProtocol, DynamicBaseUrl, TrustedOriginsResolver, TrustedProvidersResolver,
+    matches_base_host_pattern, request_base_host, request_base_protocol, resolve_static_base_url,
 };
 pub use secrets::ManagedSecrets;
 pub use session::{

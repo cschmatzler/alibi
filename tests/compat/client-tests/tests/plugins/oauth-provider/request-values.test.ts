@@ -5,6 +5,7 @@ import {
   type OAuthRequestProbe,
   publishedOAuthRequestValues,
 } from "../../../../reference-server/fixtures/oauth-request-values";
+import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { pinnedPureTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario } from "../../../support/scenario";
 
@@ -141,7 +142,10 @@ const basicCredentials = await pinnedPureTests(
   { "./basic-credentials": ["encodeBasicCredentials", "decodeBasicCredentials"] },
 );
 
-function basicBindings(observe: (probe: OAuthRequestProbe) => unknown) {
+type BasicProbe = Extract<OAuthRequestProbe, { operation: "encodeBasic" | "decodeBasic" }>;
+type BasicObservation = string | { clientId: string; clientSecret: string } | { error: string };
+
+function basicBindings(observe: (probe: BasicProbe) => unknown) {
   return {
     expect,
     encodeBasicCredentials: (id: string, secret: string) =>
@@ -156,30 +160,36 @@ function basicBindings(observe: (probe: OAuthRequestProbe) => unknown) {
   };
 }
 
-const basicProbes = new Map<string, OAuthRequestProbe>();
+const basicProbes = new Map<string, { probe: BasicProbe; expected: BasicObservation }>();
 const basicEdgeCases = ["Basic YTpi=\n", "Basic YTpi=‑", "Basic ×", "Basic 77u/YTpi"] as const;
 
 beforeAll(async () => {
   const published = await publishedOAuthRequestValues();
-  const collect = (probe: OAuthRequestProbe) => {
-    basicProbes.set(JSON.stringify(probe), probe);
-    return published(probe);
+  const collect = (probe: BasicProbe) => {
+    const expected = published(probe) as BasicObservation;
+    basicProbes.set(JSON.stringify(probe), { probe, expected });
+    return expected;
   };
   for (const header of basicEdgeCases) collect({ operation: "decodeBasic", header });
   basicCredentials.run(basicBindings(collect), { record: false });
 });
 
 compatScenario("the pinned Basic credential assertions pass for both runtimes", async (ctx) => {
-  const response = await ctx.rawRequest({
-    path: "/api/auth/__test/oauth-request-values",
-    method: "POST",
-    json: [...basicProbes.values()],
-  });
-  expect(response.status).toBe(200);
-  const results = response.body as unknown[];
-  expect(results).toHaveLength(basicProbes.size);
+  const records = [...basicProbes.values()];
+  const results = (await assertExactJsonModel(
+    records.map(({ expected }) => expected),
+    async () => {
+      const response = await ctx.actor().fetch("/api/auth/__test/oauth-request-values", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(records.map(({ probe }) => probe)),
+      });
+      expect(response.status).toBe(200);
+      return response;
+    },
+  )) as BasicObservation[];
   const observations = new Map([...basicProbes.keys()].map((key, index) => [key, results[index]]));
-  const observe = (probe: OAuthRequestProbe) => {
+  const observe = (probe: BasicProbe) => {
     const key = JSON.stringify(probe);
     if (!observations.has(key)) throw new Error("Missing batched Basic credential observation");
     return observations.get(key);

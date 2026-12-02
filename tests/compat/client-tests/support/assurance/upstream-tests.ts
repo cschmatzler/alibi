@@ -301,6 +301,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
   sha256: string,
   allowedImports: Readonly<Record<string, readonly string[]>>,
   moduleHelpers: readonly string[] = [],
+  select: (parts: readonly string[]) => boolean = () => true,
 ) {
   const text = await readPinnedSourceFile(path, sha256);
   const parsed = parse(text, { sourceType: "module", plugins: ["typescript"] });
@@ -324,6 +325,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
     const constants = new Set(inheritedConstants);
     for (const statement of statements) {
       if (suites.length === 0 && statement.type === "ImportDeclaration") {
+        if (statement.importKind === "type") continue;
         const allowed =
           statement.source.value === "vitest"
             ? ["describe", "expect", "it"]
@@ -392,7 +394,9 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
         collect(body.body.body, [...suites, title.value], setup, constants);
         continue;
       }
-      const name = [...suites, title.value].join(" > ");
+      const parts = [...suites, title.value];
+      if (!select(parts)) continue;
+      const name = parts.join(" > ");
       if (suites.length === 0 || names.has(name)) {
         throw new Error(`Unsupported pure-suite case ${name} in ${path}`);
       }
