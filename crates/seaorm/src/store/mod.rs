@@ -901,6 +901,14 @@ impl<S: AuthSchema> SchemaMigrator for SeaOrmStore<S> {
                     .sso_provider
                     .as_ref()
                     .map_or("ssoProvider", |mapping| mapping.table_name.as_str());
+                if self.db.get_database_backend() == sea_orm::DbBackend::MySql {
+                    return sso::migrate_mysql_additional_fields(
+                        &self.db,
+                        table,
+                        &storage.sso_provider_fields,
+                    )
+                    .await;
+                }
                 let transaction = self.db.begin().await.map_err(map_db_err)?;
                 for (name, field) in &storage.sso_provider_fields.0 {
                     let column = alibi_core::store::sso_field_column(name, field);

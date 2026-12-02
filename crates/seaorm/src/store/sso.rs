@@ -503,3 +503,101 @@ async fn project_rows(
     }
     Ok(providers)
 }
+
+pub(super) async fn migrate_mysql_additional_fields(
+    db: &super::ScopedConnection,
+    table: &str,
+    fields: &alibi_core::field_policy::SessionFields,
+) -> AuthResult<()> {
+    use alibi_core::store::{SsoFieldType, sso_field_column};
+    let quoted_table = format!("`{}`", table.replace('`', "``"));
+    let mut additions = Vec::new();
+    let mut required_without_default = None;
+    for (name, field) in &fields.0 {
+        let kind = SsoFieldType::from_config(field);
+        let column = sso_field_column(name, field);
+        if db.has_column(table, column).await.map_err(map_db_err)? {
+            continue;
+        }
+        let sql_type = match kind {
+            SsoFieldType::String => "TEXT",
+            SsoFieldType::Boolean => "BOOLEAN",
+            SsoFieldType::Number => "INTEGER",
+            SsoFieldType::Json => "JSON",
+            SsoFieldType::Date => "TIMESTAMP(3)",
+        };
+        let quoted_column = format!("`{}`", column.replace('`', "``"));
+        let default = mysql_sso_column_default(field, kind)?;
+        let mut addition = format!("ADD COLUMN {quoted_column} {sql_type}");
+        if let Some(default) = default {
+            addition.push_str(" DEFAULT ");
+            addition.push_str(&default);
+        } else if field.required {
+            _ = required_without_default.get_or_insert((column, kind));
+        }
+        addition.push_str(if field.required { " NOT NULL" } else { " NULL" });
+        additions.push(addition);
+    }
+    if let Some((column, kind)) = required_without_default
+        && db
+            .query_one_raw(sea_orm::Statement::from_string(
+                DbBackend::MySql,
+                format!("SELECT 1 FROM {quoted_table} LIMIT 1"),
+            ))
+            .await
+            .map_err(map_db_err)?
+            .is_some()
+    {
+        let text_detail = if kind == SsoFieldType::String {
+            " For a text column, every existing row ends up with the same empty string."
+        } else {
+            ""
+        };
+        return Err(AuthError::config(format!(
+            "Cannot add required column \"{column}\" to populated table \"{table}\": the schema declares no default value, so existing rows have no value to backfill. MySQL accepts this statement instead of rejecting it and fills every existing row with an implicit default for the column type, reporting a successful migration over corrupted data.{text_detail} Add the column as nullable, backfill a correct value for every row, then make it NOT NULL."
+        )));
+    }
+    if !additions.is_empty() {
+        // MySQL commits DDL implicitly. Apply all validated additions together.
+        _ = db
+            .execute_unprepared(&format!(
+                "ALTER TABLE {quoted_table} {}",
+                additions.join(", ")
+            ))
+            .await
+            .map_err(map_db_err)?;
+    }
+    Ok(())
+}
+
+fn mysql_sso_column_default(
+    field: &alibi_core::field_policy::FieldConfig,
+    kind: alibi_core::store::SsoFieldType,
+) -> AuthResult<Option<String>> {
+    use alibi_core::{field_policy::FieldDefault, store::SsoFieldType, utils::json::JsValue};
+    use std::fmt::Write as _;
+    Ok(match (field.default.as_ref(), kind) {
+        (Some(FieldDefault::Callback(_)), SsoFieldType::Date) => {
+            Some("CURRENT_TIMESTAMP(3)".into())
+        }
+        (Some(FieldDefault::Value(JsValue::Bool(value))), SsoFieldType::Boolean) => {
+            Some(if *value { "TRUE" } else { "FALSE" }.into())
+        }
+        (Some(FieldDefault::Value(JsValue::Number(value))), SsoFieldType::Number)
+            if value.is_finite() =>
+        {
+            Some(value.to_string())
+        }
+        (Some(FieldDefault::Value(JsValue::String(value))), SsoFieldType::String) => {
+            let value = value
+                .to_utf8()
+                .map_err(|error| AuthError::config(error.to_string()))?;
+            let mut hex = String::new();
+            for byte in value.bytes() {
+                _ = write!(hex, "{byte:02x}");
+            }
+            Some(format!("X'{hex}'"))
+        }
+        _ => None,
+    })
+}
