@@ -122,6 +122,8 @@ The reference is Better Auth **1.7.29**, including its published companion packa
 
 ## Verification coverage
 
+- SQLx and SeaORM both passed the React passkey registration scenario at `709307e2e` and attached to the same pristine reference campaign. The assertions cover the relying party, labels, credential algorithms, authenticator policy, canonical challenge and user-handle encoding, and successful signed registration. The reference replay caught all 46 selected response mutations. Each backend has 2,251 historical response targets remaining, including 391 individually tracked body targets. [Passkey registration assertions](client-tests/tests/core/react/lifecycle.test.ts)
+
 - SQLx and SeaORM each passed all 14 OpenAPI reference-page scenarios at `7d08ca761` and attached to the same pristine reference campaign. Whole-page assertions caught all 28 selected HTML body mutations across the public routes and their direct server API controls. The matched historical census leaves 2,297 response targets per backend, including 437 individually tracked body targets. [OpenAPI reference-page assertions](client-tests/tests/plugins/open-api/open-api.test.ts)
 
 - SQLx and SeaORM each passed all four OTP scenarios at `04d361a5c` and attached to the same pristine reference campaign. Both verified 116 JSON, 17 status, 25 header, and 10 cookie response detections. Complete invalid-OTP responses closed 32 historical body targets per backend across the hashed, custom, cache-only, and mixed verification stores. Each backend has 2,325 historical response targets remaining, including 465 individually tracked body targets. [OTP assertions](client-tests/tests/core/schema/verification-storage.test.ts)
