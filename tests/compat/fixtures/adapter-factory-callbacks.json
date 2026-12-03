@@ -1,0 +1,273 @@
+{
+  "version": "1.7.29",
+  "commit": "1e479e3ef6690fac21e8e17b81eef2794c808d60",
+  "runnerFiles": {
+    "dist/adapter.mjs": "3d39e6f2a3daf4ccae25d030c971fb0b487c94e8a961eb562419e2d5ec5f42e2",
+    "dist/adapter/create-test-suite.mjs": "268d57590884154972382ea1d967094cb4fe5632c93e2263484f648ce7324bbc",
+    "dist/adapter/test-adapter.mjs": "8884148dd78bc245e48d0ed639cd15b83f7fb1761fd012da6c4ecc37e3f89935"
+  },
+  "dependencyFiles": {
+    "vitest": [
+      "vitest/dist/index.js",
+      "a6b332a9c24fb0d9613adbbad12f1e5537b3d68442bd826525999e21bb9036cb"
+    ],
+    "better-auth/plugins/organization": [
+      "better-auth/dist/plugins/organization/index.mjs",
+      "d72bca68cce7883e30693814951623cbafe54c6eb3261960f4f796c16d73484f"
+    ],
+    "better-auth/cookies": [
+      "better-auth/dist/cookies/index.mjs",
+      "3321fdb6b30ede87a06354aaa6b848db48aec7c4d209f4ac28a26bc1d36fe2a8"
+    ],
+    "@better-auth/core/db/internal": [
+      "@better-auth/core/dist/db/internal.mjs",
+      "d7412b430389cd4f34d8c7b39e22b15afed9be104e580f7c8a0712dc351cbdcd"
+    ]
+  },
+  "modules": [
+    {
+      "sourcePath": "packages/test-utils/src/adapter/suites/basic.ts",
+      "sourceSha256": "e4da45d5eb43d270d286b8691548222fb535cd773f51ddb48ba404e4a598f23b",
+      "runtimePath": "dist/adapter/suites/basic.mjs",
+      "runtimeSha256": "f1cd6cd45e0c0b3b097302882be1eef111d5f26febfad3b775aa69f06b196bd1",
+      "imports": [
+        "../create-test-suite.mjs",
+        "vitest",
+        "better-auth/plugins/organization"
+      ],
+      "groups": [
+        {
+          "factory": "normalTestSuite",
+          "object": [
+            351,
+            564
+          ],
+          "cases": [
+            ["init - tests",696,838,27,"4cdda69d16b98d319bdc6371b32f18511cc80add6a098de4fe4cd0f94c1573cd",371,510,"28abc9170bc79433b541fde86ee4097f1a3534d3601bbb90ee7ac1ff91b3f12b","063ad9836494cdbd3632ec66b7093e8fdae95d5f74a45db12a168daf961177c1"]
+          ]
+        },
+        {
+          "factory": "getNormalTestSuiteTests",
+          "object": [
+            787,
+            87276
+          ],
+          "cases": [
+            ["create - should create a model",1242,1886,51,"d37283d83a6b11446746e312d61c6e02c93ce2a6ac271db4b66eacb5803df4a5",825,1306,"a4eec73b7d8658ae9f9f2f9c32f4a9259aa95ea0b9aa2f3a957760f44b5ea414","0dcf398f5457a0043e7f48492e59176978bd602fe2f0ba9fab35ad92f7216b08"],
+            ["create - should always return an id",1929,2167,73,"d1ba91ce52567e55242273ad3f5685e9d5c143a345e12178b49156c0447e3ef2",1349,1580,"7dda292ca8bff34c1be2fdec039ce73f24b7b98342ea1ea90b4cf86b6bad9641","dab5e8da6c11896f8124e4b9bd5da5dbe46e8845062751bc199daaea32c19277"],
+            ["create - should use generateId if provided",2217,2811,82,"98b25304fd45f5173dfc06ad5edcdf0a98f0f33d471dfe3001acc62c7824a395",1630,2172,"b30425a04e40c9756f6d8ce666ce51b0362aca630308d110244c09d520b52c41","a7ecb1834f1a970b26e7ef7714986b6b55e32119c5729ed059ac7a5b605353da"],
+            ["create - should return null for nullable foreign keys",3237,3500,125,"9870ce5d1155ed098ab2ffc8acac430d944e304fb46586c6a0b96ac269366bf4",2492,2706,"39a18b6e03e74db8c8bc5f9cd0a8cde377b07eca4d90e55e2544f20625be85a5","3247b20ac256010113c238cb35c8e5f1ecead646e78232f46209491da4d8da38"],
+            ["create - should apply default values to fields",3560,5102,137,"8a307e77046e0b7b288ae1704c227f1056d570a6a210bbbe86cc8753994b8b54",2764,3982,"157fed7a2cfdf7f1fb3366cacfd2e2f621c19aacf25ea7d9ab2ad433afc98b5e","c386393b011df8d4863bc3acc4b0b38ce8a5b73f09c60058e22fa79925692748"],
+            ["findOne - should find a model",5139,5355,204,"9c297ddb1f7b0ceee9d6b0cd6ff8bf13c21358ae9e47fc4a7bd06addab5fd649",4019,4242,"8a99822540602bf7c7069be70db7442fb4c1c4eb862f380524642032dffff874","79c551728009d1f99e52f2dc1cc56faef6afe026fd746a23fee0ff3f774c5d80"],
+            ["findOne - should not apply defaultValue if value not found",5421,7590,212,"0e431e22f17897e9d3ff916155bf026b9bdf1e0d993a2b9169619e4d4f3176db",4308,5950,"d4f0a7542e13ee0616960dcdb48137a75d87d4fd16d1703930a9413af98c761b","3ab66723ee7259a55678bf3dad9000a15dc8d98905633a58b0a11e0fa080fb67"],
+            ["findOne - should find a model using a reference field",7651,7889,309,"f19e4a926ffaadafecfeb1f0e298ab500edb429b85b7aee326e178837bd68c71",6011,6256,"27d709172584f8f6c2fa18a1edeedb3a3f71ba623c3a4267d5474dbbc8c89afc","d054bf33082101affca087855cfa5794763fdc4a3b67ed514638b9fcb6dca5e3"],
+            ["findOne - should not throw on record not found",7943,8270,317,"d3b79270ccc26eaa44cf81e225179c2f7e2170fee2ee833f3db30ac8ebd512ab",6310,6604,"3757b3c531d914bb481b4e21f5be3cdebff030b4c3e0e6e4d97c705117df6600","07ba631c8420950c28a0f18d495820ed260ae7ac487b42c9fbbf90e2702d1c9c"],
+            ["findOne - should find a model without id",8318,8540,328,"64a48a0bbba729001d5d11888cc48442f26d04b3ec44f529c519511101279ab3",6652,6881,"b9dc64a733f7d95c8ed55892b541aabf063a4059de1495f6674df7a925ea6de1","ff37410969fb82529e0774bac0d789c9f162662f3e69d47815aff16efbd14ee1"],
+            ["findOne - should find a model with join",8587,9994,336,"33b5d18bf7ebd4c81842ed871c7651a87f09a68de487a72188208729801ee287",6928,8171,"940b7cc0e70aaf6431d609eaa59c70c67bf063f2214cb4546e6edad1a5196354","e9a70ce8c74f7dc2abf0bb330768ea20f7169f8f642cf4b49242910a78dec1a3"],
+            ["findOne - should find a model with modified field name",10056,10495,390,"d715c2815edf7de18a2fe03906f84037402b820b9ddfcf4cf9d56a33a6266a88",8233,8629,"37f4f73934bfc27fae46f0a90f8adade87a21e2edbdb7f83ece831855e760e65","41dcb06835c6dc2eefecf4e5a6c737216187cfd09a5e78a59d68f8e63df33bea"],
+            ["findOne - should find a model with modified model name",10557,11081,410,"01ecad2d30f93a959b85403d3966b5f8d6baecbc3bb43fe644854bda611bc658",8691,9186,"e0be3aa0546cf23d0793b6bcfae776e66f93180ee0bafa0f0ecbb7b8538712ac","9a5c7b417eed11f8626309cfb49059c24b0b3b324ded3d40ec0851e4b946f393"],
+            ["findOne - should find a model with additional fields",11141,11874,431,"03a9a131a4c119ff69902c35e3bc1beddfa9c86b0637c4cc361d54d0e895612a",9246,9855,"97560d160b8b890392f2d98569b1d798eabe3c5b596f53bfd240d084db3b53d7","112a8accc666f1d232ea9f0f40effc8b3c4f16a56cc5ae5501b0ef6184acf881"],
+            ["findOne - should select fields",11912,12217,458,"70f78da3e19818ae242600eed819687441dd41c48c86c8ce34e8a306f0b0cc21",9893,10192,"dc9fffc5d5772dd21ed3a9c2637ca0a2720b3fbbb8e0f09a406af88c0429767a","e56694eb5846fdf096ca7e9f670dfa005b926e3f997eb1868ee745e3caf085e5"],
+            ["findOne - should select fields with one-to-many join",12277,13183,467,"65f0ceb1eeebbe72a91503584ae60d616956c126a710a1cc390fc81aa2f11a07",10252,11065,"2c0bed9e0efeee4846a76dffc8f897287cde94acc311a47442868ea39c9ed457","909c77aa7762b2cacc2b16165468eb63415f9dd702be420aaf09d865f401936a"],
+            ["findOne - should select fields with one-to-one join",13242,14526,498,"5f4471d3a49faf44d6bf88fd1e8f7dd593255eb991f82275f732ff8979906a2b",11124,12077,"cb915c6f8f5ac5e576698b55dba9437a09e4232396de57f085cf5e9f8cfb54ba","ea220c2738bab1aee8c5aee7d6d84500a6e1bd6347ec0ab45006b3d89b4479dc"],
+            ["findOne - should select fields with multiple joins",14584,15884,554,"781374152c6c9e478c244f113ec2738813c488b9d3575aec914ade5b11e14d7b",12135,13334,"9d955f6c73a6c7a409e7307b66c3560f4a06c233f59bdb75e226d91cfbbd681f","99c9abdeb7c293dc272b26a28a8bbbf0364f17cb27577cedb60820713565b9ac"],
+            ["findOne - should find model with date field",15935,16286,595,"1e2b2fef0890cfd9fa1caed6246cf262a1d21283701ce212f80dbd835a16a266",13385,13748,"d6d4d6dce14452b6a56fe4aa3297eef4881e5baf11febb332ad438b4939eee7b","ae31dde1350f0184b8acb6bb3c6c56379f11516f0cf26e10861ac826a9ca7447"],
+            ["findOne - should perform backwards joins",16334,16901,605,"0adde83e920cacedef902f5238196c6e8049ab3906dd32cb47947295c332da42",13796,14336,"06ff4128b234625e7dfe5c2db4a5aaf178ff50106559a95afd5a261a65ff5605","647c911835018ae17c70da372d6954985985183d809f06a3c5d9cb5e8037c92e"],
+            ["findOne - should return an object for one-to-one joins",16963,18134,626,"ecf7300cc3aa60db4dd69dabd8987b30b24f966f4b0dd80196afee7fc3da7701",14398,15220,"cf114e90403cfe1ac9bd43fd2a152e3290d14ad52fa6133cd8ea5d5b612a9842","9832fc8af8a02da2a796a872664c9f6e8087e8bcec7bb1c79bd7263a02afc55e"],
+            ["findOne - should return an array for one-to-many joins",18196,18762,676,"b8d38054a5b434fd5dfb8f90749dc22c0d7605d2d3c1fc1fa30bd0451d2c2cf4",15282,15824,"4f57fe6633cb2aa24bf9a59461f6477aecfc385ef6cabb6bee82563f34f88335","0d08ee88e469469dfe472ac1ec263740562dfe71dc40223cfacfbf31149620c1"],
+            ["findOne - should work with both one-to-one and one-to-many joins",18837,20571,698,"5cf80fe9215bc68686e096aefb7f5d358d4c540cbde534e605dbf734e82eee57",15896,17280,"efcd0a9495846fc679dafb6bd0f67a65ba116d7d10ae148acb6cff35b2af6999","ef65866c69c8d46488c66e78da151f6c906064e83fc54a3329275ce011572635"],
+            ["findOne - should return null for failed base model lookup that has joins",20654,21545,767,"c797b7947705caea5c8fd0bbfb96133deea958bf8257b8c8624ddbc73c1fd107",17360,18072,"ff3265fe9f530cfe59d807acc084ba573c51f592460a64bdf4a7c8cb3b58980e","8bcff4c7d2b913587b9047b509459077c3d2dc342a4903c242ddfaf2277ecaef"],
+            ["findOne - should join a model with modified field name",21607,22834,803,"6bfbd3a49fd5bb2e6bb546741a8aedc000261940f84fec5d9f987def7696ed43",18134,19077,"dabd4dc989e4fabac020a810fa3e634e5dee65946860ae800542d34cf265f47c","977c7b4f18fb8ad6effc9afdc977fadee8b5310a0124a7c78996e4f5d9dd393a"],
+            ["findMany - should find many models",22876,23093,862,"1c0eb12fb8ce7c28759d80cd989e72d4c428f740676cd60a30352cfaf9b5587c",19119,19322,"744d780605a52f601cc73f5b3f5d6d0a36cae152c073c7566afa6884a510cbfc","395b13551dbc0e3daf1c924db68bef151520816accab29129c84b24153bfb59f"],
+            ["findMany - should find many models with date fields",23152,23652,869,"2ccf260bd36da3e86f3bd25b0b81efdddf6f5ad881f9fa83672d793f9bdd7015",19381,19848,"a25f54a512a9234ffe6fdf15e6f04fe412ed92de99b702b68eee61b4d3cfbdab","632db96b5d95c65e00181d3bafccc986c6e448ae2e2eeb97dd291da7cc2aa180"],
+            ["findMany - should find many models with join",23704,25731,886,"26e106c897110ba1724ffb2bfee578b379eee8d8369eea9ad0b43f8035aaed9e",19900,21636,"1626116d4520c5c67ea2ba166c5d93d6a47b31cc88b2263227712d410f808f4f","83ab55cfb67002634d5f067bc9e972c2c72f320daaea7f3bb5deeaccaf3b155c"],
+            ["findMany - should find many with join and limit",25786,26660,955,"6498a08bdedaf94bcb423e6eb116226dd1333c3b56c8763d61e2ed0ff7d43b38",21691,22511,"2170a68e1e6ca364403422613c12ad0d24e23f36b24f74a29b03b8ec4d68482f","53f6d7171e919b94f9360fd486d40d412346458c7cf5b9902de1917bea208b6a"],
+            ["findMany - should select fields",26699,27394,989,"53b22abba444710829f5c90219644cf51dd53561c53fc4edfe259e2a2d050e03",22550,23148,"b456519d6c433bcd57ea58f217a3f407ddc6a44103371018a4cb69d759102089","1c56409c4edd9e2b24f6242f271407a1f8bf12c9a6afa6b8f9cb78cf312bbd8b"],
+            ["findMany - should select fields with one-to-many join",27455,28364,1017,"81e83b77becd5b8aa39a9cd24851d1c1950f7d40af3bcfe92396be76822c7376",23209,24025,"c4843117d37e7363beeb38d265cf4cf6e67b3af49dc75b85ece09413a8c92040","f964bfea583343d7cf88234e23a4499fe84aa1e5b48a38131412f0e55a9a17db"],
+            ["findMany - should select fields with one-to-one join",28424,29711,1048,"ca0a721acf81cd66611f6e1b9878f38d27056e0e4383dbaff8203326923c0347",24085,25041,"abe3a931bd0d38772353e62699908cf4d4c2587b654b8b497a48036795226287","56de8561b4adcb238f9977c096ddb1b22fff44f1363f3452e3a674a247ac0c89"],
+            ["findMany - should select fields with multiple joins",29770,31073,1104,"9e786314566d4c787e4f7041678b32332c3054e2fe0dc680735516e4deb1cbb5",25100,26302,"1b27429178bd4dd2fd2778196fa8be264003d15c3fdfba83cb9234c842c9bd3b","ef6546f857727c2dfe47142589f70576a6e4cd18ba7e7aa157f425b052a2ad95"],
+            ["findMany - should find many with join and offset",31129,31826,1145,"d63803a857fee1faf966494d96474050512132e5d01f99d786182bc3af5e34e1",26358,26989,"b932e25678b9706193fe466b1491e80f0b7cfae9a499e3d6b54205ba86ba3b72","44c3b48e9ffc39a709572c5ef3b2f529335849b13b4add01ae26ce82c37c1095"],
+            ["findMany - should find many with join and sortBy",31882,33068,1176,"1e888f314ebe5e4539f79b3c5329a1db879f9ae12ff85fffeac037c09abc7659",27045,27992,"648763487da69ab4fac1def455b6a8c537fc45c1535e2ac7c01f0fd840332b8f","c3dd302702460a286ec3108259bd0945e38ca4cdc43c865c09acef3006bf12d7"],
+            ["findMany - should find many with join and where clause",33130,34050,1227,"3c3d4a13f697ea6d66c9284b8f103329bf1d186f7e7a41a55453d40e28fddfbd",28054,28915,"6537740750516fa0db457f41ffaf99063b41e6835ce6dacd7ffc74c0eff0a8a0","7383cb27a31940839f30876a846ad54ada6b80247bb6f440ac2c47f564e6744b"],
+            ["findMany - should find many with join, where, limit, and offset",34124,35023,1265,"c821b96f59c1d2d4a7ac44d0149eec9bfa9271919dbd7474b1600a2822897815",28986,29807,"97983be673c870c29d998940a14444fc0de52925e94717ae4df25e81faceda3e","145bffc63ee949bcb21b1b31024429405ad85055e4c6c8d89140f29503137c68"],
+            ["findMany - should find many with one-to-one join",35079,36306,1301,"38a28f6135c0a5984becef16c612233c0b4cd12f1e802e062682dc57ab0c3dc8",29863,30777,"159200be5b6cf3d51e09344b202925d0b3c91cf58153f209eaf39764f44aa29c","20be949e107c5ade4fb8dc1decb2e58ac75dfe4575d99c89e95f95010733cfb4"],
+            ["findMany - should find many with both one-to-one and one-to-many joins",36387,37923,1352,"bb0dbae01b87d06cff1382ec8f699a77677fbb4cbc9abda654a8b6ee6fdf070e",30855,32013,"0cf6e65b7af8c57b20e17d34b663d76a69deee1809575841d6300ffa048346f3","873c00aba11349c4b8da1b8ccaf8b76d23134fdf6f70639e2ea46e4a3af5a326"],
+            ["findMany - should return an empty array when no models are found",37998,38337,1412,"10757e71cf190d8992ca330f37c75e2901abeb135e1533eb8f1a9cecfc021bc3",32085,32381,"a1ad12d0d74bf5bb522518ba2392815cdbaee6f4d6625bc49eea0728e9fa00c8","9124e516645a0778406f6f7fa00dae612ea34d2bf089a5ba7e53dd975c1314d9"],
+            ["findMany - should return empty array when base records don't exist with joins",38425,39276,1424,"0fd0c2d27fb763c00d19bfda8cc788ef814d30676c46aa2c6547a2b2981867d5",32466,33127,"6d87ddc37921715303e6d00a754ecbf5f41b8745b9ca621e9fcfd2a3d1387fd5","dbb065ad113bae1fddb114a318d6f54c1a137d43598db6e8df1419587005efa2"],
+            ["findMany - should find many models with starts_with operator",39347,39643,1459,"8f566742c160a4b8e308e879913f6d6805f310e9424ce33a5f954198bd739eb9",33195,33496,"1fe8b1b5b1b82636a59c3d026b9e6fe0f4db3c0a38693af15e8730bddaa88f8e","190acd44223ec374e6c842229e65efbdf2e79abd56a1d0d453936b64304a9da7"],
+            ["findMany - starts_with should not interpret regex patterns",39709,40501,1467,"7a3d55c2f658c5276522b9c4fb2a461c0fce034e3e99e7e8557c2fdee059dfc3",33562,34121,"13fca1e3f779f295688bd59d7f419012d66f1cca707203af57430914980132ff","e8401c9b43a99212eb912c53613d75d5bcf14262423a2b39202aea62c288dd0d"],
+            ["findMany - ends_with should not interpret regex patterns",40565,41349,1492,"ceca97fd15b0189e090d3659f32c4ecdcb5cd861079fb760df61f492f06b79c3",34185,34740,"538517a844a38de4228c57e4cdd88f170a818e7a22b042d66e811482a3a9d1ba","5fc543b9ffdef30ac99198aa8c46d13baa3cac9aec35f6e68e9c37b9de2d90e2"],
+            ["findMany - contains should not interpret regex patterns",41412,42205,1517,"d941bb6e5ebff41c7b566dbcbbdc0aeaf3836ce13f8e0145be99f63475b1f1c8",34803,35365,"ae1c35a979bac2390dd7e0e1636d058507faecd1acfd4201350ebb91c47da54b","58a2f6073021bf5fc03d7d6b6896837c7ae550e5cb4761d49ea55588cf23d8b9"],
+            ["findMany - should find many models with ends_with operator",42271,43470,1542,"ce2b781e26312c0de631dd1c1eb6e8d926848d709ad6fd0d1b43725173150bc6",35431,36569,"fa6aa847ccccd5c0edca9dabe581e97ddcd3c4ec1f30535ada08b9b258d8a78e","72a5b39b50fa5d400eb8fefef052d4fa94d535502a01b1ad3091ca2cf01adcf3"],
+            ["findMany - should find many models with contains operator",43535,44085,1580,"7b578fe82ab2692f982147cfd512c23a01cb1014d1d2bfdd94b7c05bfba214b8",36634,36984,"284d61109e9ffbf2c246f1c7b56ea992e335f236efe3f3842083f347a2324569","9df46f7194d49807f3b70d43d1045fd71c02c3c9d3f3654ab488b7b3777b9b12"],
+            ["findMany - should handle multiple where conditions with different operators",44171,46040,1600,"f54b70bf2b92477536b7acf514df79119e7327b3f5696c7d8ca30d76a0c928c8",37067,38727,"8036ae2b5ac8a67ef12f70f53ba2abc81e9fb711ef490153004bbc0926701ab3","36e22aa81b82911aa7dc7b4b17ea3839666b0ca457ea4f70c618f326f3547a95"],
+            ["findMany - should find many models with contains operator (using symbol)",46123,46414,1685,"20ff85b15fedb7e7a8299bbc544ef0b97f852f361ddfff70c7928900295a8f14",38807,39103,"09ab38e4ec047d16c332b72196e7ee275971c27f539ac82afb46011e0d9a345f","1018b0564a0db9fb05f9ffe11a76639fbb70b5fd19ca974c273069cd07d13279"],
+            ["findMany - should find many models with eq operator",46473,46769,1693,"97a0c9412a09fabd06a2882f24bb39d1861ca69ae5e970f6ca3f010635555099",39162,39468,"28c10c5e84a5b4e39f22fbfb51e331288c239e9784b61ef67d1a62801ebc3e91","0c7f35a97f59b72eaeccac4566116e8d8a56d25ed09120ca6e8e19f29f4798ae"],
+            ["findMany - should find many models with ne operator",46828,47127,1701,"106784bd44939e1309f2d60597b3a93121887f18105437d1a10ad700ab3adeaf",39527,39837,"49b88eae4d72d4d25c7bc4ff3cdc281be53df8e0d12671a10cfd55cba701d31a","e4e5441051bd2810bf3f9fa7e198c71e7f9081f6402e1b80eb3afc831ae22776"],
+            ["findMany - should find many models with gt operator",47186,47772,1709,"314f32208b4e4018e2d96bb888dcb2619066a698e66f45bcbec10b6d681b1dcc",39896,40437,"dc50b0213b0ed08fab9b5d553d3fcc41614b2082b0c96e28b690927dc74aaeca","4f8a3018a98bb38b7c1046cf61311e77336c4bb7743a0c644df3e0eac4b51d6e"],
+            ["findMany - should find many models with gte operator",47832,48420,1730,"b702b98988b2a0d9df5cf28348e9c119f434da77e8ebb5c21b42d475dc6fca51",40497,41040,"ebc361abeda6586941027f47aebda4c41964cd4b7a6dd70d98f86cb68c8a85c1","c6c957005432096afc16b473929ff52e084bd5bb3ea2e55ad66e851f0903caab"],
+            ["findMany - should find many models with lte operator",48480,48899,1751,"110f1f3b4fa29cdc50f96394b0c92722ae764268506527125f8f0156291d8b8a",41100,41507,"cd29db8c18273ae4629fd5233884af9c4489040572fabb1f7b17d0d44a01e8fb","18cc12064d4ebb05c1d603c0fdb167ab803c5980356f2fb93632e702ad141f55"],
+            ["findMany - should find many models with lt operator",48958,49375,1764,"f4ed63f1619df7dccce92aa9d5a3974de986abcd441f5380670d30da3220d2c7",41566,41971,"a86b9b30868f6ff1e54a28b9a890606c91f99fd810b2cabf03602b61f2ed1f32","5699b3a5a3f48f4f3a30c3fdc8734fb10bc7b35a43c88e4bf88ce470624ceb06"],
+            ["findMany - should find many models with in operator",49434,49893,1777,"6d75d401ae76b28fff525fa0070ea65fe092260ea7e0a00d255a7e8be195290d",42030,42451,"c929fe0aac06a029bab7d884e5d8f882cdb7c2b9de13e4bc43c21167957488e8","bd188b38a26787fc25869868393f9b7f669e6ec4085b5d0c32010a7cd8597698"],
+            ["findMany - should find many models with not_in operator",49956,50289,1794,"555ae8cccb6b3a72e8b8138dd737d79407566e5ddb2e5264b14e02fc0ae866a3",42514,42821,"f1a5e87268ff9ef54340a33f3982aa6dc0f48b8f1a89ed8f5e16266353ef6c84","7a9b53148956ee126e4e6a834d0de8713df0ca04967206f93ef95f056849c126"],
+            ["findMany - should find many models with sortBy",50343,51502,1808,"35b1763c2cb47381ec7462a9075cc7dd15131bc955e22764b021f7b0ebbe2c0f",42875,43844,"4f648c936ee2544bf4c32e93871cbb4837d01fd55ed20fa0526da937d1d8c414","28b024903ece1388283c53b15c9bdce9120577323771829c5ed29c732dc0ec24"],
+            ["findMany - should find many models with sortBy id",51559,51924,1851,"9bd2bc50a89cac75295753d5e29bb7bf8964779261f598324ae7b2d54e4dfb55",43901,44280,"070873041ff938b134feb0fcc6742dce68b317f6e05289928218dd55160408b0","e655e7a31c9eee4dd1c4c28f5ea1db17e1bd92d10d81144227aef2603e97d9fa"],
+            ["findMany - should find many models with limit",51977,52256,1863,"94ac3a7c976a3a96f9a9becdd9f1b0cd62217f15ea079f9774400e5399cea977",44333,44604,"7b1eeda44e9db013bd20e2215054b1de7cdde1dd2ed519eed3f892e719568841","9a513c89b2c60cd74951a0580beff7d41fbf49f8c2af510ec91d1cb43974f190"],
+            ["findMany - should find many models with offset",52310,52674,1872,"410211051794c424682082ed626469462c638ce3a4f0e22b31971b9247de4dde",44658,44830,"62ca6f419f1c12d92b8db740bde30daf238dc0dc0b7271162f9a9f685febdd62","60d6e414ddad85277b7686b00480deaed97461240cc124b34b3a19d1847452ec"],
+            ["findMany - should find many models with limit and offset",52738,53307,1883,"e8d84cef5631743ae1450259d5c9cd184b9912a76f2f6d876ed0c6ba5e9a5348",44894,45279,"741f7c84b49eb5d6c600d0a06885242c7186f9535a77f4a9c2f3dc8875d7b634","4bf87e90e98b92422258545bd7d7374cec3f555dc5d7f5af87295530c37f2780"],
+            ["findMany - should find many models with sortBy and offset",53372,54036,1901,"a07d66be42e335e99fd9ba1cc726bd85a1f08a7333092fecab478644f37ddb9c",45344,45885,"b4382216e519fd58c461a83ec6116b8e333d9cfc51ea3d8e0fa75ad2a64a8b43","992a9ad2d92abb8d6613dcfeb9fe1e3427810f6a517ef35cc222bb0832a276a2"],
+            ["findMany - should find many models with sortBy and limit",54100,54731,1931,"576128580c47978dfb4b32255cf59b4f9fb495813b3e6a341c7f409a103754e4",45949,46457,"2003bd8b7ef9c446af722ec288f717226353ba29e5f067a0159df10c171fd1ca","74c852ba46f3e9e05f1fdf4da27b4bf8485f7b76cbe4ab1904bcf9ea5f6161b6"],
+            ["findMany - should find many models with sortBy and limit and offset",54809,55519,1961,"6f3ed23fbbd89210fee6658b3001cf65ea0c5ac2712d8fe96e9ac317f5f2b5ef",46532,47089,"7eba3d5f4aebedd619eb7341b68e96522a74ac5fb05758b7c078451b427340e3","32507f2c7403631b778ccb95f1fff19e30f5d8bf0562a0b44854bdb5b4a6ec58"],
+            ["findMany - should find many models with sortBy and limit and offset and where",55607,57849,1993,"2d640908918e2719a4cc05d3494e8cb5c96366f8e45e571f1a4490f0ec3be10d",47174,48990,"6358a1284cdc5c3506163feab4adb135bef28323c5128f5c0ad13646fafb8fa2","cb53af138c850727c114de3157296fac7c8d80bb88034bf40dc9e37e2abe84ac"],
+            ["update - should update a model",57887,58614,2074,"0a892ef3ffaaf7522bf3995a885b1363ab653cb0682f61293b0e7ec594a83260",49028,49622,"f53ef2c5c0e5439796b52bfd13e6cc854fae55ead4ada1bd174acb9a7364b2b6","a8c0c987d288d2ad3525ff3064db78d95b5136bd8f8d0c0b5e89c561323bcef0"],
+            ["update - should return null when where is empty",58669,58840,2096,"fa6a4bdc90d5f319d3c2f9fea8853ae2c5a3e482b1e77750c7590d53c72af8ab",49677,49840,"6f303b75596a60fa1b65050f3ef75f8ccc2fba110d5a26b46c8c788341f2ad85","cb57bbd19dd3ba011d263f7e28f6147b204e2d49dfffb6a93ef768e45a6d30b1"],
+            ["updateMany - should update all models when where is empty",58906,59355,2106,"153f0dc3aeff5c9f2e0ccfd307770b1c71e0369903c1923d6e71153b47ae7316",49905,50323,"ee6093a60808e8e75f9d799ead0ec72e3b9f41be1c8b9ea166749b051dedbec7","28be3078482ed310704cd33650dce6e772300b7d16ac8086ca7b9a5fbf1a8d2f"],
+            ["updateMany - should update many models with a specific where",59426,59902,2125,"4a55b7eddd81fee8909a0f26d14d71cf430346563eba8302982d6b91d49c2a09",50391,50867,"dc52257601fd9d283fd9a1dbe1a8af0731597ba06e7a3f3669ab865825765b3d","2ac02ca8264c922239c8913db5e37b1753cde2d56f894b6317701f7e72637589"],
+            ["updateMany - should update many models with a multiple where",59973,60541,2143,"eaa5eefc10865020f29e2ad58e0c38c92191145df9bea55d249abd3d3ec667f4",50935,51506,"6018fc1d09f22280edd9416d441e0948100660dbddd6a095e3adc4514c9414b2","3048cd90f39d2a09c26f4c2f8d614580cb62bf4c2d94c30144acc87161fec8f9"],
+            ["incrementOne - guarded set transition returns the row on a matching guard and null on a guard miss",60972,61910,2169,"642a24aad25a7892d32cde896588eac2b64053773b696cf1fdc707a351f6acca",51612,52531,"51010859d46055aedf1592f154455036757ab8ea9f16a25dfe0a53d119556224","0c65218c3a28f2940789101c702cd6572bb0455ee310325d75d5a10d0f4458cc"],
+            ["delete - should delete a model",61948,62259,2202,"c0bd9ed3fd5bd414f50370cc8faa2fb985a6bc71894e7ee47a62d6bcfe6d4e4b",52569,52900,"f5faa32003aaa166b2b8f2f4ee4ba2d1aaede3c313ac81b61d57f480a921e971","220e573cedd41d92cfb5ab450e286491c71dac5f8a926cc3ef828c904a9205fe"],
+            ["delete - should not throw on record not found",62312,62633,2214,"d6cdfae64de56d1a3d9b00f8fdf3a13ecfea477c3f03ca394d03a3b2bb16c00b",52953,53232,"e49576cd7652a286f24f90a41baaa1d8f2c54b678af215d1c45de471bb7c86e0","ef4a4368ddb8871161cfaf29156fc78c3ac8c05992d01a625fa4dedf4ea17e16"],
+            ["delete - should delete by non-unique field",62760,63173,2229,"48168f9e6d27c2538c38055e73400e286ae829dfb58a7156d1c3dcafc7ec446e",53357,53768,"5b0ba626b70f4407c75f3c9928d613150a362d8a3dffe1b2f98736ab62e68c0c","77109d3449119fd4f7aee37f995ca72fcdcf6951dcb51a93340e1e3c5db9ae55"],
+            ["deleteMany - should delete many models",63219,63641,2241,"214c939d4dabe5e3fa0aa413be24907720dfd5adc3ef2eff4c1efb1efc0d3bb3",53814,54240,"a3f976ebf0c80fc11bdcd9b9f6491313af69ba549d869a6b7194b172b015e509","8df5c01e73a6fabc22cd56c1d6b17937344931105828cbc4e12b5f7ed4589293"],
+            ["deleteMany - starts_with should not interpret regex patterns",63712,64779,2256,"fd641566faa4cdf3b8f6bbd4542ced8c967ace44aa2391b6cce4eb8dee17653b",54308,55143,"3102d982307922257fec64b4d4247d22fd0f5fd4f35bb7885a2ea2f481d8991c","a685ab36ccc52f88d7a106f12f01d202b8aa64cc7b08fe1114fbf4be7af61193"],
+            ["deleteMany - ends_with should not interpret regex patterns",64845,65728,2292,"698519a01e19b1a62edb3d3d81b218188678aba3192f1dd4da30817ae3d781cb",55209,56042,"55d61f0e7537a837afe41c62c9a0ba3e2cd22f9a89918af3ac93e7712e03eff6","73e654867b6418941f6febb7e0cdfefa80968983c6b66c1abd4ced051463abda"],
+            ["deleteMany - contains should not interpret regex patterns",65793,66683,2325,"b025b68d177d020c5c4682d99177ffbde81e7c57a940f7bde8ff3d34638a83f7",56107,56947,"e2494fc0c6b2fb41378c5044c17fc7135ffeeae8fa615d92003639e7457742e5","7e5820121e15039af2d8982abd963ce8835800f454156caee2b212221260ec24"],
+            ["deleteMany - should delete many models with numeric values",66749,67679,2358,"edd64c77837b2c92c672dfdf05b00a58f1fa4bb8e05732df3e254cf7e26e9431",57013,57789,"2fe6f278c3b533bd93c886200207f7219c432747d282823a19b88ad90bcb9819","d170a0ca04c6d3647fb20eca8a6a949907803483bd8d5745ae3057daef7b0e85"],
+            ["deleteMany - should delete many models with boolean values",67745,68839,2402,"62afb39024628916efc0c0634320eadce3884bd8cc4f250868319df4a79925b4",57855,58765,"39703c1eb2c296a26cbe0b41de903325ad3d4545c963e333e4b41a4ff1f58212","07b1bb2a674d8bd6800f58371f36469ec3fad43f64c2c9f662cbf778755cc031"],
+            ["count - should count many models",68879,69052,2432,"781d5c26b6e1d8f87f04937531e4e6a7a812be6cedb7da30dc6c463ecd897eef",58805,58970,"8dd57297582f78ac144e089da89f4f990c1a9169d5f47682ec37dc1d5562954e","1d894088de168f03eb9ac862d18f70891468ab58e24d7c5ac30ceecd9da51e7a"],
+            ["count - should return 0 with no rows to count",69105,69218,2439,"c544a384847ed2b0976cd28ee270eda7da27fae701a24d38f2a98cb2c4ea1719",59023,59128,"c4ab9dec0f5b972bbaced7260ecfc7b9c09bd9050693a2c1b05349fb17ef2069","bede7a45e304b130e89d562027b8fa77de19a97eb92f17fc76cfb2570aedda2c"],
+            ["count - should count with where clause",69264,69585,2445,"b25e90aaa1e8f25c7d9cdebfa26585e9876f26cb4207f156f24a55ecbb43f0a9",59174,59513,"1b1158b0cc3cf490b40aed71c192cfc67c3a4f062200080b0f82901aba72d5c7","10de3e606d7f677b602c95dd8b2f117743f46ea2b8debc893e8e203b2ec515a5"],
+            ["update - should correctly return record when updating a field used in where clause",69678,70855,2457,"8346b6eec6857889a5bb794a4c4c52fb65ebdb9482c7b3bc139ec6ec9fd79aaa",59603,60399,"396aa7aae2ce07164ecdf071bafc2be2ae196076357d956dcb07a7daa8b4e35b","7cd76f14c2bb34d81b8decb2ec8e8313812e1de2a8429116ab60c541fd1777fe"],
+            ["update - should handle updating multiple fields including where clause field",70943,71480,2492,"9f1f86f8303b17f5a0d3b8d171565acffc7dc77f49b2b4a1c36780c6d550ce05",60483,61004,"cdd03f437354a564b9de3b6f474637c39b29a7a8f72d25b6ed79d7ff6bf5bca0","26101c7485f5a22c33cb6fe1c1032853e6cc194666f5c872b4f4fb532f0ff856"],
+            ["update - should work when updated field is not in where clause",71554,72012,2513,"37a30c447584f607bd1f1815935cc7f41dc1e8045b3886140ad426531b4bc613",61074,61440,"0a1c652f0ebdace4b37cfd9a9e74fd41f976e0b40254697a92a3fa524d3709c7","e73313f87bead156cc4b312830d95d7758b0572c394361a1a7f90dd2a63970f7"],
+            ["findOne - backwards join should only return single record not array",72090,72739,2528,"66c5cf78e84e22807d169c9193d459f554343ff2d363dd408953a6daa79ad265",61515,62123,"9ceef6fc669c2f87129e1caf933d9a68360247266c7a71fdafabf572964cfe75","0781effc8ab03aea6aad18d6c05475732dd95988cbee455b50b48b331aa7c0d5"],
+            ["findMany - backwards join should only return single record not array",72818,73497,2551,"3b479aaedfd06512ddde79de0d05df4fd074ffbfbd4c2ea84ff09a96b489b0ad",62199,62798,"7b167811ff95c793646d449d1cc9992bb64de67fb9d4196147e02536743dacf4","1d33947508cb1d931e7f6c6a500fbc4adb79e7e7f0bc7f44d7c805dc964e8fbf"],
+            ["findOne - backwards join with modified field name (session base, users-table join)",73590,74433,2576,"f6f69d105418af08a6f0a3473e0ce39d17253332be2856846d5d4dbd5637bbe7",62888,63635,"bb5a1366e9c741a60ead9daef038c3ff10d6e0dac939ed2daa7fb4417908d6c7","b861c281b4ecf20bd7524c51becdb663a3706d93e9cd1506c74513aa6eaa8716"],
+            ["findOne - multiple joins should return result even when some joined tables have no matching rows",74540,76817,2611,"014d4e6792ab81cb843cedb41729a3080ed95b0cca99cb11907e6160fd06e6d4",63739,65455,"9cbd154198e9d67dd7815c134b8494fea102a61abd486a24072acd0bd0913338","8d2b9d10b241042e7ab6daebe0c9ecf8c31e93b1c10b24cb727c6f70e6bd13e0"],
+            ["findOne - should be able to perform a limited join",76875,77591,2697,"b0727e50939a849a873016b69345eccdf9992de6b24cf3f563b0fa9d0efd7f30",65513,66176,"587e4ebae987aef97c5f9d516e6b8fb1b11cce993e1d4d6a7084627001fa1ea4","30f885967f60a7b1cfb373757dedf3f5583c198a9f4b8898bf52609c944300dd"],
+            ["findOne - should be able to perform a complex limited join",77657,78618,2725,"02b66c10c32e7d08d1d5a2029c99b19b3973dae28cc3694cf8b60d027ea9a42c",66242,67154,"b8397c8f915fb842ad5c14aa43f6361cd101530c0e4dd21824e547160d825f06","b18158c954d1622a3fa7b7701c5ee830aaab3671dbef5c49ef56a3ed77de04fd"],
+            ["findMany - should be able to perform a limited join",78677,79702,2761,"c9e31ff36903e45453937284a465f03e5496bc8f5c0c4de5940bca93f0232b51",67213,68187,"4145d4944871829a25389d528d82a6e7a642e107d0fcab12a56928c8e704ada2","ddf1ca866eccdbeb29643200894e59941dc691c9184d844826c7fc06f5e6391a"],
+            ["findMany - should be able to perform a complex limited join",79769,81334,2796,"bf3859c8e84af5c846a4fda9407efb22197269b04d7c2ecb76b993b4ccfca730",68254,69714,"81d65db907e4110b3bbdafab9c65ef8e7d02c1ee54305ad99d72a0ce9f2f9a77","c08aba5c827b3278f4245941eafe948dfa56ea6ee3dc87683cf3d66edd95e6cf"],
+            ["findOne - should return null for one-to-one join when joined record doesn't exist",81426,82488,2846,"9a63f80b9540ca2696c0d015116afc646588fe612d2e55bf1471be73fc5e6349",69803,70507,"022406d3759f8a42cc52f80649bcc6d50638f8c3b57a5720ae9e1fa3187a6a93","bbf4961824a8a0892d1cfb9bcbbc4ab75690d881354606fcc6c6c4ead10babc0"],
+            ["findMany - should return null for one-to-one join when joined records don't exist",82580,84445,2890,"84325c73dfee91fe7d6258b81e4137d69b9ee38552296cf13c78925dae7b4292",70596,72040,"aedb28b030fd555a4eb5bd00f8e61c3ba1fac20ad834fcbd23b8737d399074f5","db3a30e626dad16ac61693c56aed720872a93305b703a8e7653ee248cee721a3"],
+            ["findMany - should return empty array for one-to-many join when joined records don't exist",84545,86416,2958,"6d027ae5ff5f17f33cca0b18f0ffc0b85f8d16e446f866a04a9f7c6037596286",72137,73824,"25bcb4dfaab840d4d9565ae08f8b65b19aed76d784c0138b21cfc8db4e02e721","b96f1149227f1e55b26a60c3894c8cd7b310ec291f35e23cb771b3c56167045c"],
+            ["findMany - should handle mixed joins correctly when some are missing",86495,90273,3016,"f413b5ad99f2f1cc9d89fde6ec48d58c62c79adb3b56317e2e3c17fb85a49fba",73900,77000,"8db7404572e3e365b337fa2ce03f567a641480b2805e7f8ed35d79c61f8fd602","940b3c3232e0fa4fff2c2c8778a470906345029bfdad39ee20b7399c0ebcc3c8"],
+            ["create - should support arrays",90712,91417,3157,"d7f04fcf59f2ba7f29c08201eef8f5d5da9865e2d37ba2b5821103d6c6dee2d5",77316,78047,"6760eadc44bdddd6c78bedd5f54de0614212343ee549a1a7ae96086ceab0e7be","17b0115908038541375ef6d9c8e5500de987ac0c732379d541b95812a7dd2970"],
+            ["create - should support json",91749,92280,3199,"35632c91fe09825b3cd3c63426a05851ad8f39b5045576e8267e487e27838f5a",78260,78706,"f9bc11e397bf83e241be72442ffe62beda64023fd91b06fb7240c96ee068e5c1","49a63487f7e0fdd65301d4998f04a53bdb41dc277f483fd93e09377fba2247b4"],
+            ["create - should support json arrays",92688,93632,3241,"7a2618b12123c8f6638c338911668b48a9fe6fe75f8cde1c030280fcab8ee1dc",78993,79864,"ee14726803824b1116b38f239919b4cd8beef9d5ceaf10f6537e64d727f4ff9f","3b1241b1e3df56e46480c6d5da9cef602c543f406d8d8272604b918d321762e1"],
+            ["update - should support multiple where conditions under AND connector with unique field",93735,94331,3277,"0d64df5f05633c1682cf7d4ade8d9db0232539828430f4703b9a7f4f24640c23",79963,80399,"bf087ac64befd3552806edb31d33eb27040cb97e0251b72c2e912f1eb81e7882","f56b3928be7a9e4caac341ecbbd2376c2571531d3532d1415c26dcdaf40843f0"],
+            ["findMany - eq operator with null value (single condition) should use IS NULL",94419,95395,3296,"dedcd533518265b69b2da61689e48fec9838730ca1a0c65fed6cd9a54295d835",80483,81378,"7c95c4d3450b03c75e533f5fa1ee18d39a0f0ef89cc7020757d16819309f4cd6","7bd4e683e2a3e91766fa3be3834d72fa40fb8a1ec00f7c74eb8e89c4ace95d92"],
+            ["findMany - eq and ne operators with null value in AND group should use IS NULL / IS NOT NULL",95499,97183,3329,"eebc393eb8e9b08f9ed98e30d167f5d66f7d6a3c60cb7cd0c062f3d72d2cbb07",81478,82925,"40203d7a8294aaec297594f4cf6fe96a0281f1e9ebf37c079c6591490b9427fc","ea8f27a2eb9545f0d102673d10c4f740b0d65666d4df53d12b8a0390bb77708b"],
+            ["findMany - eq and ne operators with null value in OR group should use IS NULL / IS NOT NULL",97286,98926,3386,"615b1f484f002e9d42fb3edf5a34695fffc749535464edc6552738f14471098e",83024,84380,"643f80f51fb9830d55a89ca1f1c55e43d7e98a1138142bab138bb8f51a10ee9a","b6851faa7dc0bcba58f0f927e26ddc022ea824321745f0d49d3ea2d40317907b"],
+            ["findMany - eq and ne operators with null value should treat an unset field as null",99154,100407,3439,"51d8b9756629225687fcf6342a1458c39611cd990dd971524d08a3a71e5180f2",84470,85672,"aa5293c245fc9f33f92fd2972c267174c6dbae4cb4a12400a32df71ccb7c0ea6","38ab460e53212c6ebac08339dbec9c8c9e2d26d9945d0484919411b114422617"],
+            ["update - should return updated record when where condition uses null value",100493,101169,3485,"c34db6899cc837b8dd1736b22b7505fa750ae9cca5be2b3b4b526737fc8eae45",85754,86297,"d64ddf5de1ba6c298df63976d7635a4f81b53ca72c0972f87f9faa3c08031e8d","f30f7fcb1a9491bfcb79e5b48edb03d7993c11ef288d04e5b1f6e8245f484521"],
+            ["update - should return null when a multi-predicate where matches no row",101920,103270,3519,"80fc3bfc9471b3505d568304d8469ba895b02e9c5505270efa3421224aa72f06",86376,87273,"a0696557d60f86a1357d95c96e53c364522c5ce1785c4ecaa55d01910396cbe1","f8423d082e661743581652a093262cc03b455e871286fefce9b4e36298e13f62"]
+          ]
+        }
+      ]
+    },
+    {
+      "sourcePath": "packages/test-utils/src/adapter/suites/joins.ts",
+      "sourceSha256": "30c95455b5ed2ac13c3def4fbd3432e3c319f11e105a33a946775a29703d0af4",
+      "runtimePath": "dist/adapter/suites/joins.mjs",
+      "runtimeSha256": "7012846b94df0542d5182b8c07a933bf33d0bc814cd4b4546edd04cac5dfc696",
+      "imports": [
+        "../create-test-suite.mjs",
+        "./basic.mjs",
+        "vitest"
+      ],
+      "groups": [
+        {
+          "factory": "joinsTestSuite",
+          "object": [
+            489,
+            649
+          ],
+          "cases": [
+            ["init - tests",518,640,23,"fe45807246560e320fda341d6011b645d9a1c1d8deedde1fa33b2b5caa05afc6",509,628,"ada9228f72b0c50738034ed60b78e190bd95cec30c765c21b41fc48ce313a9df","1b31e362006e4bd16d8c481b594d9eedf15bb38cbff7fda31767e54c53a0327e"]
+          ]
+        }
+      ]
+    },
+    {
+      "sourcePath": "packages/test-utils/src/adapter/suites/number-id.ts",
+      "sourceSha256": "65c98362f9d3ff0797c3a46eb78acb572dc7b6079446a99aea1d3147747a5f71",
+      "runtimePath": "dist/adapter/suites/number-id.mjs",
+      "runtimeSha256": "9b5d3e60af983f177b21bebe43221bbf2301d54ded07e73446e6796e749d3f57",
+      "imports": [
+        "../create-test-suite.mjs",
+        "./basic.mjs",
+        "vitest"
+      ],
+      "groups": [
+        {
+          "factory": "numberIdTestSuite",
+          "object": [
+            513,
+            1033
+          ],
+          "cases": [
+            ["init - tests",585,725,24,"a3544ec7abf9ab4720038296b360a2b75abc19f07fec1e52f5e4cdac7ba00fa5",533,670,"1cabef23441ebb904413f11e68e3f71e4b4e8692c372d681549d13de913f6bcd","70d2fcb820177ca1b70b3a69f964bbd67d17930370c21d0e14761e145cbe83d3"],
+            ["create - should return a number id",768,1085,28,"6d3dac7593a45a1a10fcdc3e4f53294a9cfd360c7d0543039ed0987a080bcfec",712,1012,"a2cbb069efbd76b783c14f328b1c63c738789cf67299579790fe2f511617ec1b","3c6d8839138c25a9ac409a2dac00a3dcddb125eeacdac87d1460eab515c441ed"]
+          ]
+        }
+      ]
+    },
+    {
+      "sourcePath": "packages/test-utils/src/adapter/suites/uuid.ts",
+      "sourceSha256": "26746e51aecac3e18c64348436816d22619715035f037891a358e12f9226b5a5",
+      "runtimePath": "dist/adapter/suites/uuid.mjs",
+      "runtimeSha256": "e7e33da5b07cb6d415307892514adf04d996578ae62e785d165c52bd7e0abc7b",
+      "imports": [
+        "../create-test-suite.mjs",
+        "./basic.mjs",
+        "vitest",
+        "@better-auth/core/db/internal"
+      ],
+      "groups": [
+        {
+          "factory": "uuidTestSuite",
+          "object": [
+            613,
+            2503
+          ],
+          "cases": [
+            ["init - tests",934,1072,29,"1bc37a336e6555ef27256991a5bcbca0a74c2044b0eb1b1ae8141256be913b23",633,768,"6acfaf658a8b2ef61a35bd48665208c81e7122f4ef40c9b1c25dfcb97d063556","8174d17aff44feb4684a0d0b66d648e5aa59477d1493096e72ebd55ad324311b"],
+            ["create - should return a uuid",1110,1599,33,"df2ebf53ab7ed89da4800648c3eeda0cb8335cf5f95ea4f7a6c54db4a5f347d9",805,1183,"f87bc081e237a10f355de9c099c9347d47664cda0af64f1fa9067eaef1ddb12d",null],
+            ["findOne - should find a model using a uuid",1650,2131,50,"4dd04de900dbe229daf7a424ae9ebb07b65ecb5645d00eaa622a6d82be0c937a",1233,1663,"e12368bcbae904f35cabe9c07cfa23fcf039a5ba89354778bc7c5ecac23457fd",null],
+            ["create - should keep a deterministic id",2260,2981,69,"a8e00e2c5735c8f1df359be43551069f678efe9a7ed5aada72e86df465db98ed",1786,2482,"a0110ce44d0ec14290600107b8a203229f42964e0388456409fafcc8e1c07123","cb1b244352b4f582b9a3eafa68291eca6b05c73adaba781cb8793735a273da22"]
+          ]
+        }
+      ]
+    },
+    {
+      "sourcePath": "packages/test-utils/src/adapter/suites/auth-flow.ts",
+      "sourceSha256": "0784e9204c11422fa38115636dec3792bd5d12f13f2965d028bba824f939c3c8",
+      "runtimePath": "dist/adapter/suites/auth-flow.mjs",
+      "runtimeSha256": "2931cf459f83125b84677cb5232d4b60808b76dcdfb0a8c92df91ce8388ce539",
+      "imports": [
+        "../create-test-suite.mjs",
+        "vitest",
+        "better-auth/cookies"
+      ],
+      "groups": [
+        {
+          "factory": "authFlowTestSuite",
+          "object": [
+            601,
+            6188
+          ],
+          "cases": [
+            ["should successfully sign up",779,1510,34,"2d12f66b350bf11b23beb9b120102b09b695475f08f3206279eb9c973c946403",635,1314,"f575484ccc1b3f8c51080b62317944cfaf73859a6835a4b4c2b985705c0005b9",null],
+            ["should successfully sign in",1545,2182,56,"5e7e5a5f147e3558b421208c8d1cf349b2dbd82a566ae86d8fc5ec4b28d5df23",1348,1916,"6d3e43e7c874b2f479ce60e24421c73d0ce89d2f3833ba165e83f007321bf6fb",null],
+            ["should reset password with a single-use token",2313,3964,80,"f1ee1563c1f5fcd70955d7755e0ded7b47d757eb62c9540dfd87d11376147caa",2041,3550,"39ff3c88bc0bdda5b010f2ccce38358de650bf3a0749db45dc0b839786b87af1","49a28e76a6ebcf10ec7eb0cb124775941a7e2cdebdea1b863cc0e767a6a62bee"],
+            ["should successfully get session",4003,4965,144,"b094f1e96a97639502a32ec64f8982f55f065bea941660243feddc72e070b74e",3588,4436,"7e115f19694bfdf9eca0577d33c279171e23ab7ba7d477b16c1834286715456b",null],
+            ["should not sign in with invalid email",5010,5309,175,"86677cfcb3bb97b5c78d08668cc72fbaac8689cc878d6656f8cc96c4de1afde9",4480,4761,"93f84a45004372a490541159c3f822f0b875afab4d11202d0ac10760f5dd2d3b","e99c14a7564de74d58c1599b1d09c694ef925b81df84f64ac04d551c54c10aed"],
+            ["should store and retrieve timestamps correctly across timezones",5383,6144,187,"46e29cf6b9ef5811ca665c31fdedbbce36bc2725bac9c342e75c7d56fc3f141f",4831,5501,"3b7e3a3eba7d12d76dd4d7d7ebb71d0ac9e202c2c6f640b968a9e8e1e212416d","614f862ced59159fcbfbcd2900681855b5a7bcb73ed7a58d755fa4ed0875162e"],
+            ["should sign up with additional fields",6189,7085,213,"76f06bb47457b68408ce6ad72d74935ceec5ef6b4f16b9fd29d7d3e225b216e3",5545,6186,"f2cb3ec31752c6c747119c8f8892acec29f1cbd5d912e0b4e909eece2682215c","15c04a875d27ab2676ec8b045be8e091ecbedc390d83d5f1c585fa032ea9d269"]
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -79,6 +79,9 @@ const { positionals, values } = parseArgs({
     "report-only": { type: "boolean", default: false },
     "skip-mutations": { type: "boolean", default: false },
     "focused-mutations-only": { type: "boolean", default: false },
+    "verify-exact-status": { type: "boolean", default: false },
+    "verify-exact-headers": { type: "boolean", default: false },
+    "verify-exact-cookies": { type: "boolean", default: false },
     "verify-exact-json": { type: "boolean", default: false },
     replay: { type: "string" },
     seed: { type: "string" },
@@ -110,6 +113,9 @@ if (values.help) {
   --report-only           Allow coverage gaps; execution errors still fail
   --skip-mutations        Produce a gap report with mutation evidence missing
   --focused-mutations-only  Replay mutations with a scenario shortlist and leave other gaps open
+  --verify-exact-status  Record literal numeric status gates in pristine comparisons
+  --verify-exact-headers Record literal header removal gates in pristine comparisons
+  --verify-exact-cookies Record observable cookie removal gates in pristine comparisons
   --verify-exact-json     Replay JSON field mutations for complete response assertions
   --seed N --steps N --profile NAME   Generated lifecycle parameters
   --replay FILE           Exact generated case for replay/reduction
@@ -155,8 +161,8 @@ const suiteJobs = Number(values["suite-jobs"]);
 if (!Number.isInteger(suiteJobs) || suiteJobs < 1 || suiteJobs > 32) {
   throw new Error("Suite jobs must be an integer from 1 to 32");
 }
-if (suiteJobs > 1 && (!["run", "mutate"].includes(verb) || values.scenario)) {
-  throw new Error("--suite-jobs requires run or mutate with no scenario filter");
+if (suiteJobs > 1 && !["run", "mutate"].includes(verb)) {
+  throw new Error("--suite-jobs requires run or mutate");
 }
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 32) {
   throw new Error("Jobs must be an integer from 1 to 32");
@@ -175,6 +181,15 @@ if ((values.directory || values["include-run"] || values["reference-run"]) && ve
   );
 }
 
+for (const option of [
+  "verify-exact-status",
+  "verify-exact-headers",
+  "verify-exact-cookies",
+] as const) {
+  if (values[option] && !["run", "mutate"].includes(verb)) {
+    throw new Error(`--${option} requires run or mutate`);
+  }
+}
 if (
   values["verify-exact-json"] &&
   (!["run", "mutate"].includes(verb) || values["skip-mutations"])
@@ -433,9 +448,12 @@ if (verb === "generate") {
       mode === "reference-only" && Boolean(mutationPlan || values["record-reference-scope"]);
     const env: Record<string, string | undefined> = {
       COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT: fixtureEnvironment,
+      COMPAT_ASSURANCE_EXACT_STATUS: values["verify-exact-status"] ? "1" : undefined,
+      COMPAT_ASSURANCE_EXACT_HEADERS: values["verify-exact-headers"] ? "1" : undefined,
+      COMPAT_ASSURANCE_EXACT_COOKIES: values["verify-exact-cookies"] ? "1" : undefined,
     };
     if (values.scenario) {
-      env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)]);
+      env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)].sort());
     }
 
     if (values.seed) {
@@ -505,6 +523,8 @@ if (verb === "generate") {
       }
 
       const parityDirectory = join(directory, "parity");
+      const adapterCallbackEvidence =
+        mode === "reference-only" || !process.env.COMPAT_RUST_EXECUTABLE;
       const shardDirectory = (index: number) =>
         suiteJobs === 1 ? directory : suiteShardDirectory(parityDirectory, index, suiteJobs);
       const startOracle = async (directory: string) => {
@@ -514,6 +534,7 @@ if (verb === "generate") {
           inventoryPath: runtimeInventoryPath,
           role: "oracle",
           instrument: true,
+          adapterCallbackEvidence,
           fixtureEnvironment,
           referenceScope,
         });
@@ -570,6 +591,7 @@ ${cliBuild.stderr}`);
           inventoryPath: runtimeInventoryPath,
           role: "candidate",
           instrument: mode === "reference-only",
+          adapterCallbackEvidence,
           rustExecutable: candidate?.executable,
           rustBackend: candidate?.backend,
           cliTargetDirectory,

@@ -151,8 +151,23 @@ export function compareValues(
   left: unknown,
   right: unknown,
   context: ComparisonContext,
+  exactTraceStatus?: (index: number, reference: number, candidate: number) => void,
+  exactTraceHeader?: (
+    index: number,
+    header: string,
+    reference: string,
+    candidate: string,
+    presenceOnly?: true,
+  ) => void,
+  exactTraceCookies?: (
+    index: number,
+    reference: Record<string, unknown>,
+    candidate: Record<string, unknown>,
+    comparedHttpOnly: (scope: string) => boolean,
+  ) => void,
 ): Difference[] {
   const differences: Difference[] = [];
+  const literalCookieHttpOnly = exactTraceCookies && new Set<string>();
   const identities = new Map<string, string>();
   const reverseIdentities = new Map<string, string>();
   const fail = (path: string, reason: string) => {
@@ -7499,6 +7514,9 @@ export function compareValues(
         fail(path, "JWT lifetime differs");
       }
 
+      const cookieMapIndex =
+        exactTraceCookies && /^traces\.(\d+)\.responseCookies$/.exec(path)?.[1];
+      const beforeObjectComparison = differences.length;
       for (const childKey of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
         const childPath = path ? `${path}.${childKey}` : childKey;
         if (!Object.hasOwn(a, childKey) || !Object.hasOwn(b, childKey)) {
@@ -7746,11 +7764,57 @@ export function compareValues(
         }
       }
 
+      if (exactTraceHeader && differences.length === beforeObjectComparison) {
+        const index = /^traces\.(\d+)\.responseHeaders$/.exec(path)?.[1];
+        if (index !== undefined) {
+          // The object comparison checked presence before visiting the URL values.
+          for (const header of ["location", "content-location"]) {
+            const left = a[header];
+            const right = b[header];
+            if (
+              Object.hasOwn(a, header) &&
+              Object.hasOwn(b, header) &&
+              typeof left === "string" &&
+              typeof right === "string"
+            ) {
+              exactTraceHeader(Number(index), header, left, right, true);
+            }
+          }
+        }
+      }
+      if (
+        exactTraceCookies &&
+        cookieMapIndex !== undefined &&
+        differences.length === beforeObjectComparison
+      ) {
+        exactTraceCookies(
+          Number(cookieMapIndex),
+          a,
+          b,
+          (scope) => literalCookieHttpOnly?.has(`${path}.${scope}.httpOnly`) === true,
+        );
+      }
       return;
     }
 
     if (!Object.is(a, b)) {
       fail(path, "value or type differs");
+    } else if (
+      literalCookieHttpOnly &&
+      a === true &&
+      b === true &&
+      key === "httpOnly" &&
+      /^traces\.\d+\.responseCookies\./.test(path)
+    ) {
+      literalCookieHttpOnly.add(path);
+    } else if (exactTraceStatus && typeof a === "number" && typeof b === "number") {
+      const index = /^traces\.(\d+)\.responseStatus$/.exec(path)?.[1];
+      if (index !== undefined) exactTraceStatus(Number(index), a, b);
+    } else if (exactTraceHeader && typeof a === "string" && typeof b === "string") {
+      const match = /^traces\.(\d+)\.responseHeaders\.(.+)$/.exec(path);
+      if (match?.[2] === key && key !== "location" && key !== "content-location") {
+        exactTraceHeader(Number(match[1]), key, a, b);
+      }
     }
   }
 

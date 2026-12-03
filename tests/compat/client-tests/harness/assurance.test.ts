@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
 import { createInstrumenter } from "istanbul-lib-instrument";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { serveFixture } from "../../reference-server/http.ts";
 import { command, digest, upstreamPin, writeJSON } from "../support/assurance/common";
@@ -15,6 +15,7 @@ import { CoverageScope } from "../support/assurance/coverage-scope";
 import {
   coverageSchema,
   mergeScenarioCoverage,
+  setAssurancePhase,
   type ScenarioCoverage,
 } from "../support/assurance/evidence";
 import { generateCase, generatedCaseSchema, reduceActions } from "../support/assurance/generated";
@@ -44,6 +45,7 @@ import { referenceScopeDigest, type ReferenceScope } from "../support/assurance/
 import { assuranceReport, assuranceReportForRuns } from "../support/assurance/report";
 import { createAuthClientWitness } from "../support/assurance/sdk-export";
 import { replayPinnedTests } from "../support/assurance/upstream-tests";
+import { mutateTransport, wireMutationId, wireMutationSchema } from "../support/assurance/wire";
 
 test("a grouped replay keeps the first failure and the remaining diagnostics", async () => {
   const assertion = async () => expect("changed value").toBe("original value");
@@ -711,6 +713,134 @@ test("baseline shards preserve scenario evidence and reject duplicate or stale r
   }
 });
 
+const statusRoute = "/api/auth/get-session";
+const statusIdentity = ["GET", statusRoute, "change-status", []];
+const statusCandidate = {
+  id: `wire:${digest(JSON.stringify(statusIdentity)).slice(0, 24)}`,
+  kind: "wire",
+  method: "GET",
+  route: statusRoute,
+  operator: "change-status",
+  pointer: [],
+  scenario: "owner",
+};
+
+function exactStatusReceipt(runId: string, dispatch = 0) {
+  const request = { actor: "reader", dispatch, method: "GET", route: statusRoute, redirectHop: 0 };
+  return {
+    event: "wire-exact-status",
+    runId,
+    scenario: "owner",
+    reference: { request: { ...request }, status: 200 },
+    candidate: { request: { ...request }, status: 200 },
+  };
+}
+
+const headerName = "x-fixture";
+const headerCandidate = {
+  ...statusCandidate,
+  operator: "drop-header",
+  pointer: [headerName],
+  id: `wire:${digest(JSON.stringify(["GET", statusRoute, "drop-header", [headerName]])).slice(0, 24)}`,
+};
+
+function exactHeaderReceipt(runId: string, dispatch = 0) {
+  const { candidate, reference, scenario } = exactStatusReceipt(runId, dispatch);
+  return {
+    event: "wire-exact-header",
+    runId,
+    scenario,
+    header: headerName,
+    reference: { request: reference.request },
+    candidate: { request: candidate.request },
+  };
+}
+
+const cookieCandidate = {
+  ...statusCandidate,
+  operator: "drop-cookie",
+  pointer: ["fixture_session"],
+  id: `wire:${digest(JSON.stringify(["GET", statusRoute, "drop-cookie", ["fixture_session"]])).slice(0, 24)}`,
+};
+
+function exactCookieReceipt(runId: string, dispatch = 0) {
+  const { header: _header, ...receipt } = exactHeaderReceipt(runId, dispatch);
+  return {
+    ...receipt,
+    event: "wire-exact-cookie",
+    id: cookieCandidate.id,
+    operator: cookieCandidate.operator,
+  };
+}
+
+const pendingCookie = {
+  method: "GET",
+  route: statusRoute,
+  scenario: "owner",
+  operator: "drop-cookie",
+  ordinal: 1,
+} as const;
+
+test("redacted cookie discovery preserves distinct obligations without journaled names or replays", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "alibi-pending-cookie-"));
+  const eventsPath = join(directory, "events.jsonl");
+  try {
+    vi.stubEnv("COMPAT_ASSURANCE_EVENTS", eventsPath);
+    vi.stubEnv("COMPAT_ASSURANCE_RUN_ID", "pending-cookie-run");
+    vi.stubEnv("COMPAT_ASSURANCE_DISCOVER_WIRE", "1");
+    const names = ["fixture_multi-first", "fixture_multi-second"];
+    const request = new Request(`http://localhost${statusRoute}`);
+    setAssurancePhase("owner", "TS");
+    for (const name of [names[0]!, names[1]!, names[0]!]) {
+      const response = new Response(null, {
+        headers: { "set-cookie": `${name}=placeholder; HttpOnly` },
+      });
+      await mutateTransport(request, response);
+    }
+    const journal = await readFile(eventsPath, "utf8");
+    for (const name of names) {
+      expect(journal).not.toContain(name);
+      expect(journal).not.toContain(digest(name));
+      const target = { ...pendingCookie, pointer: [name] };
+      const id = wireMutationId(target);
+      expect(journal).not.toContain(id);
+      expect(
+        wireMutationSchema.safeParse({
+          method: target.method,
+          route: target.route,
+          scenario: target.scenario,
+          operator: target.operator,
+          pointer: target.pointer,
+          kind: "wire",
+          id,
+        }).success,
+      ).toBe(false);
+    }
+    expect(journal).not.toContain("placeholder");
+    const events = journal
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.filter(({ event }) => event === "wire-pending-cookie")).toEqual(
+      [1, 2].flatMap((ordinal) =>
+        ["drop-cookie", "drop-http-only"].map((operator) => ({
+          event: "wire-pending-cookie",
+          runId: "pending-cookie-run",
+          target: { ...pendingCookie, operator, ordinal },
+        })),
+      ),
+    );
+    expect(
+      events
+        .filter(({ event }) => event === "wire-candidate")
+        .map(({ candidate }) => candidate.operator),
+    ).toEqual(["change-status"]);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("suite receipts restore streamed journals and reject changed bytes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "alibi-assurance-journal-"));
   try {
@@ -737,6 +867,10 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       ...registered.map((name) => ({ event: "registered", runId: original.runId, name })),
       ...outcomes.map((outcome) => ({ ...outcome, event: "finished", runId: original.runId })),
       exact,
+      exactStatusReceipt(original.runId),
+      exactHeaderReceipt(original.runId),
+      exactCookieReceipt(original.runId),
+      { event: "wire-pending-cookie", runId: original.runId, target: pendingCookie },
     ];
     const journal = events.map((event) => JSON.stringify(event)).join("\n") + "\n";
     await writeFile(journalPath, journal);
@@ -748,6 +882,10 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       wireCandidates,
       wireReceipts,
       exactJsonPairs: [...(exactJsonPairs ?? []), exact],
+      exactStatusPairs: [exactStatusReceipt(original.runId)],
+      exactHeaderPairs: [exactHeaderReceipt(original.runId)],
+      exactCookiePairs: [exactCookieReceipt(original.runId)],
+      pendingWireCookies: [pendingCookie],
     });
 
     await writeFile(journalPath, journal + "\n");
@@ -1101,6 +1239,26 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   expect(complete.summary.mutationDetections).toBe(1);
   expect(complete.branches).toEqual({ total: 1, reached: 1, missing: [] });
 
+  expect(complete.summary.pendingCookieMutations).toBe(0);
+  expect(complete.unresolvedMutations).toEqual([]);
+
+  const pendingOnly = fresh();
+  pendingOnly.campaign.baseline.pendingWireCookies = [
+    pendingCookie,
+    { ...pendingCookie, ordinal: 2 },
+  ];
+  const pendingReport = report(pendingOnly);
+  expect(pendingReport.errors).toEqual([]);
+  expect(pendingReport.status).toBe("incomplete");
+  expect(pendingReport.summary.pendingCookieMutations).toBe(2);
+  expect(pendingReport.summary.unresolvedMutations).toBe(2);
+  expect(pendingReport.unresolvedMutations).toEqual(
+    pendingReport.pendingCookieMutations.map(({ id }) => id),
+  );
+  expect(pendingReport.pendingCookieMutations).toMatchObject(
+    pendingOnly.campaign.baseline.pendingWireCookies,
+  );
+
   const scoped = (backend: "sqlx" | "seaorm" = "sqlx") => {
     const { inventory, policy, passing, campaign, controls } = fresh();
     const scope: ReferenceScope = {
@@ -1174,6 +1332,88 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   expect(attached.summary.mutationDetections).toBe(1);
   expect(attached.summary.provenContracts).toBe(1);
   expect(attached.errors).toEqual([]);
+
+  const scopedPending = scoped();
+  scopedPending.reference.campaign.baseline.pendingWireCookies = [pendingCookie];
+  const pendingAttachment = sharedReport(scopedPending);
+  expect(pendingAttachment.reference).toEqual(attached.reference);
+  expect(pendingAttachment.errors).toEqual([]);
+  expect(pendingAttachment.summary.pendingCookieMutations).toBe(1);
+  expect(pendingAttachment.summary.unresolvedMutations).toBe(1);
+  expect(pendingAttachment.status).toBe("incomplete");
+
+  const exactStatusScope = scoped();
+  const statusCampaign = exactStatusScope.reference.campaign;
+  statusCampaign.baseline.wireCandidates.push(statusCandidate);
+  statusCampaign.universe.push(statusCandidate.id);
+  statusCampaign.notRun.push(statusCandidate.id);
+  statusCampaign.baseline.exactStatusPairs = [exactStatusReceipt(statusCampaign.runId)];
+  const confirmedStatus = statusCampaign.confirmation!;
+  const managedStatus = exactStatusScope.parity.suite;
+  const checkStatus = (expected: number) => {
+    const report = sharedReport(exactStatusScope);
+    expect(report.errors).toEqual([]);
+    expect(report.summary.exactStatusMutationDetections).toBe(expected);
+    expect(report.summary.mutationDetections).toBe(1 + expected);
+    expect(report.unresolvedMutations.includes(statusCandidate.id)).toBe(expected === 0);
+  };
+  managedStatus.exactStatusPairs = [exactStatusReceipt(managedStatus.runId)];
+  checkStatus(0); // Baseline-only reference evidence.
+  confirmedStatus.exactStatusPairs = [exactStatusReceipt(statusCampaign.runId, 1)];
+  checkStatus(0); // Both phases saw the route, but at different dispatches.
+  confirmedStatus.exactStatusPairs = [exactStatusReceipt(statusCampaign.runId)];
+  checkStatus(1);
+  delete managedStatus.exactStatusPairs;
+  checkStatus(0); // The attached candidate must also exercise the exact comparator gate.
+  managedStatus.exactStatusPairs = [exactStatusReceipt(managedStatus.runId, 1)];
+  checkStatus(0);
+
+  statusCampaign.baseline.wireCandidates.push(headerCandidate);
+  statusCampaign.universe.push(headerCandidate.id);
+  statusCampaign.notRun.push(headerCandidate.id);
+  statusCampaign.baseline.exactHeaderPairs = [exactHeaderReceipt(statusCampaign.runId)];
+  const checkHeader = (expected: number) => {
+    const report = sharedReport(exactStatusScope);
+    expect(report.errors).toEqual([]);
+    expect(report.summary.exactHeaderMutationDetections).toBe(expected);
+    expect(report.summary.exactStatusMutationDetections).toBe(1);
+    expect(report.summary.mutationDetections).toBe(2 + expected);
+    expect(report.unresolvedMutations.includes(headerCandidate.id)).toBe(expected === 0);
+  };
+  managedStatus.exactStatusPairs = [exactStatusReceipt(managedStatus.runId)];
+  managedStatus.exactHeaderPairs = [exactHeaderReceipt(managedStatus.runId)];
+  checkHeader(0);
+  confirmedStatus.exactHeaderPairs = [exactHeaderReceipt(statusCampaign.runId)];
+  checkHeader(1);
+  managedStatus.exactHeaderPairs = [exactHeaderReceipt(managedStatus.runId, 1)];
+  checkHeader(0);
+  managedStatus.exactHeaderPairs = [
+    { ...exactHeaderReceipt(managedStatus.runId), header: "set-cookie" },
+  ];
+  expect(sharedReport(exactStatusScope).summary.exactHeaderMutationDetections).toBe(0);
+  expect(sharedReport(exactStatusScope).reference).toBeUndefined();
+
+  delete managedStatus.exactHeaderPairs;
+  statusCampaign.baseline.wireCandidates.push(cookieCandidate);
+  statusCampaign.universe.push(cookieCandidate.id);
+  statusCampaign.notRun.push(cookieCandidate.id);
+  statusCampaign.baseline.exactCookiePairs = [exactCookieReceipt(statusCampaign.runId)];
+  const checkCookie = (expected: number) => {
+    const report = sharedReport(exactStatusScope);
+    expect(report.errors).toEqual([]);
+    expect(report.summary.exactCookieMutationDetections).toBe(expected);
+    expect(report.unresolvedMutations.includes(cookieCandidate.id)).toBe(expected === 0);
+  };
+  managedStatus.exactCookiePairs = [exactCookieReceipt(managedStatus.runId)];
+  checkCookie(0);
+  confirmedStatus.exactCookiePairs = [exactCookieReceipt(statusCampaign.runId)];
+  checkCookie(1);
+  managedStatus.exactCookiePairs = [exactCookieReceipt(managedStatus.runId, 1)];
+  checkCookie(0);
+  managedStatus.exactCookiePairs = [
+    { ...exactCookieReceipt(managedStatus.runId), operator: "drop-http-only" },
+  ];
+  checkCookie(0);
 
   for (const invalidate of [
     ({ parity }: ReturnType<typeof scoped>) => {
@@ -1690,65 +1930,77 @@ test("SDK coverage combines only with its matching server phase", () => {
   );
 });
 
-test("response mutation preserves fetch metadata independently of its changed header", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "compat-wire-"));
-  const server = await serveFixture({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => Response.json({ ok: true }, { headers: { "x-probe": "present" } }),
-  });
-  try {
-    const path = join(directory, "mutation.json");
-    const pointer = ["x-probe"];
-    const id = `wire:${digest(JSON.stringify(["GET", "/api/auth/ok", "drop-header", pointer])).slice(0, 24)}`;
-    await writeJSON(path, {
-      id,
-      kind: "wire",
-      route: "/api/auth/ok",
-      method: "GET",
-      operator: "drop-header",
-      pointer,
-      scenario: "probe",
+test.each(["x-probe", "content-type", "x-absent"])(
+  "response mutation preserves fetch metadata when removing %s",
+  async (header) => {
+    const directory = await mkdtemp(join(tmpdir(), "compat-wire-"));
+    const server = await serveFixture({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => Response.json({ ok: true }, { headers: { "x-probe": "present" } }),
     });
-    const url = new URL("/api/auth/ok", server.url).href;
-    const result = await command(
-      [
-        "nub",
-        "-e",
-        `
+    try {
+      const path = join(directory, "mutation.json");
+      const eventsPath = join(directory, "events.jsonl");
+      const pointer = [header];
+      const id = `wire:${digest(JSON.stringify(["GET", "/api/auth/ok", "drop-header", pointer])).slice(0, 24)}`;
+      await writeJSON(path, {
+        id,
+        kind: "wire",
+        route: "/api/auth/ok",
+        method: "GET",
+        operator: "drop-header",
+        pointer,
+        scenario: "probe",
+      });
+      const url = new URL("/api/auth/ok", server.url).href;
+      const result = await command(
+        [
+          "nub",
+          "-e",
+          `
       import { setAssurancePhase } from "./support/assurance/evidence.ts";
       import { mutateTransport } from "./support/assurance/wire.ts";
       setAssurancePhase("probe", "Rust");
       const request = new Request(process.env.COMPAT_PROBE_URL);
       const response = await mutateTransport(request, await fetch(request));
-      console.log(JSON.stringify({url:response.url,cloneURL:response.clone().url,statusText:response.statusText,type:response.type,header:response.headers.get("x-probe"),body:await response.json()}));
+      console.log(JSON.stringify({url:response.url,cloneURL:response.clone().url,statusText:response.statusText,type:response.type,redirected:response.redirected,header:response.headers.get(process.env.COMPAT_PROBE_HEADER),body:await response.json()}));
     `,
-      ],
-      {
-        env: {
-          COMPAT_ASSURANCE_WIRE_MUTATION: path,
-          COMPAT_PROBE_URL: url,
-          COMPAT_ASSURANCE_EVENTS: undefined,
-          COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
+        ],
+        {
+          env: {
+            COMPAT_ASSURANCE_WIRE_MUTATION: path,
+            COMPAT_PROBE_URL: url,
+            COMPAT_PROBE_HEADER: header,
+            COMPAT_ASSURANCE_EVENTS: eventsPath,
+            COMPAT_ASSURANCE_RUN_ID: "header-probe",
+            COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
+          },
         },
-      },
-    );
-    expect(result.code, result.stderr).toBe(0);
+      );
+      expect(result.code, result.stderr).toBe(0);
+      expect(JSON.parse(await readFile(eventsPath, "utf8"))).toMatchObject({
+        event: "wire-receipt",
+        id,
+        changed: header !== "x-absent",
+      });
 
-    const native = await fetch(url);
-    expect(JSON.parse(result.stdout)).toEqual({
-      url,
-      cloneURL: url,
-      statusText: native.statusText,
-      type: native.type,
-      header: null,
-      body: { ok: true },
-    });
-  } finally {
-    server.stop(true);
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+      const native = await fetch(url);
+      expect(JSON.parse(result.stdout)).toEqual({
+        url,
+        cloneURL: url,
+        statusText: native.statusText,
+        type: native.type,
+        redirected: native.redirected,
+        header: null,
+        body: { ok: true },
+      });
+    } finally {
+      server.stop(true);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test("a named wire request follows a fresh resource ID and applies only to its scenario", async () => {
   const directory = await mkdtemp(join(tmpdir(), "compat-wire-occurrence-"));

@@ -49,6 +49,12 @@ import {
   withClientCoverage,
 } from "./assurance/evidence";
 import { assertExactJsonModelPayload } from "./assurance/exact-json";
+import {
+  pairedTracedCookies,
+  pairedTracedHeader,
+  pairedTracedStatus,
+  type ExactTransportPair,
+} from "./assurance/exact-transport";
 import { createAuthClientWitness, type SdkExportReceipt } from "./assurance/sdk-export";
 import { RUST_BASE_URL, requireHealthy, TS_BASE_URL } from "./config";
 import {
@@ -166,6 +172,7 @@ type ScenarioRun = {
   traces: TraceEntry[];
   physicalObservations: PhysicalObservation[];
   pinnedTests?: PinnedTestEvidence[];
+  adapterCallbacks?: string;
   sdkExport?: SdkExportReceipt;
 };
 
@@ -400,6 +407,7 @@ async function runScenario(
       traces,
       physicalObservations,
       pinnedTests: execution.proofs,
+      adapterCallbacks: execution.adapterCallbacks,
       ...(candidateSdkWorkflow && { sdkExport: await observeCreateAuthClient(traces) }),
     };
   } finally {
@@ -508,6 +516,12 @@ export function compatScenario(
           throw new Error("Paired sides ran different pinned upstream tests");
         }
         outcome.pinnedTests = ts.pinnedTests;
+        if (ts.adapterCallbacks !== rust.adapterCallbacks) {
+          throw new Error("Paired sides ran different adapter callback rows");
+        }
+        if (ts.adapterCallbacks !== undefined && rust.adapterCallbacks !== undefined) {
+          outcome.adapterCallbacks = { TS: ts.adapterCallbacks, Rust: rust.adapterCallbacks };
+        }
         const observationsDirectory = process.env.COMPAT_OBSERVATIONS_DIR;
         if (observationsDirectory) {
           await mkdir(observationsDirectory, { recursive: true });
@@ -535,10 +549,54 @@ export function compatScenario(
         };
         // Retain one identity graph across values and transport, and give the
         // trace shape markers their explicit scope when comparing type labels.
+        const transportPairs: ExactTransportPair[] = [];
         const differences = compareValues(
           { observation: ts.observation, traces: ts.traces },
           { observation: rust.observation, traces: rust.traces },
           comparison,
+          process.env.COMPAT_ASSURANCE_EXACT_STATUS === "1"
+            ? (index, reference, candidate) => {
+                const left = ts.traces[index];
+                const right = rust.traces[index];
+                if (!left || !right) return;
+                const receipt = pairedTracedStatus(scenarioName, left, right, reference, candidate);
+                if (receipt) transportPairs.push(receipt);
+              }
+            : undefined,
+          process.env.COMPAT_ASSURANCE_EXACT_HEADERS === "1"
+            ? (index, header, reference, candidate, presenceOnly) => {
+                const left = ts.traces[index];
+                const right = rust.traces[index];
+                if (!left || !right) return;
+                const receipt = pairedTracedHeader(
+                  scenarioName,
+                  left,
+                  right,
+                  header,
+                  reference,
+                  candidate,
+                  presenceOnly,
+                );
+                if (receipt) transportPairs.push(receipt);
+              }
+            : undefined,
+          process.env.COMPAT_ASSURANCE_EXACT_COOKIES === "1"
+            ? (index, reference, candidate, comparedHttpOnly) => {
+                const left = ts.traces[index];
+                const right = rust.traces[index];
+                if (!left || !right) return;
+                transportPairs.push(
+                  ...pairedTracedCookies(
+                    scenarioName,
+                    left,
+                    right,
+                    reference,
+                    candidate,
+                    comparedHttpOnly,
+                  ),
+                );
+              }
+            : undefined,
         );
         const { clientDiffs, rawDiffs, unclassified } = classifyDifferences(differences);
         outcome.paths = differences.map((difference) => difference.path);
@@ -587,6 +645,7 @@ export function compatScenario(
         failure = "infrastructure";
         await recordCoverage(scenarioName, ts.traces, stateTransitions, TS_BASE_URL);
         if (rust.sdkExport) outcome.sdkExport = rust.sdkExport;
+        for (const receipt of transportPairs) assuranceEvent(receipt);
         outcome.status = "passed";
       } catch (error) {
         const cause = error instanceof PinnedTestReplayError ? error.cause : error;

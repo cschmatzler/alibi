@@ -4,15 +4,22 @@ import { writeFile } from "node:fs/promises";
 import { getAuthTables } from "@better-auth/core/db";
 import { createAdapterFactory } from "@better-auth/core/db/adapter";
 import { memoryAdapter } from "@better-auth/memory-adapter";
-import {
+import { expect, test } from "vitest";
+
+import { installAdapterCallbackObserver } from "./adapter-callbacks.ts";
+
+const collectCallbacks =
+  process.env.COMPAT_ASSURANCE_ADAPTER_CALLBACKS === "1"
+    ? installAdapterCallbackObserver(() => expect.getState().assertionCalls)
+    : undefined;
+const {
   authFlowTestSuite,
   joinsTestSuite,
   normalTestSuite,
   numberIdTestSuite,
   testAdapter,
   uuidTestSuite,
-} from "@better-auth/test-utils/adapter";
-import { expect, test } from "vitest";
+} = await import("@better-auth/test-utils/adapter");
 
 const endpoint = process.env.ALIBI_MEMORY_NATIVE_PROBE_URL;
 const database = {};
@@ -198,6 +205,12 @@ const runner = await testAdapter({
       });
   }),
   onFinish: () =>
-    writeFile(process.env.ALIBI_ADAPTER_FIXTURE_RECEIPT, JSON.stringify(observations)),
+    writeFile(
+      process.env.ALIBI_ADAPTER_FIXTURE_RECEIPT,
+      JSON.stringify({
+        ...observations,
+        ...(collectCallbacks && { adapterCallbacks: collectCallbacks() }),
+      }),
+    ),
 });
 runner.execute();

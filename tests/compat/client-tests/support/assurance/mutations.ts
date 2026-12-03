@@ -553,6 +553,7 @@ export async function mutationCampaign(options: {
               directory: output,
               instrument: true,
               mutationCountersOnly,
+              adapterCallbackEvidence: mutation.kind === "wire",
             };
             const [oracle, candidate] = await Promise.allSettled([
               startFixture({ ...fixtureOptions, role: "oracle" }),
@@ -580,6 +581,9 @@ export async function mutationCampaign(options: {
                   ...(focused ? { COMPAT_ASSURANCE_SCENARIOS: JSON.stringify(focused) } : {}),
                   COMPAT_ASSURANCE_WIRE_MUTATION: mutation.kind === "wire" ? wirePath : undefined,
                   COMPAT_ASSURANCE_EXACT_JSON: undefined,
+                  COMPAT_ASSURANCE_EXACT_STATUS: undefined,
+                  COMPAT_ASSURANCE_EXACT_HEADERS: undefined,
+                  COMPAT_ASSURANCE_EXACT_COOKIES: undefined,
                 },
               });
             } finally {

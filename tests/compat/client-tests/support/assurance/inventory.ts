@@ -6,6 +6,11 @@ import { parse } from "@babel/parser";
 import type { NodePath } from "@babel/traverse";
 import { createInstrumenter } from "istanbul-lib-instrument";
 
+import {
+  adapterCallbackCases,
+  adapterCallbackSources,
+} from "../../../reference-server/fixtures/adapter-callbacks";
+import { verifyAdapterCallbackManifest } from "./adapter-callback-manifest";
 import { digest, filesUnder, upstreamPin, writeJSON } from "./common";
 import { controlFlowArms, instrumentControlFlow, type ControlProbe } from "./control-flow";
 import { laterMemberChain } from "./optional-member";
@@ -976,6 +981,13 @@ async function buildInventory(): Promise<Inventory> {
   const sources: Source[] = [];
   const surfaces: Surface[] = [];
   const mutations: SourceMutation[] = [];
+  const callbackPaths = new Set(
+    adapterCallbackSources.modules.flatMap(({ sourcePath, runtimePath }) => [
+      sourcePath,
+      runtimePath,
+    ]),
+  );
+  const callbackText = new Map<string, string>();
 
   const collectPublished = async (name: string, root: string) => {
     const text = await readFile(join(root, "package.json"), "utf8");
@@ -1026,6 +1038,9 @@ async function buildInventory(): Promise<Inventory> {
     )) {
       const text = await readFile(path, "utf8");
       const relativePath = relative(root, path).replaceAll("\\", "/");
+      if (name === "@better-auth/test-utils" && callbackPaths.has(relativePath)) {
+        callbackText.set(relativePath, text);
+      }
       const source: Source = {
         id: `npm:${name}/${relativePath}`,
         package: name,
@@ -1099,6 +1114,7 @@ async function buildInventory(): Promise<Inventory> {
       for (const path of (await filesUnder(root)).filter((path) => /\.[cm]?[jt]sx?$/.test(path))) {
         const text = await readFile(path, "utf8");
         const relativePath = relative(repository, path).replaceAll("\\", "/");
+        if (callbackPaths.has(relativePath)) callbackText.set(relativePath, text);
         const source: Source = {
           id: `git:${relativePath}`,
           package: metadata.name,
@@ -1130,6 +1146,31 @@ async function buildInventory(): Promise<Inventory> {
     }
   } finally {
     await rm(repository, { recursive: true, force: true });
+  }
+
+  const hashes = new Map(sources.map(({ id, sha256 }) => [id, sha256]));
+  const adapterPackage = "npm:@better-auth/test-utils/";
+  const callbackSources = [
+    ...Object.entries(adapterCallbackSources.runnerFiles).map(
+      ([path, hash]) => [adapterPackage + path, hash] as const,
+    ),
+    ...adapterCallbackSources.modules.map(
+      ({ runtimePath, runtimeSha256 }) => [adapterPackage + runtimePath, runtimeSha256] as const,
+    ),
+    ...Object.entries(adapterCallbackSources.dependencyFiles)
+      .filter(([specifier]) => specifier !== "vitest")
+      .map(([, [path, hash]]) => [`npm:${path}`, hash] as const),
+    ...adapterCallbackCases.map(({ source, sourceSha256 }) => [source, sourceSha256] as const),
+  ];
+  if (
+    adapterCallbackSources.version !== upstreamPin.version ||
+    adapterCallbackSources.commit !== upstreamPin.commit ||
+    callbackSources.some(([id, hash]) => hashes.get(id) !== hash)
+  )
+    throw new Error("Published adapter factory callback anchors do not match the pinned inventory");
+  verifyAdapterCallbackManifest(callbackText);
+  for (const { sourceSha256, bindingHash, ...callback } of adapterCallbackCases) {
+    surfaces.push({ ...callback, kind: "upstream-test", dynamic: true });
   }
 
   sources.sort((a, b) => a.id.localeCompare(b.id));

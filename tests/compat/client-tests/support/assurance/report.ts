@@ -1,9 +1,16 @@
 import { z } from "zod";
 
+import {
+  adapterCallbackCases,
+  adapterCallbackReceipt,
+  adapterCallbackScenario,
+  adapterCallbackScenarioFile,
+} from "../../../reference-server/fixtures/adapter-callbacks";
 import { digest, upstreamPin } from "./common";
 import { controlFlowArms } from "./control-flow";
 import { coverageSchema } from "./evidence";
 import { exactJsonDetections, exactJsonPairSchema } from "./exact-json";
+import { confirmedExactTransportDetections } from "./exact-transport";
 import {
   exportAliasEdges,
   matchingOptionDeclarations,
@@ -22,7 +29,7 @@ import {
 import { type SuiteResult, suiteSchema } from "./processes";
 import { type ReferenceScope, referenceScopeDigest, referenceScopeSchema } from "./reference-scope";
 import { createAuthClientWitness } from "./sdk-export";
-import { wireMutationSchema } from "./wire";
+import { pendingWireCookieSchema, wireMutationSchema, type PendingWireCookie } from "./wire";
 
 const reason = z.string().min(12);
 export const missingRoutesSchema = z.record(
@@ -221,7 +228,8 @@ function validateRun(
   sources: ReadonlyMap<string, Source>,
   surfaces: ReadonlyMap<string, Surface>,
   sourceCandidates: ReadonlyMap<string, Mutation>,
-  { suite: rawSuite, campaign: rawCampaign, controls }: EvidenceRun,
+  { suite: rawSuite, campaign: rawCampaign, controls, mode }: EvidenceRun,
+  managedTransportSuite?: SuiteResult,
 ) {
   const suite = suiteSchema.parse(rawSuite);
   const campaign = rawCampaign && campaignSchema.parse(rawCampaign);
@@ -287,8 +295,22 @@ function validateRun(
     }
   }
 
-  const suiteValid = errors.length === 0;
   const candidates = new Map(sourceCandidates);
+  const pendingCookieMutations = new Map<string, PendingWireCookie>();
+  for (const phase of campaign ? [suite, campaign.baseline] : [suite]) {
+    const registered = new Set(phase.registered);
+    for (const raw of phase.pendingWireCookies ?? []) {
+      const parsed = pendingWireCookieSchema.safeParse(raw);
+      if (!parsed.success || !registered.has(parsed.data.scenario)) {
+        errors.push("Invalid pending cookie mutation evidence");
+        continue;
+      }
+      const { method, route, scenario, occurrence, operator, ordinal } = parsed.data;
+      const id = `pending-cookie:${digest(JSON.stringify([method, route, scenario, occurrence, operator, ordinal])).slice(0, 24)}`;
+      pendingCookieMutations.set(id, parsed.data);
+    }
+  }
+  const suiteValid = errors.length === 0;
 
   // The candidate artifact cannot shrink the independently established denominator.
   if (campaign) {
@@ -416,13 +438,52 @@ function validateRun(
       errors.push(`Exact JSON mutation evidence is invalid: ${String(error)}`);
     }
   }
+  const exactStatusMutationIds = new Set<string>();
+  const exactHeaderMutationIds = new Set<string>();
+  const exactCookieMutationIds = new Set<string>();
+  if (
+    campaignValid &&
+    campaign?.confirmation &&
+    errors.length === 0 &&
+    [campaign.baseline, campaign.confirmation].some(
+      ({ exactStatusPairs, exactHeaderPairs, exactCookiePairs }) =>
+        exactStatusPairs?.length || exactHeaderPairs?.length || exactCookiePairs?.length,
+    )
+  ) {
+    try {
+      // The mutation campaign uses two upstream fixtures even for a local parity run.
+      const proved = confirmedExactTransportDetections(
+        [...candidates.values()].filter((item) => item.kind === "wire"),
+        campaign.baseline,
+        campaign.confirmation,
+        mode === "parity" ? suite : managedTransportSuite,
+      );
+      for (const [proofs, ids] of [
+        [proved.status, exactStatusMutationIds],
+        [proved.headers, exactHeaderMutationIds],
+        [proved.cookies, exactCookieMutationIds],
+      ] as const) {
+        for (const [id, owners] of proofs) {
+          detections.set(id, [...new Set([...(detections.get(id) ?? []), ...owners])]);
+          ids.add(id);
+        }
+      }
+    } catch {
+      // Schema failures can contain incoming data. Publish only the evidence failure.
+      errors.push("Exact transport mutation evidence is invalid");
+    }
+  }
   return {
     suite,
     suiteValid,
     hits,
     candidates,
+    pendingCookieMutations,
     detections,
     exactJsonMutationIds,
+    exactStatusMutationIds,
+    exactHeaderMutationIds,
+    exactCookieMutationIds,
     campaignValid,
     errors,
   };
@@ -511,12 +572,14 @@ function validateSharedReference(
   ) {
     return undefined;
   }
-  const validated = validateRun(inventory, sources, surfaces, sourceCandidates, {
-    suite: baseline,
-    campaign,
-    controls,
-    mode: "reference-only",
-  });
+  const validated = validateRun(
+    inventory,
+    sources,
+    surfaces,
+    sourceCandidates,
+    { suite: baseline, campaign, controls, mode: "reference-only" },
+    suite,
+  );
   return validated.campaignValid && !validated.errors.length
     ? { ...validated, receiptDigest, runId: campaign.runId }
     : undefined;
@@ -559,9 +622,13 @@ export function assuranceReportForRuns(
     inventory.mutations.map((mutation) => [mutation.id, { ...mutation, kind: "source" }]),
   );
   const candidates = new Map(sourceCandidates);
+  const pendingCookieMutations = new Map<string, PendingWireCookie>();
   const hits = new Set<string>();
   const detections = new Map<string, Set<string>>();
   const exactJsonMutationIds = new Set<string>();
+  const exactStatusMutationIds = new Set<string>();
+  const exactHeaderMutationIds = new Set<string>();
+  const exactCookieMutationIds = new Set<string>();
   const registered = new Set<string>();
   const passed = new Set<string>();
   const pinnedTests = new Map<string, Set<string>>();
@@ -593,11 +660,16 @@ export function assuranceReportForRuns(
     }
     validated.errors.forEach(record);
     for (const [id, candidate] of validated.candidates) candidates.set(id, candidate);
+    for (const [id, pending] of validated.pendingCookieMutations)
+      pendingCookieMutations.set(id, pending);
     for (const name of validated.suite.registered) registered.add(name);
     if (!validated.suiteValid) continue;
 
     hasValidCampaign ||= !!validated.campaignValid;
     for (const id of validated.exactJsonMutationIds) exactJsonMutationIds.add(id);
+    for (const id of validated.exactStatusMutationIds) exactStatusMutationIds.add(id);
+    for (const id of validated.exactHeaderMutationIds) exactHeaderMutationIds.add(id);
+    for (const id of validated.exactCookieMutationIds) exactCookieMutationIds.add(id);
     for (const id of validated.hits) hits.add(id);
     for (const outcome of validated.suite.outcomes) {
       if (outcome.status !== "passed") continue;
@@ -617,6 +689,26 @@ export function assuranceReportForRuns(
         }
       }
       const proofs = outcome.pinnedTests;
+      if (outcome.adapterCallbacks && run.mode === "parity" && run.candidateBuiltByRun) {
+        const matched = adapterCallbackCases.filter(({ bindingHash }) => bindingHash);
+        if (
+          outcome.name !== adapterCallbackScenario ||
+          outcome.file !== adapterCallbackScenarioFile ||
+          outcome.adapterCallbacks.TS !== adapterCallbackReceipt ||
+          outcome.adapterCallbacks.Rust !== adapterCallbackReceipt ||
+          !matched.every(
+            ({ id, source, sourceSha256, snippetHash }) =>
+              sources.get(source)?.sha256 === sourceSha256 &&
+              surfaces.get(id)?.kind === "upstream-test" &&
+              surfaces.get(id)?.source === source &&
+              surfaces.get(id)?.snippetHash === snippetHash,
+          )
+        ) {
+          record(`${outcome.name}: invalid paired adapter callback receipt`);
+        } else {
+          for (const { id } of matched) pinnedTests.set(id, new Set([outcome.name]));
+        }
+      }
       if (!proofs || run.mode === "reference-only" || !run.candidateBuiltByRun) continue;
       const unique = new Set(proofs.map(({ id }) => id));
       const valid =
@@ -670,7 +762,12 @@ export function assuranceReportForRuns(
       hasValidCampaign = true;
       reference = { runId: shared.runId, receiptDigest: shared.receiptDigest };
       for (const [id, candidate] of shared.candidates) candidates.set(id, candidate);
+      for (const [id, pending] of shared.pendingCookieMutations)
+        pendingCookieMutations.set(id, pending);
       for (const id of shared.exactJsonMutationIds) exactJsonMutationIds.add(id);
+      for (const id of shared.exactStatusMutationIds) exactStatusMutationIds.add(id);
+      for (const id of shared.exactHeaderMutationIds) exactHeaderMutationIds.add(id);
+      for (const id of shared.exactCookieMutationIds) exactCookieMutationIds.add(id);
       for (const [id, names] of shared.detections) {
         const owners = detections.get(id) ?? new Set();
         for (const name of names) owners.add(name);
@@ -844,6 +941,7 @@ export function assuranceReportForRuns(
         ),
     )
     .map(([id]) => id);
+  unresolvedMutations.push(...pendingCookieMutations.keys());
   const pending = new Set([...unmapped, ...branches.missing, ...functions.missing]);
   const missingRoutes = Object.entries(routeGaps).flatMap(([plugin, routes]) =>
     routes.map((route) => ({ plugin, route })),
@@ -899,7 +997,11 @@ export function assuranceReportForRuns(
       provenContracts: contracts.filter((contract) => contract.status === "proven").length,
       mutationDetections: detections.size,
       exactJsonMutationDetections: exactJsonMutationIds.size,
+      exactStatusMutationDetections: exactStatusMutationIds.size,
+      exactHeaderMutationDetections: exactHeaderMutationIds.size,
+      exactCookieMutationDetections: exactCookieMutationIds.size,
       unresolvedMutations: unresolvedMutations.length,
+      pendingCookieMutations: pendingCookieMutations.size,
     },
     contracts,
     sdkExportMappings,
@@ -914,6 +1016,7 @@ export function assuranceReportForRuns(
     missingRoutes,
     unmapped,
     unresolvedMutations,
+    pendingCookieMutations: [...pendingCookieMutations].map(([id, target]) => ({ id, ...target })),
     exclusions: {
       packages: policy.excludedPackages,
       surfaces: policy.excludedSurfaces,

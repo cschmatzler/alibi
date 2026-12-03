@@ -36,20 +36,34 @@ export const pinnedTestSchema = z
   })
   .strict();
 export type PinnedTestEvidence = z.infer<typeof pinnedTestSchema>;
-const pinnedTestExecutions = new AsyncLocalStorage<PinnedTestEvidence[]>();
+type TestExecutions = { proofs: PinnedTestEvidence[]; adapterCallbacks?: string };
+const pinnedTestExecutions = new AsyncLocalStorage<TestExecutions>();
 
 export async function collectPinnedTests<T>(work: () => Promise<T>) {
   const proofs: PinnedTestEvidence[] = [];
-  const result = await pinnedTestExecutions.run(proofs, work);
+  const executions: TestExecutions = { proofs };
+  const result = await pinnedTestExecutions.run(executions, work);
   if (new Set(proofs.map(({ id }) => id)).size !== proofs.length) {
     throw new Error("A paired scenario recorded the same upstream test more than once");
   }
   proofs.sort((left, right) => left.id.localeCompare(right.id));
-  return { result, proofs: proofs.length ? proofs : undefined };
+  return {
+    result,
+    proofs: proofs.length ? proofs : undefined,
+    adapterCallbacks: executions.adapterCallbacks,
+  };
 }
 
 export function recordPinnedTest(proof: PinnedTestEvidence) {
-  pinnedTestExecutions.getStore()?.push(proof);
+  pinnedTestExecutions.getStore()?.proofs.push(proof);
+}
+
+export function recordAdapterCallbacks(receipt: string) {
+  const executions = pinnedTestExecutions.getStore();
+  if (!executions || executions.adapterCallbacks !== undefined) {
+    throw new Error("Adapter callback receipt needs one paired scenario phase");
+  }
+  executions.adapterCallbacks = receipt;
 }
 
 /** Preserve the first failure in a stateful replay and retain later diagnostics. */
@@ -75,6 +89,7 @@ export type ScenarioOutcome = {
   phase?: "TS" | "Rust";
   reproduction?: unknown;
   pinnedTests?: PinnedTestEvidence[];
+  adapterCallbacks?: { TS: string; Rust: string };
   sdkExport?: SdkExportReceipt;
   coverage: Partial<Record<"TS" | "Rust", ScenarioCoverage>>;
 };

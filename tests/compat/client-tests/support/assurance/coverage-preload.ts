@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { registerHooks } from "node:module";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import type { FileCoverageData } from "istanbul-lib-coverage";
 
+import type { AdapterCallbackInsertion } from "../../../reference-server/fixtures/adapter-callbacks.ts";
 import { collectCliExit, setCliRunner } from "../../../reference-server/fixtures/cli-runner.ts";
 import { serveFixture, setRequestScope } from "../../../reference-server/http.ts";
 import {
@@ -95,6 +97,7 @@ async function loadMutation(path: string) {
 
 const runtime = globalThis as typeof globalThis & {
   __compatCoverage?: Record<string, FileCoverageData>;
+  __compatAdapterCallbackInsertions?: (path: string, text: string) => AdapterCallbackInsertion[];
 };
 
 const scope = new CoverageScope(vitestWorker);
@@ -155,13 +158,18 @@ const sourceFilter = new RegExp(
 
 function instrumentSource(text: string, id: string, sourcePath: string, mutated: boolean): string {
   const probes = mutated ? [] : (controlProbes.get(id) ?? []);
-  const mapPath = probes.some(({ probe }) => probe.kind === "chain-nullable")
-    ? sourcePath
-    : undefined;
+  const insertions = runtime.__compatAdapterCallbackInsertions?.(sourcePath, text);
+  const mapPath =
+    insertions?.length || probes.some(({ probe }) => probe.kind === "chain-nullable")
+      ? sourcePath
+      : undefined;
 
   // Only transformed code is shared. Runs keep independent process state and receipts.
   // Source integrity and the exact mutated or pristine input determine the cache key.
-  const path = join(instrumentCache, `${digest(JSON.stringify([id, digest(text), mapPath]))}.txt`);
+  const path = join(
+    instrumentCache,
+    `${digest(JSON.stringify([id, digest(text), mapPath, insertions]))}.txt`,
+  );
   try {
     const saved = readFileSync(path, "utf8");
     const checksum = saved.slice(0, 64);
@@ -171,7 +179,7 @@ function instrumentSource(text: string, id: string, sourcePath: string, mutated:
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
-  const output = compileControlFlowCoverage(text, probes, id, sourcePath);
+  const output = compileControlFlowCoverage(text, probes, id, sourcePath, insertions);
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
   writeFileSync(temporary, `${digest(output)}\n${output}`, { mode: 0o600 });
   renameSync(temporary, path);
@@ -344,48 +352,53 @@ async function startBridge(path: string) {
     if (!scope.accepts()) return collectCliExit(execute(process.execPath, args, options));
     const receiptToken = crypto.randomUUID();
     const probe = options.vitestReceiptDirectory;
-    const receiptPath = join(probe ?? options.cwd, `coverage-${receiptToken}.json`);
+    // Keep assurance metadata out of the project whose files the CLI fixture observes.
+    const receiptPath = join(probe ?? dirname(path), `coverage-${receiptToken}.json`);
     const preload = `--import=${fileURLToPath(import.meta.url)}`;
     const command = probe
       ? [...args, `--execArgv=${preload}`]
       : [preload, fileURLToPath(new URL("./cli-program.ts", import.meta.url)), ...args];
-    const result = await collectCliExit(
-      execute(process.execPath, command, {
-        ...options,
-        timeout: 25_000,
-        env: {
-          ...options.env,
-          COMPAT_ASSURANCE_RUN_ID: runId,
-          COMPAT_ASSURANCE_INVENTORY: inventoryPath,
-          COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: mutationPath,
-          COMPAT_ASSURANCE_MUTATION_COUNTERS_ONLY: mutationCountersOnly ? "1" : undefined,
-          COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
-          COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
-          COMPAT_ASSURANCE_VITEST_WORKER: probe ? "1" : undefined,
-        },
-      }),
-    );
-    const observation = coverageSchema.parse(await readJSON(receiptPath));
-    if (
-      observation.runId !== runId ||
-      observation.version !== upstreamPin.version ||
-      observation.inventoryDigest !== inventory.digest ||
-      observation.scenario !== receiptToken ||
-      observation.mutation !== (mutation?.id ?? null) ||
-      Boolean(observation.mutationCountersOnly) !== mutationCountersOnly ||
-      !observation.loaded.length ||
-      observation.loaded.some((id) => !expected.has(id))
-    ) {
-      throw new Error("Subprocess coverage has mismatched provenance");
-    }
-    if (scope.accepts()) {
-      for (const source of observation.loaded) loaded.add(source);
-      for (const [id, count] of Object.entries(observation.hits)) {
-        programHits[id] = (programHits[id] ?? 0) + count;
+    try {
+      const result = await collectCliExit(
+        execute(process.execPath, command, {
+          ...options,
+          timeout: 25_000,
+          env: {
+            ...options.env,
+            COMPAT_ASSURANCE_RUN_ID: runId,
+            COMPAT_ASSURANCE_INVENTORY: inventoryPath,
+            COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: mutationPath,
+            COMPAT_ASSURANCE_MUTATION_COUNTERS_ONLY: mutationCountersOnly ? "1" : undefined,
+            COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
+            COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
+            COMPAT_ASSURANCE_VITEST_WORKER: probe ? "1" : undefined,
+          },
+        }),
+      );
+      const observation = coverageSchema.parse(await readJSON(receiptPath));
+      if (
+        observation.runId !== runId ||
+        observation.version !== upstreamPin.version ||
+        observation.inventoryDigest !== inventory.digest ||
+        observation.scenario !== receiptToken ||
+        observation.mutation !== (mutation?.id ?? null) ||
+        Boolean(observation.mutationCountersOnly) !== mutationCountersOnly ||
+        !observation.loaded.length ||
+        observation.loaded.some((id) => !expected.has(id))
+      ) {
+        throw new Error("Subprocess coverage has mismatched provenance");
       }
-      mutationHits += observation.mutationHits;
+      if (scope.accepts()) {
+        for (const source of observation.loaded) loaded.add(source);
+        for (const [id, count] of Object.entries(observation.hits)) {
+          programHits[id] = (programHits[id] ?? 0) + count;
+        }
+        mutationHits += observation.mutationHits;
+      }
+      return result;
+    } finally {
+      if (!probe) await rm(receiptPath, { force: true });
     }
-    return result;
   });
 
   const bridge = await serveFixture({

@@ -1,0 +1,761 @@
+{
+  "getConfig > resolves a --config path without an extension": {
+    "files": [
+      [
+        "auth.ts",
+        "import { betterAuth } from \"better-auth\";\nexport const auth = betterAuth({});\n"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "auth"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "getConfig > should resolve resolver type alias": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\t\t\t\n\t\t\t import {db} from \"@server/db/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "server/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\t\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.json",
+        "{\n              \"compilerOptions\": {\n                /* Path Aliases */\n                \"paths\": {\n                  \"@server/*\": [\"./server/*\"]\n                }\n              }\n\t\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth",
+          "server/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve direct alias": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\t\t\t\n\t\t\t import {db} from \"prismaDbClient\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "server/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\t\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.json",
+        "{\n              \"compilerOptions\": {\n                /* Path Aliases */\n                \"paths\": {\n                  \"prismaDbClient\": [\"./server/db/db\"]\n                }\n              }\n\t\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth",
+          "server/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve resolver type alias with relative path": {
+    "files": [
+      [
+        "test/server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\t\t\t\n\t\t\t import {db} from \"@server/db/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "test/server/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\t\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.json",
+        "{\n              \"compilerOptions\": {\n                /* Path Aliases */\n                \"baseUrl\": \"./test\",\n                \"paths\": {\n                  \"@server/*\": [\"./server/*\"]\n                }\n              }\n\t\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "test/server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "test/server/auth",
+          "test/server/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve direct alias with relative path": {
+    "files": [
+      [
+        "test/server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\t\t\t\n\t\t\t import {db} from \"prismaDbClient\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "test/server/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\t\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.json",
+        "{\n              \"compilerOptions\": {\n                /* Path Aliases */\n                \"baseUrl\": \"./test\",\n                \"paths\": {\n                  \"prismaDbClient\": [\"./server/db/db\"]\n                }\n              }\n\t\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "test/server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "test/server/auth",
+          "test/server/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve with relative import": {
+    "files": [
+      [
+        "test/server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\t\t\t\n\t\t\t import {db} from \"../db/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "test/server/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\t\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.json",
+        "{\n              \"compilerOptions\": {\n                /* Path Aliases */\n                \"baseUrl\": \"./test\",\n                \"paths\": {\n                  \"prismaDbClient\": [\"./server/db/db\"]\n                }\n              }\n\t\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "test/server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "test/server/auth",
+          "test/server/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve js config": {
+    "files": [
+      [
+        "server/auth/auth.js",
+        "import  { betterAuth } from \"better-auth\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.js"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth",
+          "server/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > should handle missing referenced tsconfig files gracefully": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@server/*\": [\"./server/*\"]\n\t\t\t\t\t}\n\t\t\t\t},\n\t\t\t\t\"references\": [\n\t\t\t\t\t{ \"path\": \"./non-existent\" }\n\t\t\t\t]\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth"
+        ]
+      }
+    ]
+  },
+  "getConfig > should handle circular references in tsconfig files": {
+    "files": [
+      [
+        "app/tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@app/*\": [\"./src/*\"]\n\t\t\t\t\t}\n\t\t\t\t},\n\t\t\t\t\"references\": [\n\t\t\t\t\t{ \"path\": \"..\" }\n\t\t\t\t]\n\t\t\t}"
+      ],
+      [
+        "server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@root/*\": [\"./server/*\"]\n\t\t\t\t\t}\n\t\t\t\t},\n\t\t\t\t\"references\": [\n\t\t\t\t\t{ \"path\": \"./app\" }\n\t\t\t\t]\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "app",
+          "server/auth"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve direct tsconfig file references": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\t\t\t\n\t\t\t import {db} from \"@shared/db/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "shared/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\t\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.app.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@app/*\": [\"./server/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"references\": [\n\t\t\t\t\t{ \"path\": \"./tsconfig.app.json\" },\n\t\t\t\t\t{ \"path\": \"./tsconfig.shared.json\" }\n\t\t\t\t]\n\t\t\t}"
+      ],
+      [
+        "tsconfig.shared.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@shared/*\": [\"./shared/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth",
+          "shared/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > should handle mixed directory and file references": {
+    "files": [
+      [
+        "apps/web/server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "apps/web/tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@web/*\": [\"./server/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ],
+      [
+        "packages/utils/index.ts",
+        "export const utils = {}"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"references\": [\n\t\t\t\t\t{ \"path\": \"./apps/web\" },\n\t\t\t\t\t{ \"path\": \"./tsconfig.utils.json\" }\n\t\t\t\t]\n\t\t\t}"
+      ],
+      [
+        "tsconfig.utils.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@utils/*\": [\"./packages/utils/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "apps/web/server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "apps/web/server/auth",
+          "packages/utils"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve SvelteKit $lib/server imports correctly": {
+    "files": [
+      [
+        ".svelte-kit/tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"$lib\": [\"../src/lib\"],\n\t\t\t\t\t\t\"$lib/*\": [\"../src/lib/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ],
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\t\t\t import { db } from \"$lib/server/database\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "src/lib/server/database.ts",
+        "export const db = {\n\t\t\t\t// Mock database client\n\t\t\t\tconnect: () => console.log('Connected to database')\n\t\t\t};"
+      ],
+      [
+        "tsconfig.json",
+        "{ \"extends\": \"./.svelte-kit/tsconfig.json\" }"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          ".svelte-kit",
+          "src",
+          "src/lib/server"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve export default with inline betterAuth call": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\t export default betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t},\n\t\t\t\t\ttrustedOrigins: [\"http://localhost:3000\"]\n\t\t\t });"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve export default { auth }": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\t const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t},\n\t\t\t\t\ttrustedOrigins: [\"http://localhost:3000\"]\n\t\t\t });\n\n\t\t\t export default { auth };"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve named + default exports of the same auth instance via auto-detect": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\ttrustedOrigins: [\"http://localhost:3000\"]\n\t\t\t });\n\n\t\t\t export default auth;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth"
+        ]
+      }
+    ]
+  },
+  "getConfig > should load configs importing cloudflare workers": {
+    "files": [
+      [
+        "auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\t\t\t import { env } from \"cloudflare:workers\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: !!env.FLAG,\n\t\t\t\t\t},\n\t\t\t });"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {}\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "auth.ts"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "getConfig > should load configs importing cloudflare class and proxy exports": {
+    "files": [
+      [
+        "auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\t\t\t import {\n\t\t\t\t WorkerEntrypoint,\n\t\t\t\t WorkflowEntrypoint,\n\t\t\t\t env,\n\t\t\t } from \"cloudflare:workers\";\n\n\t\t\t class AuthService extends WorkerEntrypoint {}\n\t\t\t class AuthWorkflow extends WorkflowEntrypoint {}\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tappName:\n\t\t\t\t\t\tnew AuthService({}, {}) instanceof WorkerEntrypoint &&\n\t\t\t\t\t\tnew AuthWorkflow({}, {}) instanceof WorkflowEntrypoint\n\t\t\t\t\t\t\t? \"ok\"\n\t\t\t\t\t\t\t: \"bad\",\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: !!env.FLAG,\n\t\t\t\t\t},\n\t\t\t });"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {}\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "auth.ts"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "getConfig > should resolve path aliases from extended tsconfig": {
+    "files": [
+      [
+        "src/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\n\t\t\t import {db} from \"@src/db/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "src/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.base.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@src/*\": [\"./src/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"extends\": \"./tsconfig.base.json\"\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/auth",
+          "src/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve path aliases from chained extends": {
+    "files": [
+      [
+        "src/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\n\t\t\t import {db} from \"@server/db/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "src/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.base.json",
+        "{\n\t\t\t\t\"extends\": \"./tsconfig.root.json\"\n\t\t\t}"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"extends\": \"./tsconfig.base.json\"\n\t\t\t}"
+      ],
+      [
+        "tsconfig.root.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@server/*\": [\"./src/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/auth",
+          "src/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > should resolve extended tsconfig paths relative to the extended file's directory": {
+    "files": [
+      [
+        "app/.svelte-kit/tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"$lib\": [\"../src/lib\"],\n\t\t\t\t\t\t\"$lib/*\": [\"../src/lib/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ],
+      [
+        "app/src/auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\t\t\t import { db } from \"$lib/server/database\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t},\n\t\t\t\t\tappName: db,\n\t\t\t })"
+      ],
+      [
+        "app/src/lib/server/database.ts",
+        "export const db = \"correct-db\";"
+      ],
+      [
+        "app/tsconfig.json",
+        "{\n\t\t\t\t\"extends\": \"./.svelte-kit/tsconfig.json\"\n\t\t\t}"
+      ],
+      [
+        "src/lib/server/database.ts",
+        "throw new Error(\"wrong path resolved: $lib should not point here\");"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directory": "app",
+        "directories": [
+          "app/.svelte-kit",
+          "app/src",
+          "app/src/lib/server",
+          "src/lib/server"
+        ]
+      }
+    ]
+  },
+  "getConfig > should let child paths override parent paths from extends": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\n\t\t\t import {db} from \"@server/db/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "server/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.base.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@server/*\": [\"./old/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"extends\": \"./tsconfig.base.json\",\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@server/*\": [\"./server/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "old/db",
+          "server/auth",
+          "server/db"
+        ]
+      }
+    ]
+  },
+  "getConfig > names a --config file that does not exist": {
+    "files": [],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "auht.ts"
+        ],
+        "withoutClipboard": false,
+        "command": "generate"
+      }
+    ]
+  },
+  "getConfig > shows where the config threw without the CLI stack": {
+    "files": [
+      [
+        "auth.ts",
+        "throw new Error(\"DATABASE_URL is not set\");\n"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "auth.ts"
+        ],
+        "withoutClipboard": false,
+        "command": "generate"
+      }
+    ]
+  },
+  "getConfig > should error with invalid alias": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\t\t\t\n\t\t\t import {db} from \"@server/db/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "server/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\t\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.json",
+        "{\n              \"compilerOptions\": {\n                /* Path Aliases */\n                \"paths\": {\n                  \"@server/*\": [\"./PathIsInvalid/*\"]\n                }\n              }\n\t\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth",
+          "server/db"
+        ],
+        "command": "generate"
+      }
+    ]
+  },
+  "getConfig > should not silently stub an unrelated missing relative import": {
+    "files": [
+      [
+        "convex/betterAuth/auth.ts",
+        "import unrelated from \"./does-not-exist\";\n\n\t\t\t export const options = {\n\t\t\t\t\tappName: \"ok\",\n\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t };\n\n\t\t\t export const __unrelated = unrelated;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "convex/betterAuth/auth.ts",
+          "--output",
+          "convex/betterAuth/schema.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "convex/betterAuth"
+        ],
+        "command": "generate",
+        "observeFiles": [
+          "convex/betterAuth/does-not-exist.ts",
+          "convex/betterAuth/schema.ts"
+        ]
+      }
+    ]
+  },
+  "getConfig > should not stub a missing bare package import even if its specifier matches the output basename": {
+    "files": [
+      [
+        "convex/betterAuth/auth.ts",
+        "import schema from \"schema\";\n\n\t\t\t export const options = {\n\t\t\t\t\tappName: \"ok\",\n\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t };\n\n\t\t\t export const __schema = schema;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "convex/betterAuth/auth.ts",
+          "--output",
+          "convex/betterAuth/schema.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "convex/betterAuth"
+        ],
+        "command": "generate",
+        "observeFiles": [
+          "convex/betterAuth/schema.ts"
+        ]
+      }
+    ]
+  },
+  "getConfig > should remove the placeholder file it created if the retry fails for an unrelated reason": {
+    "files": [
+      [
+        "convex/betterAuth/auth.ts",
+        "import schema from \"./schema\";\n\t\t\t import other from \"./does-not-exist-either\";\n\n\t\t\t export const options = {\n\t\t\t\t\tappName: \"ok\",\n\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t };\n\n\t\t\t export const __schema = schema;\n\t\t\t export const __other = other;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "convex/betterAuth/auth.ts",
+          "--output",
+          "convex/betterAuth/schema.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "convex/betterAuth"
+        ],
+        "command": "generate",
+        "observeFiles": [
+          "convex/betterAuth/schema.ts"
+        ]
+      }
+    ]
+  }
+}

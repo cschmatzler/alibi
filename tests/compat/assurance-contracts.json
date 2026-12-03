@@ -264,6 +264,39 @@
       "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:29344:29384"]
     },
     {
+      "id": "api-key-installed-disable-key-hashing",
+      "claim": "When key hashing is disabled, creation stores the issued key verbatim and verification looks it up verbatim. With hashing enabled, creation stores the key digest and verification still accepts the issued key.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:1054:1094:ApiKeyConfigurationOptions.disableKeyHashing" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:5485:5525:ApiKeyConfigurationOptions.disableKeyHashing" }
+      ],
+      "scenarios": ["api-key UTF16 starting characters preserve actual SQLite TEXT bytes across public reads updates and verification"],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:30001:30023",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:60928:60956"
+      ]
+    },
+    {
+      "id": "api-key-installed-custom-getter",
+      "claim": "The configured API-key getter receives the session request context. The key it returns selects the owner session and decrements that key's remaining uses once.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:1159:1244:ApiKeyConfigurationOptions.customAPIKeyGetter" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:5594:5673:ApiKeyConfigurationOptions.customAPIKeyGetter" }
+      ],
+      "scenarios": ["api-key application callback errors preserve real request inputs and each explicit implicit and HTTP catch boundary"],
+      "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:83285:83310"]
+    },
+    {
+      "id": "api-key-installed-custom-validator",
+      "claim": "Verification with an explicit configuration invokes that configuration's API-key validator with the issued key and the actual request context. The accepting callback lets verification succeed with and without a request.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:1302:1437:ApiKeyConfigurationOptions.customAPIKeyValidator" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:5735:5862:ApiKeyConfigurationOptions.customAPIKeyValidator" }
+      ],
+      "scenarios": ["api-key application callback errors preserve real request inputs and each explicit implicit and HTTP catch boundary"],
+      "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:72419:72474"]
+    },
+    {
       "id": "stripe-user-customer-signup",
       "claim": "Signup protects customer metadata, reuses a customer only for a verified email with matching ownership, and checks later list pages when search returns no data field. It runs user update hooks before the ready callback. A rejected update prevents linking and notification, and a rejected ready callback leaves the link durable.",
       "upstream": [

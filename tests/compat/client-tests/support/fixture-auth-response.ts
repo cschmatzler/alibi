@@ -140,6 +140,28 @@ export function exactFixtureSignup(ctx: Context, email: string, shape: Shape) {
   };
 }
 
+export async function exactFixtureEmailSignIn(ctx: Context, email: string, shape: Shape) {
+  const identity = { email: email.toLowerCase() };
+  const previous = new Set(
+    (await stateByEmail(ctx, identity.email)).sessions.map(({ token }) => token),
+  );
+  return {
+    hookOptions: { cloneResponse: false },
+    async onResponse({ response }: { response: Response }) {
+      expect(response.status).toBe(200);
+      const state = await stateByEmail(ctx, identity.email);
+      expect(state.user, "committed fixture sign-in user").not.toBeNull();
+      const issued = state.sessions.filter(({ token }) => !previous.has(token));
+      expect(issued, "one newly committed sign-in session").toHaveLength(1);
+      await assertModel(response, {
+        redirect: false,
+        token: issued[0]!.token,
+        user: await publicUser(ctx, identity, state.user!, shape),
+      });
+    },
+  };
+}
+
 async function sessionModel(
   ctx: Context,
   identities: ReadonlyMap<string, Identity>,

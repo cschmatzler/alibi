@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 
 import { Cookie, CookieJar } from "tough-cookie";
 
-import { mutateTransport } from "./assurance/wire";
+import { rememberTracedTransport } from "./assurance/exact-transport";
+import { mutateTransport, type WireRequestTarget } from "./assurance/wire";
 import { exactHttpFetch } from "./exact-http";
 import { jsonShape } from "./normalize";
 import { oauthProtocolQuotaSeconds } from "./oauth-protocol-quota";
+import { projectResponseCookies } from "./response-cookies";
 import { requestWindow, type RequestWindow } from "./trace-window";
 export { requestWindow, type RequestWindow } from "./trace-window";
 
@@ -67,31 +69,6 @@ function errorBody(status: number, text: string): unknown {
   } catch {
     return text;
   }
-}
-
-function responseCookies(response: Response) {
-  const result: Record<string, unknown> = {};
-  for (const raw of response.headers.getSetCookie()) {
-    const cookie = Cookie.parse(raw);
-    if (!cookie) {
-      throw new Error("Unparseable Set-Cookie header");
-    }
-    // Last Set-Cookie for an identical scope wins, just as it does in the jar.
-    result[`${cookie.key};${cookie.domain ?? ""};${cookie.path ?? "/"}`] = {
-      path: cookie.path ?? null,
-      domain: cookie.domain ?? null,
-      httpOnly: cookie.httpOnly,
-      secure: cookie.secure,
-      sameSite: cookie.sameSite ?? null,
-      maxAge: cookie.maxAge ?? null,
-      // RFC 6265: Max-Age takes precedence over Expires.
-      expiresAt:
-        cookie.maxAge === undefined && cookie.expires instanceof Date
-          ? cookie.expires.toISOString()
-          : null,
-    };
-  }
-  return result;
 }
 
 function sessionReceipt(request: Headers, response: Headers) {
@@ -205,7 +182,20 @@ export function createTracingFetch(
       const startedAt = Date.now();
       const transport =
         headers.has("host") || headers.has("sec-fetch-mode") ? exactHttpFetch : fetch;
-      const response = await mutateTransport(outbound, await transport(outbound));
+      const observedResponse = await transport(outbound);
+      let transportTarget: WireRequestTarget | undefined;
+      const response = await mutateTransport(
+        outbound,
+        observedResponse,
+        url.origin === origin.origin &&
+          (process.env.COMPAT_ASSURANCE_EXACT_STATUS === "1" ||
+            process.env.COMPAT_ASSURANCE_EXACT_HEADERS === "1" ||
+            process.env.COMPAT_ASSURANCE_EXACT_COOKIES === "1")
+          ? (target) => {
+              transportTarget = target;
+            }
+          : undefined,
+      );
 
       if (credentials) {
         for (const cookie of response.headers.getSetCookie()) {
@@ -518,7 +508,7 @@ export function createTracingFetch(
         requestBodyShape: bodyShape(requestText),
         responseStatus: response.status,
         responseHeaders: selectedHeaders,
-        responseCookies: responseCookies(response),
+        responseCookies: projectResponseCookies(response.headers.getSetCookie()),
         responseBodyShape: bodyShape(responseText),
         ...(url.pathname === "/__test/server-api/bearer" ||
         isApplicationKeyVerification ||
@@ -556,6 +546,14 @@ export function createTracingFetch(
         entry.responseErrorBody = rejected;
       }
 
+      if (transportTarget && response === observedResponse) {
+        await rememberTracedTransport(
+          entry,
+          { ...transportTarget, actor, dispatch: order, redirectHop: redirects },
+          response,
+          responseText,
+        );
+      }
       traceOrder.set(entry, order);
       const position = traces.findIndex((previous) => (traceOrder.get(previous) ?? -1) > order);
       traces.splice(position < 0 ? traces.length : position, 0, entry);

@@ -8,21 +8,47 @@ import { assuranceEvent, assurancePhase } from "./evidence";
 import { rememberExactJsonResponse } from "./exact-json";
 import { mutateJsonBody } from "./json-wire";
 
-type WireTarget = {
+export type WireRequestTarget = {
   method: string;
   route: string;
-  operator: string;
-  pointer: string[];
-  scenario: string;
   occurrence?: string;
 };
 
-function wireMutationId({ method, route, operator, pointer, scenario, occurrence }: WireTarget) {
+type WireTarget = WireRequestTarget & {
+  operator: string;
+  pointer: string[];
+  scenario: string;
+};
+
+export function wireMutationId({
+  method,
+  route,
+  operator,
+  pointer,
+  scenario,
+  occurrence,
+}: WireTarget) {
   const identity = occurrence
     ? [method, route, operator, pointer, scenario, occurrence]
     : [method, route, operator, pointer];
   return `wire:${digest(JSON.stringify(identity)).slice(0, 24)}`;
 }
+
+export const wireOccurrenceSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
+export const cookieRemovalOperators = ["drop-cookie", "drop-http-only"] as const;
+type CookieRemovalOperator = (typeof cookieRemovalOperators)[number];
+
+export const pendingWireCookieSchema = z
+  .object({
+    method: z.string().regex(/^[A-Z]+$/),
+    route: z.string().regex(/^\/(?:__test\/profiles\/[a-z0-9-]+\/)?api\/auth\/[^?#]+$/),
+    scenario: z.string().min(1),
+    occurrence: wireOccurrenceSchema.optional(),
+    operator: z.enum(cookieRemovalOperators),
+    ordinal: z.int().positive(),
+  })
+  .strict();
+export type PendingWireCookie = z.infer<typeof pendingWireCookieSchema>;
 
 export const wireMutationSchema = z
   .object({
@@ -40,15 +66,18 @@ export const wireMutationSchema = z
     ]),
     pointer: z.array(z.string()),
     scenario: z.string(),
-    occurrence: z
-      .string()
-      .regex(/^[a-z][a-z0-9-]*$/)
-      .optional(),
+    occurrence: wireOccurrenceSchema.optional(),
   })
   .strict()
   .refine(
     (value) => value.id === wireMutationId(value),
     "Wire mutation identity does not match its target",
+  )
+  .refine(
+    ({ operator, pointer }) =>
+      (operator !== "drop-cookie" && operator !== "drop-http-only") ||
+      (pointer.length === 1 && isNamedWireCookie(pointer[0]!)),
+    "Cookie replay requires a stable cookie name",
   );
 
 export type WireMutation = z.infer<typeof wireMutationSchema>;
@@ -60,6 +89,24 @@ const configured = configuredPath
   : undefined;
 
 const discovered = new Set<string>();
+const redactedCookieFingerprints = new Map<string, Set<string>>();
+
+function discoverPendingCookie(target: Omit<PendingWireCookie, "ordinal">, name: string) {
+  const key = JSON.stringify([
+    target.method,
+    target.route,
+    target.scenario,
+    target.occurrence,
+    target.operator,
+  ]);
+  const fingerprint = digest(name);
+  const names = redactedCookieFingerprints.get(key) ?? new Set<string>();
+  if (names.has(fingerprint)) return;
+  names.add(fingerprint);
+  redactedCookieFingerprints.set(key, names);
+  // Ordinals preserve the count without recording an identifier derived from the name.
+  assuranceEvent({ event: "wire-pending-cookie", target: { ...target, ordinal: names.size } });
+}
 
 const boundRequests = new AsyncLocalStorage<{
   actual: string;
@@ -136,8 +183,11 @@ const transportHeaders = new Set([
   "set-cookie",
 ]);
 
-/** Discover mutation targets from actual oracle responses, never from assertions. */
-export async function mutateTransport(request: Request, response: Response): Promise<Response> {
+export function isApplicationWireHeader(name: string): boolean {
+  return /^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(name) && !transportHeaders.has(name);
+}
+
+function resolveWireRequest(request: Request): WireRequestTarget | undefined {
   const phase = assurancePhase();
   const binding = boundRequests.getStore();
   if (binding) {
@@ -160,12 +210,26 @@ export async function mutateTransport(request: Request, response: Response): Pro
         concretePath: new URL(request.url).pathname,
       });
     }
+    return { method: binding.method, route: binding.route, occurrence: binding.occurrence };
   }
-  const route = binding?.route ?? routeFor(request);
-  const occurrence = binding?.occurrence;
-  if (route) rememberExactJsonResponse(response, request.method, route, occurrence);
+  const route = routeFor(request);
+  if (route) return { method: request.method, route };
+}
 
-  if (!phase || !route || (!configured && process.env.COMPAT_ASSURANCE_DISCOVER_WIRE !== "1")) {
+/** Discover mutation targets from actual oracle responses, never from assertions. */
+export async function mutateTransport(
+  request: Request,
+  response: Response,
+  observeTarget?: (target: WireRequestTarget) => void,
+): Promise<Response> {
+  const target = resolveWireRequest(request);
+  if (!target) return response;
+  const { method, route, occurrence } = target;
+  observeTarget?.(target);
+  rememberExactJsonResponse(response, method, route, occurrence);
+
+  const phase = assurancePhase();
+  if (!phase || (!configured && process.env.COMPAT_ASSURANCE_DISCOVER_WIRE !== "1")) {
     return response;
   }
 
@@ -174,12 +238,23 @@ export async function mutateTransport(request: Request, response: Response): Pro
     configured &&
     phase.label === "Rust" &&
     configured.route === route &&
-    configured.method === request.method &&
+    configured.method === method &&
     configured.occurrence === occurrence &&
     (!occurrence || configured.scenario === phase.name);
 
   if (!isDiscovery && !active) {
     return response;
+  }
+
+  if (active && configured.operator === "drop-header") {
+    const name = configured.pointer[0]!;
+    const replacement = await responseWithoutHeader(response, name);
+    recordWireMutation(
+      configured,
+      phase.name,
+      response.headers.has(name) && !replacement.headers.has(name),
+    );
+    return replacement;
   }
 
   const text = await response.clone().text();
@@ -193,16 +268,9 @@ export async function mutateTransport(request: Request, response: Response): Pro
     json = false;
   }
 
-  function discover(operator: WireMutation["operator"], pointer: string[]) {
-    const target = {
-      route: route!,
-      method: request.method,
-      operator,
-      pointer,
-      scenario: phase!.name,
-      ...(occurrence && { occurrence }),
-    };
-    const id = wireMutationId(target);
+  const discover = (operator: WireMutation["operator"], pointer: string[]) => {
+    const mutation = { ...target, operator, pointer, scenario: phase.name };
+    const id = wireMutationId(mutation);
 
     if (discovered.has(id)) {
       return;
@@ -210,27 +278,33 @@ export async function mutateTransport(request: Request, response: Response): Pro
 
     discovered.add(id);
     const candidate: WireMutation = {
-      ...target,
+      ...mutation,
       id,
       kind: "wire",
     };
     assuranceEvent({ event: "wire-candidate", candidate });
-  }
+  };
 
   if (isDiscovery) {
     discover("change-status", []);
 
     for (const name of response.headers.keys()) {
-      if (!transportHeaders.has(name)) {
+      if (isApplicationWireHeader(name)) {
         discover("drop-header", [name]);
       }
     }
 
     for (const raw of response.headers.getSetCookie()) {
       const name = raw.split("=", 1)[0]!;
-      discover("drop-cookie", [name]);
-      if (/;\s*httponly(?:;|$)/i.test(raw)) {
-        discover("drop-http-only", [name]);
+      const operators = /;\s*httponly(?:;|$)/i.test(raw)
+        ? cookieRemovalOperators
+        : (["drop-cookie"] as const);
+      for (const operator of operators) {
+        if (isNamedWireCookie(name)) {
+          discover(operator, [name]);
+        } else {
+          discoverPendingCookie({ ...target, scenario: phase.name, operator }, name);
+        }
       }
     }
 
@@ -264,26 +338,8 @@ export async function mutateTransport(request: Request, response: Response): Pro
   if (configured.operator === "change-status") {
     status = response.status === 200 ? 400 : 200;
     changed = true;
-  } else if (configured.operator === "drop-header") {
-    changed = headers.has(configured.pointer[0]!);
-    headers.delete(configured.pointer[0]!);
   } else if (configured.operator === "drop-cookie" || configured.operator === "drop-http-only") {
-    const cookies = headers.getSetCookie();
-    headers.delete("set-cookie");
-    for (const cookie of cookies) {
-      if (cookie.startsWith(`${configured.pointer[0]}=`)) {
-        if (configured.operator === "drop-cookie") {
-          changed = true;
-          continue;
-        }
-
-        const next = cookie.replace(/;\s*httponly(?=;|$)/gi, "");
-        changed ||= next !== cookie;
-        headers.append("set-cookie", next);
-      } else {
-        headers.append("set-cookie", cookie);
-      }
-    }
+    changed = mutateCookies(headers, configured.operator, configured.pointer[0]!);
   } else if (!json && configured.operator === "change-value" && configured.pointer.length === 0) {
     output = `${text}__assurance_mutation`;
     changed = true;
@@ -301,22 +357,86 @@ export async function mutateTransport(request: Request, response: Response): Pro
     }
   }
 
-  assuranceEvent({
-    event: "wire-receipt",
-    id: configured.id,
-    scenario: phase.name,
-    route,
-    operator: configured.operator,
-    pointer: configured.pointer,
-    changed,
-  });
+  recordWireMutation(configured, phase.name, changed);
 
   if (!changed) {
     return response;
   }
 
-  headers.delete("content-length");
-  headers.delete("transfer-encoding");
+  return reconstructResponse(response, headers, status, output);
+}
+
+function recordWireMutation(target: WireMutation, scenario: string, changed: boolean) {
+  assuranceEvent({
+    event: "wire-receipt",
+    id: target.id,
+    scenario,
+    route: target.route,
+    operator: target.operator,
+    pointer: target.pointer,
+    changed,
+  });
+}
+
+export function isNamedWireCookie(name: string): boolean {
+  // Multi-session names embed the issued credential after the marker.
+  return /^[a-z0-9!#$%&'*+.^_`|~-]+$/i.test(name) && !name.includes("_multi-");
+}
+
+function mutateCookies(headers: Headers, operator: CookieRemovalOperator, name: string) {
+  let changed = false;
+  const cookies = headers.getSetCookie();
+  headers.delete("set-cookie");
+  for (const cookie of cookies) {
+    if (cookie.startsWith(`${name}=`)) {
+      if (operator === "drop-cookie") {
+        changed = true;
+        continue;
+      }
+
+      const next = cookie.replace(/;\s*httponly(?=;|$)/gi, "");
+      changed ||= next !== cookie;
+      headers.append("set-cookie", next);
+    } else {
+      headers.append("set-cookie", cookie);
+    }
+  }
+  return changed;
+}
+
+/** Apply exactly the replayed removal to one pristine response without logging it. */
+export function cookiesAfterRemoval(
+  response: Response,
+  body: string,
+  operator: CookieRemovalOperator,
+  name: string,
+): string[] | undefined {
+  const headers = new Headers(response.headers);
+  if (!mutateCookies(headers, operator, name)) return;
+  return reconstructResponse(response, headers, response.status, body).headers.getSetCookie();
+}
+
+/** Remove a header without decoding the Fetch body or inferring a new media type. */
+export async function responseWithoutHeader(response: Response, name: string): Promise<Response> {
+  if (!response.headers.has(name)) return response;
+  const headers = new Headers(response.headers);
+  headers.delete(name);
+  const bytes =
+    response.body === null ? null : new Uint8Array(await response.clone().arrayBuffer());
+  return reconstructResponse(response, headers, response.status, bytes, { preserveFraming: true });
+}
+
+function reconstructResponse(
+  response: Response,
+  headers: Headers,
+  status: number,
+  output: BodyInit | null,
+  { preserveFraming = false } = {},
+): Response {
+  if (!preserveFraming) {
+    headers.delete("content-length");
+    headers.delete("transfer-encoding");
+  }
   const replacement = new Response([204, 205, 304].includes(status) ? null : output, {
     status,
     headers,
