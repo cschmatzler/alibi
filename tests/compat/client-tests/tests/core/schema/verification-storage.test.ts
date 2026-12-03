@@ -1233,10 +1233,22 @@ for (const mode of ["hashed", "custom"] as const) {
         plugins: [twoFactorClient()],
         fetchOptions: { customFetchImpl: ctx.actor("factor-guest", selected).fetch },
       });
-      const guest = await foreignClient.twoFactor.verifyOtp({ code });
+      const guest = await foreignClient.twoFactor.verifyOtp({
+        code,
+        fetchOptions: exactJsonResponseOptions(401, {
+          code: "INVALID_TWO_FACTOR_COOKIE",
+          message: "Invalid two factor cookie",
+        }),
+      });
       expect(guest.error?.status).toBe(401);
 
-      const wrong = await client.twoFactor.verifyOtp({ code: "wrong" });
+      const wrong = await client.twoFactor.verifyOtp({
+        code: "wrong",
+        fetchOptions: exactJsonResponseOptions(401, {
+          code: "INVALID_CODE",
+          message: "Invalid code",
+        }),
+      });
       expect(wrong.error?.code).toBe("INVALID_CODE");
 
       const retry = await state(ctx);
@@ -1254,7 +1266,13 @@ for (const mode of ["hashed", "custom"] as const) {
       const current = await client.getSession();
       expect(current.data?.session.token).toBe(completed.data?.token);
 
-      const replay = await client.twoFactor.verifyOtp({ code });
+      const replay = await client.twoFactor.verifyOtp({
+        code,
+        fetchOptions: exactJsonResponseOptions(400, {
+          code: "OTP_HAS_EXPIRED",
+          message: "OTP has expired",
+        }),
+      });
       expect(replay.error?.code).toBe("OTP_HAS_EXPIRED");
 
       const after = await state(ctx);
@@ -1450,7 +1468,11 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
       expect(issued(initial, mode, identifier).value).toBe(original.data!.session.token);
       const model = storedSessionBody(initial, email, original.data!.session.token);
 
-      const invalid = await consumer.oneTimeToken.verify({ token: "wrong-transfer-proof" });
+      const invalidToken = exactJsonResponseOptions(400, { message: "Invalid token" });
+      const invalid = await consumer.oneTimeToken.verify({
+        token: "wrong-transfer-proof",
+        fetchOptions: invalidToken,
+      });
       expect(invalid.error?.message).toBe("Invalid token");
       expect(issued(await state(ctx), mode, identifier)).toEqual(issued(initial, mode, identifier));
 
@@ -1465,7 +1487,10 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
       const current = await consumer.getSession({ fetchOptions: exactSuccessBody(model) });
       expect(current.data?.session.token).toBe(original.data!.session.token);
 
-      const replay = await consumer.oneTimeToken.verify({ token: generated.data!.token });
+      const replay = await consumer.oneTimeToken.verify({
+        token: generated.data!.token,
+        fetchOptions: invalidToken,
+      });
       expect(replay.error?.message).toBe("Invalid token");
 
       const expiring = await owner.oneTimeToken.generate();
@@ -1490,7 +1515,10 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         });
       }
 
-      const expired = await consumer.oneTimeToken.verify({ token: generated.data!.token });
+      const expired = await consumer.oneTimeToken.verify({
+        token: generated.data!.token,
+        fetchOptions: invalidToken,
+      });
       expect(expired.error?.message).toBe("Invalid token");
 
       const revocable = await owner.oneTimeToken.generate();
@@ -1501,7 +1529,10 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
       });
       expect(signout.error).toBeNull();
 
-      const revoked = await consumer.oneTimeToken.verify({ token: generated.data!.token });
+      const revoked = await consumer.oneTimeToken.verify({
+        token: generated.data!.token,
+        fetchOptions: exactJsonResponseOptions(400, { message: "Session not found" }),
+      });
       expect(revoked.error?.message).toBe("Session not found");
 
       const after = await state(ctx);
@@ -2099,7 +2130,14 @@ compatScenario(
     await configure(ctx, { "create-before": "cancel" });
     const client = ctx.actor("veto-owner", profile("cache")).client;
     const email = ctx.uniqueEmail("global-veto");
-    const sent = await client.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
+    const sent = await client.emailOtp.sendVerificationOtp({
+      email,
+      type: "sign-in",
+      fetchOptions: exactJsonResponseOptions(500, {
+        code: "FAILED_TO_CREATE_VERIFICATION",
+        message: "Unable to create verification",
+      }),
+    });
     expect(sent.error).toMatchObject({ status: 500, code: "FAILED_TO_CREATE_VERIFICATION" });
 
     const delivered = await state(ctx);
@@ -2157,7 +2195,9 @@ for (const mode of ["cache-default", "mixed-default"] as const) {
         plugins: [oneTimeTokenClient()],
         fetchOptions: { customFetchImpl: ctx.actor("default-owner", selected).fetch },
       });
-      const transfer = await ott.oneTimeToken.generate();
+      const transfer = await ott.oneTimeToken.generate({
+        fetchOptions: exactSuccessBody({ token: `ott-proof:${sha(email)}` }),
+      });
       expect(transfer.error).toBeNull();
 
       const after = await state(ctx);

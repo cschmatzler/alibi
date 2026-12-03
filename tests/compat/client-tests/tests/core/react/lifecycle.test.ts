@@ -159,13 +159,50 @@ compatScenario(
   "Official React hooks observe auth and organization lifecycle mutations",
   async (ctx) => {
     const actor = ctx.actor("react");
+    let anonymous = true;
     let usernameSignIn: Awaited<ReturnType<typeof exactFixtureUsernameSignIn>> | undefined;
+    const literalResponses = {
+      "/api/auth/update-user": exactJsonResponseOptions(200, { status: true }),
+      "/api/auth/revoke-session": exactJsonResponseOptions(200, { status: true }),
+      "/api/auth/sign-out": exactJsonResponseOptions(200, { success: true }),
+    };
+    const guestSession = exactJsonResponseOptions(200, null);
+    const invalidPassword = exactJsonResponseOptions(401, {
+      code: "INVALID_USERNAME_OR_PASSWORD",
+      message: "Invalid username or password",
+    });
+    const unauthorized = exactJsonResponseOptions(401, {
+      code: "UNAUTHORIZED",
+      message: "Unauthorized",
+    });
+    const noActiveOrganization = exactJsonResponseOptions(400, {
+      code: "NO_ACTIVE_ORGANIZATION",
+      message: "No active organization",
+    });
     const modeledActor: typeof actor = {
       ...actor,
       async fetch(input, init) {
         const path = new URL(input instanceof Request ? input.url : input, ctx.baseURL).pathname;
-        const expected = path === "/api/auth/sign-in/username" ? usernameSignIn : undefined;
+        const sessionExpected =
+          path === "/api/auth/get-session" && anonymous ? guestSession : undefined;
+        const signinExpected =
+          path === "/api/auth/sign-in/username" ? (usernameSignIn ?? invalidPassword) : undefined;
         const response = await actor.fetch(input, init);
+        const readOrganization =
+          /^\/api\/auth\/organization\/(get-active-member(?:-role)?|get-full-organization)$/.test(
+            path,
+          );
+        const organizationError =
+          readOrganization && response.status === 401
+            ? unauthorized
+            : readOrganization && response.status === 400
+              ? noActiveOrganization
+              : undefined;
+        const expected =
+          sessionExpected ??
+          signinExpected ??
+          literalResponses[path as keyof typeof literalResponses] ??
+          organizationError;
         if (expected) await expected.onResponse({ response });
         return response;
       },
@@ -195,6 +232,7 @@ compatScenario(
         .uniqueToken("owner")
         .replace(/[^a-z0-9]/gi, "")
         .slice(-20)}`;
+      anonymous = false;
       const created = await page.evaluate(
         async ({ email, username }) =>
           window.reactClient.signUp.email({
@@ -340,6 +378,7 @@ compatScenario(
         activeOrganizationId: null,
         readsAfter: readsBeforeDelete,
       });
+      anonymous = true;
       const signedOut = await page.evaluate(() => window.reactClient.signOut());
       expect(signedOut.error).toBeNull();
       await page.waitForFunction(
@@ -353,6 +392,7 @@ compatScenario(
       expect(wrongPassword.error?.status).toBe(401);
       expect((await session()).data).toBeNull();
       usernameSignIn = await exactFixtureUsernameSignIn(ctx, email, username);
+      anonymous = false;
       const signedIn = await page.evaluate(
         (username) => window.reactClient.signIn.username({ username, password: "password123" }),
         username,
@@ -361,6 +401,7 @@ compatScenario(
       const afterSignIn = await settledSession(page, { userId });
       await settledOrganizationMount(page);
       expect(afterSignIn.data.user.name).toBe("Renamed Owner");
+      anonymous = true;
       const revoked = await page.evaluate(
         (token) => window.reactClient.revokeSession({ token }),
         afterSignIn.data.session.token,
@@ -485,14 +526,26 @@ compatScenario(
   "React multi-session actions switch mounted identity and explicitly recover revoked fallback",
   async (ctx) => {
     const actor = ctx.actor("react-multi", "multi-session");
+    let anonymous = true;
     let ordinaryReads = true;
     let activeResponse: Awaited<ReturnType<typeof committedFixtureSession>> | undefined;
     let deviceResponse: Awaited<ReturnType<typeof committedFixtureSession>>[] | undefined;
+    const guestSession = exactJsonResponseOptions(200, null);
+    const rejectedSelection = exactJsonResponseOptions(401, {
+      code: "INVALID_SESSION_TOKEN",
+      message: "Invalid session token",
+    });
     const modeledActor: typeof actor = {
       ...actor,
       async fetch(input, init) {
         const url = new URL(input instanceof Request ? input.url : input, ctx.baseURL);
         const path = /\/multi-session\/([^/]+)$/.exec(url.pathname)?.[1];
+        const literal =
+          path === "set-active" && !activeResponse
+            ? rejectedSelection
+            : anonymous && url.pathname.endsWith("/api/auth/get-session")
+              ? guestSession
+              : undefined;
         const expected =
           path === "list-device-sessions"
             ? deviceResponse
@@ -502,6 +555,7 @@ compatScenario(
                 ? { status: true }
                 : undefined;
         const response = await actor.fetch(input, init);
+        if (literal) await literal.onResponse({ response });
         if (expected) {
           expect(response.status).toBe(200);
           assertExactJsonModelPayload(response, await response.clone().json(), expected);
@@ -515,6 +569,7 @@ compatScenario(
     });
     try {
       await settledSession(page, { userId: null });
+      anonymous = false;
       const alice = await page.evaluate(
         (email) =>
           window.reactClient.signUp.email({ email, name: "React Alice", password: "password123" }),

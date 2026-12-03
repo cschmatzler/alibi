@@ -1327,8 +1327,16 @@ compatScenario(
   async (ctx) => {
     const profile = "api-key-storage-many-groups";
     const s = await setup(ctx, profile, true);
-    const created = await s.owner.apiKey.create({ name: "first-group", configId: "group-0" });
-    const later = await s.owner.apiKey.create({ name: "last-group", configId: "group-31" });
+    const created = await s.owner.apiKey.create({
+      name: "first-group",
+      configId: "group-0",
+      fetchOptions: exactCreatedKey(ctx, "group-0", 1),
+    });
+    const later = await s.owner.apiKey.create({
+      name: "last-group",
+      configId: "group-31",
+      fetchOptions: exactCreatedKey(ctx, "group-31", 2),
+    });
     expect(created.error).toBeNull();
     expect(later.error).toBeNull();
     const before = await snapshot(ctx);
@@ -1681,6 +1689,7 @@ compatScenario(
         name: `boxed-${index}`,
         configId: "group-0",
         metadata: { initial: "SDK-created row" },
+        fetchOptions: exactCreatedKey(ctx, "group-0", index + 1),
       });
       expect(created.error).toBeNull();
       boxedIssued.push(created);
@@ -1744,11 +1753,15 @@ compatScenario(
     const cleared = await control(ctx, { action: "clear" });
     const issued = [];
     const issuedIds: string[] = [];
+    const metadataSamples = [["10"], ["2"], null, [], { literal: "object" }, [[false, 3]]];
     for (let index = 0; index < 64; index++) {
       const created = await s.owner.apiKey.create({
         name: `mixed-${String(index).padStart(2, "0")}`,
         configId: "group-0",
-        metadata: [["10"], ["2"], null, [], { literal: "object" }, [[false, 3]]][index % 6],
+        metadata: metadataSamples[index % metadataSamples.length],
+        ...(index < metadataSamples.length && {
+          fetchOptions: exactCreatedKey(ctx, "group-0", boxedIssued.length + index + 1),
+        }),
       });
       expect(created.error).toBeNull();
       issued.push(ctx.snapshot(created));

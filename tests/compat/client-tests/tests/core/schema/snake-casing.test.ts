@@ -1,6 +1,9 @@
 import { expect } from "vitest";
 
-import { assertExactJsonResponses } from "../../../support/assurance/exact-json";
+import {
+  assertExactJsonResponses,
+  exactJsonResponseOptions,
+} from "../../../support/assurance/exact-json";
 import { exactFixtureSession, exactFixtureSignup } from "../../../support/fixture-auth-response";
 import { compatScenario } from "../../../support/scenario";
 compatScenario(
@@ -15,7 +18,10 @@ compatScenario(
       fetchOptions: exactFixtureSignup(ctx, email, "full"),
     });
     expect(signup.error).toBeNull();
-    const updated = await owner.client.updateUser({ name: "Updated casing" });
+    const updated = await owner.client.updateUser(
+      { name: "Updated casing" },
+      exactJsonResponseOptions(200, { status: true }),
+    );
     expect(updated.error).toBeNull();
     const session = await owner.client.getSession({
       fetchOptions: await exactFixtureSession(ctx, email, "full"),
