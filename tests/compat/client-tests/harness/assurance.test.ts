@@ -754,6 +754,23 @@ function exactHeaderReceipt(runId: string, dispatch = 0) {
   };
 }
 
+const cookieCandidate = {
+  ...statusCandidate,
+  operator: "drop-cookie",
+  pointer: ["fixture_session"],
+  id: `wire:${digest(JSON.stringify(["GET", statusRoute, "drop-cookie", ["fixture_session"]])).slice(0, 24)}`,
+};
+
+function exactCookieReceipt(runId: string, dispatch = 0) {
+  const { header: _header, ...receipt } = exactHeaderReceipt(runId, dispatch);
+  return {
+    ...receipt,
+    event: "wire-exact-cookie",
+    id: cookieCandidate.id,
+    operator: cookieCandidate.operator,
+  };
+}
+
 test("suite receipts restore streamed journals and reject changed bytes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "alibi-assurance-journal-"));
   try {
@@ -782,6 +799,7 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       exact,
       exactStatusReceipt(original.runId),
       exactHeaderReceipt(original.runId),
+      exactCookieReceipt(original.runId),
     ];
     const journal = events.map((event) => JSON.stringify(event)).join("\n") + "\n";
     await writeFile(journalPath, journal);
@@ -795,6 +813,7 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       exactJsonPairs: [...(exactJsonPairs ?? []), exact],
       exactStatusPairs: [exactStatusReceipt(original.runId)],
       exactHeaderPairs: [exactHeaderReceipt(original.runId)],
+      exactCookiePairs: [exactCookieReceipt(original.runId)],
     });
 
     await writeFile(journalPath, journal + "\n");
@@ -1272,6 +1291,28 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   ];
   expect(sharedReport(exactStatusScope).summary.exactHeaderMutationDetections).toBe(0);
   expect(sharedReport(exactStatusScope).reference).toBeUndefined();
+
+  delete managedStatus.exactHeaderPairs;
+  statusCampaign.baseline.wireCandidates.push(cookieCandidate);
+  statusCampaign.universe.push(cookieCandidate.id);
+  statusCampaign.notRun.push(cookieCandidate.id);
+  statusCampaign.baseline.exactCookiePairs = [exactCookieReceipt(statusCampaign.runId)];
+  const checkCookie = (expected: number) => {
+    const report = sharedReport(exactStatusScope);
+    expect(report.errors).toEqual([]);
+    expect(report.summary.exactCookieMutationDetections).toBe(expected);
+    expect(report.unresolvedMutations.includes(cookieCandidate.id)).toBe(expected === 0);
+  };
+  managedStatus.exactCookiePairs = [exactCookieReceipt(managedStatus.runId)];
+  checkCookie(0);
+  confirmedStatus.exactCookiePairs = [exactCookieReceipt(statusCampaign.runId)];
+  checkCookie(1);
+  managedStatus.exactCookiePairs = [exactCookieReceipt(managedStatus.runId, 1)];
+  checkCookie(0);
+  managedStatus.exactCookiePairs = [
+    { ...exactCookieReceipt(managedStatus.runId), operator: "drop-http-only" },
+  ];
+  checkCookie(0);
 
   for (const invalidate of [
     ({ parity }: ReturnType<typeof scoped>) => {

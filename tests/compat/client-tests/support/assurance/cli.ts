@@ -81,6 +81,7 @@ const { positionals, values } = parseArgs({
     "focused-mutations-only": { type: "boolean", default: false },
     "verify-exact-status": { type: "boolean", default: false },
     "verify-exact-headers": { type: "boolean", default: false },
+    "verify-exact-cookies": { type: "boolean", default: false },
     "verify-exact-json": { type: "boolean", default: false },
     replay: { type: "string" },
     seed: { type: "string" },
@@ -114,6 +115,7 @@ if (values.help) {
   --focused-mutations-only  Replay mutations with a scenario shortlist and leave other gaps open
   --verify-exact-status  Record literal numeric status gates in pristine comparisons
   --verify-exact-headers Record literal header removal gates in pristine comparisons
+  --verify-exact-cookies Record observable cookie removal gates in pristine comparisons
   --verify-exact-json     Replay JSON field mutations for complete response assertions
   --seed N --steps N --profile NAME   Generated lifecycle parameters
   --replay FILE           Exact generated case for replay/reduction
@@ -179,7 +181,11 @@ if ((values.directory || values["include-run"] || values["reference-run"]) && ve
   );
 }
 
-for (const option of ["verify-exact-status", "verify-exact-headers"] as const) {
+for (const option of [
+  "verify-exact-status",
+  "verify-exact-headers",
+  "verify-exact-cookies",
+] as const) {
   if (values[option] && !["run", "mutate"].includes(verb)) {
     throw new Error(`--${option} requires run or mutate`);
   }
@@ -441,6 +447,7 @@ if (verb === "generate") {
       COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT: fixtureEnvironment,
       COMPAT_ASSURANCE_EXACT_STATUS: values["verify-exact-status"] ? "1" : undefined,
       COMPAT_ASSURANCE_EXACT_HEADERS: values["verify-exact-headers"] ? "1" : undefined,
+      COMPAT_ASSURANCE_EXACT_COOKIES: values["verify-exact-cookies"] ? "1" : undefined,
     };
     if (values.scenario) {
       env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)]);

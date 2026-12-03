@@ -144,8 +144,15 @@ export function compareValues(
   context: ComparisonContext,
   exactTraceStatus?: (index: number, reference: number, candidate: number) => void,
   exactTraceHeader?: (index: number, header: string, reference: string, candidate: string) => void,
+  exactTraceCookies?: (
+    index: number,
+    reference: Record<string, unknown>,
+    candidate: Record<string, unknown>,
+    comparedHttpOnly: (scope: string) => boolean,
+  ) => void,
 ): Difference[] {
   const differences: Difference[] = [];
+  const literalCookieHttpOnly = exactTraceCookies && new Set<string>();
   const identities = new Map<string, string>();
   const reverseIdentities = new Map<string, string>();
   const fail = (path: string, reason: string) => {
@@ -6801,6 +6808,9 @@ export function compareValues(
         fail(path, "JWT lifetime differs");
       }
 
+      const cookieMapIndex =
+        exactTraceCookies && /^traces\.(\d+)\.responseCookies$/.exec(path)?.[1];
+      const beforeCookieComparison = differences.length;
       for (const childKey of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
         const childPath = path ? `${path}.${childKey}` : childKey;
         if (!Object.hasOwn(a, childKey) || !Object.hasOwn(b, childKey)) {
@@ -7043,11 +7053,31 @@ export function compareValues(
         }
       }
 
+      if (
+        exactTraceCookies &&
+        cookieMapIndex !== undefined &&
+        differences.length === beforeCookieComparison
+      ) {
+        exactTraceCookies(
+          Number(cookieMapIndex),
+          a,
+          b,
+          (scope) => literalCookieHttpOnly?.has(`${path}.${scope}.httpOnly`) === true,
+        );
+      }
       return;
     }
 
     if (!Object.is(a, b)) {
       fail(path, "value or type differs");
+    } else if (
+      literalCookieHttpOnly &&
+      a === true &&
+      b === true &&
+      key === "httpOnly" &&
+      /^traces\.\d+\.responseCookies\./.test(path)
+    ) {
+      literalCookieHttpOnly.add(path);
     } else if (exactTraceStatus && typeof a === "number" && typeof b === "number") {
       const index = /^traces\.(\d+)\.responseStatus$/.exec(path)?.[1];
       if (index !== undefined) exactTraceStatus(Number(index), a, b);

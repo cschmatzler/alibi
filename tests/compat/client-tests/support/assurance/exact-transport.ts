@@ -1,10 +1,16 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { z } from "zod";
 
+import { projectResponseCookies } from "../response-cookies";
 import { assurancePhase } from "./evidence";
 import type { SuiteResult } from "./processes";
 import {
   contentTypeAfterRemoval,
+  cookieRemovalOperators,
+  cookiesAfterRemoval,
   isApplicationWireHeader,
+  isNamedWireCookie,
   wireMutationId,
   wireOccurrenceSchema,
   type WireMutation,
@@ -23,7 +29,7 @@ const occurrence = z
 const statusObservation = z
   .object({ request: occurrence, status: z.int().min(100).max(599) })
   .strict();
-const headerObservation = z.object({ request: occurrence }).strict();
+const requestObservation = z.object({ request: occurrence }).strict();
 const statusPair = z
   .object({
     event: z.literal("wire-exact-status"),
@@ -37,14 +43,28 @@ const headerPair = z
     event: z.literal("wire-exact-header"),
     scenario: z.string().min(1),
     header: z.string().refine(isApplicationWireHeader),
-    reference: headerObservation,
-    candidate: headerObservation,
+    reference: requestObservation,
+    candidate: requestObservation,
+  })
+  .strict();
+const cookiePair = z
+  .object({
+    event: z.literal("wire-exact-cookie"),
+    scenario: z.string().min(1),
+    operator: z.enum(cookieRemovalOperators),
+    id: z.string().regex(/^wire:[0-9a-f]{24}$/),
+    reference: requestObservation,
+    candidate: requestObservation,
   })
   .strict();
 const run = { runId: z.string().min(1) };
 const statusReceipt = statusPair.extend(run);
 const headerReceipt = headerPair.extend(run);
-export type ExactTransportPair = z.infer<typeof statusPair> | z.infer<typeof headerPair>;
+const cookieReceipt = cookiePair.extend(run);
+export type ExactTransportPair =
+  | z.infer<typeof statusPair>
+  | z.infer<typeof headerPair>
+  | z.infer<typeof cookiePair>;
 type Occurrence = z.infer<typeof occurrence>;
 
 const traced = new WeakMap<
@@ -54,6 +74,7 @@ const traced = new WeakMap<
     phase: NonNullable<ReturnType<typeof assurancePhase>>;
     status?: number;
     removableHeaders?: ReadonlyMap<string, string>;
+    cookiePolicy?: ReturnType<typeof observeCookiePolicy>;
   }
 >();
 
@@ -79,7 +100,35 @@ export function rememberTracedTransport(
       ),
     );
   }
-  traced.set(trace, { request, phase, status, removableHeaders });
+  const cookiePolicy =
+    process.env.COMPAT_ASSURANCE_EXACT_COOKIES === "1" && response.status >= 200
+      ? observeCookiePolicy(response, body)
+      : undefined;
+  traced.set(trace, { request, phase, status, removableHeaders, cookiePolicy });
+}
+
+function observeCookiePolicy(response: Response, body: string) {
+  const raw = response.headers.getSetCookie();
+  const names = new Set(raw.map((header) => header.split("=", 1)[0]!).filter(isNamedWireCookie));
+  if (!names.size) return;
+  const before = projectResponseCookies(raw);
+  const changes = [];
+  for (const name of names) {
+    for (const operator of cookieRemovalOperators) {
+      const remaining = cookiesAfterRemoval(response, body, operator, name);
+      if (!remaining) continue;
+      const after = projectResponseCookies(remaining);
+      const scopes = Object.keys(before).filter(
+        (scope) =>
+          scope.startsWith(`${name};`) &&
+          (operator === "drop-cookie"
+            ? !Object.hasOwn(after, scope)
+            : before[scope]?.httpOnly === true && after[scope]?.httpOnly === false),
+      );
+      if (scopes.length) changes.push({ name, operator, scopes });
+    }
+  }
+  return { before, changes };
 }
 
 function occurrenceKey({ actor, dispatch, method, route, redirectHop, occurrence }: Occurrence) {
@@ -153,9 +202,56 @@ export function pairedTracedHeader(
   };
 }
 
+export function pairedTracedCookies(
+  scenario: string,
+  referenceTrace: object,
+  candidateTrace: object,
+  comparedReference: Record<string, unknown>,
+  comparedCandidate: Record<string, unknown>,
+  comparedHttpOnly: (scope: string) => boolean,
+): z.infer<typeof cookiePair>[] {
+  const pair = pairedTraces(scenario, referenceTrace, candidateTrace);
+  const reference = pair?.reference.cookiePolicy;
+  const candidate = pair?.candidate.cookiePolicy;
+  if (
+    !pair ||
+    !reference ||
+    !candidate ||
+    !isDeepStrictEqual(reference.before, comparedReference) ||
+    !isDeepStrictEqual(candidate.before, comparedCandidate)
+  ) {
+    return [];
+  }
+  const receipts: z.infer<typeof cookiePair>[] = [];
+  for (const { name, operator, scopes } of candidate.changes) {
+    const counterpart = reference.changes.find(
+      (change) => change.name === name && change.operator === operator,
+    );
+    if (
+      !scopes.some(
+        (scope) =>
+          counterpart?.scopes.includes(scope) &&
+          (operator === "drop-cookie" || comparedHttpOnly(scope)),
+      )
+    )
+      continue;
+
+    // Use the existing target ID so the receipt carries no cookie or scope strings.
+    receipts.push({
+      event: "wire-exact-cookie",
+      scenario,
+      operator,
+      id: wireMutationId({ ...pair.candidate.request, scenario, operator, pointer: [name] }),
+      reference: { request: pair.reference.request },
+      candidate: { request: pair.candidate.request },
+    });
+  }
+  return receipts;
+}
+
 type TransportSuite = Pick<
   SuiteResult,
-  "runId" | "outcomes" | "exactStatusPairs" | "exactHeaderPairs"
+  "runId" | "outcomes" | "exactStatusPairs" | "exactHeaderPairs" | "exactCookiePairs"
 >;
 
 function provedOccurrences(suite: TransportSuite) {
@@ -167,12 +263,18 @@ function provedOccurrences(suite: TransportSuite) {
   const pairs = [
     ...(suite.exactStatusPairs ?? []).map((pair) => statusReceipt.parse(pair)),
     ...(suite.exactHeaderPairs ?? []).map((pair) => headerReceipt.parse(pair)),
+    ...(suite.exactCookiePairs ?? []).map((pair) => cookieReceipt.parse(pair)),
   ];
   for (const pair of pairs) {
     const { scenario, candidate, reference } = pair;
     const request = occurrenceKey(candidate.request);
-    const header = pair.event === "wire-exact-header" ? pair.header : undefined;
-    const key = JSON.stringify([pair.event, scenario, request, header]);
+    const pointer =
+      pair.event === "wire-exact-header"
+        ? pair.header
+        : pair.event === "wire-exact-cookie"
+          ? [pair.operator, pair.id]
+          : undefined;
+    const key = JSON.stringify([pair.event, scenario, request, pointer]);
     const status = pair.event === "wire-exact-status" ? pair.candidate.status : undefined;
     if (
       pair.runId !== suite.runId ||
@@ -198,30 +300,53 @@ export function confirmedExactTransportDetections(
 ) {
   const confirmed = provedOccurrences(confirmation);
   const attached = managed && provedOccurrences(managed);
-  const candidateIds = new Set(
+  const candidateById = new Map(
     candidates
-      .filter(
-        ({ operator, pointer }) =>
-          (operator === "change-status" && pointer.length === 0) ||
-          (operator === "drop-header" && pointer.length === 1),
-      )
-      .map(({ id }) => id),
+      .filter(({ operator, pointer }) => {
+        if (operator === "change-status") return pointer.length === 0;
+        if (pointer.length !== 1) return false;
+        if (operator === "drop-header") return true;
+        return (
+          (operator === "drop-cookie" || operator === "drop-http-only") &&
+          isNamedWireCookie(pointer[0]!)
+        );
+      })
+      .map((candidate) => [candidate.id, candidate]),
   );
   const detections = {
     status: new Map<string, Set<string>>(),
     headers: new Map<string, Set<string>>(),
+    cookies: new Map<string, Set<string>>(),
   };
   for (const [proof, pair] of provedOccurrences(baseline)) {
     if (!confirmed.has(proof) || (attached && !attached.has(proof))) continue;
-    const status = pair.event === "wire-exact-status";
-    const id = wireMutationId({
-      ...pair.candidate.request,
-      scenario: pair.scenario,
-      operator: status ? "change-status" : "drop-header",
-      pointer: status ? [] : [pair.header],
-    });
-    if (!candidateIds.has(id)) continue;
-    const family = status ? detections.status : detections.headers;
+    const request = pair.candidate.request;
+    const scenario = pair.scenario;
+    const operator =
+      pair.event === "wire-exact-status"
+        ? "change-status"
+        : pair.event === "wire-exact-header"
+          ? "drop-header"
+          : pair.operator;
+    const pointer =
+      pair.event === "wire-exact-status"
+        ? []
+        : pair.event === "wire-exact-header"
+          ? [pair.header]
+          : candidateById.get(pair.id)?.pointer;
+    if (!pointer) continue;
+    const id = wireMutationId({ ...request, scenario, operator, pointer });
+    if (
+      candidateById.get(id)?.operator !== operator ||
+      (pair.event === "wire-exact-cookie" && pair.id !== id)
+    )
+      continue;
+    const family =
+      pair.event === "wire-exact-status"
+        ? detections.status
+        : pair.event === "wire-exact-header"
+          ? detections.headers
+          : detections.cookies;
     const owners = family.get(id) ?? new Set<string>();
     owners.add(pair.scenario);
     family.set(id, owners);

@@ -247,6 +247,7 @@ export async function mutateTransport(
 
     for (const raw of response.headers.getSetCookie()) {
       const name = raw.split("=", 1)[0]!;
+      if (!isNamedWireCookie(name)) continue;
       discover("drop-cookie", [name]);
       if (/;\s*httponly(?:;|$)/i.test(raw)) {
         discover("drop-http-only", [name]);
@@ -287,22 +288,7 @@ export async function mutateTransport(
     changed = headers.has(configured.pointer[0]!);
     headers.delete(configured.pointer[0]!);
   } else if (configured.operator === "drop-cookie" || configured.operator === "drop-http-only") {
-    const cookies = headers.getSetCookie();
-    headers.delete("set-cookie");
-    for (const cookie of cookies) {
-      if (cookie.startsWith(`${configured.pointer[0]}=`)) {
-        if (configured.operator === "drop-cookie") {
-          changed = true;
-          continue;
-        }
-
-        const next = cookie.replace(/;\s*httponly(?=;|$)/gi, "");
-        changed ||= next !== cookie;
-        headers.append("set-cookie", next);
-      } else {
-        headers.append("set-cookie", cookie);
-      }
-    }
+    changed = mutateCookies(headers, configured.operator, configured.pointer[0]!);
   } else if (!json && configured.operator === "change-value" && configured.pointer.length === 0) {
     output = `${text}__assurance_mutation`;
     changed = true;
@@ -335,6 +321,47 @@ export async function mutateTransport(
   }
 
   return reconstructResponse(response, headers, status, output);
+}
+
+export function isNamedWireCookie(name: string): boolean {
+  // Multi-session names embed the issued credential after the marker.
+  return /^[a-z0-9!#$%&'*+.^_`|~-]+$/i.test(name) && !name.includes("_multi-");
+}
+
+export const cookieRemovalOperators = ["drop-cookie", "drop-http-only"] as const;
+type CookieRemovalOperator = (typeof cookieRemovalOperators)[number];
+
+function mutateCookies(headers: Headers, operator: CookieRemovalOperator, name: string) {
+  let changed = false;
+  const cookies = headers.getSetCookie();
+  headers.delete("set-cookie");
+  for (const cookie of cookies) {
+    if (cookie.startsWith(`${name}=`)) {
+      if (operator === "drop-cookie") {
+        changed = true;
+        continue;
+      }
+
+      const next = cookie.replace(/;\s*httponly(?=;|$)/gi, "");
+      changed ||= next !== cookie;
+      headers.append("set-cookie", next);
+    } else {
+      headers.append("set-cookie", cookie);
+    }
+  }
+  return changed;
+}
+
+/** Apply exactly the replayed removal to one pristine response without logging it. */
+export function cookiesAfterRemoval(
+  response: Response,
+  body: string,
+  operator: CookieRemovalOperator,
+  name: string,
+): string[] | undefined {
+  const headers = new Headers(response.headers);
+  if (!mutateCookies(headers, operator, name)) return;
+  return reconstructResponse(response, headers, response.status, body).headers.getSetCookie();
 }
 
 /** Check the header after the same body and header reconstruction used by replay. */

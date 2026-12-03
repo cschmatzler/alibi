@@ -420,13 +420,14 @@ function validateRun(
   }
   const exactStatusMutationIds = new Set<string>();
   const exactHeaderMutationIds = new Set<string>();
+  const exactCookieMutationIds = new Set<string>();
   if (
     campaignValid &&
     campaign?.confirmation &&
     errors.length === 0 &&
     [campaign.baseline, campaign.confirmation].some(
-      ({ exactStatusPairs, exactHeaderPairs }) =>
-        exactStatusPairs?.length || exactHeaderPairs?.length,
+      ({ exactStatusPairs, exactHeaderPairs, exactCookiePairs }) =>
+        exactStatusPairs?.length || exactHeaderPairs?.length || exactCookiePairs?.length,
     )
   ) {
     try {
@@ -440,6 +441,7 @@ function validateRun(
       for (const [proofs, ids] of [
         [proved.status, exactStatusMutationIds],
         [proved.headers, exactHeaderMutationIds],
+        [proved.cookies, exactCookieMutationIds],
       ] as const) {
         for (const [id, owners] of proofs) {
           detections.set(id, [...new Set([...(detections.get(id) ?? []), ...owners])]);
@@ -460,6 +462,7 @@ function validateRun(
     exactJsonMutationIds,
     exactStatusMutationIds,
     exactHeaderMutationIds,
+    exactCookieMutationIds,
     campaignValid,
     errors,
   };
@@ -603,6 +606,7 @@ export function assuranceReportForRuns(
   const exactJsonMutationIds = new Set<string>();
   const exactStatusMutationIds = new Set<string>();
   const exactHeaderMutationIds = new Set<string>();
+  const exactCookieMutationIds = new Set<string>();
   const registered = new Set<string>();
   const passed = new Set<string>();
   const pinnedTests = new Map<string, Set<string>>();
@@ -641,6 +645,7 @@ export function assuranceReportForRuns(
     for (const id of validated.exactJsonMutationIds) exactJsonMutationIds.add(id);
     for (const id of validated.exactStatusMutationIds) exactStatusMutationIds.add(id);
     for (const id of validated.exactHeaderMutationIds) exactHeaderMutationIds.add(id);
+    for (const id of validated.exactCookieMutationIds) exactCookieMutationIds.add(id);
     for (const id of validated.hits) hits.add(id);
     for (const outcome of validated.suite.outcomes) {
       if (outcome.status !== "passed") continue;
@@ -716,6 +721,7 @@ export function assuranceReportForRuns(
       for (const id of shared.exactJsonMutationIds) exactJsonMutationIds.add(id);
       for (const id of shared.exactStatusMutationIds) exactStatusMutationIds.add(id);
       for (const id of shared.exactHeaderMutationIds) exactHeaderMutationIds.add(id);
+      for (const id of shared.exactCookieMutationIds) exactCookieMutationIds.add(id);
       for (const [id, names] of shared.detections) {
         const owners = detections.get(id) ?? new Set();
         for (const name of names) owners.add(name);
@@ -946,6 +952,7 @@ export function assuranceReportForRuns(
       exactJsonMutationDetections: exactJsonMutationIds.size,
       exactStatusMutationDetections: exactStatusMutationIds.size,
       exactHeaderMutationDetections: exactHeaderMutationIds.size,
+      exactCookieMutationDetections: exactCookieMutationIds.size,
       unresolvedMutations: unresolvedMutations.length,
     },
     contracts,

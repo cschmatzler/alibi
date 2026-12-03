@@ -50,6 +50,7 @@ import {
 } from "./assurance/evidence";
 import { assertExactJsonModelPayload } from "./assurance/exact-json";
 import {
+  pairedTracedCookies,
   pairedTracedHeader,
   pairedTracedStatus,
   type ExactTransportPair,
@@ -564,6 +565,23 @@ export function compatScenario(
                   candidate,
                 );
                 if (receipt) transportPairs.push(receipt);
+              }
+            : undefined,
+          process.env.COMPAT_ASSURANCE_EXACT_COOKIES === "1"
+            ? (index, reference, candidate, comparedHttpOnly) => {
+                const left = ts.traces[index];
+                const right = rust.traces[index];
+                if (!left || !right) return;
+                transportPairs.push(
+                  ...pairedTracedCookies(
+                    scenarioName,
+                    left,
+                    right,
+                    reference,
+                    candidate,
+                    comparedHttpOnly,
+                  ),
+                );
               }
             : undefined,
         );
