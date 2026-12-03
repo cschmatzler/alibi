@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 
 import { parse } from "@babel/parser";
+import { addSegment, GenMapping, toEncodedMap } from "@jridgewell/gen-mapping";
 import { expect, test } from "vitest";
 
 import {
@@ -12,6 +13,7 @@ import {
 } from "../../reference-server/fixtures/adapter-callbacks";
 import {
   adapterCallbackProofs,
+  matchesAdapterPublishSpan,
   matchAdapterCallbackProof,
 } from "../support/assurance/adapter-callback-manifest";
 import { upstreamPin } from "../support/assurance/common";
@@ -206,11 +208,31 @@ test.each([
   expect(matchAdapterCallbackProof(proofFor(source), proofFor(published))).toBeNull();
 });
 
+test("the reproduced publish map must bind both ends and every mapped point of a callback", () => {
+  const source = "()=>{}; next()";
+  const runtime = "x=>{}";
+  const map = new GenMapping();
+  addSegment(map, 0, 0, "source.ts", 0, 0);
+  addSegment(map, 0, 4, "source.ts", 0, 5);
+  const matches = (authoredEnd: number) =>
+    matchesAdapterPublishSpan(
+      toEncodedMap(map).mappings,
+      source,
+      runtime,
+      [0, authoredEnd],
+      [0, 5],
+    );
+  expect(matches(6)).toBe(true);
+  expect(matches(7)).toBe(false);
+  addSegment(map, 0, 2, "source.ts", 0, 8);
+  expect(matches(6)).toBe(false);
+});
+
 test("adapter proof requires every expected callback row and a distinct passing Vitest task", () => {
   const rows = passingRows();
   expect(rows).toHaveLength(448);
   expect(adapterCallbackCases).toHaveLength(124);
-  expect(adapterCallbackCases.filter(({ bindingHash }) => bindingHash)).toHaveLength(119);
+  expect(adapterCallbackCases.filter(({ bindingHash }) => bindingHash)).toHaveLength(124);
   expect(verifyAdapterCallbackRows([...rows].reverse())).toBe(adapterCallbackReceipt);
 
   const first = rows[0]!;
@@ -303,10 +325,8 @@ test("the grouped report credits only matched source callbacks from an exact man
       controls,
       candidateBuiltByRun,
     });
-  expect(report(true).pinnedTestMappings).toHaveLength(119);
-  expect(report(true).unmapped).toEqual(
-    adapterCallbackCases.filter(({ bindingHash }) => !bindingHash).map(({ id }) => id),
-  );
+  expect(report(true).pinnedTestMappings).toHaveLength(124);
+  expect(report(true).unmapped).toEqual([]);
   expect(report(false).pinnedTestMappings).toEqual([]);
   owner.adapterCallbacks!.Rust = "incomplete";
   expect(report(true).pinnedTestMappings).toEqual([]);

@@ -3,7 +3,9 @@ import { createRequire } from "node:module";
 import { parse } from "@babel/parser";
 import type { NodePath } from "@babel/traverse";
 import type { NumericLiteral, VariableDeclaration } from "@babel/types";
+import { fromMap, toDecodedMap } from "@jridgewell/gen-mapping";
 
+import publishMaps from "../../../fixtures/adapter-publish-source-maps.json" with { type: "json" };
 import { adapterCallbackSources } from "../../../reference-server/fixtures/adapter-callbacks";
 import { digest } from "./common";
 
@@ -323,6 +325,56 @@ export function matchAdapterCallbackProof(
   return left.integers === right.integers ? left.integers : null;
 }
 
+type Span = readonly [start: number, end: number];
+
+/** Match both callback boundaries and require every emitted anchor to stay inside its authored body. */
+export function matchesAdapterPublishSpan(
+  mappings: string,
+  source: string,
+  runtime: string,
+  sourceSpan: Span,
+  runtimeSpan: Span,
+) {
+  const decoded = toDecodedMap(
+    fromMap({ version: 3, sources: ["pinned-source"], names: [], mappings }),
+  ).mappings;
+  const lineStarts = (text: string) => [
+    0,
+    ...[...text.matchAll(/\n/g)].map((hit) => hit.index + 1),
+  ];
+  const sourceLines = lineStarts(source);
+  const runtimeLines = lineStarts(runtime);
+  const offset = (lines: number[], length: number, line: number, column: number) => {
+    const start = lines[line];
+    if (start === undefined || column < 0 || start + column >= (lines[line + 1] ?? length)) {
+      return;
+    }
+    return start + column;
+  };
+  const anchors: [number, number][] = [];
+  for (const [line, segments] of decoded.entries()) {
+    for (const segment of segments) {
+      const generated = offset(runtimeLines, runtime.length, line, segment[0]);
+      if (generated === undefined) return false;
+      if (generated < runtimeSpan[0] || generated >= runtimeSpan[1]) continue;
+      if (segment.length < 4 || segment[1] !== 0) return false;
+      const authored = offset(sourceLines, source.length, segment[2]!, segment[3]!);
+      if (authored === undefined || authored < sourceSpan[0] || authored >= sourceSpan[1]) {
+        return false;
+      }
+      anchors.push([generated, authored]);
+    }
+  }
+  const first = anchors[0];
+  const last = anchors.at(-1);
+  return (
+    first?.[0] === runtimeSpan[0] &&
+    first[1] === sourceSpan[0] &&
+    last?.[0] === runtimeSpan[1] - 1 &&
+    last[1] === sourceSpan[1] - 1
+  );
+}
+
 type CallbackRow = {
   start: number;
   end: number;
@@ -417,12 +469,29 @@ function findFactories(text: string, types: boolean) {
   return result;
 }
 
-/** Recheck the manifest using only the independently authenticated source and runtime files. */
+/** Recheck the manifest against the pinned source, runtime, and reproduced publish maps. */
 export function verifyAdapterCallbackManifest(textByPath: ReadonlyMap<string, string>) {
+  if (
+    publishMaps.sourceCommit !== adapterCallbackSources.commit ||
+    publishMaps.packageVersion !== adapterCallbackSources.version
+  ) {
+    throw new Error("Adapter publish maps target a different pin");
+  }
+  const maps = new Map(Object.entries(publishMaps.modules));
   for (const { sourcePath, runtimePath, groups, imports } of adapterCallbackSources.modules) {
     const source = textByPath.get(sourcePath);
     const runtime = textByPath.get(runtimePath);
     if (!source || !runtime) throw new Error(`Missing pinned adapter files for ${sourcePath}`);
+    const map = maps.get(sourcePath);
+    if (
+      map &&
+      (map.runtimePath !== runtimePath ||
+        map.sourceSha256 !== digest(source) ||
+        map.runtimeSha256 !== digest(runtime))
+    ) {
+      throw new Error(`Adapter publish map does not match the pinned files: ${sourcePath}`);
+    }
+    maps.delete(sourcePath);
     const sourceFactories = findFactories(source, true);
     const runtimeFactories = findFactories(runtime, false);
     const runtimeImports = parse(runtime, { sourceType: "module" }).program.body.flatMap(
@@ -457,11 +526,37 @@ export function verifyAdapterCallbackManifest(textByPath: ReadonlyMap<string, st
           runtimeCase?.start !== rStart ||
           runtimeCase?.end !== rEnd ||
           digest(source.slice(start, end)) !== sourceHash ||
-          digest(runtime.slice(rStart, rEnd)) !== runtimeHash ||
-          matchAdapterCallbackProof(sourceCase.proofs, runtimeCase.proofs) !== proof
-        )
+          digest(runtime.slice(rStart, rEnd)) !== runtimeHash
+        ) {
           throw new Error(`Adapter callback identity changed: ${factory} > ${key}`);
+        }
+        let binding = matchAdapterCallbackProof(sourceCase.proofs, runtimeCase.proofs);
+        if (
+          !binding &&
+          map &&
+          matchesAdapterPublishSpan(map.mappings, source, runtime, [start, end], [rStart, rEnd])
+        ) {
+          binding = digest(
+            JSON.stringify([
+              "adapter-reproduced-publish-map-v1",
+              sourcePath,
+              runtimePath,
+              map.sourceSha256,
+              map.runtimeSha256,
+              map.mappings,
+              key,
+              start,
+              end,
+              rStart,
+              rEnd,
+            ]),
+          );
+        }
+        if (binding !== proof) {
+          throw new Error(`Adapter callback binding changed: ${factory} > ${key}`);
+        }
       }
     }
   }
+  if (maps.size) throw new Error("Unexpected adapter publish map module");
 }
