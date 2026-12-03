@@ -23,7 +23,11 @@ import { normalizeClientValue } from "./normalize";
 import { remoteJwtDefaultCopy, remoteJwtDefaultPublication } from "./remote-jwt-publication";
 import { samlLogoutProjection } from "./saml-redirect";
 import type { RequestWindow } from "./trace";
-import { samePublication, verificationPublicationPairs } from "./verification-publication";
+import {
+  samePublication,
+  verificationPublicationPairs,
+  type PublicationPair,
+} from "./verification-publication";
 
 /** A safe diagnostic without response secrets. */
 export type Difference = { readonly path: string; readonly reason: string };
@@ -57,6 +61,9 @@ export type ComparisonContext = {
   readonly reactOrganizationSessionClock?: true;
   /** Match the anonymous cancellation fixture's retained rows to their actual writes. */
   readonly anonymousCancellationClock?: true;
+  readonly scimUserPatchClock?: true;
+  readonly verificationDefaultClock?: true;
+  readonly pinnedOrganizationLifecycleClock?: true;
   readonly leftBaseURL: string;
   readonly rightBaseURL: string;
   readonly leftOAuthURL?: string | undefined;
@@ -940,6 +947,250 @@ export function compareValues(
           return [{ a, b, left, right, index, path: a.path.split("?")[0]! }];
         })
       : [];
+
+  const verifiedEmailClaimPaths = new Set<string>();
+  if (context.pinnedOrganizationLifecycleClock) {
+    const paired = new Map(tracePairs.map((pair) => [pair.index, pair]));
+    type Pair = (typeof tracePairs)[number];
+    const isStep = (pair: Pair | undefined, method: string, path: string): pair is Pair =>
+      pair !== undefined &&
+      pair.path === path &&
+      pair.a.method === method &&
+      pair.a.actor === "pinned-organization" &&
+      pair.b.actor === "pinned-organization" &&
+      pair.a.responseStatus === 200 &&
+      pair.b.responseStatus === 200;
+    const precedes = (first: Pick<Pair, "left" | "right">, second: Pair) =>
+      first.left.finishedAt <= second.left.startedAt &&
+      first.right.finishedAt <= second.right.startedAt;
+    const verifyPath = "/api/auth/verify-email";
+    const verifiedClaims = z.strictObject({
+      email: z.string(),
+      userId: z.string().min(1),
+      iat: z.number().int(),
+      exp: z.number().int(),
+    });
+    const signedInUser = z.object({
+      user: z.object({
+        id: z.string(),
+        email: z.string(),
+        emailVerified: z.literal(true),
+        updatedAt: z.string(),
+      }),
+    });
+
+    for (const consumer of tracePairs) {
+      if (consumer.path !== verifyPath || consumer.a.actor !== "pinned-organization") continue;
+      const { index } = consumer;
+      const publication = paired.get(index - 1);
+      const sender = paired.get(index - 2);
+      const signIn = paired.get(index + 1);
+      const tokenPath = `traces.${index}.path.query.token.0`;
+      if (
+        !isStep(consumer, "GET", verifyPath) ||
+        !isStep(sender, "POST", "/api/auth/send-verification-email") ||
+        !isStep(publication, "GET", "/__test/verification-email") ||
+        !isStep(signIn, "POST", "/api/auth/sign-in/email") ||
+        !precedes(sender, publication) ||
+        !precedes(publication, consumer) ||
+        !precedes(consumer, signIn)
+      ) {
+        fail(tokenPath, "verification token lacks its ordered send, outbox read and consumption");
+        continue;
+      }
+
+      // The control reads the actual mailbox entry. Its URL and token must
+      // agree with the signed claims and the credential the client consumed.
+      const evidence = { sender, publication, signIn };
+      function verifiedUser(side: "left" | "right", baseURL: string) {
+        const wire = side === "left" ? "a" : "b";
+        const secret = context.sessionCookieSecret;
+        const input = evidence.sender[side].verificationInput;
+        const outbox = controlBody(evidence.publication[side], "verification-email");
+        const user = signedInUser.safeParse(evidence.signIn[wire].responseBody).data?.user;
+        const sendResult = evidence.sender[wire].responseBody;
+        const verifyResult = consumer[wire].responseBody;
+        const readPath = evidence.publication[wire].path;
+        const usedPath = consumer[wire].path;
+        if (
+          !secret ||
+          !record(input) ||
+          typeof input.email !== "string" ||
+          typeof outbox?.token !== "string" ||
+          typeof outbox.url !== "string" ||
+          !user ||
+          !record(sendResult) ||
+          sendResult.status !== true ||
+          !record(verifyResult) ||
+          verifyResult.status !== true ||
+          typeof readPath !== "string" ||
+          typeof usedPath !== "string"
+        )
+          return;
+        const { token } = outbox;
+        const stored = URL.parse(outbox.url);
+        const read = URL.parse(readPath, baseURL);
+        const used = URL.parse(usedPath, baseURL);
+        const decoded = jwt(token);
+        const claims = verifiedClaims.safeParse(decoded?.payload).data;
+        if (
+          !stored ||
+          stored.origin !== new URL(baseURL).origin ||
+          stored.pathname !== verifyPath ||
+          stored.username ||
+          stored.password ||
+          stored.hash ||
+          stableJSON([...stored.searchParams].sort()) !==
+            stableJSON([
+              ["callbackURL", "/"],
+              ["token", token],
+            ]) ||
+          !read ||
+          stableJSON([...read.searchParams]) !== stableJSON([["email", input.email]]) ||
+          !used ||
+          stableJSON([...used.searchParams]) !== stableJSON([["token", token]]) ||
+          !decoded ||
+          stableJSON(decoded.header) !== '{"alg":"HS256"}' ||
+          !claims ||
+          claims.email !== input.email.toLowerCase() ||
+          user.email !== claims.email ||
+          user.id !== claims.userId ||
+          claims.exp - claims.iat !== 3600 ||
+          claims.iat < Math.floor(evidence.sender[side].startedAt / 1000) ||
+          claims.iat > Math.floor(evidence.sender[side].finishedAt / 1000)
+        )
+          return;
+
+        const expected = createHmac("sha256", secret)
+          .update(token.slice(0, token.lastIndexOf(".")))
+          .digest();
+        if (
+          decoded.signature.length !== expected.length ||
+          !timingSafeEqual(decoded.signature, expected)
+        )
+          return;
+        return user;
+      }
+
+      const left = verifiedUser("left", context.leftBaseURL);
+      const right = verifiedUser("right", context.rightBaseURL);
+      if (!left || !right) {
+        fail(tokenPath, "verification token lacks signed claims and its actual issuing clock");
+        continue;
+      }
+      verifiedEmailClaimPaths.add(`${tokenPath}.payload`);
+      if (
+        isDate(left.updatedAt) &&
+        isDate(right.updatedAt) &&
+        inWindows(
+          Date.parse(left.updatedAt),
+          Date.parse(right.updatedAt),
+          consumer.left,
+          consumer.right,
+        )
+      ) {
+        approveDate(dateOwners(left, right), "updatedAt", left.updatedAt, right.updatedAt);
+      } else {
+        fail(
+          `traces.${signIn.index}.responseBody.user.updatedAt`,
+          "user update lies outside email verification",
+        );
+      }
+    }
+
+    const sessionRead = z.object({
+      session: z.object({
+        id: z.string(),
+        token: z.string(),
+        userId: z.string(),
+        activeOrganizationId: z.string(),
+        createdAt: z.string(),
+        updatedAt: z.string(),
+        expiresAt: z.string(),
+      }),
+      user: z.object({ id: z.string() }),
+    });
+    for (const reader of tracePairs) {
+      if (!isStep(reader, "GET", "/api/auth/get-session")) continue;
+      const a = sessionRead.safeParse(reader.a.responseBody).data;
+      const b = sessionRead.safeParse(reader.b.responseBody).data;
+      if (!a || !b || !context.sessionCookieSecret) continue;
+      const am = a.session;
+      const bm = b.session;
+      const pair = JSON.stringify([am.token, bm.token]);
+      const issuer = issuances.get(pair);
+      const authorized = (on: Pair) =>
+        issuedCookie(on.left.sessionCookie, am.token, "/api/auth") &&
+        issuedCookie(on.right.sessionCookie, bm.token, "/api/auth");
+      if (
+        !issuer ||
+        !signedCookieIssuances.has(pair) ||
+        issuer.authPath !== "/api/auth" ||
+        issuer.leftUser !== am.userId ||
+        issuer.rightUser !== bm.userId ||
+        a.user.id !== am.userId ||
+        b.user.id !== bm.userId ||
+        !authorized(reader)
+      )
+        continue;
+      const writer = tracePairs.findLast(
+        (prior) =>
+          prior.index < reader.index &&
+          (isStep(prior, "POST", "/api/auth/organization/set-active") ||
+            isStep(prior, "POST", "/api/auth/organization/create")) &&
+          precedes(issuer, prior) &&
+          precedes(prior, reader) &&
+          authorized(prior),
+      );
+      if (!writer) continue;
+      const isCreation = writer.path === "/api/auth/organization/create";
+      function selects(trace: Record<string, unknown>, window: RequestWindow, target: string) {
+        const response = trace.responseBody;
+        const input = window.verificationInput;
+        if (!record(response) || response.id !== target || !record(input)) return false;
+        if (isCreation) {
+          return (
+            input.keepCurrentActiveOrganization !== true &&
+            typeof input.name === "string" &&
+            input.name === response.name &&
+            typeof input.slug === "string" &&
+            input.slug === response.slug
+          );
+        }
+        return (
+          input.organizationId === target ||
+          (input.organizationId === undefined &&
+            typeof input.organizationSlug === "string" &&
+            input.organizationSlug === response.slug)
+        );
+      }
+      if (
+        !selects(writer.a, writer.left, am.activeOrganizationId) ||
+        !selects(writer.b, writer.right, bm.activeOrganizationId)
+      )
+        continue;
+      if (
+        [am.createdAt, bm.createdAt, am.updatedAt, bm.updatedAt, am.expiresAt, bm.expiresAt].every(
+          isDate,
+        ) &&
+        inWindows(Date.parse(am.createdAt), Date.parse(bm.createdAt), issuer.left, issuer.right) &&
+        inWindows(
+          Date.parse(am.expiresAt) - 604_800_000,
+          Date.parse(bm.expiresAt) - 604_800_000,
+          issuer.left,
+          issuer.right,
+        ) &&
+        inWindows(Date.parse(am.updatedAt), Date.parse(bm.updatedAt), writer.left, writer.right)
+      ) {
+        approveDate(dateOwners(am, bm), "updatedAt", am.updatedAt, bm.updatedAt);
+      } else {
+        fail(
+          `traces.${reader.index}.responseBody.session.updatedAt`,
+          "session update lacks its signed organization write clock",
+        );
+      }
+    }
+  }
 
   // The SIWE state fixture reads rows later than the direct calls that write them.
   const siweCalls = tracePairs.filter(
@@ -3580,6 +3831,247 @@ export function compareValues(
       signedCookie(cookie.slice(cookie.indexOf("=") + 1)).token === state,
   );
 
+  if (context.scimUserPatchClock) {
+    const clock = (root: unknown, windows: ComparisonContext["leftRequestWindows"]) => {
+      if (!record(root) || !Array.isArray(root.traces)) return;
+      const [create, patch] = root.traces;
+      const window = windows?.[1];
+      const collection = "/__test/profiles/scim/api/auth/scim/v2/Users";
+      if (
+        root.traces.length !== 2 ||
+        !record(create) ||
+        !record(patch) ||
+        !window ||
+        create.actor !== patch.actor ||
+        create.method !== "POST" ||
+        create.path !== collection ||
+        create.responseStatus !== 201 ||
+        patch.method !== "PATCH" ||
+        patch.responseStatus !== 200 ||
+        !record(create.responseBody) ||
+        !record(patch.responseBody) ||
+        typeof create.responseBody.id !== "string" ||
+        patch.path !== `${collection}/${encodeURIComponent(create.responseBody.id)}` ||
+        patch.responseBody.id !== create.responseBody.id
+      )
+        return;
+      const before = create.responseBody.meta;
+      const after = patch.responseBody.meta;
+      if (
+        !record(before) ||
+        !record(after) ||
+        !isDate(before.created) ||
+        before.created !== after.created ||
+        !isDate(before.lastModified) ||
+        !isDate(after.lastModified) ||
+        Date.parse(before.created) > Date.parse(before.lastModified) ||
+        Date.parse(before.lastModified) > Date.parse(after.lastModified) ||
+        Date.parse(after.lastModified) < window.startedAt ||
+        Date.parse(after.lastModified) > window.finishedAt
+      )
+        return;
+      return { meta: after, modified: after.lastModified };
+    };
+    const left = clock(normalizedLeft, context.leftRequestWindows);
+    const right = clock(normalizedRight, context.rightRequestWindows);
+    if (!left || !right) {
+      fail(
+        "traces.1.responseBody.meta.lastModified",
+        "SCIM item modification lacks its producing PATCH window",
+      );
+    } else {
+      approveDate(dateOwners(left.meta, right.meta), "lastModified", left.modified, right.modified);
+    }
+  }
+
+  // Default lifetime diagnostics retain exact copies of cache sets, snapshots and
+  // backend hook events. Only their own admitted producer can explain a date.
+  function approveVerificationSnapshot(
+    left: Record<string, unknown>,
+    right: Record<string, unknown>,
+    pair: PublicationPair,
+  ) {
+    if (!context.verificationDefaultClock || !pair.valid) return;
+    const valid = (row: Record<string, unknown>, receipt: Record<string, unknown>) => {
+      if (!record(receipt.request) || !record(receipt.before) || !record(receipt.snapshot))
+        return false;
+      const { request, before, snapshot } = receipt;
+      return (
+        (samePublication(row, snapshot) || samePublication(row, before.snapshot)) &&
+        ["createdAt", "updatedAt"].every((key) => {
+          const value = row[key];
+          return (
+            value === undefined ||
+            (isDate(value) &&
+              Date.parse(value) >= Date.parse(String(request.startedAt)) &&
+              Date.parse(value) <= Date.parse(String(request.finishedAt)))
+          );
+        }) &&
+        row.expiresAt === snapshot.expiresAt
+      );
+    };
+    const raw = (row: Record<string, unknown>) => {
+      const value = row.value;
+      if (!record(value)) return row;
+      if (typeof value.token === "string") return { ...row, value: value.token };
+      if (
+        record(value.otp) &&
+        typeof value.otp.token === "string" &&
+        typeof value.counter === "string"
+      ) {
+        return { ...row, value: `${value.otp.token}:${value.counter}` };
+      }
+      return row;
+    };
+    if (!valid(raw(left), pair.left) || !valid(raw(right), pair.right)) return;
+    approveClockFields(left, right, ["createdAt", "updatedAt", "expiresAt"]);
+  }
+
+  function approveClockFields(
+    left: Record<string, unknown>,
+    right: Record<string, unknown>,
+    fields: readonly string[],
+  ) {
+    const owners = [physicalOwner(left, right)];
+    for (const field of fields) {
+      if (isDate(left[field]) && isDate(right[field])) {
+        approveDate(owners, field, left[field], right[field]);
+      }
+    }
+  }
+
+  if (context.verificationDefaultClock) {
+    const observation = (root: unknown) =>
+      record(root) && record(root.observation) ? root.observation : undefined;
+    const l = observation(normalizedLeft);
+    const r = observation(normalizedRight);
+    const validPairs = verificationPublications.filter(({ valid }) => valid);
+    const walk = (a: unknown, b: unknown) => {
+      if (Array.isArray(a) && Array.isArray(b)) {
+        a.forEach((value, i) => walk(value, b[i]));
+        return;
+      }
+      if (!record(a) || !record(b)) return;
+      for (const pair of validPairs) {
+        approveVerificationSnapshot(a, b, pair);
+        const as = pair.left.set;
+        const bs = pair.right.set;
+        if (!record(as) || !record(bs)) continue;
+        const cacheCopy = (row: Record<string, unknown>, set: Record<string, unknown>) => {
+          const value = row.value;
+          if (!record(value) || !record(set.value)) return false;
+          const val = value.value;
+          const rawValue = record(val)
+            ? record(val.otp)
+              ? `${val.otp.token}:${val.counter}`
+              : val.token
+            : val;
+          return (
+            row.key === set.key &&
+            isDate(row.expiresAt) &&
+            Date.parse(row.expiresAt) === Date.parse(String(set.storageExpiresAt)) &&
+            samePublication({ ...value, value: rawValue }, set.value)
+          );
+        };
+        if (cacheCopy(a, as) && cacheCopy(b, bs)) approveClockFields(a, b, ["expiresAt"]);
+
+        const diagnostic = (
+          row: Record<string, unknown>,
+          receipt: Record<string, unknown>,
+          set: Record<string, unknown>,
+        ) => {
+          if (
+            !samePublication(row.publication, set) ||
+            !record(row.computationInterval) ||
+            !record(receipt.before) ||
+            !record(receipt.snapshot)
+          )
+            return;
+          const interval = row.computationInterval;
+          if (
+            row.expiresAt !== receipt.snapshot.expiresAt ||
+            interval.finishedAt !== set.executedAt ||
+            !isDate(interval.startedAt) ||
+            Date.parse(interval.startedAt) < Date.parse(String(receipt.before.executedAt)) ||
+            Date.parse(interval.startedAt) > Date.parse(String(set.executedAt))
+          )
+            return;
+          return interval;
+        };
+        const ai = diagnostic(a, pair.left, as);
+        const bi = diagnostic(b, pair.right, bs);
+        if (ai && bi) {
+          approveClockFields(a, b, ["expiresAt"]);
+          approveClockFields(ai, bi, ["startedAt", "finishedAt"]);
+        }
+      }
+      for (const [key, child] of Object.entries(a)) walk(child, b[key]);
+    };
+    walk(l?.after, r?.after);
+    walk(l?.publications, r?.publications);
+
+    const signup = (scope: Record<string, unknown> | undefined) =>
+      record(scope?.signup) && record(scope.signup.data) ? scope.signup.data : undefined;
+    const ls = signup(l);
+    const rs = signup(r);
+    const tokenPair = JSON.stringify([ls?.token, rs?.token]);
+    const issuance = signedCookieIssuances.has(tokenPair) ? issuances.get(tokenPair) : undefined;
+    if (
+      issuance &&
+      /\/verification-storage-(?:cache|mixed)-default\/api\/auth$/.test(issuance.authPath) &&
+      record(l?.after) &&
+      record(r?.after)
+    ) {
+      for (const table of ["accounts", "sessions"]) {
+        const lhs = l.after[table];
+        const rhs = r.after[table];
+        if (!Array.isArray(lhs) || !Array.isArray(rhs)) continue;
+        const matches = (row: unknown, user: string, token: unknown) =>
+          record(row) &&
+          row.userId === user &&
+          (table === "sessions"
+            ? row.token === token
+            : row.providerId === "credential" && row.accountId === user);
+        if (
+          lhs.filter((row) => matches(row, issuance.leftUser, ls?.token)).length !== 1 ||
+          rhs.filter((row) => matches(row, issuance.rightUser, rs?.token)).length !== 1
+        )
+          continue;
+        lhs.forEach((a, i) => {
+          const b = rhs[i];
+          if (
+            !matches(a, issuance.leftUser, ls?.token) ||
+            !matches(b, issuance.rightUser, rs?.token)
+          )
+            return;
+          if (
+            !["createdAt", "updatedAt"].every(
+              (field) =>
+                isDate(a[field]) &&
+                isDate(b[field]) &&
+                inWindows(
+                  Date.parse(a[field]),
+                  Date.parse(b[field]),
+                  issuance.left,
+                  issuance.right,
+                ),
+            )
+          )
+            return;
+          approveClockFields(a, b, ["createdAt", "updatedAt"]);
+          if (
+            table === "sessions" &&
+            [a, b].every(
+              (row) => Date.parse(row.expiresAt) - Date.parse(row.createdAt) === 7 * 86400 * 1000,
+            )
+          ) {
+            approveClockFields(a, b, ["expiresAt"]);
+          }
+        });
+      }
+    }
+  }
+
   function traceEndpoint(root: unknown, path: string): string | undefined {
     const index = /^traces\.(\d+)\.responseBody(?:\.|$)/.exec(path)?.[1];
 
@@ -5677,6 +6169,7 @@ export function compareValues(
             right: Record<string, unknown>,
             target: string,
           ) => {
+            approveVerificationSnapshot(left, right, receipt);
             for (const field of [
               ...new Set([...Object.keys(left), ...Object.keys(right)]),
             ].sort()) {
@@ -7109,6 +7602,11 @@ export function compareValues(
           (leftEntities.has(a.sub) || rightEntities.has(b.sub))
         ) {
           identity(a.sub, b.sub, childPath, "entity");
+        } else if (
+          verifiedEmailClaimPaths.has(path) &&
+          (childKey === "iat" || childKey === "exp")
+        ) {
+          continue;
         } else if ((remoteDefaultExpiry || keyringDefaultExpiry) && childKey === "exp") {
           continue;
         } else if (

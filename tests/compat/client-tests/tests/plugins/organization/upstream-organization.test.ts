@@ -162,9 +162,12 @@ async function setup(ctx: ScenarioContext, profile?: FixtureProfile, teamsEnable
   const signInWithUser = async (email: string, password: string) => {
     if (profile === undefined && !verified.has(email)) {
       expect((await client.sendVerificationEmail({ email })).error).toBeNull();
-      const { token } = z
-        .object({ token: z.string() })
-        .parse(await ctx.readVerificationEmail({ email }));
+      const outbox = await ctx.rawRequest({
+        actor: "pinned-organization",
+        path: `/__test/verification-email?email=${encodeURIComponent(email)}`,
+      });
+      expect(outbox.status).toBe(200);
+      const { token } = z.object({ token: z.string() }).parse(outbox.body);
       expect((await client.verifyEmail({ query: { token } })).error).toBeNull();
       verified.add(email);
     }
@@ -348,38 +351,48 @@ compatScenario("pinned organization member reads use the published client", asyn
   );
 });
 
-compatScenario("pinned organization lifecycle assertions use the published client", async (ctx) => {
-  const bindings = await setup(ctx);
-  const createdOrganization = await bindings.client.organization.create({
-    name: "test",
-    slug: "test",
-    metadata: { test: "test" },
-    fetchOptions: { headers: bindings.headers },
-  });
-  expect(createdOrganization.error).toBeNull();
-  const direct = pinnedServerApi(ctx);
-  const createdOrganization2 = await direct("createOrganization", {
-    body: { name: "test2", slug: "test2", userId: bindings.user.id },
-  });
-  const organization2Id = z.object({ id: z.string() }).parse(createdOrganization2).id;
-  let serial = 0;
-  const crypto = {
-    randomUUID() {
-      const hex = createHash("sha256")
-        .update(ctx.uniqueToken(`upstream-org-${++serial}`))
-        .digest("hex");
-      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-    },
-  };
-  await replayPinnedTests(lifecycle, {
-    ...bindings,
-    createdOrganization,
-    createdOrganization2,
-    organizationId: createdOrganization.data!.id,
-    organization2Id,
-    crypto,
-  });
-});
+compatScenario(
+  "pinned organization lifecycle assertions use the published client",
+  async (ctx) => {
+    const bindings = await setup(ctx);
+    const createdOrganization = await bindings.client.organization.create({
+      name: "test",
+      slug: "test",
+      metadata: { test: "test" },
+      fetchOptions: { headers: bindings.headers },
+    });
+    expect(createdOrganization.error).toBeNull();
+    const direct = pinnedServerApi(ctx);
+    const createdOrganization2 = await direct("createOrganization", {
+      body: { name: "test2", slug: "test2", userId: bindings.user.id },
+    });
+    const organization2Id = z.object({ id: z.string() }).parse(createdOrganization2).id;
+    let serial = 0;
+    const crypto = {
+      randomUUID() {
+        const hex = createHash("sha256")
+          .update(ctx.uniqueToken(`upstream-org-${++serial}`))
+          .digest("hex");
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      },
+    };
+    await replayPinnedTests(lifecycle, {
+      ...bindings,
+      createdOrganization,
+      createdOrganization2,
+      organizationId: createdOrganization.data!.id,
+      organization2Id,
+      crypto,
+    });
+  },
+  [],
+  undefined,
+  {
+    pinnedOrganizationLifecycleClock: true,
+    organizationInvitationAuthPath: "/api/auth",
+    organizationInvitationLifetimeMs: 172_800_000,
+  },
+);
 
 for (const { profile, suite, titles } of invitationSuites) {
   const cases = await selectedPinnedTests(path, digest, suite, titles);
