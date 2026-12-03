@@ -264,6 +264,82 @@
       "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:29344:29384"]
     },
     {
+      "id": "api-key-installed-minimum-name-length",
+      "claim": "The configured fractional name minimum rejects a shorter UTF-16 name on create and update before storage or callbacks.",
+      "upstream": [
+        {
+          "id": "git:packages/api-key/src/types.ts#option:3182:3221:ApiKeyConfigurationOptions.minimumNameLength"
+        },
+        {
+          "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:7667:7706:ApiKeyConfigurationOptions.minimumNameLength"
+        }
+      ],
+      "scenarios": [
+        "api-key fractional name and expiry bounds apply independently to creation and update"
+      ],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:29490:29526",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:55940:55976"
+      ]
+    },
+    {
+      "id": "api-key-installed-maximum-name-length",
+      "claim": "The configured fractional name maximum rejects a longer UTF-16 name on create and update before storage or callbacks.",
+      "upstream": [
+        {
+          "id": "git:packages/api-key/src/types.ts#option:3076:3115:ApiKeyConfigurationOptions.maximumNameLength"
+        },
+        {
+          "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:7555:7594:ApiKeyConfigurationOptions.maximumNameLength"
+        }
+      ],
+      "scenarios": [
+        "api-key fractional name and expiry bounds apply independently to creation and update"
+      ],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:29612:29648",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:56067:56103"
+      ]
+    },
+    {
+      "id": "api-key-installed-minimum-expiry",
+      "claim": "The configured fractional day minimum rejects a shorter requested lifetime on create and update before storage or callbacks.",
+      "upstream": [
+        {
+          "id": "git:packages/api-key/src/types.ts#option:3956:3978:ApiKeyConfigurationOptions.keyExpiration.minExpiresIn"
+        },
+        {
+          "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:8447:8469:ApiKeyConfigurationOptions.keyExpiration.minExpiresIn"
+        }
+      ],
+      "scenarios": [
+        "api-key fractional name and expiry bounds apply independently to creation and update"
+      ],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:28848:28899",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:56525:56576"
+      ]
+    },
+    {
+      "id": "api-key-installed-maximum-expiry",
+      "claim": "The configured fractional day maximum rejects a longer requested lifetime on create and update before storage or callbacks.",
+      "upstream": [
+        {
+          "id": "git:packages/api-key/src/types.ts#option:4105:4127:ApiKeyConfigurationOptions.keyExpiration.maxExpiresIn"
+        },
+        {
+          "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:8596:8618:ApiKeyConfigurationOptions.keyExpiration.maxExpiresIn"
+        }
+      ],
+      "scenarios": [
+        "api-key fractional name and expiry bounds apply independently to creation and update"
+      ],
+      "mutations": [
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:29023:29074",
+        "npm:@better-auth/api-key/dist/index.mjs#negate-condition:56672:56723"
+      ]
+    },
+    {
       "id": "api-key-installed-schema",
       "claim": "API-key schema options select the physical table and columns for migration, CRUD, sorting, and credential admission. Public API fields remain logical.",
       "upstream": [

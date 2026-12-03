@@ -390,6 +390,66 @@ compatScenario(
 );
 
 compatScenario(
+  "api-key fractional name and expiry bounds apply independently to creation and update",
+  async (ctx) => {
+    const s = await setup(ctx);
+    const configId = "policy-fraction";
+    const valid = { configId, prefix: "ab", name: "ab", expiresIn: 2 };
+    const invalid = [
+      [{ name: "a" }, "INVALID_NAME_LENGTH"],
+      [{ name: "abcd" }, "INVALID_NAME_LENGTH"],
+      [{ expiresIn: 1 }, "EXPIRES_IN_IS_TOO_SMALL"],
+      [{ expiresIn: 4 }, "EXPIRES_IN_IS_TOO_LARGE"],
+    ] as const;
+    const before = await state(ctx);
+    const failures: unknown[] = [];
+    for (const [patch, code] of invalid) {
+      const denied = await s.owner.apiKey.create({ ...valid, ...patch });
+      expect(denied.error).toMatchObject({ status: 400, code });
+      expect(await state(ctx)).toEqual(before);
+      expect(await events(ctx)).toEqual([]);
+      failures.push(ctx.snapshot(denied));
+    }
+
+    const created = await s.owner.apiKey.create(valid);
+    expect(created.error).toBeNull();
+    const key = object(created.data);
+    const persisted = await state(ctx);
+    expect(row(persisted, key)).toMatchObject({ name: "ab", configId });
+    expect((await events(ctx)).map(({ kind }) => kind)).toEqual(["generator"]);
+
+    for (const [patch, code] of invalid) {
+      const denied = await s.owner.apiKey.update({ configId, keyId: key.id, ...patch });
+      expect(denied.error).toMatchObject({ status: 400, code });
+      expect(await state(ctx)).toEqual(persisted);
+      expect(await events(ctx)).toEqual([]);
+      failures.push(ctx.snapshot(denied));
+    }
+    const started = Date.now();
+    const updated = await s.owner.apiKey.update({
+      configId,
+      keyId: key.id,
+      name: "abc",
+      expiresIn: 3,
+    });
+    const finished = Date.now();
+    expect(updated.error).toBeNull();
+    const after = await state(ctx);
+    const stored = row(after, key);
+    const expiresAt = Date.parse(stored.expiresAt);
+    expect(expiresAt).toBeGreaterThanOrEqual(started + 3000);
+    expect(expiresAt).toBeLessThanOrEqual(finished + 3000);
+    expect(stored).toMatchObject({ name: "abc", configId });
+    expect(Math.floor(Date.parse(object(updated.data).expiresAt) / 1000)).toBe(
+      Math.floor(expiresAt / 1000),
+    );
+    expect(await events(ctx)).toEqual([]);
+    return ctx.snapshot({ created, failures, updated, before, persisted, after });
+  },
+  ["POST /api-key/create", "POST /api-key/update"],
+);
+
+compatScenario(
   "api-key UTF16 starting characters preserve actual SQLite TEXT bytes across public reads updates and verification",
   async (ctx) => {
     const s = await setup(ctx);
