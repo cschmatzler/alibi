@@ -137,12 +137,109 @@ test("later static member checks distinguish short circuits, earlier skips and t
   expect(shape(transformed)).toEqual(shape(text));
 });
 
+test("computed members evaluate keys and getters once, preserve receivers, and isolate reentry", () => {
+  const text = `
+    function read(input, key) { return input?.record?.[key.read()]?.value; }
+    globalThis.read = read;
+  `;
+  const { source, surfaces, probes } = evidence(text);
+  const expressions = [
+    "input?.record",
+    "input?.record?.[key.read()]",
+    "input?.record?.[key.read()]?.value",
+  ];
+  const start = text.indexOf(expressions[0]!);
+  const ids = expressions.map(
+    (expression) =>
+      `${source.id}#unmeasured-control-flow:${start}:${start + expression.length}:OptionalMemberExpression`,
+  );
+  expect(new Set(probes.map(({ id }) => id))).toEqual(new Set(ids));
+  for (const id of ids) {
+    expect(surfaces.find((surface) => surface.id === id)?.controlProbe?.kind).toBe(
+      "chain-nullable",
+    );
+    for (const arm of ["continued", "short-circuited"]) {
+      expect(surfaces.find((surface) => surface.id === `${id}#${arm}`)?.line).toBe(2);
+    }
+  }
+  const events: string[] = [];
+  const trial = {
+    read: undefined as unknown as (input: unknown, key: unknown) => unknown,
+    __compatObserveChainNullable: observeChainNullable.bind(undefined, (id) => {
+      const [decision, arm] = id.split(/#(?=[^#]*$)/);
+      events.push(`${ids.indexOf(decision!)} ${arm}`);
+    }),
+  };
+  runInNewContext(instrumentControlFlow(text, probes), trial);
+
+  const member = Symbol("member");
+  const propertyKey = {
+    [Symbol.toPrimitive](hint: string) {
+      expect(this).toBe(propertyKey);
+      expect(hint).toBe("string");
+      events.push("coerce key");
+      expect(trial.read(null, key)).toBeUndefined();
+      return member;
+    },
+  };
+  const key = {
+    read() {
+      expect(this).toBe(key);
+      events.push("read key");
+      return propertyKey;
+    },
+  };
+  expect(trial.read({ record: null }, key)).toBeUndefined();
+  expect(events.splice(0)).toEqual(["0 continued", "1 short-circuited"]);
+  const sentinel = new Error("computed getter failure");
+  const record = {
+    get [member]() {
+      expect(this).toBe(record);
+      events.push("get member");
+      throw sentinel;
+    },
+  };
+  expect(() => trial.read({ record }, key)).toThrow(sentinel);
+  const prefix = ["0 continued", "1 continued", "read key", "coerce key", "0 short-circuited"];
+  expect(events.splice(0)).toEqual([...prefix, "get member"]);
+  expect(trial.read({ record: { [member]: null } }, key)).toBeUndefined();
+  expect(events.splice(0)).toEqual([...prefix, "2 short-circuited"]);
+  expect(trial.read({ record: { [member]: { value: 42 } } }, key)).toBe(42);
+  expect(events).toEqual([...prefix, "2 continued"]);
+});
+
+test("value-only member chains can be measured in templates, object spreads and nested call arguments", () => {
+  const text = [
+    "function read(input) {",
+    "  const label = `name: ${input?.profile?.name}`;",
+    "  const fields = { ...input?.profile?.fields };",
+    "  return ((value) => () => [label, fields, value])(input.nested?.meta?.data)();",
+    "}",
+    "globalThis.read = read;",
+  ].join("\n");
+  const { probes } = evidence(text);
+  expect(probes).toHaveLength(6);
+  expect(probes.every(({ probe }) => probe.kind === "chain-nullable")).toBe(true);
+  const context = {
+    read: undefined as unknown as (input: unknown) => unknown,
+    __compatObserveChainNullable: observeChainNullable.bind(undefined, () => {}),
+  };
+  runInNewContext(instrumentControlFlow(text, probes), context);
+  expect(context.read({})).toEqual(["name: undefined", {}, undefined]);
+  expect(
+    context.read({
+      profile: { name: "test", fields: { key: 1 } },
+      nested: { meta: { data: 2 } },
+    }),
+  ).toEqual(["name: test", { key: 1 }, 2]);
+});
+
 test("later checks stay unresolved for native diagnostics and reference consumers outside the allowlist", () => {
   const text = `
     function read(root, key) {
       const [x] = root?.a?.value;
       root?.a?.method();
-      root?.[key]?.value;
+      root?.[key]?.call();
       return [x, (root?.a)?.value, delete root?.a?.value];
     }
   `;
@@ -151,7 +248,7 @@ test("later checks stay unresolved for native diagnostics and reference consumer
   for (const expression of [
     "root?.a?.value",
     "root?.a?.method",
-    "root?.[key]?.value",
+    "root?.[key]?.call",
     "(root?.a)?.value",
   ]) {
     const decisions = surfaces.filter(
@@ -167,12 +264,12 @@ test("later checks stay unresolved for native diagnostics and reference consumer
   }
 });
 
-test("the composed source map keeps native stack locations through Istanbul", async () => {
+test("the composed source map keeps computed-member error locations through Istanbul", async () => {
   const text = `
 function read(input) {
   "use strict";
   if (input === false) return;
-  return input?.a.required?.value;
+  return input?.a["required"]?.value;
 }
 try {
   read({ a: null });

@@ -32,6 +32,10 @@ function valueConsumer(path: NodePath): boolean {
     if (parent.isObjectProperty()) {
       return child.key === "value" && !!parent.parentPath?.isObjectExpression();
     }
+    // Template substitutions and object spreads consume values. Iterable
+    // spreads can report the operand spelling in a native TypeError.
+    if (parent.isSpreadElement()) return !!parent.parentPath?.isObjectExpression();
+    if (parent.isTemplateLiteral()) return child.listKey === "expressions";
     if (parent.isArrayExpression()) return child.listKey === "elements";
     if (parent.isUnaryExpression()) return ["!", "typeof", "void"].includes(parent.node.operator);
     if (parent.isBinaryExpression()) return ["===", "!=="].includes(parent.node.operator);
@@ -94,7 +98,9 @@ export function laterMemberChain(path: NodePath) {
   const decisions: OptionalMemberExpression[] = [];
   let operand = path.node;
   for (;;) {
-    if (operand.computed || operand.property.type !== "Identifier") return;
+    // Keep computed keys and their conversions in the original member access.
+    // Only the receiver of each explicit optional operator is wrapped.
+    if (!operand.computed && operand.property.type !== "Identifier") return;
     if (operand.optional) decisions.unshift(operand);
     const object = operand.object;
     if (object.type === "OptionalCallExpression") return;
