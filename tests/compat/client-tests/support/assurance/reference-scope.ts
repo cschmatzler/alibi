@@ -1,4 +1,6 @@
 import { realpathSync } from "node:fs";
+import { readdir, realpath } from "node:fs/promises";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 
 import { z } from "zod";
 
@@ -35,16 +37,20 @@ export function nodeRuntimeDigest() {
   );
 }
 
-export async function captureReferenceScope(
-  inventoryDigest: string,
-  selection: {
-    paths: string[];
-    shards: number;
-    environment: Record<string, string | undefined>;
-    replayDigest?: string;
-  },
-): Promise<ReferenceScope> {
-  const environment = Object.entries(process.env)
+async function nubShimIdentity(directory: string) {
+  try {
+    const entries = await readdir(directory, { withFileTypes: true });
+    const [entry] = entries;
+    if (entries.length !== 1 || entry?.name !== "node" || !entry.isSymbolicLink()) return;
+    const target = await realpath(join(directory, entry.name));
+    if (basename(target) === "nub") return [dirname(directory), target, await fileDigest(target)];
+  } catch {
+    // An unrecognized or missing shim stays in the fingerprint verbatim.
+  }
+}
+
+export async function referenceEnvironmentDigest(env: NodeJS.ProcessEnv = process.env) {
+  const environment = Object.entries(env)
     .filter(([name]) => name !== "BETTER_AUTH_COMPAT_BACKEND")
     .sort(([left], [right]) => left.localeCompare(right));
   // These services are mutable outside the harness. Their version and configuration
@@ -55,10 +61,49 @@ export async function captureReferenceScope(
   if (environment.some(([name]) => name.startsWith("COMPAT_ASSURANCE_"))) {
     throw new Error("Shared reference scopes require runner-owned COMPAT_ASSURANCE variables");
   }
-  const [harness, source, executable] = await Promise.all([
+  // Nub prepends a private directory containing only its node symlink and stamps
+  // the exact directory in its restoration marker. Compare the launcher behind
+  // that entry and keep all other PATH entries in order.
+  const path = env.PATH?.split(delimiter);
+  const shim = env.__NUB_AUGMENTED_PATH;
+  if (
+    env.__NUB_AUGMENTED_PATH_PRESENT === "1" &&
+    path &&
+    shim &&
+    path[0] === shim &&
+    isAbsolute(shim) &&
+    /^nub-node-shim-[1-9]\d*-[a-f0-9]{32}$/.test(basename(shim))
+  ) {
+    const identity = await nubShimIdentity(shim);
+    if (identity) {
+      return digest(
+        JSON.stringify(
+          environment.map(([name, value]) => {
+            if (name === "PATH") return [name, [identity, ...path.slice(1)]];
+            if (name === "__NUB_AUGMENTED_PATH") return [name, identity];
+            return [name, value];
+          }),
+        ),
+      );
+    }
+  }
+  return digest(JSON.stringify(environment));
+}
+
+export async function captureReferenceScope(
+  inventoryDigest: string,
+  selection: {
+    paths: string[];
+    shards: number;
+    environment: Record<string, string | undefined>;
+    replayDigest?: string;
+  },
+): Promise<ReferenceScope> {
+  const [harness, source, executable, environmentDigest] = await Promise.all([
     harnessDigest(),
     candidateSourceDigest(),
     fileDigest(process.execPath),
+    referenceEnvironmentDigest(),
   ]);
   return referenceScopeSchema.parse({
     schemaVersion: 1,
@@ -66,7 +111,7 @@ export async function captureReferenceScope(
     harnessDigest: harness,
     sourceDigest: source,
     node: { runtime: nodeRuntimeDigest(), executable },
-    environmentDigest: digest(JSON.stringify(environment)),
+    environmentDigest,
     selectionDigest: digest(
       JSON.stringify({
         release: [upstreamPin.version, upstreamPin.commit],
