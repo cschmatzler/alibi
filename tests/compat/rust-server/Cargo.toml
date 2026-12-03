@@ -53,8 +53,12 @@ opt-level = 3
 [profile.dev.package.num-bigint-dig]
 opt-level = 3
 
-# The fixture exercises production HTTP paths. Optimize the entire server and
-# its dependencies, not just the outer scrypt crate, without changing algorithms.
+# The fixture binary is test orchestration. Keep the authentication libraries
+# optimized while shortening fixture rebuilds.
+[profile.dev.package.compat-rust-server]
+opt-level = 0
+
+# The fixture exercises optimized production HTTP dependencies.
 [profile.dev]
 opt-level = 2
 # Every managed assurance run retains its exact fixture executable. Keep
