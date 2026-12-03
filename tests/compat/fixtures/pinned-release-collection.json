@@ -1,0 +1,31 @@
+{
+  "follow-up": {},
+  "multiple-changesets": {
+    "secondChangesetInPR": "Also validate the migration target."
+  },
+  "long-orphan": {
+    "longOrphanChangeset": "Orphan changes keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts"
+  },
+  "later-deletion": {
+    "consumeLaterChangeset": true
+  },
+  "merged-version-pr": {
+    "mergeVersionPR": true
+  },
+  "split-version-commit": {
+    "splitVersionCommit": true
+  },
+  "stale-tag": {
+    "staleReleaseTag": true
+  },
+  "standalone-changeset": {
+    "separateChangesetCommit": true
+  },
+  "superseded-changeset": {
+    "includePRWithoutChangeset": true,
+    "supersedeChangeset": true
+  },
+  "mixed-case-changeset": {
+    "uppercaseChangesetId": true
+  }
+}

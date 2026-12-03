@@ -1,4 +1,5 @@
 mod auto_changeset;
+mod pinned_release_collection;
 mod release_rewrite;
 
 use crate::TestSchema;
@@ -52,6 +53,10 @@ pub(crate) fn router() -> Router<Arc<Alibi<TestSchema>>> {
         .route(
             "/api/auth/__test/release-collection",
             get(release_collection),
+        )
+        .route(
+            "/api/auth/__test/release-collection/pinned-history",
+            get(pinned_release_collection::probe),
         )
         .route("/api/auth/__test/release-comment", post(release_comment))
 }

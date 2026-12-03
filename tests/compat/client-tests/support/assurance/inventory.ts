@@ -803,7 +803,9 @@ export function runtimeEvidence(source: Source, text: string) {
       const entry = surface(source, text, value, "unmeasured-control-flow", value.type);
       const probe = controlProbe(value, inCallee);
       if (probe) controlProbes.push({ id: entry.id, probe, entry });
-      if (optionalCheck && value.type === "OptionalMemberExpression" && !inCallee) {
+      // Check the chain's actual consumer during traversal. A value inside
+      // an argument or function body can be nested under an enclosing callee.
+      if (optionalCheck && value.type === "OptionalMemberExpression") {
         memberCandidates.set(value, entry);
       }
       const operand = value.type === "OptionalCallExpression" ? value.callee : value.object;
@@ -948,8 +950,7 @@ export function runtimeEvidence(source: Source, text: string) {
       : [];
   const measuredIds = new Set(measured.map(({ id }) => id));
   const usableChains = memberChains.filter(
-    ([first, ...later]) =>
-      first && measuredIds.has(first.id) && later.every(({ id }) => !measuredIds.has(id)),
+    ([first, ...later]) => first && later.every(({ id }) => !measuredIds.has(id)),
   );
   if (usableChains.length) {
     const firstIds = new Set(usableChains.map(([first]) => first!.id));
@@ -1149,7 +1150,7 @@ async function buildInventory(): Promise<Inventory> {
     sources,
     surfaces,
     mutations,
-    instrumentation: "istanbul-lib-instrument@6.0.3:__compatCoverage+control-flow-v2",
+    instrumentation: "istanbul-lib-instrument@6.0.3:__compatCoverage+control-flow-v3",
   };
   return {
     schemaVersion: 1,

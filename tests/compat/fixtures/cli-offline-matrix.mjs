@@ -21,7 +21,7 @@ const entrypointCases = new Set([
 const selectedCase = (input) => entrypointCases.has(schemaMatrixCaseName(input));
 const environment = { CI: "1", NODE_ENV: "test", BETTER_AUTH_TELEMETRY_DISABLED: "true" };
 const instrumentedAuthFrame =
-  /^(\s+at [^\n]*\/node_modules\/auth\/dist\/index\.mjs):\d+:\d+(\)?)$/gm;
+  /^([ \t]+at )(?:(.+?) \()?(file:\/\/)?(\/[^\n]*\/node_modules\/auth\/dist\/index\.mjs):\d+:\d+(\)?)$/gm;
 
 function normalizeOutput(text, root) {
   return text
@@ -33,15 +33,23 @@ function normalizeOutput(text, root) {
     );
 }
 
-function commandResult({ code, stdout, stderr }, root, instrumentedStack = false) {
+function commandResult({ code, stdout, stderr }, root, name) {
   const diagnostic = normalizeOutput(stderr, root);
+  const instrumentedStack =
+    name === "generate/unknown-adapter" || name === "generate/missing-drizzle-provider";
   return {
     code,
     stdout: normalizeOutput(stdout, root),
-    // These two errors also match uninstrumented. Only the positions in the
-    // instrumented CLI bundle move. Keep all messages and other stack frames.
+    // Coverage source maps render bundle paths without file:// and attribute
+    // the Drizzle generator frame to its caller's local alias.
     stderr: instrumentedStack
-      ? diagnostic.replace(instrumentedAuthFrame, "$1:<location>$2")
+      ? diagnostic.replace(instrumentedAuthFrame, (_, at, frame, uri, path, close) => {
+          const label =
+            !uri && frame === "generator" && name === "generate/missing-drizzle-provider"
+              ? "generateDrizzleSchema"
+              : frame;
+          return `${at}${label ? `${label} (` : ""}file://${path}:<location>${close}`;
+        })
       : diagnostic,
   };
 }
@@ -421,11 +429,7 @@ async function observe(root, row, run) {
     ...environment,
     ...(row.agent && { npm_config_user_agent: row.agent }),
   });
-  const result = commandResult(
-    command,
-    root,
-    row.name === "generate/unknown-adapter" || row.name === "generate/missing-drizzle-provider",
-  );
+  const result = commandResult(command, root, row.name);
   if (result.code !== row.expectCode || !row.text.test(result.stdout + result.stderr)) {
     throw new Error(
       `${row.name}: unexpected exit ${result.code}\n${result.stdout}${result.stderr}`,

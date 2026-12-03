@@ -8,6 +8,7 @@ const cases = await selectedPinnedTests(
   "e473ba52bd4d0aa39604c6c5fee45108ca3eca036734b7b8b44cf6baf87b7293",
   "AI release-note rewrites",
   [
+    "neutralizes unsupported Markdown in deterministic copy",
     "renders validated copy without exposing release structure",
     "uses deterministic copy for a missing rewrite",
     "rejects an unknown rewrite",
@@ -19,6 +20,8 @@ const cases = await selectedPinnedTests(
     "uses deterministic copy when an escaped backtick shifts a code span",
     "uses deterministic copy when a breaking rewrite has no migration",
     "renders migration copy for a breaking change",
+    "lists an action shared by several packages once",
+    "credits commit authors alongside the pull request author",
     "allows safe identifiers inside inline code",
   ],
 );
@@ -62,21 +65,45 @@ function renderInput(
   };
 }
 
-const probes = new Map<string, ReturnType<typeof renderInput>>();
+type RenderInput = { manifest: unknown; rewrites: unknown };
+type Receipt = { code: number; body: string | null; diagnostic: string };
+type Rewrite = { title: string; migration: string | null };
+
+function renderBindings(run: (input: RenderInput) => Receipt) {
+  return {
+    expect,
+    renderReleaseRewrites(...arguments_: Parameters<typeof renderInput>) {
+      const observed = run(renderInput(...arguments_));
+      return { status: observed.code, output: observed.body, stderr: observed.diagnostic };
+    },
+    formatReleaseBody(manifest: unknown, rewrites: Record<string, Rewrite> = {}) {
+      // The pinned formatter takes a rewrite map. The CLI accepts the same
+      // entries as an array in its rewrites file.
+      const observed = run({
+        manifest,
+        rewrites: {
+          rewrites: Object.entries(rewrites).map(([id, rewrite]) => ({ id, ...rewrite })),
+        },
+      });
+      if (observed.code !== 0 || observed.body === null) {
+        throw new Error(`The release formatter failed: ${observed.diagnostic}`);
+      }
+      return observed.body;
+    },
+  };
+}
+
+const probes = new Map<string, RenderInput>();
 
 beforeAll(async () => {
   const captured = new Error("Captured the pinned render input");
   for (const test of cases) {
     await expect(
       test.run(
-        {
-          expect,
-          renderReleaseRewrites(...arguments_: Parameters<typeof renderInput>) {
-            const input = renderInput(...arguments_);
-            probes.set(JSON.stringify(input), input);
-            throw captured;
-          },
-        },
+        renderBindings((input) => {
+          probes.set(JSON.stringify(input), input);
+          throw captured;
+        }),
         { record: false },
       ),
     ).rejects.toBe(captured);
@@ -94,17 +121,16 @@ compatScenario(
     expect(result.status).toBe(200);
     expect(result.body).toBeInstanceOf(Array);
     expect(result.body).toHaveLength(probes.size);
-    type Receipt = { code: number; body: string | null; diagnostic: string };
     const rendered = result.body as Receipt[];
     const byInput = new Map([...probes.keys()].map((key, index) => [key, rendered[index]!]));
-    await replayPinnedTests(cases, {
-      expect,
-      renderReleaseRewrites(...arguments_: Parameters<typeof renderInput>) {
-        const observed = byInput.get(JSON.stringify(renderInput(...arguments_)));
+    await replayPinnedTests(
+      cases,
+      renderBindings((input) => {
+        const observed = byInput.get(JSON.stringify(input));
         if (!observed) throw new Error("Missing release render observation");
-        return { status: observed.code, output: observed.body, stderr: observed.diagnostic };
-      },
-    });
+        return observed;
+      }),
+    );
     return rendered;
   },
   [],
