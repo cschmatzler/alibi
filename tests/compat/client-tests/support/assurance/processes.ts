@@ -92,6 +92,7 @@ export async function startFixture(options: {
   inventoryPath: string;
   instrument?: boolean;
   sourceMutation?: RuntimeMutation;
+  mutationCountersOnly?: boolean;
   rustExecutable?: string;
   rustBackend?: "sqlx" | "seaorm";
   cliTargetDirectory?: string;
@@ -179,6 +180,7 @@ export async function startFixture(options: {
         COMPAT_ASSURANCE_INVENTORY: options.inventoryPath,
         COMPAT_ASSURANCE_BRIDGE_FILE: bridge,
         COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: sourceMutationPath,
+        COMPAT_ASSURANCE_MUTATION_COUNTERS_ONLY: options.mutationCountersOnly ? "1" : undefined,
       },
       stdout: log.fd,
       stderr: log.fd,
@@ -538,6 +540,7 @@ export async function runSuite(options: {
   paths: string[];
   shard?: string;
   timeoutMs?: number;
+  mutationCountersOnly?: boolean;
   env?: Record<string, string | undefined>;
 }): Promise<SuiteResult> {
   await mkdir(options.directory, { recursive: true });
@@ -588,6 +591,7 @@ export async function runSuite(options: {
         COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: instrumentedClient
           ? options.right.sourceMutationPath
           : undefined,
+        COMPAT_ASSURANCE_MUTATION_COUNTERS_ONLY: options.mutationCountersOnly ? "1" : undefined,
       },
     },
   );
@@ -663,6 +667,7 @@ export async function runSuite(options: {
         coverage.inventoryDigest !== options.inventory.digest ||
         coverage.version !== options.inventory.version ||
         coverage.scenario !== outcome.name ||
+        Boolean(coverage.mutationCountersOnly) !== Boolean(options.mutationCountersOnly) ||
         coverage.loaded.length === 0 ||
         coverage.loaded.some((id) => !sourceIds.has(id))
       ) {

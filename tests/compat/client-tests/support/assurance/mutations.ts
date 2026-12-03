@@ -59,7 +59,12 @@ export function cleanSuite(suite: SuiteResult): boolean {
   return (
     validSuite(suite) &&
     suite.code === 0 &&
-    suite.outcomes.every((outcome) => outcome.status === "passed")
+    suite.outcomes.every(
+      ({ status, coverage }) =>
+        status === "passed" &&
+        !coverage.TS?.mutationCountersOnly &&
+        !coverage.Rust?.mutationCountersOnly,
+    )
   );
 }
 
@@ -434,12 +439,14 @@ export async function mutationCampaign(options: {
           }
 
           const execute = async (output: string, focused?: string[]) => {
+            const mutationCountersOnly = mutation.kind === "source";
             // Both sides start cold for each attempt, including a full replay
             // after a focused attempt changes process-wide state.
             const fixtureOptions = {
               ...options,
               directory: output,
               instrument: true,
+              mutationCountersOnly,
             };
             const [oracle, candidate] = await Promise.allSettled([
               startFixture({ ...fixtureOptions, role: "oracle" }),
@@ -461,6 +468,7 @@ export async function mutationCampaign(options: {
                 paths: focused ? focusedReplayPaths(baseline, focused) : options.paths,
                 left: oracle.value,
                 right: candidate.value,
+                mutationCountersOnly,
                 env: {
                   ...options.env,
                   ...(focused ? { COMPAT_ASSURANCE_SCENARIOS: JSON.stringify(focused) } : {}),

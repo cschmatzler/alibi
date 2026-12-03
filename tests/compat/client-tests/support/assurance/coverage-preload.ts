@@ -31,6 +31,7 @@ const programReceipt = process.env.COMPAT_ASSURANCE_PROGRAM_COVERAGE;
 const programToken = process.env.COMPAT_ASSURANCE_PROGRAM_TOKEN;
 const vitestWorker = process.env.COMPAT_ASSURANCE_VITEST_WORKER === "1";
 const clientWorker = process.env.COMPAT_ASSURANCE_CLIENT_WORKER === "1";
+const mutationCountersOnly = process.env.COMPAT_ASSURANCE_MUTATION_COUNTERS_ONLY === "1";
 
 if (
   !runId ||
@@ -94,7 +95,7 @@ let mutationHits = 0;
 let mutationActive = !clientWorker;
 
 function hitControlFlow(id: string) {
-  if (scope.accepts()) controlHits[id] = (controlHits[id] ?? 0) + 1;
+  if (!mutationCountersOnly && scope.accepts()) controlHits[id] = (controlHits[id] ?? 0) + 1;
 }
 
 Object.defineProperties(runtime, {
@@ -121,21 +122,23 @@ Object.defineProperty(runtime, "__compatApplySourceMutation", {
   },
 });
 
-runtime.__compatCoverage = new Proxy<Record<string, FileCoverageData>>(
-  {},
-  {
-    set(target, key, value: FileCoverageData) {
-      value.s = scope.counters(value.s);
-      value.f = scope.counters(value.f);
-
-      for (const [id, arms] of Object.entries(value.b)) {
-        value.b[id] = scope.counters(arms);
-      }
-
-      return Reflect.set(target, key, value);
-    },
-  },
-);
+// Keep the instrumented code identical. Source trials need only the scoped
+// mutation hit, so their Istanbul counters do not need proxies or resets.
+runtime.__compatCoverage = mutationCountersOnly
+  ? {}
+  : new Proxy<Record<string, FileCoverageData>>(
+      {},
+      {
+        set(target, key, value: FileCoverageData) {
+          value.s = scope.counters(value.s);
+          value.f = scope.counters(value.f);
+          for (const [id, arms] of Object.entries(value.b)) {
+            value.b[id] = scope.counters(arms);
+          }
+          return Reflect.set(target, key, value);
+        },
+      },
+    );
 
 const sourceFilter = new RegExp(
   `^(?:${roots.map((root) => root.root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})/dist/.*\\.[cm]?js$`,
@@ -218,25 +221,27 @@ let active: string | null = null;
 let programHits: Record<string, number> = Object.create(null);
 
 function clearCounters() {
-  scope.reset(() => {
-    for (const coverage of Object.values(runtime.__compatCoverage ?? {})) {
-      for (const key of Object.keys(coverage.s)) {
-        coverage.s[key] = 0;
+  if (!mutationCountersOnly) {
+    scope.reset(() => {
+      for (const coverage of Object.values(runtime.__compatCoverage ?? {})) {
+        for (const key of Object.keys(coverage.s)) {
+          coverage.s[key] = 0;
+        }
+        for (const key of Object.keys(coverage.f)) {
+          coverage.f[key] = 0;
+        }
+        for (const hits of Object.values(coverage.b)) {
+          hits.fill(0);
+        }
       }
-      for (const key of Object.keys(coverage.f)) {
-        coverage.f[key] = 0;
-      }
-      for (const hits of Object.values(coverage.b)) {
-        hits.fill(0);
-      }
-    }
-    controlHits = Object.create(null);
-    mutationHits = 0;
-    programHits = Object.create(null);
-  });
+    });
+  }
+  controlHits = Object.create(null);
+  mutationHits = 0;
+  programHits = Object.create(null);
 }
 
-function snapshot(scenario: string, sourceMutation = mutation?.id ?? null): ScenarioCoverage {
+function collectCoverageHits(sourceMutation: string | null) {
   const hits: Record<string, number> = { ...programHits };
   const add = (id: string, count: number) => {
     if (count > 0) hits[id] = (hits[id] ?? 0) + count;
@@ -253,16 +258,21 @@ function snapshot(scenario: string, sourceMutation = mutation?.id ?? null): Scen
       add(`${source}#function:${id}`, count);
     }
   }
+  return hits;
+}
+
+function snapshot(scenario: string, sourceMutation = mutation?.id ?? null): ScenarioCoverage {
   return {
     schemaVersion: 1,
     runId: ownedRunId,
     version: upstreamPin.version,
     inventoryDigest: inventory.digest,
     scenario,
-    hits,
+    hits: mutationCountersOnly ? {} : collectCoverageHits(sourceMutation),
     loaded: [...loaded].sort(),
     mutation: sourceMutation,
     mutationHits,
+    ...(mutationCountersOnly && { mutationCountersOnly: true }),
   };
 }
 
@@ -342,6 +352,7 @@ async function startBridge(path: string) {
           COMPAT_ASSURANCE_RUN_ID: runId,
           COMPAT_ASSURANCE_INVENTORY: inventoryPath,
           COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: mutationPath,
+          COMPAT_ASSURANCE_MUTATION_COUNTERS_ONLY: mutationCountersOnly ? "1" : undefined,
           COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
           COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
           COMPAT_ASSURANCE_VITEST_WORKER: probe ? "1" : undefined,
@@ -355,6 +366,7 @@ async function startBridge(path: string) {
       observation.inventoryDigest !== inventory.digest ||
       observation.scenario !== receiptToken ||
       observation.mutation !== (mutation?.id ?? null) ||
+      Boolean(observation.mutationCountersOnly) !== mutationCountersOnly ||
       !observation.loaded.length ||
       observation.loaded.some((id) => !expected.has(id))
     ) {

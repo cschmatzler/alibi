@@ -1,7 +1,8 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
 import { createInstrumenter } from "istanbul-lib-instrument";
@@ -11,7 +12,11 @@ import { serveFixture } from "../../reference-server/http.ts";
 import { command, digest, upstreamPin, writeJSON } from "../support/assurance/common";
 import { controlFlowArms, instrumentControlFlow } from "../support/assurance/control-flow";
 import { CoverageScope } from "../support/assurance/coverage-scope";
-import { mergeScenarioCoverage, type ScenarioCoverage } from "../support/assurance/evidence";
+import {
+  coverageSchema,
+  mergeScenarioCoverage,
+  type ScenarioCoverage,
+} from "../support/assurance/evidence";
 import { generateCase, generatedCaseSchema, reduceActions } from "../support/assurance/generated";
 import {
   exportAliasEdges,
@@ -25,6 +30,7 @@ import {
 import {
   type Campaign,
   classifyMutation,
+  cleanSuite,
   focusedReplayPaths,
   type Mutation,
   planMutationScenarios,
@@ -881,6 +887,25 @@ test("mutation detection requires a reached behavioral failure and clean matchin
   };
   expect(classifyMutation(sourceMutation, baseline, sourceCandidate).status).toBe("killed");
 
+  const compact = structuredClone(sourceCandidate);
+  compact.outcomes[0]!.coverage.Rust = {
+    ...compact.outcomes[0]!.coverage.Rust!,
+    hits: {},
+    mutationCountersOnly: true,
+  };
+  expect(classifyMutation(sourceMutation, baseline, compact)).toEqual(
+    classifyMutation(sourceMutation, baseline, sourceCandidate),
+  );
+  for (const role of ["TS", "Rust"] as const) {
+    const purportedPristine = structuredClone(baseline);
+    purportedPristine.outcomes[0]!.coverage[role] = {
+      ...baseline.outcomes[0]!.coverage.TS!,
+      hits: {},
+      mutationCountersOnly: true,
+    };
+    expect(cleanSuite(purportedPristine)).toBe(false);
+  }
+
   const broader = structuredClone(baseline);
   broader.registered.push("unrelated");
   broader.outcomes.push({ name: "unrelated", status: "passed", coverage: {} });
@@ -1400,6 +1425,105 @@ test("a dedicated Vitest worker credits only work between its coverage boundarie
   scope.active = null;
   await work();
   expect(counter.hits).toBe(1);
+});
+
+test("source replay workers retain scoped mutation evidence without branch receipts", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "alibi-compact-source-coverage-"));
+  const inventoryPath = join(directory, "inventory.json");
+  const mutationPath = join(directory, "variant.json");
+  const programPath = join(directory, "worker.mjs");
+  const utility = new URL(
+    "../../reference-server/node_modules/@better-auth/core/dist/utils/string.mjs",
+    import.meta.url,
+  );
+  const preload = new URL("../support/assurance/coverage-preload.ts", import.meta.url);
+  const text = await readFile(utility, "utf8");
+  const source = "npm:@better-auth/core/dist/utils/string.mjs";
+  const sourceHash = digest(text);
+  const original = "i === 0";
+  const start = text.indexOf(original);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const inventoryDigest = digest(text + "casing mutation fixture");
+  try {
+    await writeJSON(inventoryPath, {
+      version: upstreamPin.version,
+      commit: upstreamPin.commit,
+      digest: inventoryDigest,
+      sources: [{ id: source, sha256: sourceHash }],
+      controlProbes: [],
+    });
+    const mutationId = "fixture casing mutation";
+    await writeJSON(mutationPath, {
+      inventoryDigest,
+      mutation: {
+        id: mutationId,
+        source,
+        sourceHash,
+        start,
+        end: start + original.length,
+        original,
+        replacement: "!(i === 0)",
+      },
+    });
+    await writeFile(
+      programPath,
+      `
+      const { toCamelCase } = await import(${JSON.stringify(utility.href)});
+      const casing = () => toCamelCase("Safe Batch");
+      const receipts = [];
+      const before = casing();
+      const invoke = (role) => globalThis.__compatRunClientScenario(
+        role, role + " casing", casing, (receipt) => receipts.push(receipt),
+      );
+      const left = await invoke("TS");
+      const right = await invoke("Rust");
+      const after = casing();
+      console.log(JSON.stringify({ values: [before, left, right, after], receipts }));
+    `,
+    );
+    const run = async (countersOnly: boolean) => {
+      const result = await command(
+        [process.execPath, "--import", fileURLToPath(preload), programPath],
+        {
+          cwd: directory,
+          timeoutMs: 15_000,
+          env: {
+            COMPAT_ASSURANCE_RUN_ID: "casing-fixture",
+            COMPAT_ASSURANCE_INVENTORY: inventoryPath,
+            COMPAT_ASSURANCE_CLIENT_WORKER: "1",
+            COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: mutationPath,
+            COMPAT_ASSURANCE_MUTATION_COUNTERS_ONLY: countersOnly ? "1" : undefined,
+          },
+        },
+      );
+      expect(result.code, result.stderr).toBe(0);
+      const { values, receipts } = JSON.parse(result.stdout);
+      return { values, receipts: receipts.map((value: unknown) => coverageSchema.parse(value)) };
+    };
+    const complete = await run(false);
+    const compact = await run(true);
+    expect(compact.values).toEqual(["safeBatch", "safeBatch", "Safebatch", "safeBatch"]);
+    expect(compact.values).toEqual(complete.values);
+    expect(compact.receipts).toEqual(
+      complete.receipts.map((receipt: ScenarioCoverage) => ({
+        ...receipt,
+        hits: {},
+        mutationCountersOnly: true,
+      })),
+    );
+    expect(complete.receipts[1].hits).not.toEqual({});
+    expect(compact.receipts[0]).toMatchObject({ mutation: null, mutationHits: 0 });
+    expect(compact.receipts[1]).toMatchObject({
+      mutation: mutationId,
+      mutationHits: 2,
+      loaded: [source],
+    });
+    expect(() => mergeScenarioCoverage(complete.receipts[1], compact.receipts[1])).toThrow(
+      "SDK and server coverage have mismatched provenance",
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("SDK coverage combines only with its matching server phase", () => {

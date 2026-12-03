@@ -17,8 +17,13 @@ export const coverageSchema = z
     loaded: z.array(z.string()),
     mutation: z.string().nullable(),
     mutationHits: z.number().int().nonnegative(),
+    mutationCountersOnly: z.literal(true).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ mutationCountersOnly, hits }) => !mutationCountersOnly || Object.keys(hits).length === 0,
+    "Mutation-only coverage cannot contain branch or function hits",
+  );
 
 export type ScenarioCoverage = z.infer<typeof coverageSchema>;
 
@@ -120,7 +125,8 @@ export function mergeScenarioCoverage(
     client.version !== server.version ||
     client.inventoryDigest !== server.inventoryDigest ||
     client.scenario !== server.scenario ||
-    client.mutation !== server.mutation
+    client.mutation !== server.mutation ||
+    client.mutationCountersOnly !== server.mutationCountersOnly
   ) {
     throw new Error("SDK and server coverage have mismatched provenance");
   }
