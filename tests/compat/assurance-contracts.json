@@ -803,6 +803,24 @@
       ]
     },
     {
+      "id": "sso-domain-proof-normalization",
+      "claim": "SSO DNS verification queries each distinct canonical provider domain in order. A malformed or empty domain list prevents DNS verification and leaves the provider unverified.",
+      "upstream": [
+        { "source": "git:packages/sso/src/utils.ts", "kind": "export", "name": "parseProviderDomains" },
+        { "source": "git:packages/sso/src/routes/domain-verification.ts", "kind": "export", "name": "verifyDomain" }
+      ],
+      "scenarios": [
+        "SSO DNS confirmation joins TXT chunks and commits actual domain ownership",
+        "SSO DNS verification uses the canonical provider domain list"
+      ],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:5922:5942",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:6107:6120",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:112421:112429",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:112976:113147"
+      ]
+    },
+    {
       "id": "sso-provider-domain-selection",
       "claim": "Select the provider by its normalized configured domains, including URL-shaped values and surrounding whitespace. An unusable list entry invalidates the list, and suffix matches require a DNS label boundary.",
       "upstream": [

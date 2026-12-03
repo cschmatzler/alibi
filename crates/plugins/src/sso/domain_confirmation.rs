@@ -84,7 +84,8 @@ impl SsoPlugin {
                 "Unable to verify domain ownership due to server error",
             )
         })?;
-        let domains = domains(&provider.domain)?;
+        let domains = super::domains::provider_domains(&provider.domain)
+            .ok_or_else(|| error(400, "INVALID_DOMAIN", "Invalid domain"))?;
         let token = proof.value()?;
         let record = format!("{}={token}", proof.identifier()?);
         for domain in domains {
@@ -138,31 +139,4 @@ fn error(status: u16, code: &str, message: &str) -> AuthError {
         code: Some(code.into()),
         message: message.into(),
     }
-}
-fn domains(raw: &str) -> AuthResult<Vec<String>> {
-    let mut values = Vec::new();
-    for item in raw
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-    {
-        let url = if item.contains("://") {
-            url::Url::parse(item)
-        } else {
-            url::Url::parse(&format!("https://{item}"))
-        }
-        .map_err(|_| error(400, "INVALID_DOMAIN", "Invalid domain"))?;
-        let domain = url
-            .host_str()
-            .filter(|host| !host.is_empty())
-            .ok_or_else(|| error(400, "INVALID_DOMAIN", "Invalid domain"))?
-            .to_ascii_lowercase();
-        if !values.contains(&domain) {
-            values.push(domain);
-        }
-    }
-    if values.is_empty() {
-        return Err(error(400, "INVALID_DOMAIN", "Invalid domain"));
-    }
-    Ok(values)
 }

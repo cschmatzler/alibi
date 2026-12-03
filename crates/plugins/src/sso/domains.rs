@@ -7,18 +7,21 @@ pub(super) fn matches(search: &str, domain_list: &str) -> bool {
     if search.is_empty() {
         return false;
     }
-    let mut matched = false;
-    for entry in domain_list
+    provider_domains(domain_list).is_some_and(|domains| {
+        domains
+            .iter()
+            .any(|domain| search == *domain || search.ends_with(&format!(".{domain}")))
+    })
+}
+
+pub(super) fn provider_domains(domain_list: &str) -> Option<indexmap::IndexSet<String>> {
+    let domains: indexmap::IndexSet<_> = domain_list
         .split(',')
         .map(trim)
         .filter(|entry| !entry.is_empty())
-    {
-        let Some(domain) = hostname(entry) else {
-            return false;
-        };
-        matched |= search == domain || search.ends_with(&format!(".{domain}"));
-    }
-    matched
+        .map(hostname)
+        .collect::<Option<_>>()?;
+    (!domains.is_empty()).then_some(domains)
 }
 
 fn hostname(entry: &str) -> Option<String> {
