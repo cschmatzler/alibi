@@ -173,34 +173,41 @@ pub async fn fetch_discovery_document(
     timeout: Duration,
     is_trusted: impl Fn(&str) -> bool,
 ) -> Result<JsValue, DiscoveryFailure> {
-    let (client, url) = pinned_client("discoveryEndpoint", endpoint, &is_trusted, timeout).await?;
-    let response = reject_endpoint_redirect(
-        client
-            .get(url)
-            .send()
-            .await
-            .map_err(|error| discovery_fetch_error(error, endpoint, timeout))?,
-        "discoveryEndpoint",
-        endpoint,
-    )?;
+    let (client, url) = pinned_client("discoveryEndpoint", endpoint, &is_trusted, timeout)
+        .await
+        .map_err(|error| match error {
+            DiscoveryFailure::Discovery(_) => error,
+            DiscoveryFailure::Runtime(cause) => {
+                failed_discovery_request(endpoint, "fetch failed", cause).into()
+            }
+        })?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| discovery_fetch_error(error, endpoint, timeout, "fetch failed"))?;
     let status = response.status();
-    if status == StatusCode::NOT_FOUND {
-        return Err(DiscoveryError::new(
-            "discovery_not_found",
-            "Discovery endpoint not found",
-            json!({"url":endpoint,"status":404}),
-        )
-        .into());
-    }
-    if status == StatusCode::REQUEST_TIMEOUT {
-        return Err(discovery_timeout(endpoint, timeout).into());
-    }
     if !status.is_success() {
+        let redirect = endpoint_redirect_error(&response, "discoveryEndpoint", endpoint);
         let status_text = crate::better_fetch::status_text(&response).into_owned();
         let body = response
             .bytes()
             .await
-            .map_err(|error| discovery_fetch_error(error, endpoint, timeout))?;
+            .map_err(|error| discovery_fetch_error(error, endpoint, timeout, "terminated"))?;
+        if let Some(redirect) = redirect {
+            return Err(redirect.into());
+        }
+        if status == StatusCode::NOT_FOUND {
+            return Err(DiscoveryError::new(
+                "discovery_not_found",
+                "Discovery endpoint not found",
+                json!({"url":endpoint,"status":404}),
+            )
+            .into());
+        }
+        if status == StatusCode::REQUEST_TIMEOUT {
+            return Err(discovery_timeout(endpoint, timeout).into());
+        }
         let text = String::from_utf8_lossy(&body);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut details = JsObject::from_iter([("url".into(), JsValue::String(endpoint.into()))]);
@@ -221,7 +228,7 @@ pub async fn fetch_discovery_document(
     }
     let document = crate::better_fetch::read_body(response)
         .await
-        .map_err(|error| discovery_fetch_error(error, endpoint, timeout))?;
+        .map_err(|error| discovery_fetch_error(error, endpoint, timeout, "terminated"))?;
     if !document.is_truthy() || document.is_string() {
         let reason = if document.is_truthy() {
             "invalid JSON"
@@ -478,38 +485,65 @@ pub(super) fn reject_endpoint_redirect(
     field: &str,
     endpoint: &str,
 ) -> Result<reqwest::Response, DiscoveryError> {
+    endpoint_redirect_error(&response, field, endpoint).map_or(Ok(response), Err)
+}
+
+fn endpoint_redirect_error(
+    response: &reqwest::Response,
+    field: &str,
+    endpoint: &str,
+) -> Option<DiscoveryError> {
     let status = response.status();
-    if status.is_redirection() {
-        let location = response
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .and_then(|value| value.to_str().ok());
-        return Err(DiscoveryError::new(
-            "oidc_endpoint_redirect",
-            format!(
-                "The {field} ({endpoint}) returned an HTTP {} redirect. Configure the final OIDC endpoint URL instead of a redirecting URL.",
-                status.as_u16()
-            ),
-            json!({"endpoint":field,"url":endpoint,"status":status.as_u16(),"location":location}),
-        ));
+    if !status.is_redirection() {
+        return None;
     }
-    Ok(response)
+    let locations = response
+        .headers()
+        .get_all(reqwest::header::LOCATION)
+        .iter()
+        .map(|value| {
+            value
+                .as_bytes()
+                .iter()
+                .copied()
+                .map(char::from)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    let location = (!locations.is_empty()).then(|| locations.join(", "));
+    Some(DiscoveryError::new(
+        "oidc_endpoint_redirect",
+        format!(
+            "The {field} ({endpoint}) returned an HTTP {} redirect. Configure the final OIDC endpoint URL instead of a redirecting URL.",
+            status.as_u16()
+        ),
+        json!({"endpoint":field,"url":endpoint,"status":status.as_u16(),"location":location}),
+    ))
 }
 
 fn discovery_fetch_error(
     error: reqwest::Error,
     endpoint: &str,
     timeout: Duration,
+    failure: &str,
 ) -> DiscoveryError {
     if error.is_timeout() {
         return discovery_timeout(endpoint, timeout);
     }
+    failed_discovery_request(endpoint, failure, error)
+}
+
+fn failed_discovery_request(
+    endpoint: &str,
+    failure: &str,
+    cause: impl std::error::Error + Send + Sync + 'static,
+) -> DiscoveryError {
     DiscoveryError::new(
         "discovery_unexpected_error",
-        format!("Unexpected error during discovery: {error}"),
+        format!("Unexpected error during discovery: {failure}"),
         json!({"url":endpoint}),
     )
-    .caused_by(error)
+    .caused_by(cause)
 }
 fn absolute(name: &str, value: &str) -> Result<url::Url, DiscoveryError> {
     match url::Url::parse(value) {
@@ -628,4 +662,80 @@ pub(super) fn callback_error_message(error: &AuthError) -> &str {
     };
     let (_, prefix) = api_mapping(code);
     message.strip_prefix(prefix).unwrap_or(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error as _;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+
+    async fn observe_wire_failure(response: Vec<u8>) -> (String, DiscoveryError) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/discovery", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = Vec::new();
+            while stream.read_until(b'\n', &mut line).await.unwrap() != 0 && line != b"\r\n" {
+                line.clear();
+            }
+            stream.get_mut().write_all(&response).await.unwrap();
+            stream.get_mut().shutdown().await.unwrap();
+        });
+        let result = fetch_discovery_document(&endpoint, Duration::from_secs(2), |_| true)
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        let DiscoveryFailure::Discovery(error) = result else {
+            panic!("expected a discovery diagnostic, received {result}");
+        };
+        (endpoint, error)
+    }
+
+    #[tokio::test]
+    async fn discovery_distinguishes_closed_connections_from_truncated_bodies() {
+        let (endpoint, error) = observe_wire_failure(Vec::new()).await;
+        assert_eq!(error.code, "discovery_unexpected_error");
+        assert_eq!(
+            error.message,
+            "Unexpected error during discovery: fetch failed"
+        );
+        assert_eq!(error.details, json!({"url": endpoint}));
+        assert!(error.source().is_some());
+
+        for status in [
+            "200 OK",
+            "302 Found",
+            "404 Not Found",
+            "408 Request Timeout",
+            "502 Bad Gateway",
+        ] {
+            let response = format!(
+                "HTTP/1.1 {status}\r\nLocation: /unused\r\nContent-Type: application/json\r\nContent-Length: 8\r\nConnection: close\r\n\r\n{{",
+            );
+            let (endpoint, error) = observe_wire_failure(response.into_bytes()).await;
+            assert_eq!(error.code, "discovery_unexpected_error", "{status}");
+            assert_eq!(
+                error.message,
+                "Unexpected error during discovery: terminated"
+            );
+            assert_eq!(error.details, json!({"url": endpoint}));
+            assert!(error.source().is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn discovery_redirects_keep_combined_byte_string_locations() {
+        let response = b"HTTP/1.1 302 Found\r\nLocation: /caf\xe9\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (endpoint, error) = observe_wire_failure(response.to_vec()).await;
+        assert_eq!(error.code, "oidc_endpoint_redirect");
+        assert_eq!(
+            error.details,
+            json!({"endpoint":"discoveryEndpoint","url":endpoint,"status":302,"location":"/café, /next"})
+        );
+    }
 }
