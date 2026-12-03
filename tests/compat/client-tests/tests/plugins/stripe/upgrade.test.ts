@@ -105,7 +105,7 @@ compatScenario(
       id: "cs_checkout_options",
       customer: "cus_upgrade_new",
       customerEmail: null,
-      successUrl: `${ctx.baseURL}${subscriptionPath}/success?callbackURL=%2F&checkoutSessionId={CHECKOUT_SESSION_ID}`,
+      successUrl: `${ctx.baseURL}${authProfilePath(profile)}//subscription/success?callbackURL=%2F&checkoutSessionId={CHECKOUT_SESSION_ID}`,
       cancelUrl: `${ctx.baseURL}/`,
       mode: "subscription",
       items: [{ price: "price_monthly", quantity: 3 }, { price: "price_shared" }],

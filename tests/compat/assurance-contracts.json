@@ -3919,6 +3919,33 @@
       ]
     },
     {
+      "id": "stripe-checkout-price-lookup",
+      "claim": "Checkout chooses monthly or annual prices by lookup key, falls back to retrieving a configured ID when the first row is empty, and retains licensed quantities when lookup fails. It preserves the configured auth URL in the success URL.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "upgradeSubscription" }
+      ],
+      "scenarios": [
+        "Stripe Checkout prices Standard on the monthly tier",
+        "Stripe Checkout prices Standard on the annual tier",
+        "Stripe Checkout prices Metered on the monthly tier",
+        "Stripe Checkout prices Metered on the annual tier",
+        "Stripe Checkout prices Lookup Preferred on the monthly tier",
+        "Stripe Checkout prices Lookup Preferred on the annual tier",
+        "Stripe Checkout prices Lookup Fallback on the monthly tier",
+        "Stripe Checkout prices Lookup Fallback on the annual tier",
+        "Stripe Checkout prices Lookup Unavailable on the monthly tier",
+        "Stripe Checkout prices Lookup Unavailable on the annual tier"
+      ],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:23413:23422",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:23565:23574",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:23604:23611",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:34995:35008",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:45013:45095",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:46181:46190"
+      ]
+    },
+    {
       "id": "stripe-subscription-upgrade",
       "claim": "Stripe checkout applies plan pricing and trial history. Existing subscriptions branch between a deferred schedule, a billing portal, and prorated item updates.",
       "upstream": [

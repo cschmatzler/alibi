@@ -11,7 +11,11 @@ pub(super) const PATH: &str = "/subscription/billing-portal";
 pub(super) const OPERATION: &str = "createBillingPortal";
 
 pub(super) const BODY: &[JsonField] = &[
-    JsonField::string("locale", false),
+    JsonField {
+        name: "locale",
+        kind: JsonFieldKind::CustomString,
+        required: false,
+    },
     JsonField::string("referenceId", false),
     CUSTOMER_TYPE,
     JsonField::string("returnUrl", false),

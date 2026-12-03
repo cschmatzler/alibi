@@ -533,9 +533,43 @@ impl StripeApi for FixtureStripeApi {
                 };
                 Ok(json!({"data": data}))
             }
+            (HttpMethod::Get, ["prices"])
+                if parameter("active") == Some("true") && parameter("limit") == Some("1") =>
+            {
+                match parameter("lookup_keys[0]") {
+                    Some("monthly-preferred") => Ok(json!({"data": [{
+                        "id": "price_lookup_monthly", "recurring": {"usage_type": "metered"}
+                    }]})),
+                    Some("annual-preferred") => Ok(json!({"data": [{
+                        "id": "price_lookup_annual", "recurring": {"usage_type": "licensed"}
+                    }]})),
+                    Some("empty") => Ok(json!({"data": []})),
+                    Some("null-first") => {
+                        Ok(json!({"data": [null, {"id": "price_should_not_be_used"}]}))
+                    }
+                    Some("missing-data") => Ok(json!({})),
+                    _ => Err(StripeApiError {
+                        message: "Price lookup unavailable".into(),
+                        code: None,
+                    }),
+                }
+            }
             (HttpMethod::Get, ["prices", price]) => Ok(json!({
                 "id": price, "recurring": {"usage_type": if *price == "price_metered" { "metered" } else { "licensed" }},
             })),
+            (HttpMethod::Post, ["checkout", "sessions"])
+                if parameter("metadata[matrix]") == Some("pricing") =>
+            {
+                Ok(json!({
+                    "id": "cs_pricing",
+                    "price": parameter("line_items[0][price]"),
+                    "quantity": parameter("line_items[0][quantity]").and_then(|value| value.parse::<f64>().ok()),
+                    "trial": parameter("subscription_data[trial_period_days]").and_then(|value| value.parse::<u32>().ok()),
+                    "successUrl": parameter("success_url"),
+                    "cancelUrl": parameter("cancel_url"),
+                    "locale": parameter("locale"),
+                }))
+            }
             (HttpMethod::Post, ["checkout", "sessions"])
                 if parameter("mode") == Some("subscription")
                     && parameter("customer") == Some("cus_upgrade_new")
@@ -758,12 +792,37 @@ pub(crate) async fn router(
                 proration_behavior: Some("always_invoice".into()),
                 ..Default::default()
             },
+            StripePlan {
+                name: "Lookup Preferred".into(),
+                price_id: Some("price_monthly".into()),
+                annual_discount_price_id: Some("price_yearly".into()),
+                lookup_key: Some("monthly-preferred".into()),
+                annual_discount_lookup_key: Some("annual-preferred".into()),
+                ..Default::default()
+            },
+            StripePlan {
+                name: "Lookup Fallback".into(),
+                price_id: Some("price_metered".into()),
+                annual_discount_price_id: Some("price_metered".into()),
+                lookup_key: Some("empty".into()),
+                annual_discount_lookup_key: Some("null-first".into()),
+                ..Default::default()
+            },
+            StripePlan {
+                name: "Lookup Unavailable".into(),
+                price_id: Some("price_metered".into()),
+                annual_discount_price_id: Some("price_metered".into()),
+                lookup_key: Some("rejected".into()),
+                annual_discount_lookup_key: Some("missing-data".into()),
+                ..Default::default()
+            },
         ],
     )
     .checkout_parameters(CheckoutParameters)
     .subscription_events(events.clone());
+    let config = config.clone().base_url(format!("{}{path}/", config.base_url));
     let auth = Arc::new(
-        AuthBuilder::in_memory(config.clone().base_path(path))
+        AuthBuilder::in_memory(config)
             .rate_limit(RateLimitConfig::new().enabled(false))
             .plugin(EmailPasswordPlugin::new().enable_username(false))
             .plugin(store.clone())

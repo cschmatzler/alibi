@@ -80,6 +80,23 @@ export function stripeFixture(options: BetterAuthOptions) {
       },
     },
     prices: {
+      list: async (params: Stripe.PriceListParams) => {
+        requireFixture(params.active === true && params.limit === 1, "Invalid price lookup");
+        switch (params.lookup_keys?.[0]) {
+          case "monthly-preferred":
+            return { data: [{ id: "price_lookup_monthly", recurring: { usage_type: "metered" } }] };
+          case "annual-preferred":
+            return { data: [{ id: "price_lookup_annual", recurring: { usage_type: "licensed" } }] };
+          case "empty":
+            return { data: [] };
+          case "null-first":
+            return { data: [null, { id: "price_should_not_be_used" }] };
+          case "missing-data":
+            return {};
+          default:
+            throw new Error("Price lookup unavailable");
+        }
+      },
       retrieve: async (id: string) => ({
         id,
         recurring: { usage_type: id === "price_metered" ? "metered" : "licensed" },
@@ -112,6 +129,17 @@ export function stripeFixture(options: BetterAuthOptions) {
           params: Stripe.Checkout.SessionCreateParams,
           requestOptions?: Stripe.RequestOptions,
         ) => {
+          if (params.metadata?.matrix === "pricing") {
+            return {
+              id: "cs_pricing",
+              price: params.line_items?.[0]?.price ?? null,
+              quantity: params.line_items?.[0]?.quantity ?? null,
+              trial: params.subscription_data?.trial_period_days ?? null,
+              successUrl: params.success_url,
+              cancelUrl: params.cancel_url,
+              locale: params.locale,
+            };
+          }
           if (params.metadata?.matrix === "callback") {
             return {
               id: "cs_checkout_options",
@@ -303,6 +331,7 @@ export function stripeFixture(options: BetterAuthOptions) {
   } as unknown as Stripe;
   const subscriptions = betterAuth({
     ...options,
+    baseURL: `${options.baseURL}${subscriptionsPath}/`,
     basePath: subscriptionsPath,
     database: memoryAdapter(data),
     databaseHooks: {
@@ -412,6 +441,27 @@ export function stripeFixture(options: BetterAuthOptions) {
               priceId: "price_metered",
               lineItems: [{ price: "price_extra" }],
               prorationBehavior: "always_invoice",
+            },
+            {
+              name: "Lookup Preferred",
+              priceId: "price_monthly",
+              annualDiscountPriceId: "price_yearly",
+              lookupKey: "monthly-preferred",
+              annualDiscountLookupKey: "annual-preferred",
+            },
+            {
+              name: "Lookup Fallback",
+              priceId: "price_metered",
+              annualDiscountPriceId: "price_metered",
+              lookupKey: "empty",
+              annualDiscountLookupKey: "null-first",
+            },
+            {
+              name: "Lookup Unavailable",
+              priceId: "price_metered",
+              annualDiscountPriceId: "price_metered",
+              lookupKey: "rejected",
+              annualDiscountLookupKey: "missing-data",
             },
           ],
           getCheckoutSessionParams: (_input, _request, ctx) => {

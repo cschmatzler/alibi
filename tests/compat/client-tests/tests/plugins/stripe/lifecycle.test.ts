@@ -52,6 +52,12 @@ compatScenario(
       returnUrl: "https://untrusted.fixture.test/",
     });
     expect(denied).toMatchObject({ status: 403, data: { code: "INVALID_CALLBACK_URL" } });
+    const invalidLocales = [];
+    for (const locale of [false, 7, null, ["en"], { language: "en" }]) {
+      const invalid = await request("billing-portal", { locale });
+      expect(invalid.status).toBe(400);
+      invalidLocales.push(invalid);
+    }
     const restored = await request("restore", { subscriptionId: "sub_fixture" });
     expect(restored).toMatchObject({
       status: 200,
@@ -108,6 +114,7 @@ compatScenario(
       portal,
       cancel,
       denied,
+      invalidLocales,
       restored,
       repeated,
       missing,

@@ -329,7 +329,7 @@ impl StripeSubscriptions {
         let trial = selection.plan.free_trial_days.filter(|_| !has_trialed);
         let success_url = format!(
             "{}/subscription/success?callbackURL={}&checkoutSessionId={{CHECKOUT_SESSION_ID}}",
-            absolute_url(ctx, &ctx.config.base_path).trim_end_matches('/'),
+            ctx.config.auth_url(),
             encode_uri_component(body.success_url.as_deref().unwrap_or("/"))
         );
         let cancel_url = absolute_url(ctx, body.cancel_url.as_deref().unwrap_or("/"));
@@ -480,7 +480,15 @@ async fn resolve_remote_price(
                 ],
             )
             .await?;
-        if let Some(price) = prices["data"].as_array().and_then(|rows| rows.first()) {
+        let data = &prices["data"];
+        if data.is_null() {
+            return Ok(None);
+        }
+        if let Some(price) = data
+            .as_array()
+            .and_then(|rows| rows.first())
+            .filter(|price| !price.is_null())
+        {
             return Ok(Some(price.clone()));
         }
     }
