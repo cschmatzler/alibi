@@ -20,6 +20,7 @@ import {
   planMutationScenarios,
 } from "./mutations";
 import { type SuiteResult, suiteSchema } from "./processes";
+import { type ReferenceScope, referenceScopeDigest, referenceScopeSchema } from "./reference-scope";
 import { createAuthClientWitness } from "./sdk-export";
 import { wireMutationSchema } from "./wire";
 
@@ -125,6 +126,7 @@ export const executionSchema = z
     suite: suiteSchema,
     campaign: campaignSchema.optional(),
     controls: controlsSchema,
+    referenceScope: referenceScopeSchema.optional(),
     mode: z.enum(["parity", "reference-only"]),
     candidate: z
       .object({
@@ -150,6 +152,15 @@ type EvidenceRun = {
   mode: "parity" | "reference-only";
   controls?: z.infer<typeof controlsSchema>;
   candidateBuiltByRun?: boolean;
+  candidateBackend?: NonNullable<z.infer<typeof executionSchema>["candidate"]>["backend"];
+  referenceScope?: ReferenceScope;
+};
+
+export type SharedReference = {
+  scope: ReferenceScope;
+  controls: z.infer<typeof controlsSchema>;
+  campaign: Campaign;
+  receiptDigest: string;
 };
 
 function validSdkExport(
@@ -417,6 +428,100 @@ function validateRun(
   };
 }
 
+function exactPristineScope(left: SuiteResult, right: SuiteResult) {
+  const identities = (suite: SuiteResult) =>
+    suite.outcomes
+      .map(({ name, file, pinnedTests }) => [name, file, pinnedTests])
+      .sort(([left], [right]) => String(left).localeCompare(String(right)));
+  return (
+    cleanSuite(left) &&
+    cleanSuite(right) &&
+    left.outcomes.every(({ file }) => !!file) &&
+    JSON.stringify(left.paths) === JSON.stringify(right.paths) &&
+    JSON.stringify(identities(left)) === JSON.stringify(identities(right))
+  );
+}
+
+function validReferenceCoverage(
+  suite: SuiteResult,
+  inventory: Inventory,
+  sources: ReadonlyMap<string, Source>,
+  surfaces: ReadonlyMap<string, Surface>,
+) {
+  return suite.outcomes.every(({ name, coverage }) =>
+    [coverage.TS, coverage.Rust].every(
+      (value) =>
+        value &&
+        value.runId === suite.runId &&
+        value.inventoryDigest === inventory.digest &&
+        value.version === inventory.version &&
+        value.scenario === name &&
+        value.mutation === null &&
+        value.mutationHits === 0 &&
+        !value.mutationCountersOnly &&
+        value.loaded.length > 0 &&
+        value.loaded.every((id) => sources.has(id)) &&
+        Object.keys(value.hits).every((id) => surfaces.has(id)),
+    ),
+  );
+}
+
+function validateSharedReference(
+  inventory: Inventory,
+  sources: ReadonlyMap<string, Source>,
+  surfaces: ReadonlyMap<string, Surface>,
+  sourceCandidates: ReadonlyMap<string, Mutation>,
+  {
+    suite,
+    mode,
+    candidateBuiltByRun,
+    candidateBackend,
+    referenceScope,
+    campaign: localCampaign,
+  }: EvidenceRun,
+  { scope, controls, campaign, receiptDigest }: SharedReference,
+) {
+  const fingerprint = referenceScopeDigest(scope);
+  const { baseline, confirmation } = campaign;
+  if (
+    mode !== "parity" ||
+    !candidateBuiltByRun ||
+    !candidateBackend ||
+    localCampaign ||
+    !referenceScope ||
+    referenceScopeDigest(referenceScope) !== fingerprint ||
+    scope.harnessDigest !== suite.harnessDigest ||
+    scope.inventoryDigest !== inventory.digest ||
+    campaign.runId === suite.runId ||
+    !confirmation ||
+    [suite, baseline, confirmation].some(
+      (phase) =>
+        phase.referenceScopeDigest !== fingerprint ||
+        phase.inventoryDigest !== inventory.digest ||
+        phase.harnessDigest !== scope.harnessDigest,
+    ) ||
+    !exactPristineScope(suite, baseline) ||
+    suite.outcomes.some(({ coverage }) => coverage.TS?.mutationHits !== 0) ||
+    !exactPristineScope(baseline, confirmation) ||
+    !validReferenceCoverage(baseline, inventory, sources, surfaces) ||
+    !validReferenceCoverage(confirmation, inventory, sources, surfaces) ||
+    campaign.results.some(
+      ({ execution }) => execution && execution.referenceScopeDigest !== fingerprint,
+    )
+  ) {
+    return undefined;
+  }
+  const validated = validateRun(inventory, sources, surfaces, sourceCandidates, {
+    suite: baseline,
+    campaign,
+    controls,
+    mode: "reference-only",
+  });
+  return validated.campaignValid && !validated.errors.length
+    ? { ...validated, receiptDigest, runId: campaign.runId }
+    : undefined;
+}
+
 /** This is a gap report, not a weighted score that can hide missing evidence. */
 export function assuranceReport(
   inventory: Inventory,
@@ -443,6 +548,7 @@ export function assuranceReportForRuns(
   rawPolicy: unknown,
   runs: [EvidenceRun, ...EvidenceRun[]],
   routeGaps: z.infer<typeof missingRoutesSchema> = {},
+  sharedReference?: SharedReference,
 ) {
   const { suite, mode, controls } = runs[0];
   const policy = policySchema.parse(rawPolicy);
@@ -463,6 +569,7 @@ export function assuranceReportForRuns(
   const aliases = exportAliasEdges(inventory);
   const runIds = new Set<string>();
   let hasValidCampaign = false;
+  let reference: { runId: string; receiptDigest: string } | undefined;
 
   for (const run of runs) {
     const runId = run.suite.runId;
@@ -542,6 +649,33 @@ export function assuranceReportForRuns(
       const owners = detections.get(id) ?? new Set();
       for (const name of names) owners.add(name);
       detections.set(id, owners);
+    }
+  }
+
+  if (sharedReference) {
+    const shared =
+      errors.length === 0 && !runIds.has(sharedReference.campaign.runId)
+        ? validateSharedReference(
+            inventory,
+            sources,
+            surfaces,
+            sourceCandidates,
+            runs[0],
+            sharedReference,
+          )
+        : undefined;
+    if (!shared) {
+      errors.push("Shared reference campaign did not match a clean managed parity scope");
+    } else {
+      hasValidCampaign = true;
+      reference = { runId: shared.runId, receiptDigest: shared.receiptDigest };
+      for (const [id, candidate] of shared.candidates) candidates.set(id, candidate);
+      for (const id of shared.exactJsonMutationIds) exactJsonMutationIds.add(id);
+      for (const [id, names] of shared.detections) {
+        const owners = detections.get(id) ?? new Set();
+        for (const name of names) owners.add(name);
+        detections.set(id, owners);
+      }
     }
   }
 
@@ -741,6 +875,7 @@ export function assuranceReportForRuns(
     schemaVersion: 1,
     runId: suite.runId,
     runIds: [...runIds],
+    ...(reference && { reference }),
     version: inventory.version,
     commit: inventory.commit,
     inventoryDigest: inventory.digest,

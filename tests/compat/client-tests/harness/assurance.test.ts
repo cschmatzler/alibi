@@ -40,6 +40,7 @@ import {
   readSuiteReceipt,
   type SuiteResult,
 } from "../support/assurance/processes";
+import { referenceScopeDigest, type ReferenceScope } from "../support/assurance/reference-scope";
 import { assuranceReport, assuranceReportForRuns } from "../support/assurance/report";
 import { createAuthClientWitness } from "../support/assurance/sdk-export";
 import { replayPinnedTests } from "../support/assurance/upstream-tests";
@@ -1099,6 +1100,137 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   expect(complete.summary.provenContracts).toBe(1);
   expect(complete.summary.mutationDetections).toBe(1);
   expect(complete.branches).toEqual({ total: 1, reached: 1, missing: [] });
+
+  const scoped = (backend: "sqlx" | "seaorm" = "sqlx") => {
+    const { inventory, policy, passing, campaign, controls } = fresh();
+    const scope: ReferenceScope = {
+      schemaVersion: 1,
+      inventoryDigest: digest("inventory"),
+      harnessDigest: digest("harness"),
+      sourceDigest: digest("build sources"),
+      node: { runtime: digest("Node 24.20"), executable: digest("node binary") },
+      environmentDigest: digest("environment"),
+      selectionDigest: digest("selection"),
+    };
+    inventory.digest = scope.inventoryDigest;
+    campaign.inventoryDigest = scope.inventoryDigest;
+    campaign.runId = "reference";
+    const bind = (phase: SuiteResult, runId: string) => {
+      phase.harnessDigest = scope.harnessDigest;
+      phase.inventoryDigest = scope.inventoryDigest;
+      phase.referenceScopeDigest = referenceScopeDigest(scope);
+      phase.runId = runId;
+      for (const outcome of phase.outcomes) {
+        outcome.file = phase.paths[0];
+        for (const coverage of Object.values(outcome.coverage)) {
+          coverage.runId = runId;
+          coverage.inventoryDigest = phase.inventoryDigest;
+        }
+      }
+    };
+    bind(passing, backend);
+    for (const phase of [campaign.baseline, campaign.confirmation!]) {
+      phase.outcomes[0]!.coverage.Rust = { ...phase.outcomes[0]!.coverage.TS! };
+      bind(phase, "reference");
+    }
+    bind(campaign.results[0]!.execution!, "reference");
+    return {
+      inventory,
+      policy,
+      parity: {
+        suite: passing,
+        mode: "parity" as const,
+        candidateBuiltByRun: true,
+        candidateBackend: backend as typeof backend | undefined,
+        controls: { ...controls, runId: backend, harnessDigest: scope.harnessDigest },
+        referenceScope: scope,
+      },
+      reference: {
+        scope: structuredClone(scope),
+        controls: { ...controls, runId: "reference", harnessDigest: scope.harnessDigest },
+        campaign,
+        receiptDigest: digest("verified reference receipts"),
+      },
+    };
+  };
+  const sharedReport = (fixture = scoped()) =>
+    assuranceReportForRuns(
+      fixture.inventory,
+      fixture.policy,
+      [fixture.parity],
+      {},
+      fixture.reference,
+    );
+  const attached = sharedReport();
+  expect(attached.reference).toEqual({
+    runId: "reference",
+    receiptDigest: digest("verified reference receipts"),
+  });
+  expect(attached.runIds).toEqual(["sqlx"]);
+  const seaorm = sharedReport(scoped("seaorm"));
+  expect(seaorm.reference).toEqual(attached.reference);
+  expect(seaorm.runIds).toEqual(["seaorm"]);
+  expect(seaorm.summary.mutationDetections).toBe(1);
+  expect(attached.summary.mutationDetections).toBe(1);
+  expect(attached.summary.provenContracts).toBe(1);
+  expect(attached.errors).toEqual([]);
+
+  for (const invalidate of [
+    ({ parity }: ReturnType<typeof scoped>) => {
+      parity.candidateBuiltByRun = false;
+    },
+    ({ parity }: ReturnType<typeof scoped>) => {
+      parity.candidateBackend = undefined;
+    },
+    ({ parity }: ReturnType<typeof scoped>) => {
+      parity.suite.outcomes[0]!.status = "failed";
+    },
+    ({ parity }: ReturnType<typeof scoped>) => {
+      parity.suite.outcomes[0]!.file = "tests/foreign.test.ts";
+    },
+    ({ parity }: ReturnType<typeof scoped>) => {
+      delete parity.suite.referenceScopeDigest;
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      reference.scope.environmentDigest = digest("other env");
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      reference.scope.selectionDigest = digest("other selection");
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      reference.scope.sourceDigest = digest("other build");
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      reference.scope.node.runtime = digest("other Node");
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      reference.controls.runId = "foreign";
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      delete reference.campaign.confirmation;
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      reference.campaign.confirmation!.runId = "foreign";
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      delete reference.campaign.baseline.outcomes[0]!.coverage.Rust;
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      reference.campaign.results[0]!.execution!.referenceScopeDigest = digest("foreign");
+    },
+    ({ reference }: ReturnType<typeof scoped>) => {
+      reference.campaign.results[0]!.killingScenarios = ["foreign"];
+    },
+  ]) {
+    const fixture = scoped();
+    invalidate(fixture);
+    const rejected = sharedReport(fixture);
+    expect(rejected.errors).toContain(
+      "Shared reference campaign did not match a clean managed parity scope",
+    );
+    expect(rejected.reference).toBeUndefined();
+    expect(rejected.summary.mutationDetections).toBe(0);
+  }
 
   const testText = [
     'import { it } from "vitest";',

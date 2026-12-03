@@ -14,6 +14,7 @@ import {
   startFixture,
   suiteShardDirectory,
 } from "./processes";
+import type { ReferenceScope } from "./reference-scope";
 import { type WireMutation, wireMutationSchema } from "./wire";
 
 export type Mutation = (SourceMutation & { kind: "source" }) | WireMutation;
@@ -298,6 +299,7 @@ export async function mutationCampaign(options: {
   owners: ReadonlyMap<string, readonly string[]>;
   only?: string[];
   fixtureEnvironment?: FixtureEnvironment;
+  referenceScope?: ReferenceScope;
   env?: Record<string, string | undefined>;
 }): Promise<Campaign> {
   const owned: ManagedFixture[] = [];

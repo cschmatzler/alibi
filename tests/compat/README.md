@@ -402,6 +402,18 @@ before combining evidence. A wire mutation discovered in any included baseline
 remains in the combined report until resolved. Use an inventory surface's exact
 `id` in a contract when the source, kind, and name match several records.
 
+For a scope using local, harness-owned fixtures, collect a reference campaign once
+with `assurance mutate --record-reference-scope --report-only`. Run managed
+`assurance run --record-reference-scope --skip-mutations --report-only` for each
+backend with identical test selection and shard count. Use the same checkout,
+Node runtime and launcher environment apart from `BETTER_AUTH_COMPAT_BACKEND`.
+Attach the reference to each parity run with
+`assurance report --directory PARITY_RUN --reference-run REFERENCE_RUN`.
+The verifier checks the original journals, controls and fresh-process
+confirmation. It writes the reference run ID, receipt digest and the backend's
+differential evidence to `shared-reference-report.json`. External test services
+require their own provenance and are outside the supported shared scope.
+
 Failed generated cases save their symbolic actions as replay files without
 ephemeral credentials. Reduction accepts only the same behavioral failure with
 valid execution evidence, and records budget exhaustion. State comparison is
