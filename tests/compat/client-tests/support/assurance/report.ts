@@ -4,6 +4,7 @@ import { digest, upstreamPin } from "./common";
 import { controlFlowArms } from "./control-flow";
 import { coverageSchema } from "./evidence";
 import { exactJsonDetections, exactJsonPairSchema } from "./exact-json";
+import { confirmedExactStatusDetections } from "./exact-status";
 import {
   exportAliasEdges,
   matchingOptionDeclarations,
@@ -221,7 +222,8 @@ function validateRun(
   sources: ReadonlyMap<string, Source>,
   surfaces: ReadonlyMap<string, Surface>,
   sourceCandidates: ReadonlyMap<string, Mutation>,
-  { suite: rawSuite, campaign: rawCampaign, controls }: EvidenceRun,
+  { suite: rawSuite, campaign: rawCampaign, controls, mode }: EvidenceRun,
+  managedStatusSuite?: SuiteResult,
 ) {
   const suite = suiteSchema.parse(rawSuite);
   const campaign = rawCampaign && campaignSchema.parse(rawCampaign);
@@ -416,6 +418,29 @@ function validateRun(
       errors.push(`Exact JSON mutation evidence is invalid: ${String(error)}`);
     }
   }
+  const exactStatusMutationIds = new Set<string>();
+  if (
+    campaignValid &&
+    campaign?.confirmation &&
+    errors.length === 0 &&
+    (campaign.baseline.exactStatusPairs?.length || campaign.confirmation.exactStatusPairs?.length)
+  ) {
+    try {
+      // The mutation campaign uses two upstream fixtures even for a local parity run.
+      const proved = confirmedExactStatusDetections(
+        [...candidates.values()].filter((item) => item.kind === "wire"),
+        campaign.baseline,
+        campaign.confirmation,
+        mode === "parity" ? suite : managedStatusSuite,
+      );
+      for (const [id, owners] of proved) {
+        detections.set(id, [...new Set([...(detections.get(id) ?? []), ...owners])]);
+        exactStatusMutationIds.add(id);
+      }
+    } catch (error) {
+      errors.push(`Exact status mutation evidence is invalid: ${String(error)}`);
+    }
+  }
   return {
     suite,
     suiteValid,
@@ -423,6 +448,7 @@ function validateRun(
     candidates,
     detections,
     exactJsonMutationIds,
+    exactStatusMutationIds,
     campaignValid,
     errors,
   };
@@ -511,12 +537,14 @@ function validateSharedReference(
   ) {
     return undefined;
   }
-  const validated = validateRun(inventory, sources, surfaces, sourceCandidates, {
-    suite: baseline,
-    campaign,
-    controls,
-    mode: "reference-only",
-  });
+  const validated = validateRun(
+    inventory,
+    sources,
+    surfaces,
+    sourceCandidates,
+    { suite: baseline, campaign, controls, mode: "reference-only" },
+    suite,
+  );
   return validated.campaignValid && !validated.errors.length
     ? { ...validated, receiptDigest, runId: campaign.runId }
     : undefined;
@@ -562,6 +590,7 @@ export function assuranceReportForRuns(
   const hits = new Set<string>();
   const detections = new Map<string, Set<string>>();
   const exactJsonMutationIds = new Set<string>();
+  const exactStatusMutationIds = new Set<string>();
   const registered = new Set<string>();
   const passed = new Set<string>();
   const pinnedTests = new Map<string, Set<string>>();
@@ -598,6 +627,7 @@ export function assuranceReportForRuns(
 
     hasValidCampaign ||= !!validated.campaignValid;
     for (const id of validated.exactJsonMutationIds) exactJsonMutationIds.add(id);
+    for (const id of validated.exactStatusMutationIds) exactStatusMutationIds.add(id);
     for (const id of validated.hits) hits.add(id);
     for (const outcome of validated.suite.outcomes) {
       if (outcome.status !== "passed") continue;
@@ -671,6 +701,7 @@ export function assuranceReportForRuns(
       reference = { runId: shared.runId, receiptDigest: shared.receiptDigest };
       for (const [id, candidate] of shared.candidates) candidates.set(id, candidate);
       for (const id of shared.exactJsonMutationIds) exactJsonMutationIds.add(id);
+      for (const id of shared.exactStatusMutationIds) exactStatusMutationIds.add(id);
       for (const [id, names] of shared.detections) {
         const owners = detections.get(id) ?? new Set();
         for (const name of names) owners.add(name);
@@ -899,6 +930,7 @@ export function assuranceReportForRuns(
       provenContracts: contracts.filter((contract) => contract.status === "proven").length,
       mutationDetections: detections.size,
       exactJsonMutationDetections: exactJsonMutationIds.size,
+      exactStatusMutationDetections: exactStatusMutationIds.size,
       unresolvedMutations: unresolvedMutations.length,
     },
     contracts,

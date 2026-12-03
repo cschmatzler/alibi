@@ -142,6 +142,7 @@ export function compareValues(
   left: unknown,
   right: unknown,
   context: ComparisonContext,
+  exactTraceStatus?: (index: number, reference: number, candidate: number) => void,
 ): Difference[] {
   const differences: Difference[] = [];
   const identities = new Map<string, string>();
@@ -7046,6 +7047,9 @@ export function compareValues(
 
     if (!Object.is(a, b)) {
       fail(path, "value or type differs");
+    } else if (exactTraceStatus && typeof a === "number" && typeof b === "number") {
+      const index = /^traces\.(\d+)\.responseStatus$/.exec(path)?.[1];
+      if (index !== undefined) exactTraceStatus(Number(index), a, b);
     }
   }
 

@@ -48,7 +48,7 @@ const routes = (
   }
 ).capabilities.map((entry) => entry.route);
 
-function routeFor(request: Request): string | undefined {
+export function routeFor(request: Request): string | undefined {
   const path = new URL(request.url).pathname;
   const prefix = path.match(/^(?:\/__test\/profiles\/[a-z0-9-]+)?\/api\/auth(?=\/)/)?.[0];
 
