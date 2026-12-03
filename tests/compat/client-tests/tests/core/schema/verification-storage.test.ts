@@ -2057,6 +2057,7 @@ for (const mode of ["cache-default", "mixed-default"] as const) {
             row.data.expiresAt === publication.value.expiresAt,
         );
         expect(before).toBeDefined();
+        expect(publication.value).toMatchObject(before.data);
 
         const expiry = Date.parse(publication.value.expiresAt);
         const earliest = Date.parse(before.executedAt);
@@ -2091,5 +2092,7 @@ for (const mode of ["cache-default", "mixed-default"] as const) {
       "POST /sign-in/magic-link",
       "GET /one-time-token/generate",
     ],
+    30_000,
+    { verificationDefaultClock: true },
   );
 }

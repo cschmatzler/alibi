@@ -118,17 +118,27 @@ for (const [cases, schemas] of [
   [casingCases, [SCIM_USER_SCHEMA, SCIM_ENTERPRISE_USER_SCHEMA]],
 ] as const) {
   for (const test of cases) {
-    compatScenario(`pinned ${test.name}`, async (ctx) => {
-      const method = itemProofMethods.get(test.name.split(" > ").at(-1)!);
-      await replayPinnedTests([test], {
-        createFixture: () => resourceFixture(ctx, [...schemas], method),
-        expect,
-        fullUser,
-        SCIM_USER_SCHEMA,
-        SCIM_GROUP_SCHEMA,
-        SCIM_ENTERPRISE_USER_SCHEMA,
-      });
-    });
+    compatScenario(
+      `pinned ${test.name}`,
+      async (ctx) => {
+        const method = itemProofMethods.get(test.name.split(" > ").at(-1)!);
+        await replayPinnedTests([test], {
+          createFixture: () => resourceFixture(ctx, [...schemas], method),
+          expect,
+          fullUser,
+          SCIM_USER_SCHEMA,
+          SCIM_GROUP_SCHEMA,
+          SCIM_ENTERPRISE_USER_SCHEMA,
+        });
+      },
+      [],
+      30_000,
+      test.name.endsWith(
+        " > applies differently cased keys under pathless alias and qualified paths",
+      )
+        ? { scimUserPatchClock: true }
+        : undefined,
+    );
   }
 }
 
