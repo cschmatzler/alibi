@@ -401,6 +401,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
   const inputs = new Set<string>();
   const names = new Set<string>();
   const cases: {
+    name: string;
     callback: string;
     isAsync: boolean;
     setup: readonly string[];
@@ -417,6 +418,12 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
     const setup = [...inherited];
     const constants = new Set(inheritedConstants);
     for (const statement of statements) {
+      if (
+        statement.type === "TSInterfaceDeclaration" ||
+        statement.type === "TSTypeAliasDeclaration"
+      ) {
+        continue;
+      }
       if (suites.length === 0 && statement.type === "ImportDeclaration") {
         if (statement.importKind === "type") continue;
         const allowed =
@@ -554,6 +561,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
       const callback = text.slice(body.start, body.end);
       const proof = proofFor(path, sha256, text, name, statement.expression);
       cases.push({
+        name,
         callback,
         isAsync: body.async,
         setup: [...setup],
@@ -583,8 +591,19 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
     ) => { callback: (...args: unknown[]) => unknown; rows: unknown[][] }[];
     return bind(...values.map(([, value]) => value));
   }
+  async function runCase(callbacks: ReturnType<typeof callbacksFor>, index: number, record = true) {
+    const { callback, rows } = callbacks[index]!;
+    for (const row of rows) await callback(...row);
+    if (record) recordPinnedTest(cases[index]!.proof);
+  }
   return {
     inputs: [...inputs],
+    cases: cases.map(({ name }, index) => ({
+      name,
+      run(bindings: Bindings, options: { record?: boolean } = {}) {
+        return runCase(callbacksFor(bindings), index, options.record);
+      },
+    })),
     run(bindings: Bindings, options: { record?: boolean } = {}) {
       if (cases.some(({ isAsync }) => isAsync)) {
         throw new Error(`The pinned suite at ${path} requires asynchronous replay`);
@@ -598,10 +617,8 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
     },
     async runAsync(bindings: Bindings, options: { record?: boolean } = {}) {
       const callbacks = callbacksFor(bindings);
-      for (const [index, { proof }] of cases.entries()) {
-        const { callback, rows } = callbacks[index]!;
-        for (const row of rows) await callback(...row);
-        if (options.record !== false) recordPinnedTest(proof);
+      for (const index of cases.keys()) {
+        await runCase(callbacks, index, options.record);
       }
     },
   };
