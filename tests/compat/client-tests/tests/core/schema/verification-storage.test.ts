@@ -4,7 +4,9 @@ import { createAuthClient } from "better-auth/client";
 import { oneTimeTokenClient, twoFactorClient } from "better-auth/client/plugins";
 import { verifyPassword } from "better-auth/crypto";
 import { expect } from "vitest";
+import { z } from "zod";
 
+import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import type { FixtureProfile } from "../../../support/profiles";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
@@ -39,6 +41,50 @@ async function state(ctx: ScenarioContext): Promise<State> {
   expect(response.status).toBe(200);
 
   return response.body as State;
+}
+
+// Physical timestamps can retain more precision than the public JSON dates.
+const publicDate = z.string().transform((timestamp) => new Date(timestamp).toISOString());
+const publicVerificationUser = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string(),
+  emailVerified: z.boolean(),
+  image: z.string().nullable(),
+  twoFactorEnabled: z.boolean().nullable(),
+  createdAt: publicDate,
+  updatedAt: publicDate,
+});
+const publicVerificationSession = z.object({
+  id: z.string(),
+  userId: z.string(),
+  token: z.string(),
+  ipAddress: z.string().nullable(),
+  userAgent: z.string().nullable(),
+  expiresAt: publicDate,
+  createdAt: publicDate,
+  updatedAt: publicDate,
+});
+
+function storedSessionBody(stored: State, email: string, token: string) {
+  const users = stored.users.filter((row) => row.email === email);
+  expect(users).toHaveLength(1);
+  const user = publicVerificationUser.parse(users[0]);
+  const sessions = stored.sessions.filter((row) => row.userId === user.id && row.token === token);
+  expect(sessions).toHaveLength(1);
+  return { user, session: publicVerificationSession.parse(sessions[0]) };
+}
+
+type JsonModel = Parameters<typeof assertExactJsonModelPayload>[2];
+
+function exactSuccessBody(expected: JsonModel) {
+  return {
+    hookOptions: { cloneResponse: false },
+    async onResponse({ response }: { response: Response }) {
+      expect(response.status).toBe(200);
+      assertExactJsonModelPayload(response, await response.clone().json(), expected);
+    },
+  };
 }
 
 async function configure(ctx: ScenarioContext, action: Row = {}, fault: Row = {}) {
@@ -1316,8 +1362,9 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         });
       const owner = client("ott-owner");
       const consumer = client("ott-consumer");
+      const email = ctx.uniqueEmail("global-ott");
       const signup = await owner.signUp.email({
-        email: ctx.uniqueEmail("global-ott"),
+        email,
         password: "password123",
         name: "Global OTT Owner",
       });
@@ -1332,17 +1379,21 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
       const identifier = `one-time-token:${generated.data!.token}`;
       const initial = await state(ctx);
       expect(issued(initial, mode, identifier).value).toBe(original.data!.session.token);
+      const model = storedSessionBody(initial, email, original.data!.session.token);
 
       const invalid = await consumer.oneTimeToken.verify({ token: "wrong-transfer-proof" });
       expect(invalid.error?.message).toBe("Invalid token");
       expect(issued(await state(ctx), mode, identifier)).toEqual(issued(initial, mode, identifier));
 
-      const completed = await consumer.oneTimeToken.verify({ token: generated.data!.token });
+      const completed = await consumer.oneTimeToken.verify({
+        token: generated.data!.token,
+        fetchOptions: exactSuccessBody(model),
+      });
       expect(completed.error).toBeNull();
       expect(completed.data?.session.token).toBe(original.data!.session.token);
       expect(completed.data?.user.id).toBe(signup.data!.user.id);
 
-      const current = await consumer.getSession();
+      const current = await consumer.getSession({ fetchOptions: exactSuccessBody(model) });
       expect(current.data?.session.token).toBe(original.data!.session.token);
 
       const replay = await consumer.oneTimeToken.verify({ token: generated.data!.token });
