@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 
 import { parse } from "@babel/parser";
 import type { NodePath } from "@babel/traverse";
+import type { VariableDeclaration } from "@babel/types";
 
 import { adapterCallbackSources } from "../../../reference-server/fixtures/adapter-callbacks";
 import { digest } from "./common";
@@ -65,11 +66,80 @@ function isErasedReference(path: NodePath, boundary: NodePath) {
   return false;
 }
 
+function firstEvaluationInStatement(use: NodePath, statement: NodePath): boolean {
+  for (
+    let child = use, parent = child.parentPath;
+    parent;
+    child = parent, parent = child.parentPath
+  ) {
+    if (parent === statement) {
+      return (
+        (parent.isExpressionStatement() && child.key === "expression") ||
+        (parent.isIfStatement() && child.key === "test") ||
+        (parent.isVariableDeclaration({ kind: "const" }) && child.key === 0)
+      );
+    }
+    if (
+      !(
+        (parent.isVariableDeclarator() && child.key === "init") ||
+        ((parent.isMemberExpression() || parent.isOptionalMemberExpression()) &&
+          child.key === "object") ||
+        (parent.isCallExpression() && child.key === "callee") ||
+        (parent.isBinaryExpression() && child.key === "left") ||
+        (erasedExpressions.has(parent.node.type) && child.key === "expression")
+      )
+    )
+      return false;
+  }
+  return false;
+}
+
+function inlineAdjacentCall(
+  declaration: NodePath<VariableDeclaration>,
+  rewrites: Map<object, object | null>,
+) {
+  if (
+    declaration.node.kind !== "const" ||
+    declaration.listKey !== "body" ||
+    !declaration.parentPath.isBlockStatement() ||
+    declaration.node.declarations.length !== 1
+  )
+    return;
+  const [declarator] = declaration.get("declarations");
+  const id = declarator!.get("id");
+  const init = declarator!.get("init");
+  // Both initializers yield a value, including in callee position. Inlining a
+  // bare member there could change the receiver, or a bare eval the call kind.
+  if (
+    !id.isIdentifier() ||
+    !(
+      init.isCallExpression() ||
+      (init.isAwaitExpression() && init.get("argument").isCallExpression())
+    )
+  )
+    return;
+
+  const binding = id.scope.getBinding(id.node.name);
+  if (!binding?.constant || binding.path !== declarator) return;
+  const [use, secondUse] = binding.referencePaths;
+  if (!use || secondUse) return;
+  const next = declaration.getSibling(Number(declaration.key) + 1);
+  // The spine has no scopes, earlier operand, property lookup, or suspension
+  // before the use. It keeps all the initializer's lexical resolutions intact.
+  if (use.scope !== init.scope || !firstEvaluationInStatement(use, next)) return;
+  rewrites.set(declaration.node, null);
+  rewrites.set(use.node, init.node);
+}
+
 export function adapterCallbackProofs(callback: NodePath, factory: NodePath) {
   const identities = new Set<string>();
   const rewrites = new Map<object, object | null>();
+  const inlined = new Map<object, object | null>();
   let usesEval = false;
   callback.traverse({
+    VariableDeclaration(path) {
+      inlineAdjacentCall(path, inlined);
+    },
     "TSTypeAliasDeclaration|TSInterfaceDeclaration"(path) {
       if (path.listKey === "body" && path.parentPath?.isBlockStatement()) {
         rewrites.set(path.node, null);
@@ -134,15 +204,22 @@ export function adapterCallbackProofs(callback: NodePath, factory: NodePath) {
     },
   });
   const refs = [...identities].sort();
-  if (refs.some((ref) => ref.startsWith("external:"))) return { exact: null, normalized: null };
+  if (refs.some((ref) => ref.startsWith("external:"))) {
+    return { exact: null, normalized: null, inlined: null };
+  }
+  const runtimeRefs = refs.filter((ref) => ref !== "global:undefined");
   return {
     exact: digest(JSON.stringify([canonical(callback.node), refs])),
     normalized: usesEval
       ? null
+      : digest(JSON.stringify([canonical(callback.node, rewrites), runtimeRefs])),
+    inlined: usesEval
+      ? null
       : digest(
           JSON.stringify([
-            canonical(callback.node, rewrites),
-            refs.filter((ref) => ref !== "global:undefined"),
+            "adjacent-single-use-call",
+            canonical(callback.node, new Map([...rewrites, ...inlined])),
+            runtimeRefs,
           ]),
         ),
   };
@@ -154,7 +231,8 @@ export function matchAdapterCallbackProof(
 ) {
   // Keep the original proof hash for callbacks that already match exactly.
   if (left.exact && left.exact === right.exact) return left.exact;
-  return left.normalized === right.normalized ? left.normalized : null;
+  if (left.normalized && left.normalized === right.normalized) return left.normalized;
+  return left.inlined === right.inlined ? left.inlined : null;
 }
 
 type CallbackRow = {
