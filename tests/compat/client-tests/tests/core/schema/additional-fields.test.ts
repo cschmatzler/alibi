@@ -144,6 +144,7 @@ function exactSignup(
   email: string,
   policy: Parameters<typeof sessionModel>[2],
   profile?: string,
+  responseType: "signup" | "magic-link" = "signup",
 ) {
   return {
     hookOptions: { cloneResponse: false },
@@ -160,6 +161,7 @@ function exactSignup(
       assertExactJsonModelPayload(response, await response.clone().json(), {
         token: session.token,
         user,
+        ...(responseType === "magic-link" && { session }),
       });
     },
   };
@@ -503,10 +505,12 @@ compatScenario(
     }
 
     const issuerForeign = ctx.actor("issuer-foreign", "additional-issuer-fields");
+    const issuerForeignEmail = ctx.uniqueEmail("issuer-foreign");
     const issuerForeignSignup = await issuerForeign.client.signUp.email({
-      email: ctx.uniqueEmail("issuer-foreign"),
+      email: issuerForeignEmail,
       name: "Issuer foreign",
       password: "Password123!",
+      fetchOptions: exactSignup(ctx, issuerForeignEmail, "transformed", "issuer"),
     });
     expect(issuerForeignSignup.error).toBeNull();
 
@@ -518,6 +522,13 @@ compatScenario(
     const sent = await issuer.client.signIn.magicLink({
       email: issuerEmail,
       name: "Magic field owner",
+      fetchOptions: {
+        hookOptions: { cloneResponse: false },
+        async onResponse({ response }) {
+          expect(response.status).toBe(200);
+          assertExactJsonModelPayload(response, await response.clone().json(), { status: true });
+        },
+      },
     });
     expect(sent.error).toBeNull();
 
@@ -559,6 +570,7 @@ compatScenario(
     const verified = await issuer.client.$fetch("/magic-link/verify", {
       method: "GET",
       query: { token: delivery.token },
+      ...exactSignup(ctx, issuerEmail, "transformed", "issuer", "magic-link"),
     });
     expect(verified.error).toBeNull();
 
@@ -1539,10 +1551,12 @@ compatScenario(
   "additional mapped provider fields retain public profile id independently from physical account authority and declared user create update policy",
   async (ctx) => {
     const foreign = ctx.actor("mapped-foreign", "additional-provider-fields");
+    const foreignEmail = ctx.uniqueEmail("mapped-foreign");
     const foreignSignup = await foreign.client.signUp.email({
-      email: ctx.uniqueEmail("mapped-foreign"),
+      email: foreignEmail,
       name: "Foreign mapped fields",
       password: "Password123!",
+      fetchOptions: exactSignup(ctx, foreignEmail, "transformed", "provider"),
     });
     expect(foreignSignup.error).toBeNull();
 
@@ -1634,6 +1648,28 @@ compatScenario(
     const info = await owner.client.$fetch("/account-info", {
       method: "GET",
       query: { accountId: account.id },
+      hookOptions: { cloneResponse: false },
+      async onResponse({ response }) {
+        expect(response.status).toBe(200);
+        assertExactJsonModelPayload(response, await response.clone().json(), {
+          user: {
+            id: "mapped-public-id-184",
+            name: `Mapped ${original.name}`,
+            email: original.email,
+            image: original.picture,
+            emailVerified: true,
+            label: original.nickname,
+            hidden: "provider-cannot-set-hidden",
+            unknown: "provider-unknown",
+          },
+          data: original,
+          account: {
+            id: z.string().parse(account.id),
+            accountId: original.account_id,
+            providerId: "atlassian",
+          },
+        });
+      },
     });
     expect(info.error).toBeNull();
     expect(info.data).toMatchObject({
@@ -1684,6 +1720,14 @@ compatScenario(
     const denied = await foreign.client.$fetch("/account-info", {
       method: "GET",
       query: { accountId: account.id },
+      hookOptions: { cloneResponse: false },
+      async onResponse({ response }) {
+        expect(response.status).toBe(400);
+        assertExactJsonModelPayload(response, await response.clone().json(), {
+          code: "ACCOUNT_NOT_FOUND",
+          message: "Account not found",
+        });
+      },
     });
     expect(denied.error).not.toBeNull();
 

@@ -2,8 +2,13 @@ import { setTimeout } from "node:timers/promises";
 
 import { expect } from "vitest";
 
+import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
+
+const blockedBody = { message: "Too many requests. Please try again later." };
+const failureBody = { message: "Internal server error" };
+
 compatScenario(
   "implicit and explicit secondary rate storage share client path quotas and expire independently of disabled rules",
   async (ctx) => {
@@ -11,15 +16,18 @@ compatScenario(
       profile: "rate-limit-secondary-a" | "rate-limit-secondary-b",
       ip = "198.51.100.231",
       endpoint = "/get-session",
+      expectedBody: Parameters<typeof assertExactJsonModelPayload>[2] = null,
     ) => {
       const response = await ctx
         .actor(profile, profile)
         .fetch(ctx.baseURL + authProfilePath(profile) + endpoint, {
           headers: { "x-forwarded-for": ip },
         });
+      const body = await response.json();
+      assertExactJsonModelPayload(response, body, expectedBody);
       return {
         status: response.status,
-        body: await response.json(),
+        body,
         headers: {
           "content-type": response.headers.get("content-type"),
           "x-retry-after": response.headers.get("x-retry-after"),
@@ -37,13 +45,18 @@ compatScenario(
     expect(await value(key)).toEqual({ value: null });
     const first = await request("rate-limit-secondary-a");
     const second = await request("rate-limit-secondary-b");
-    const blocked = await request("rate-limit-secondary-a");
+    const blocked = await request(
+      "rate-limit-secondary-a",
+      "198.51.100.231",
+      "/get-session",
+      blockedBody,
+    );
     expect(first.status).toBe(200);
     expect(first.body).toBeNull();
     expect(second.status).toBe(200);
     expect(second.body).toBeNull();
     expect(blocked.status).toBe(429);
-    expect(blocked.body).toEqual({ message: "Too many requests. Please try again later." });
+    expect(blocked.body).toEqual(blockedBody);
     expect(blocked.headers["x-retry-after"]).toBe("1");
     expect(blocked.headers["set-cookie"]).toEqual([]);
     expect(await value(key)).toEqual({ value: "3" });
@@ -52,7 +65,10 @@ compatScenario(
     expect(await value("198.51.100.232|/get-session")).toEqual({ value: "1" });
     const disabled = [];
     for (let i = 0; i < 3; i++) {
-      const r = await request("rate-limit-secondary-a", "198.51.100.231", "/list-sessions");
+      const r = await request("rate-limit-secondary-a", "198.51.100.231", "/list-sessions", {
+        code: "UNAUTHORIZED",
+        message: "Unauthorized",
+      });
       expect(r.status).toBe(401);
       disabled.push(r);
     }
@@ -91,25 +107,34 @@ compatScenario(
       return response.json();
     };
     const wire: { status: number; cookies: string[] }[] = [];
-    const signUp = (name: string, ip: string, bypass = false) =>
-      ctx.actor(name, profile).client.signUp.email({
+    const signUp = (
+      name: string,
+      ip: string,
+      options: { bypass?: boolean; failure?: typeof failureBody } = {},
+    ) => {
+      return ctx.actor(name, profile).client.signUp.email({
         email: ctx.uniqueEmail(name),
         password: "password123",
         name,
         fetchOptions: {
-          headers: { "x-forwarded-for": ip, ...(bypass ? { "x-rate-bypass": "yes" } : {}) },
-          onResponse: ({ response }) => {
+          hookOptions: { cloneResponse: false },
+          headers: { "x-forwarded-for": ip, ...(options.bypass ? { "x-rate-bypass": "yes" } : {}) },
+          async onResponse({ response }) {
             wire.push({ status: response.status, cookies: response.headers.getSetCookie() });
+            if (options.failure) {
+              assertExactJsonModelPayload(response, await response.clone().json(), options.failure);
+            }
           },
         },
       });
+    };
     const observations = [];
     const mismatches = [];
     for (const [index, mode] of ["missing", "throws"].entries()) {
       const ip = `198.51.100.${240 + index}`;
       await control(mode);
       const before = await physical();
-      const failed = await signUp(`atomic-${mode}-blocked`, ip);
+      const failed = await signUp(`atomic-${mode}-blocked`, ip, { failure: failureBody });
       expect(failed.data).toBeNull();
       expect(failed.error?.status).toBe(500);
       expect(wire.at(-1)).toEqual({ status: 500, cookies: [] });
@@ -128,7 +153,7 @@ compatScenario(
       ) {
         mismatches.push({ mode, error: failed.error });
       }
-      const disabled = await signUp(`atomic-${mode}-disabled`, ip, true);
+      const disabled = await signUp(`atomic-${mode}-disabled`, ip, { bypass: true });
       expect(disabled.error).toBeNull();
       expect(disabled.data?.user.email).toBe(ctx.uniqueEmail(`atomic-${mode}-disabled`));
       expect((await control()).events).not.toContain("increment");
@@ -140,7 +165,7 @@ compatScenario(
       expect(first.error).toBeNull();
       expect(second.error).toBeNull();
       const quotaBefore = await physical();
-      const rejected = await signUp(`atomic-${mode}-over-quota`, ip);
+      const rejected = await signUp(`atomic-${mode}-over-quota`, ip, { failure: blockedBody });
       expect(rejected.error).toMatchObject({
         status: 429,
         message: "Too many requests. Please try again later.",

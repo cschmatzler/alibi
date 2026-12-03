@@ -90,7 +90,7 @@ function exactSuccessBody(expected: JsonModel) {
 function exactCommittedAuth(
   ctx: ScenarioContext,
   email: string,
-  shape: "token" | "password" = "token",
+  shape: "token" | "password" | "magic-link" = "token",
   previousSessionIds: readonly string[] = [],
 ) {
   return {
@@ -110,6 +110,7 @@ function exactCommittedAuth(
         token: session.token,
         user,
         ...(shape === "password" && { redirect: false }),
+        ...(shape === "magic-link" && { session }),
       }).onResponse({ response });
     },
   };
@@ -1277,6 +1278,7 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         email,
         name: "Global Magic Owner",
         metadata: { reason: "verification storage" },
+        fetchOptions: exactSuccessBody({ status: true }),
       });
       expect(sent.error).toBeNull();
 
@@ -1296,12 +1298,16 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
       const forbidden = await ctx.rawRequest({
         actor: `${selected}:magic-owner`,
         path: `${authProfilePath(selected)}/magic-link/verify?${new URLSearchParams({ token: delivery.token, callbackURL: "https://foreign.invalid/steal" })}`,
+        expectedJson: { code: "INVALID_CALLBACK_URL", message: "Invalid callbackURL" },
         redirect: "manual",
       });
       expect(forbidden.status).toBe(403);
       expect(sql(await state(ctx))).toEqual(before);
 
-      const completed = await client.magicLink.verify({ query: { token: delivery.token } });
+      const completed = await client.magicLink.verify({
+        query: { token: delivery.token },
+        fetchOptions: exactCommittedAuth(ctx, email, "magic-link"),
+      });
       expect(completed.error).toBeNull();
       expect(completed.data?.user.email).toBe(email);
       expect(completed.data?.user.emailVerified).toBe(true);
@@ -1322,6 +1328,7 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         email,
         name: "Global Magic Owner",
         metadata: { reason: "expiry" },
+        fetchOptions: exactSuccessBody({ status: true }),
       });
       expect(expiring.error).toBeNull();
 
