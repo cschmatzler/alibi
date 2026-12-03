@@ -5,6 +5,7 @@ import { createAuthClient } from "better-auth/client";
 import { organizationClient } from "better-auth/client/plugins";
 import { expect } from "vitest";
 
+import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { createTracingFetch, type TraceEntry } from "../../../support/trace";
 
@@ -46,6 +47,67 @@ function cached(
   return entries(state, store).find(
     (entry) => entry.namespace === namespace && entry.value.id === id,
   );
+}
+function cachedRows(state: Awaited<ReturnType<typeof snapshot>>, store: string, ids: string[]) {
+  return ids.map((id) => cached(state, store, id, "id")!.value as Data);
+}
+function metadataOrderedRows(
+  state: Awaited<ReturnType<typeof snapshot>>,
+  referenceId: string,
+  ids: string[],
+  direction: "asc" | "desc",
+) {
+  const store = "group-0";
+  const index = entries(state, store).find(
+    (entry) => entry.namespace === "reference" && entry.lookup.referenceId === referenceId,
+  );
+  expect(index?.value).toEqual(ids.map((id) => ({ id })));
+  // These cohorts contain nulls and values whose relational order is their
+  // string order. Sort the stored values before decoding the public metadata.
+  return cachedRows(state, store, ids).sort((left, right) => {
+    const a = left.metadata === null ? null : String(left.metadata);
+    const b = right.metadata === null ? null : String(right.metadata);
+    if (a === b) return 0;
+    const order = a === null || (b !== null && a < b) ? -1 : 1;
+    return direction === "asc" ? order : -order;
+  });
+}
+function publicApiKey(row: Data) {
+  const date = (value: string | number | null) =>
+    value === null ? null : new Date(value).toISOString();
+  return {
+    configId: row.configId,
+    createdAt: date(row.createdAt),
+    enabled: row.enabled,
+    expiresAt: date(row.expiresAt),
+    id: row.id,
+    lastRefillAt: date(row.lastRefillAt),
+    lastRequest: date(row.lastRequest),
+    metadata: typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata,
+    name: row.name,
+    permissions: row.permissions == null ? null : JSON.parse(row.permissions),
+    prefix: row.prefix,
+    rateLimitEnabled: row.rateLimitEnabled,
+    rateLimitMax: row.rateLimitMax,
+    rateLimitTimeWindow: row.rateLimitTimeWindow,
+    referenceId: row.referenceId,
+    refillAmount: row.refillAmount,
+    refillInterval: row.refillInterval,
+    remaining: row.remaining,
+    requestCount: row.requestCount,
+    start: row.start,
+    updatedAt: date(row.updatedAt),
+  };
+}
+function exactListBody(rows: Data[]) {
+  const expected = { apiKeys: rows.map(publicApiKey), total: rows.length };
+  return {
+    hookOptions: { cloneResponse: false },
+    async onResponse({ response }: { response: Response }) {
+      expect(response.status).toBe(200);
+      assertExactJsonModelPayload(response, await response.clone().json(), expected);
+    },
+  };
 }
 function hash(key: string) {
   return createHash("sha256").update(key).digest("base64url");
@@ -880,6 +942,11 @@ for (const profile of profiles.filter((profile) => profile.includes("fallback"))
       expect(first.error).toBeNull();
       await control(ctx, { action: "clear" });
       const before = await snapshot(ctx);
+      const defaultId = created.data!.id;
+      const isolatedId = isolated.data!.id;
+      const firstId = first.data!.id;
+      const databaseRows = (...ids: string[]) =>
+        ids.map((id) => before.database.find((row) => row.id === id)!);
       await control(ctx, {
         action: "configure",
         failure: "get",
@@ -913,7 +980,10 @@ for (const profile of profiles.filter((profile) => profile.includes("fallback"))
       expect(entries(partial, s.store)).toEqual([]);
       expect(partial.database).toEqual(before.database);
       await control(ctx, { action: "configure" });
-      const retry = await s.owner.apiKey.list({ query: { sortBy: "name" } });
+      const retry = await s.owner.apiKey.list({
+        query: { sortBy: "name" },
+        fetchOptions: exactListBody(databaseRows(firstId, defaultId, isolatedId)),
+      });
       expect(retry.error).toBeNull();
       expect(retry.data!.apiKeys.map((row) => row.name)).toEqual([
         "aaa-first",
@@ -924,6 +994,7 @@ for (const profile of profiles.filter((profile) => profile.includes("fallback"))
       await control(ctx, { action: "clear" });
       const descending = await s.owner.apiKey.list({
         query: { configId: "default", sortBy: "name", sortDirection: "desc" },
+        fetchOptions: exactListBody(databaseRows(defaultId, firstId)),
       });
       expect(descending.error).toBeNull();
       expect(descending.data!.apiKeys.map((row) => row.name)).toEqual([
@@ -935,7 +1006,10 @@ for (const profile of profiles.filter((profile) => profile.includes("fallback"))
         entries(sortedCache, s.store).find((entry) => entry.namespace === "reference")!.value,
       ).toEqual([{ id: isolated.data!.id }, { id: created.data!.id }, { id: first.data!.id }]);
       await control(ctx, { action: "clear" });
-      const insertion = await s.owner.apiKey.list({ query: { configId: "default" } });
+      const insertion = await s.owner.apiKey.list({
+        query: { configId: "default" },
+        fetchOptions: exactListBody(databaseRows(defaultId, firstId)),
+      });
       expect(insertion.error).toBeNull();
       expect(insertion.data!.apiKeys.map((row) => row.name)).toEqual([
         "group-default",
@@ -947,7 +1021,10 @@ for (const profile of profiles.filter((profile) => profile.includes("fallback"))
       ).toEqual([{ id: created.data!.id }, { id: isolated.data!.id }, { id: first.data!.id }]);
       expect(insertionCache.database).toEqual(before.database);
       await control(ctx, { action: "clear" });
-      const databaseMetadata = await s.owner.apiKey.list({ query: { sortBy: "metadata" } });
+      const databaseMetadata = await s.owner.apiKey.list({
+        query: { sortBy: "metadata" },
+        fetchOptions: exactListBody(databaseRows(isolatedId, firstId, defaultId)),
+      });
       expect(databaseMetadata.error).toBeNull();
       expect(databaseMetadata.data!.apiKeys.map((row) => row.name)).toEqual([
         "group-isolated",
@@ -958,7 +1035,12 @@ for (const profile of profiles.filter((profile) => profile.includes("fallback"))
       expect(
         entries(metadataRefill, s.store).find((entry) => entry.namespace === "reference")!.value,
       ).toEqual([{ id: isolated.data!.id }, { id: first.data!.id }, { id: created.data!.id }]);
-      const cacheMetadata = await s.owner.apiKey.list({ query: { sortBy: "metadata" } });
+      const cacheMetadata = await s.owner.apiKey.list({
+        query: { sortBy: "metadata" },
+        fetchOptions: exactListBody(
+          cachedRows(metadataRefill, s.store, [firstId, isolatedId, defaultId]),
+        ),
+      });
       expect(cacheMetadata.error).toBeNull();
       expect(cacheMetadata.data!.apiKeys.map((row) => row.name)).toEqual([
         "aaa-first",
@@ -969,6 +1051,7 @@ for (const profile of profiles.filter((profile) => profile.includes("fallback"))
       await control(ctx, { action: "clear" });
       const databaseMetadataDescending = await s.owner.apiKey.list({
         query: { sortBy: "metadata", sortDirection: "desc" },
+        fetchOptions: exactListBody(databaseRows(defaultId, firstId, isolatedId)),
       });
       expect(databaseMetadataDescending.error).toBeNull();
       expect(databaseMetadataDescending.data!.apiKeys.map((row) => row.name)).toEqual([
@@ -983,6 +1066,9 @@ for (const profile of profiles.filter((profile) => profile.includes("fallback"))
       ).toEqual([{ id: created.data!.id }, { id: first.data!.id }, { id: isolated.data!.id }]);
       const cacheMetadataDescending = await s.owner.apiKey.list({
         query: { sortBy: "metadata", sortDirection: "desc" },
+        fetchOptions: exactListBody(
+          cachedRows(descendingMetadataRefill, s.store, [defaultId, isolatedId, firstId]),
+        ),
       });
       expect(cacheMetadataDescending.error).toBeNull();
       expect(cacheMetadataDescending.data!.apiKeys.map((row) => row.name)).toEqual([
@@ -1181,7 +1267,10 @@ compatScenario(
     const pending = s.owner.apiKey
       .list({
         query: { configId: "default" },
-        fetchOptions: { headers: { "x-storage-observer": marker } },
+        fetchOptions: {
+          ...exactListBody(cachedRows(before, "custom", issuedIds)),
+          headers: { "x-storage-observer": marker },
+        },
       })
       .then((result) => {
         finished = true;
@@ -1487,6 +1576,7 @@ compatScenario(
     }
     const cleared = await control(ctx, { action: "clear" });
     const issued = [];
+    const issuedIds: string[] = [];
     for (let index = 0; index < 64; index++) {
       const created = await s.owner.apiKey.create({
         name: `mixed-${String(index).padStart(2, "0")}`,
@@ -1495,22 +1585,24 @@ compatScenario(
       });
       expect(created.error).toBeNull();
       issued.push(ctx.snapshot(created));
+      issuedIds.push(created.data!.id);
     }
     const before = await snapshot(ctx);
     const ascending = await s.owner.apiKey.list({
       query: { configId: "group-0", sortBy: "metadata" },
+      fetchOptions: exactListBody(metadataOrderedRows(before, s.ownerId, issuedIds, "asc")),
     });
     expect(ascending.error).toBeNull();
     expect(ascending.data!.apiKeys).toHaveLength(64);
     const descending = await s.owner.apiKey.list({
       query: { configId: "group-0", sortBy: "metadata", sortDirection: "desc" },
+      fetchOptions: exactListBody(metadataOrderedRows(before, s.ownerId, issuedIds, "desc")),
     });
     expect(descending.error).toBeNull();
     expect(descending.data!.apiKeys).toHaveLength(64);
     const after = await snapshot(ctx);
     expect(after).toEqual(before);
     const boxedLargeIssued = [];
-    const allIssued = [...issued];
     for (let index = 64; index < 257; index++) {
       const created = await s.owner.apiKey.create({
         name: `mixed-${String(index).padStart(3, "0")}`,
@@ -1520,7 +1612,7 @@ compatScenario(
       expect(created.error).toBeNull();
       const issuedRow = ctx.snapshot(created);
       boxedLargeIssued.push(issuedRow);
-      allIssued.push(issuedRow);
+      issuedIds.push(created.data!.id);
     }
     const boxedLargeMutations = [];
     // The permutations above exercise the cyclic Number/string comparisons.
@@ -1528,12 +1620,12 @@ compatScenario(
     // the same comparator on every pair.
     const mixedValues = [["3"], "10", "2", null, { literal: "object" }, ["10"], ["2"]];
     let seed = 371;
-    for (const created of allIssued) {
+    for (const id of issuedIds) {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       boxedLargeMutations.push(
         await control(ctx, {
           action: "patch",
-          keyId: (created as Data).data.id,
+          keyId: id,
           patch: { metadata: mixedValues[seed % mixedValues.length] },
         }),
       );
@@ -1541,9 +1633,15 @@ compatScenario(
     const beforeBoxedLarge = await snapshot(ctx);
     const boxedLargeAscending = await s.owner.apiKey.list({
       query: { configId: "group-0", sortBy: "metadata" },
+      fetchOptions: exactListBody(
+        metadataOrderedRows(beforeBoxedLarge, s.ownerId, issuedIds, "asc"),
+      ),
     });
     const boxedLargeDescending = await s.owner.apiKey.list({
       query: { configId: "group-0", sortBy: "metadata", sortDirection: "desc" },
+      fetchOptions: exactListBody(
+        metadataOrderedRows(beforeBoxedLarge, s.ownerId, issuedIds, "desc"),
+      ),
     });
     expect(boxedLargeAscending.error).toBeNull();
     expect(boxedLargeDescending.error).toBeNull();
