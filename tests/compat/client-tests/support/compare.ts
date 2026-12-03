@@ -55,6 +55,8 @@ export type ComparisonContext = {
   readonly organizationInvitationAuthPath?: string;
   /** Match React's session refetch timestamps to its observed active-organization writes. */
   readonly reactOrganizationSessionClock?: true;
+  /** Match the anonymous cancellation fixture's retained rows to their actual writes. */
+  readonly anonymousCancellationClock?: true;
   readonly leftBaseURL: string;
   readonly rightBaseURL: string;
   readonly leftOAuthURL?: string | undefined;
@@ -1925,6 +1927,211 @@ export function compareValues(
         createHash("sha256").update(JSON.stringify(observation.body)).digest("hex")
       ? observation.body
       : undefined;
+  }
+
+  // The disabled and rejected links both commit a credential account and a
+  // session. The later reads retain the timestamps of those writes.
+  if (context.anonymousCancellationClock) {
+    const statePath = "/__test/anonymous/state";
+    const defaultSessionLifetime = 604_800_000;
+    const stateReads = tracePairs.filter(
+      ({ a, b, path }) =>
+        path === statePath &&
+        a.method === "GET" &&
+        a.responseStatus === 200 &&
+        b.responseStatus === 200,
+    );
+    for (const [mode, actor, status, observation] of [
+      ["disabled", "disabled", 200, "afterDisabled"],
+      ["link-error", "errors", 403, "afterError"],
+    ] as const) {
+      const authPath = `/__test/profiles/anonymous-${mode}/api/auth`;
+      const signup = tracePairs.find(
+        ({ a, b, path }) =>
+          path === `${authPath}/sign-up/email` &&
+          a.method === "POST" &&
+          a.actor === actor &&
+          b.actor === actor &&
+          a.responseStatus === status &&
+          b.responseStatus === status,
+      );
+      const issuance = tracePairs.find(
+        ({ a, b, path }) =>
+          path === `${authPath}/sign-in/anonymous` &&
+          a.method === "POST" &&
+          a.actor === actor &&
+          b.actor === actor &&
+          a.responseStatus === 200 &&
+          b.responseStatus === 200,
+      );
+      const before = signup && stateReads.findLast(({ index }) => index < signup.index);
+      const after = signup && stateReads.find(({ index }) => index === signup.index + 1);
+      const failurePath = `observation.${observation}`;
+      if (!signup || !issuance || !before || !after || issuance.index >= before.index) {
+        fail(failurePath, "anonymous link lacks its issuance and bracketing state reads");
+        continue;
+      }
+
+      const evidence = { signup, issuance, before, after };
+      function rows(side: "left" | "right") {
+        const wire = side === "left" ? "a" : "b";
+        const signIn = evidence.issuance[wire].responseBody;
+        const response = evidence.signup[wire].responseBody;
+        const issued = evidence.issuance[side];
+        const linked = evidence.signup[side];
+        const beforeRead = evidence.before[side];
+        const afterRead = evidence.after[side];
+        const prior = controlBody(beforeRead, "anonymous");
+        const current = controlBody(afterRead, "anonymous");
+        if (
+          !prior ||
+          !current ||
+          issued.finishedAt > beforeRead.startedAt ||
+          beforeRead.finishedAt > linked.startedAt ||
+          linked.finishedAt > afterRead.startedAt ||
+          !Array.isArray(prior.events) ||
+          !Array.isArray(current.events) ||
+          current.events.length !== prior.events.length + 1 ||
+          !record(signIn) ||
+          !record(signIn.user) ||
+          typeof signIn.token !== "string" ||
+          !context.sessionCookieSecret ||
+          issued.issuedSessionCookie !== linked.sessionCookie ||
+          !issuedCookie(issued.issuedSessionCookie, signIn.token, authPath) ||
+          !record(response)
+        )
+          return;
+
+        // The callback identifies the committed session even when signup
+        // returns the application's error instead of its normal JSON result.
+        const event: unknown = current.events.at(-1);
+        if (
+          !record(event) ||
+          event.mode !== mode ||
+          event.path !== "/sign-up/email" ||
+          !record(event.anonymousUser) ||
+          !record(event.newUser)
+        )
+          return;
+        const original = event.anonymousUser;
+        const upgrade = event.newUser;
+        const responseUser = record(response.user) ? response.user : undefined;
+        if (
+          !record(original.user) ||
+          !record(original.session) ||
+          !record(upgrade.user) ||
+          !record(upgrade.session) ||
+          typeof original.user.id !== "string" ||
+          original.user.id !== signIn.user.id ||
+          original.session.token !== signIn.token ||
+          original.session.userId !== original.user.id ||
+          typeof upgrade.user.id !== "string" ||
+          upgrade.user.id === original.user.id ||
+          typeof upgrade.session.token !== "string" ||
+          upgrade.session.userId !== upgrade.user.id ||
+          !issuedCookie(linked.issuedSessionCookie, upgrade.session.token, authPath) ||
+          (status === 200
+            ? !responseUser ||
+              responseUser.id !== upgrade.user.id ||
+              response.token !== upgrade.session.token
+            : response.code !== "APPLICATION_LINK_DENIED")
+        )
+          return;
+
+        function row(
+          state: Record<string, unknown>,
+          table: string,
+          match: (value: Record<string, unknown>) => boolean,
+        ) {
+          const values = state[table];
+          if (!Array.isArray(values)) return;
+          const matches = values.filter(record).filter(match);
+          return matches.length === 1 ? matches[0] : undefined;
+        }
+        const matchingSession =
+          (eventSession: Record<string, unknown>) => (value: Record<string, unknown>) =>
+            typeof eventSession.id === "string" &&
+            ["id", "userId", "token", "createdAt", "updatedAt", "expiresAt"].every(
+              (field) => value[field] === eventSession[field],
+            );
+        const oldSession = row(current, "sessions", matchingSession(original.session));
+        const newSession = row(current, "sessions", matchingSession(upgrade.session));
+        const upgradedUser = upgrade.user;
+        const newUser = row(current, "users", (value) => value.id === upgradedUser.id);
+        const account = row(
+          current,
+          "accounts",
+          (value) =>
+            typeof value.id === "string" &&
+            value.userId === upgradedUser.id &&
+            value.accountId === upgradedUser.id &&
+            value.providerId === "credential",
+        );
+        if (
+          !oldSession ||
+          !newSession ||
+          !newUser ||
+          !account ||
+          !row(prior, "sessions", matchingSession(original.session)) ||
+          !Array.isArray(prior.sessions) ||
+          prior.sessions.some((value) => record(value) && value.id === newSession.id) ||
+          !Array.isArray(prior.users) ||
+          prior.users.some((value) => record(value) && value.id === newUser.id) ||
+          !Array.isArray(prior.accounts) ||
+          prior.accounts.some((value) => record(value) && value.id === account.id) ||
+          ["createdAt", "updatedAt"].some((field) => newUser[field] !== upgradedUser[field]) ||
+          (status === 200 &&
+            ["createdAt", "updatedAt"].some((field) => newUser[field] !== responseUser?.[field]))
+        )
+          return;
+        return { oldSession, newSession, newUser, account };
+      }
+
+      const left = rows("left");
+      const right = rows("right");
+      if (!left || !right) {
+        fail(
+          failurePath,
+          "anonymous link state does not identify the retained issuance and committed signup",
+        );
+        continue;
+      }
+      for (const kind of ["oldSession", "newSession", "newUser", "account"] as const) {
+        const a = left[kind];
+        const b = right[kind];
+        const producer = kind === "oldSession" ? issuance : signup;
+        const fields = kind.endsWith("Session")
+          ? ["createdAt", "updatedAt", "expiresAt"]
+          : ["createdAt", "updatedAt"];
+        for (const field of fields) {
+          const av = a[field];
+          const bv = b[field];
+          // Better Auth samples the expiry and creation clocks separately.
+          const offset = field === "expiresAt" ? defaultSessionLifetime : 0;
+          if (
+            !isDate(av) ||
+            !isDate(bv) ||
+            !inWindows(
+              Date.parse(av) - offset,
+              Date.parse(bv) - offset,
+              producer.left,
+              producer.right,
+            )
+          ) {
+            fail(failurePath, `anonymous link ${kind}.${field} lies outside its write request`);
+            continue;
+          }
+          approveDate(dateOwners(a, b), field, av, bv);
+        }
+        if (kind.endsWith("Session")) {
+          const lifetime = (session: Record<string, unknown>) =>
+            Date.parse(String(session.expiresAt)) - Date.parse(String(session.createdAt));
+          if (Math.abs(lifetime(a) - lifetime(b)) > 1500) {
+            fail(failurePath, `anonymous link ${kind} lifetime differs`);
+          }
+        }
+      }
+    }
   }
 
   function keyringOverrideToken(window: RequestWindow, profile: string): string | undefined {

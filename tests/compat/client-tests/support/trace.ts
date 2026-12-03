@@ -306,6 +306,7 @@ export function createTracingFetch(
         (request.method === "POST" && url.pathname === "/__test/jwt-keyring") ||
         (request.method === "GET" &&
           [
+            "/__test/anonymous/state",
             "/__test/organization-member-addition/state",
             "/__test/social-provider/state",
             "/__test/user-validation/state",
@@ -318,13 +319,15 @@ export function createTracingFetch(
             kind:
               url.pathname === "/__test/jwt-keyring"
                 ? "jwt-keyring"
-                : url.pathname.includes("organization-member-addition")
-                  ? "member-addition"
-                  : url.pathname.includes("managed-secrets")
-                    ? "managed-secrets"
-                    : url.pathname.includes("user-validation")
-                      ? "user-validation"
-                      : "social-provider",
+                : url.pathname === "/__test/anonymous/state"
+                  ? "anonymous"
+                  : url.pathname.includes("organization-member-addition")
+                    ? "member-addition"
+                    : url.pathname.includes("managed-secrets")
+                      ? "managed-secrets"
+                      : url.pathname.includes("user-validation")
+                        ? "user-validation"
+                        : "social-provider",
             body,
             digest: createHash("sha256").update(JSON.stringify(body)).digest("hex"),
           };

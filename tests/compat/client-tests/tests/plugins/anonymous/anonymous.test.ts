@@ -462,6 +462,8 @@ compatScenario(
     };
   },
   ["POST /sign-in/anonymous", "POST /sign-up/email"],
+  undefined,
+  { anonymousCancellationClock: true },
 );
 
 for (const sdk of [false, true]) {

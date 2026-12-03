@@ -25,7 +25,7 @@ const { default: traverse } = require("@babel/traverse") as typeof import("@babe
 function proofFor(body: string, assertionModule = "vitest") {
   const tree = parse(
     `import { expect } from ${JSON.stringify(assertionModule)};
-    const factory = ({ check, helper, __proto__ }) => ({ case: () => { ${body} } });`,
+    const factory = ({ check, helper, __proto__ }) => ({ case: async () => { ${body} } });`,
     { sourceType: "module", plugins: ["typescript"] },
   );
   let proof: ReturnType<typeof adapterCallbackProofs> | undefined;
@@ -92,6 +92,69 @@ test("adapter proof requires the original assertion binding", () => {
   ).toBeNull();
 });
 
+test.each([
+  [
+    "call before optional member lookup",
+    "const options = helper(); if (options.advanced?.mode === 'uuid') check();",
+    "if (helper().advanced?.mode === 'uuid') check();",
+  ],
+  [
+    "await before a method call with its original receiver",
+    "const rows = await helper(); rows.forEach(check);",
+    "(await helper()).forEach(check);",
+  ],
+  [
+    "await before the next constant is initialized",
+    "const rows = await helper(); const ids = rows.map(check); expect(ids);",
+    "const ids = (await helper()).map(check); expect(ids);",
+  ],
+])(
+  "adapter proof admits a single use at the first evaluation of %s",
+  (_reason, source, published) => {
+    const proof = proofFor(source);
+    expect(matchAdapterCallbackProof(proof, proofFor(published))).toBe(proof.inlined);
+    expect(proof.inlined).not.toBeNull();
+  },
+);
+
+test.each([
+  ["intervening call", "const value = helper(); check(); value.run();", "check(); helper().run();"],
+  [
+    "getter in the call target",
+    "const value = helper(); check.method(value);",
+    "check.method(helper());",
+  ],
+  [
+    "getter in the left operand",
+    "const value = helper(); check.value + value;",
+    "check.value + helper();",
+  ],
+  [
+    "earlier suspension",
+    "const value = await helper(); (await check()).consume(value);",
+    "(await check()).consume(await helper());",
+  ],
+  [
+    "added suspension",
+    "const value = await helper(); value.run();",
+    "(await await helper()).run();",
+  ],
+  [
+    "shorthand use",
+    "const value = helper(); const result = { value }; expect(result);",
+    "const result = { value: helper() }; expect(result);",
+  ],
+  ["repeated use", "const value = helper(); value.check(value);", "helper().check(helper());"],
+  [
+    "changed lexical binding",
+    "const value = helper(); { const helper = check; value.run(); }",
+    "{ const helper = check; helper().run(); }",
+  ],
+  ["changed callee receiver", "const value = helper.method; value();", "helper.method();"],
+])("adapter single-use proof rejects %s", (_reason, source, published) => {
+  expect(matchAdapterCallbackProof(proofFor(source), proofFor(published))).toBeNull();
+});
+
 function passingRows() {
   const identities = JSON.parse(adapterCallbackReceipt) as [string, string][];
   return identities.map(([identity, runtimeHash], index) => {
@@ -106,11 +169,48 @@ function passingRows() {
   });
 }
 
+test("adapter proof substitutes initialized integer constants and folds exact subtraction", () => {
+  const source = proofFor("const count = 10; await helper(count); expect(count - 2);");
+  const runtime = proofFor("await helper(10); expect(8);");
+  expect(matchAdapterCallbackProof(source, runtime)).toBe(source.integers);
+  expect(source.integers).not.toBeNull();
+});
+
+test.each([
+  ["fractional spelling", "const n = 5.0000000000000001; expect(n);", "expect(5);"],
+  ["fractional runtime spelling", "const n = 5; expect(n);", "expect(5.0000000000000001);"],
+  ["unsafe integer", "const n = 9007199254740992; expect(n);", "expect(9007199254740992);"],
+  ["nonfinite literal", "const n = 1e999; expect(n);", "expect(1e999);"],
+  ["coercion", "const n = 5; expect(n - '2');", "expect(3);"],
+  ["read before initialization", "expect(n); const n = 5;", "expect(5);"],
+  ["shadowing", "const n = 5; { const n = 6; expect(n); }", "{ expect(5); }"],
+  ["writes", "const n = 5; n = 6; expect(n);", "expect(5);"],
+  ["regex escape drift", String.raw`expect(/\d/i);`, "expect(/d/i);"],
+  ["regex flag drift", "expect(/x/i);", "expect(/x/g);"],
+  [
+    "escaping regex",
+    "const re = /x/g; const get = () => re; check(get);",
+    "const get = () => /x/g; check(get);",
+  ],
+  [
+    "reused regex",
+    "const re = /x/g; re.test('x'); re.test('x');",
+    "/x/g.test('x'); /x/g.test('x');",
+  ],
+  [
+    "earlier matcher evaluation",
+    "const re = /x/i; expect(check()).toMatch(re);",
+    "expect(check()).toMatch(/x/i);",
+  ],
+])("adapter constant proof rejects %s", (_reason, source, published) => {
+  expect(matchAdapterCallbackProof(proofFor(source), proofFor(published))).toBeNull();
+});
+
 test("adapter proof requires every expected callback row and a distinct passing Vitest task", () => {
   const rows = passingRows();
   expect(rows).toHaveLength(448);
   expect(adapterCallbackCases).toHaveLength(124);
-  expect(adapterCallbackCases.filter(({ bindingHash }) => bindingHash)).toHaveLength(105);
+  expect(adapterCallbackCases.filter(({ bindingHash }) => bindingHash)).toHaveLength(119);
   expect(verifyAdapterCallbackRows([...rows].reverse())).toBe(adapterCallbackReceipt);
 
   const first = rows[0]!;
@@ -203,7 +303,7 @@ test("the grouped report credits only matched source callbacks from an exact man
       controls,
       candidateBuiltByRun,
     });
-  expect(report(true).pinnedTestMappings).toHaveLength(105);
+  expect(report(true).pinnedTestMappings).toHaveLength(119);
   expect(report(true).unmapped).toEqual(
     adapterCallbackCases.filter(({ bindingHash }) => !bindingHash).map(({ id }) => id),
   );
