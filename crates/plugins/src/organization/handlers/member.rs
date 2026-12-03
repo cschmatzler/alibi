@@ -8,12 +8,14 @@ use crate::organization::types::{
     ListMembersResponse, MemberResponse, OrganizationMemberRemovalSnapshot, RemoveMemberRequest,
     RemovedMemberResponse, UpdateMemberRoleRequest,
 };
+use alibi_core::UserFilterValue;
 use alibi_core::entity::{AuthMember, AuthOrganization, AuthSession, AuthUser};
 use alibi_core::error::codes;
 use alibi_core::error::{AuthError, AuthResult};
 use alibi_core::plugin::AuthContext;
 use alibi_core::store::MemberPageQuery;
 use alibi_core::types::{AuthRequest, AuthResponse};
+use alibi_core::utils::json::JsValue;
 use std::collections::HashMap;
 
 fn has_role(member: &impl AuthMember, role: &str) -> bool {
@@ -99,6 +101,7 @@ pub(crate) async fn get_active_member_core(
 )]
 pub(crate) async fn list_members_core(
     query: &ListMembersQuery,
+    filter: Option<&UserFilterValue>,
     user: &impl AuthUser,
     session: &impl AuthSession,
     config: &OrganizationConfig,
@@ -117,6 +120,20 @@ pub(crate) async fn list_members_core(
         .get_member(&org_id, &user.id())
         .await?
         .ok_or_else(|| AuthError::forbidden("You are not a member of this organization"))?;
+
+    if query
+        .filter_field
+        .as_deref()
+        .is_some_and(|field| !field.is_empty())
+        && query.filter_operator.as_deref() == Some("in")
+        && !matches!(
+            filter,
+            Some(UserFilterValue::Multiple(_) | UserFilterValue::Native(JsValue::Array(_)))
+        )
+    {
+        // The adapter throws an ordinary error for a scalar membership operand.
+        return Err(AuthError::internal("Value must be an array").into());
+    }
 
     let member_params = MemberPageQuery {
         organization_id: org_id,
@@ -140,7 +157,7 @@ pub(crate) async fn list_members_core(
     };
     let (members_raw, total) = ctx
         .database
-        .query_organization_members_page(&member_params)
+        .query_organization_members_page_with_filter(&member_params, filter)
         .await?;
     if members_raw.is_empty() {
         return Ok(ListMembersResponse {
@@ -537,10 +554,15 @@ pub(crate) async fn handle_list_members(
 ) -> AuthResult<AuthResponse> {
     let (user, session) = super::extension_common::session(req, ctx).await?;
     let query = parse_query::<ListMembersQuery>(&req.query);
-    let response = match list_members_core(&query, &user, &session, config, ctx).await {
-        Ok(response) => response,
-        Err(error) => return error.response(),
-    };
+    let filter = req
+        .query_values("filterValue")
+        .filter(|values| values.len() > 1)
+        .map(|values| UserFilterValue::Multiple(values.to_vec()));
+    let response =
+        match list_members_core(&query, filter.as_ref(), &user, &session, config, ctx).await {
+            Ok(response) => response,
+            Err(error) => return error.response(),
+        };
     Ok(AuthResponse::json(200, &response)?)
 }
 

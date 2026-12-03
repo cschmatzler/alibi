@@ -331,7 +331,7 @@ pub(super) fn validate(call: &EndpointCall) -> AuthResult<EndpointInput> {
                 .map_err(|error| validation(error.to_string()))?;
         }
         "listMembers" => {
-            let _: types::ListMembersQuery = call
+            let _: types::ListMembersInput = call
                 .query_as()
                 .map_err(|error| validation(error.to_string()))?;
         }
@@ -1109,11 +1109,21 @@ pub(super) async fn execute<S: AuthSchema>(
             &handlers::member::get_active_member_role_core(&call.query_as()?, &user, &session, ctx)
                 .await?,
         ),
-        "listMembers" => EndpointResponse::json(
-            &handlers::member::list_members_core(&call.query_as()?, &user, &session, config, ctx)
+        "listMembers" => {
+            let input: types::ListMembersInput = call.query_as()?;
+            EndpointResponse::json(
+                &handlers::member::list_members_core(
+                    &input.query,
+                    input.filter_value.as_ref(),
+                    &user,
+                    &session,
+                    config,
+                    ctx,
+                )
                 .await
                 .map_err(AuthError::from)?,
-        ),
+            )
+        }
         "updateMemberRole" => {
             let body = handlers::org_input::member_role_update_value(call.body())
                 .map_err(error_response)?;

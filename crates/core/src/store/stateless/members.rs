@@ -1,7 +1,8 @@
+use crate::store::adapter::member_filter::Operand;
 use crate::store::stateless::StatelessStore;
 use crate::store::{ListOrganizationMembersParams, MemberPageQuery, MemberStore};
 use crate::utils::javascript::{number_from_usize, slice_index};
-use crate::{AuthError, AuthResult, CreateMember, Member};
+use crate::{AuthError, AuthResult, CreateMember, Member, UserFilterValue};
 use async_trait::async_trait;
 use chrono::Utc;
 use std::cmp::Ordering;
@@ -25,23 +26,31 @@ fn comparison(order: Ordering, operator: &str) -> bool {
         _ => order == Ordering::Equal,
     }
 }
-fn matches(row: &Member, query: &MemberPageQuery) -> bool {
-    let (Some(name), Some(value)) = (query.filter_field.as_deref(), query.filter_value.as_deref())
-    else {
-        return true;
-    };
-    let operator = query.filter_operator.as_deref().unwrap_or("eq");
+fn matches(row: &Member, name: &str, operator: &str, operand: &Operand) -> bool {
     if name == "createdAt" {
-        return chrono::DateTime::parse_from_rfc3339(value).is_ok_and(|value| {
-            comparison(row.created_at.cmp(&value.with_timezone(&Utc)), operator)
-        });
+        let order = |value: &str| {
+            chrono::DateTime::parse_from_rfc3339(value)
+                .ok()
+                .map(|date| row.created_at.cmp(&date.with_timezone(&Utc)))
+        };
+        return match operand {
+            Operand::Scalar(value) => order(value).is_some_and(|order| comparison(order, operator)),
+            Operand::Set { values, negated } => {
+                values
+                    .iter()
+                    .any(|value| order(value) == Some(Ordering::Equal))
+                    != *negated
+            }
+        };
     }
-    field(row, name).is_some_and(|stored| {
-        if operator == "contains" {
-            stored.contains(value)
-        } else {
-            comparison(stored.encode_utf16().cmp(value.encode_utf16()), operator)
-        }
+    field(row, name).is_some_and(|stored| match operand {
+        Operand::Scalar(value) => match operator {
+            "contains" => stored.contains(value.as_str()),
+            "starts_with" => stored.starts_with(value.as_str()),
+            "ends_with" => stored.ends_with(value.as_str()),
+            _ => comparison(stored.encode_utf16().cmp(value.encode_utf16()), operator),
+        },
+        Operand::Set { values, negated } => values.iter().any(|value| value == stored) != *negated,
     })
 }
 #[async_trait]
@@ -176,11 +185,33 @@ impl MemberStore for StatelessStore {
         &self,
         query: &MemberPageQuery,
     ) -> AuthResult<(Vec<Member>, usize)> {
+        self.query_organization_members_page_with_filter(query, None)
+            .await
+    }
+    async fn query_organization_members_page_with_filter(
+        &self,
+        query: &MemberPageQuery,
+        filter: Option<&UserFilterValue>,
+    ) -> AuthResult<(Vec<Member>, usize)> {
+        let operator = query.filter_operator.as_deref().unwrap_or("eq");
+        let filter = query
+            .filter_field
+            .as_deref()
+            .zip(query.filter_operand(filter))
+            .map(|(field, operand)| {
+                Operand::new(&operand, operator).map(|operand| (field, operand))
+            })
+            .transpose()?;
         let mut rows: Vec<_> = self
             .organization_state()?
             .members
             .values()
-            .filter(|row| row.organization_id == query.organization_id && matches(row, query))
+            .filter(|row| {
+                row.organization_id == query.organization_id
+                    && filter
+                        .as_ref()
+                        .is_none_or(|(field, operand)| matches(row, field, operator, operand))
+            })
             .cloned()
             .collect();
         let total = rows.len();

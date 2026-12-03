@@ -1,6 +1,6 @@
 use crate::{
     AuthError, AuthResult, CreateInvitation, CreateMember, CreateOrganization, Invitation,
-    InvitationStatus, Member, Organization, UpdateOrganization,
+    InvitationStatus, Member, Organization, UpdateOrganization, UserFilterValue,
 };
 use async_trait::async_trait;
 /// Query parameters for listing organization members.
@@ -20,7 +20,7 @@ pub struct ListOrganizationMembersParams {
     pub filter_field: Option<String>,
     /// Filter value paired with `filter_field`.
     pub filter_value: Option<String>,
-    /// Filter operator (`eq`, `ne`, `contains`, `gt`, `gte`, `lt`, `lte`).
+    /// Member comparison, substring, or membership filter operator.
     pub filter_operator: Option<String>,
 }
 
@@ -36,6 +36,16 @@ pub struct MemberPageQuery {
     pub filter_field: Option<String>,
     pub filter_value: Option<String>,
     pub filter_operator: Option<String>,
+}
+
+impl MemberPageQuery {
+    /// Use a preserved query operand when supplied, otherwise the legacy scalar.
+    #[must_use]
+    pub fn filter_operand(&self, value: Option<&UserFilterValue>) -> Option<UserFilterValue> {
+        value
+            .cloned()
+            .or_else(|| self.filter_value.clone().map(UserFilterValue::Scalar))
+    }
 }
 
 #[async_trait]
@@ -160,6 +170,26 @@ pub trait MemberStore: Send + Sync {
         Err(AuthError::NotImplemented(
             "Raw numeric member pages are not supported by this store".into(),
         ))
+    }
+    /// Query a member page with an optional typed filter operand overriding the legacy scalar.
+    /// Stores can retain their scalar-only implementation and opt into array filtering.
+    async fn query_organization_members_page_with_filter(
+        &self,
+        params: &MemberPageQuery,
+        filter: Option<&UserFilterValue>,
+    ) -> AuthResult<(Vec<Member>, usize)> {
+        let Some(filter) = filter else {
+            return self.query_organization_members_page(params).await;
+        };
+        let value = filter.native();
+        if matches!(value, crate::utils::json::JsValue::Array(_)) {
+            return Err(AuthError::NotImplemented(
+                "Array member filters are not supported by this store".into(),
+            ));
+        }
+        let mut params = params.clone();
+        params.filter_value = Some(value.coerce_string().map_err(AuthError::internal)?);
+        self.query_organization_members_page(&params).await
     }
     async fn count_organization_members(&self, org_id: &str) -> AuthResult<i64>;
     async fn count_organization_owners(&self, org_id: &str) -> AuthResult<i64>;

@@ -320,12 +320,11 @@ impl<T: SqlxModel> Binding<T> {
         sql.assign(column, self.value(field, value.into())?);
         Ok(())
     }
-    pub(crate) fn bind_list<I: IntoIterator<Item = String>>(
-        &self,
-        sql: &mut Sql,
-        field: &str,
-        values: I,
-    ) -> AuthResult<()> {
+    pub(crate) fn bind_list<I>(&self, sql: &mut Sql, field: &str, values: I) -> AuthResult<()>
+    where
+        I: IntoIterator,
+        I::Item: Into<SqlValue>,
+    {
         sql.bind_list(
             values
                 .into_iter()

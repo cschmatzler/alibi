@@ -7,7 +7,9 @@ use alibi::store::{
     ListOrganizationMembersParams, MemberPageQuery, MemberStore, OrganizationStore, TeamStore,
     UserStore,
 };
-use alibi::{AuthError, AuthUser, CreateMember, CreateOrganization, CreateTeam, CreateUser};
+use alibi::{
+    AuthError, AuthUser, CreateMember, CreateOrganization, CreateTeam, CreateUser, UserFilterValue,
+};
 use std::sync::Arc;
 
 backend_tests!(
@@ -847,8 +849,36 @@ async fn public_numeric_pages_bind_raw_limits_and_keep_insertion_order_filtered_
     assert_eq!(total, 1);
     assert_eq!(
         serde_json::to_value(filtered)?,
-        serde_json::to_value(vec![second])?
+        serde_json::to_value(vec![second.clone()])?
     );
+    for (operator, filter) in [
+        (
+            "in",
+            UserFilterValue::Multiple(vec!["member".into(), "absent".into()]),
+        ),
+        ("not_in", UserFilterValue::Scalar("owner".into())),
+        ("starts_with", UserFilterValue::Scalar("mem".into())),
+        ("ends_with", UserFilterValue::Scalar("ber".into())),
+    ] {
+        let (rows, total) = store
+            .query_organization_members_page_with_filter(
+                &MemberPageQuery {
+                    organization_id: own.id.clone(),
+                    limit: Some(1.0),
+                    filter_field: Some("role".into()),
+                    filter_operator: Some(operator.into()),
+                    ..Default::default()
+                },
+                Some(&filter),
+            )
+            .await?;
+        assert_eq!(total, 1, "{operator}");
+        assert_eq!(
+            serde_json::to_value(rows)?,
+            serde_json::to_value([&second])?,
+            "{operator}"
+        );
+    }
     for (limit, offset) in [
         (1.5, 0.0),
         (f64::INFINITY, 0.0),

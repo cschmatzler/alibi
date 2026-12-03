@@ -9,6 +9,8 @@ pub mod account_write;
 #[doc(hidden)]
 pub mod json_metadata;
 #[doc(hidden)]
+pub mod member_filter;
+#[doc(hidden)]
 pub mod user_filter;
 #[doc(hidden)]
 pub mod user_write;

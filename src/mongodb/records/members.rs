@@ -1,12 +1,13 @@
-use super::{bson_date, compare, decode_record, text};
+use super::{bson_date, compare, decode_record, text, to_bson};
 use crate::mongodb::{
     MongoAdapter, MongoError, MongoOperations, MongoOperator, MongoPredicate, MongoQuery,
     MongoResult, MongoSort,
 };
-use ::mongodb::bson::{Document, doc};
+use ::mongodb::bson::doc;
 use alibi_core::config::FindManyLimit;
 use alibi_core::store::{ListOrganizationMembersParams, MemberPageQuery, MemberStore};
-use alibi_core::{AuthError, AuthResult, CreateMember, Member};
+use alibi_core::utils::json::JsValue;
+use alibi_core::{AuthError, AuthResult, CreateMember, Member, UserFilterValue};
 use async_trait::async_trait;
 use chrono::Utc;
 
@@ -20,7 +21,12 @@ fn id_filter(id: &str) -> MongoPredicate {
     MongoPredicate::equal("id", id)
 }
 
-fn member_predicate(field: &str, value: &str, operator: &str) -> AuthResult<MongoPredicate> {
+fn member_predicate(
+    field: &str,
+    value: &UserFilterValue,
+    operator: &str,
+) -> AuthResult<MongoPredicate> {
+    let value = value.native();
     let operator = match operator {
         "eq" => MongoOperator::Equal,
         "ne" => MongoOperator::NotEqual,
@@ -32,10 +38,11 @@ fn member_predicate(field: &str, value: &str, operator: &str) -> AuthResult<Mong
         "starts_with" => MongoOperator::StartsWith,
         "ends_with" => MongoOperator::EndsWith,
         "not_in" => MongoOperator::NotIn,
+        "in" if matches!(value, JsValue::Array(_)) => MongoOperator::In,
         "in" => return Err(AuthError::bad_request("Value must be an array")),
         _ => return Err(AuthError::bad_request("Unsupported member filter operator")),
     };
-    Ok(compare(field, operator, value))
+    Ok(compare(field, operator, to_bson(&value)))
 }
 
 impl MongoOperations<'_> {
@@ -247,8 +254,18 @@ impl MemberStore for MongoAdapter {
         &self,
         params: &MemberPageQuery,
     ) -> AuthResult<(Vec<Member>, usize)> {
+        self.query_organization_members_page_with_filter(params, None)
+            .await
+    }
+
+    async fn query_organization_members_page_with_filter(
+        &self,
+        params: &MemberPageQuery,
+        filter: Option<&UserFilterValue>,
+    ) -> AuthResult<(Vec<Member>, usize)> {
+        let value = params.filter_operand(filter);
         let mut filter = vec![organization(&params.organization_id)];
-        if let (Some(field), Some(value)) = (&params.filter_field, &params.filter_value)
+        if let (Some(field), Some(value)) = (&params.filter_field, &value)
             && !field.is_empty()
         {
             filter.push(member_predicate(

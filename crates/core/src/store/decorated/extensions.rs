@@ -147,6 +147,15 @@ impl<S: AuthSchema> MemberStore for PluginStore<S> {
     ) -> AuthResult<(Vec<Member>, usize)> {
         self.inner.query_organization_members_page(params).await
     }
+    async fn query_organization_members_page_with_filter(
+        &self,
+        params: &MemberPageQuery,
+        filter: Option<&crate::UserFilterValue>,
+    ) -> AuthResult<(Vec<Member>, usize)> {
+        self.inner
+            .query_organization_members_page_with_filter(params, filter)
+            .await
+    }
     async fn count_organization_members(&self, org_id: &str) -> AuthResult<i64> {
         self.inner.count_organization_members(org_id).await
     }

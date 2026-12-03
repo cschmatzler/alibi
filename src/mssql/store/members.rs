@@ -2,11 +2,16 @@ use super::{
     MssqlStore, default_page, filter, first, model_page, relation,
     values::{Bindings, id, iso, required, timestamp},
 };
-use crate::mssql::{MssqlComparison as Compare, MssqlConnection, MssqlOrder, MssqlRelation, Row};
+use crate::mssql::{
+    MssqlComparison as Compare, MssqlConnection, MssqlOrder, MssqlRelation, Row, ToSql,
+};
 use alibi_core::{
-    AuthError, AuthResult, CreateMember, Member,
+    AuthError, AuthResult, CreateMember, Member, UserFilterValue,
     config::FindManyLimit,
-    store::{ListOrganizationMembersParams, MemberPageQuery, MemberStore},
+    store::{
+        ListOrganizationMembersParams, MemberPageQuery, MemberStore,
+        adapter::member_filter::{Operand, like_pattern},
+    },
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -213,36 +218,75 @@ impl MemberStore for MssqlStore {
         &self,
         data: &MemberPageQuery,
     ) -> AuthResult<(Vec<Member>, usize)> {
+        self.query_organization_members_page_with_filter(data, None)
+            .await
+    }
+
+    async fn query_organization_members_page_with_filter(
+        &self,
+        data: &MemberPageQuery,
+        filter_value: Option<&UserFilterValue>,
+    ) -> AuthResult<(Vec<Member>, usize)> {
+        let operand = data.filter_operand(filter_value);
         let mut scoped = vec![("organizationId", Compare::Equal(&data.organization_id))];
         let value;
+        let values;
+        let bindings: Vec<&dyn ToSql>;
         if let Some((column, raw)) = data
             .filter_field
             .as_deref()
             .and_then(column)
-            .zip(data.filter_value.as_deref())
+            .zip(operand.as_ref())
         {
             let op = data.filter_operator.as_deref().unwrap_or("eq");
-            value = match (column, op) {
-                ("createdAt", _) => DateTime::parse_from_rfc3339(raw)
-                    .ok()
-                    .map(|date| iso(date.with_timezone(&Utc))),
-                (_, "contains") => Some(format!("%{raw}%")),
-                _ => Some(raw.to_owned()),
+            let column_value = |raw: String| {
+                if column == "createdAt" {
+                    DateTime::parse_from_rfc3339(&raw)
+                        .ok()
+                        .map(|date| iso(date.with_timezone(&Utc)))
+                } else {
+                    Some(raw)
+                }
             };
-            let comparison = value.as_ref().and_then(|value| match op {
-                "eq" => Some(Compare::Equal(value)),
-                "ne" => Some(Compare::NotEqual(value)),
-                "gt" => Some(Compare::Greater(value)),
-                "gte" => Some(Compare::GreaterOrEqual(value)),
-                "lt" => Some(Compare::Less(value)),
-                "lte" => Some(Compare::LessOrEqual(value)),
-                "contains" if column != "createdAt" => Some(Compare::Like(value)),
-                _ => None,
-            });
-            if value.is_none() {
-                scoped.push(("id", Compare::In(&[])));
-            } else if let Some(comparison) = comparison {
-                scoped.push((column, comparison));
+            match Operand::new(raw, op)? {
+                Operand::Set {
+                    values: raw,
+                    negated,
+                } => {
+                    values = raw.into_iter().filter_map(column_value).collect::<Vec<_>>();
+                    bindings = values.iter().map(|value| value as &dyn ToSql).collect();
+                    scoped.push((
+                        column,
+                        if negated {
+                            Compare::NotIn(&bindings)
+                        } else {
+                            Compare::In(&bindings)
+                        },
+                    ));
+                }
+                Operand::Scalar(raw) => {
+                    let pattern = (column != "createdAt")
+                        .then(|| like_pattern(op, &raw))
+                        .flatten();
+                    value = pattern.or_else(|| column_value(raw));
+                    let comparison = value.as_ref().and_then(|value| match op {
+                        "eq" => Some(Compare::Equal(value)),
+                        "ne" => Some(Compare::NotEqual(value)),
+                        "gt" => Some(Compare::Greater(value)),
+                        "gte" => Some(Compare::GreaterOrEqual(value)),
+                        "lt" => Some(Compare::Less(value)),
+                        "lte" => Some(Compare::LessOrEqual(value)),
+                        "contains" | "starts_with" | "ends_with" if column != "createdAt" => {
+                            Some(Compare::Like(value))
+                        }
+                        _ => None,
+                    });
+                    if value.is_none() {
+                        scoped.push(("id", Compare::In(&[])));
+                    } else if let Some(comparison) = comparison {
+                        scoped.push((column, comparison));
+                    }
+                }
             }
         }
         let order = data

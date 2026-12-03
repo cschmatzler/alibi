@@ -843,6 +843,7 @@ mod extension_tests {
         .unwrap_err();
         let members = handlers::member::list_members_core(
             &types::ListMembersQuery::default(),
+            None,
             &user,
             &session,
             &config,

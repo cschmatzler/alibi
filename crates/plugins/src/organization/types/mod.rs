@@ -229,6 +229,42 @@ pub struct ListMembersQuery {
     pub filter_operator: Option<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ListMembersInput {
+    #[serde(
+        rename = "filterValue",
+        default,
+        deserialize_with = "deserialize_member_filter"
+    )]
+    pub filter_value: Option<alibi_core::UserFilterValue>,
+    #[serde(flatten)]
+    pub query: ListMembersQuery,
+}
+
+fn deserialize_member_filter<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<alibi_core::UserFilterValue>, D::Error> {
+    use alibi_core::utils::json::JsValue;
+    let value = Option::<alibi_core::UserFilterValue>::deserialize(deserializer)?;
+    let valid = match value.as_ref().map(alibi_core::UserFilterValue::native) {
+        None | Some(JsValue::String(_) | JsValue::Number(_) | JsValue::Bool(_)) => true,
+        Some(JsValue::Array(values)) => {
+            values
+                .iter()
+                .all(|value| matches!(value, JsValue::String(_)))
+                || values
+                    .iter()
+                    .all(|value| matches!(value, JsValue::Number(_)))
+        }
+        _ => false,
+    };
+    if valid {
+        Ok(value)
+    } else {
+        Err(serde::de::Error::custom("Invalid member filter value"))
+    }
+}
+
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Deserialize, Validate, Serialize)]
 pub struct AcceptInvitationRequest {
@@ -649,9 +685,30 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        CreateOrganizationRequest, GetFullOrganizationQuery, NullableStringField,
+        CreateOrganizationRequest, GetFullOrganizationQuery, ListMembersInput, NullableStringField,
         SetActiveOrganizationRequest,
     };
+
+    #[test]
+    fn member_query_keeps_repeated_sdk_filter_values() {
+        let mut request =
+            alibi_core::AuthRequest::new(alibi_core::HttpMethod::Get, "/organization/list-members");
+        request.set_query_pairs([
+            ("limit", "5"),
+            ("filterField", "role"),
+            ("filterOperator", "in"),
+            ("filterValue", "member"),
+            ("filterValue", "owner"),
+        ]);
+        let input: ListMembersInput =
+            alibi_core::utils::json::from_value(request.query_as_js_value()).expect("member query");
+        assert_eq!(input.query.limit, Some(5.0));
+        assert_eq!(input.query.filter_field.as_deref(), Some("role"));
+        assert_eq!(input.query.filter_operator.as_deref(), Some("in"));
+        assert!(
+            matches!(input.filter_value, Some(alibi_core::UserFilterValue::Multiple(values)) if values == ["member", "owner"])
+        );
+    }
 
     #[test]
     fn set_active_request_distinguishes_missing_from_null() {

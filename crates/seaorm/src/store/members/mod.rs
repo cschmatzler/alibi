@@ -2,8 +2,9 @@ use super::entities::member::{ActiveModel, Column, Entity};
 use super::{SeaOrmStore, map_db_err};
 use crate::schema::AuthSchema;
 use alibi_core::error::{AuthError, AuthResult};
+use alibi_core::store::adapter::member_filter::{Operand, like_pattern};
 use alibi_core::store::{ListOrganizationMembersParams, MemberPageQuery, MemberStore};
-use alibi_core::{CreateMember, Member};
+use alibi_core::{CreateMember, Member, UserFilterValue};
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{
@@ -208,7 +209,13 @@ where
         params: &ListOrganizationMembersParams,
     ) -> AuthResult<(Vec<Member>, usize)> {
         let base_query = Entity::find().filter(Column::OrganizationId.eq(&params.organization_id));
-        let filtered_query = apply_member_filter(base_query, params);
+        let value = params.filter_value.as_deref().map(UserFilterValue::from);
+        let filtered_query = apply_member_filter(
+            base_query,
+            params.filter_field.as_deref(),
+            params.filter_operator.as_deref(),
+            value.as_ref(),
+        )?;
         let total = usize::try_from(
             filtered_query
                 .clone()
@@ -243,17 +250,23 @@ where
         &self,
         params: &MemberPageQuery,
     ) -> AuthResult<(Vec<Member>, usize)> {
-        let filter_params = ListOrganizationMembersParams {
-            organization_id: params.organization_id.clone(),
-            sort_by: params.sort_by.clone(),
-            sort_direction: params.sort_direction.clone(),
-            filter_field: params.filter_field.clone(),
-            filter_value: params.filter_value.clone(),
-            filter_operator: params.filter_operator.clone(),
-            ..Default::default()
-        };
+        self.query_organization_members_page_with_filter(params, None)
+            .await
+    }
+
+    async fn query_organization_members_page_with_filter(
+        &self,
+        params: &MemberPageQuery,
+        filter: Option<&UserFilterValue>,
+    ) -> AuthResult<(Vec<Member>, usize)> {
         let base = Entity::find().filter(Column::OrganizationId.eq(&params.organization_id));
-        let mut query = apply_member_filter(base, &filter_params);
+        let value = params.filter_operand(filter);
+        let mut query = apply_member_filter(
+            base,
+            params.filter_field.as_deref(),
+            params.filter_operator.as_deref(),
+            value.as_ref(),
+        )?;
         let total = usize::try_from(
             query
                 .clone()
@@ -263,7 +276,14 @@ where
         )
         .map_err(|error| AuthError::Internal(error.to_string()))?;
         if params.sort_by.as_deref().and_then(member_column).is_some() {
-            query = apply_member_sort(query, &filter_params);
+            query = apply_member_sort(
+                query,
+                &ListOrganizationMembersParams {
+                    sort_by: params.sort_by.clone(),
+                    sort_direction: params.sort_direction.clone(),
+                    ..Default::default()
+                },
+            );
         }
         let backend = self.scoped_connection().get_database_backend();
         let statement = super::bind_page(query.build(backend), params.limit, params.offset)?;
@@ -313,49 +333,61 @@ fn member_column(field: &str) -> Option<Column> {
 }
 
 fn apply_member_filter(
-    mut query: Select<Entity>,
-    params: &ListOrganizationMembersParams,
-) -> Select<Entity> {
-    let Some(field) = params.filter_field.as_deref() else {
-        return query;
+    query: Select<Entity>,
+    field: Option<&str>,
+    operator: Option<&str>,
+    operand: Option<&UserFilterValue>,
+) -> AuthResult<Select<Entity>> {
+    let Some((column, operand)) = field.and_then(member_column).zip(operand) else {
+        return Ok(query);
     };
-    let Some(value) = params.filter_value.as_deref() else {
-        return query;
+    let operator = operator.unwrap_or("eq");
+    let date = |value: &str| {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .ok()
+            .map(|value| value.with_timezone(&Utc))
     };
-    let operator = params.filter_operator.as_deref().unwrap_or("eq");
-
-    match member_column(field) {
-        Some(Column::CreatedAt) => {
-            let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(value) else {
-                return query.filter(Column::Id.eq("__better_auth_never_matches__"));
-            };
-            let parsed = parsed.with_timezone(&Utc);
-            query = match operator {
-                "eq" => query.filter(Column::CreatedAt.eq(parsed)),
-                "ne" => query.filter(Column::CreatedAt.ne(parsed)),
-                "gt" => query.filter(Column::CreatedAt.gt(parsed)),
-                "gte" => query.filter(Column::CreatedAt.gte(parsed)),
-                "lt" => query.filter(Column::CreatedAt.lt(parsed)),
-                "lte" => query.filter(Column::CreatedAt.lte(parsed)),
-                _ => query,
-            };
+    Ok(match (column, Operand::new(operand, operator)?) {
+        (Column::CreatedAt, Operand::Set { values, negated }) => {
+            let values = values.iter().filter_map(|value| date(value));
+            query.filter(if negated {
+                column.is_not_in(values)
+            } else {
+                column.is_in(values)
+            })
         }
-        Some(column) => {
-            query = match operator {
+        (_, Operand::Set { values, negated }) => query.filter(if negated {
+            column.is_not_in(values)
+        } else {
+            column.is_in(values)
+        }),
+        (Column::CreatedAt, Operand::Scalar(value)) => {
+            let Some(value) = date(&value) else {
+                return Ok(query.filter(Column::Id.eq("__better_auth_never_matches__")));
+            };
+            match operator {
                 "eq" => query.filter(column.eq(value)),
                 "ne" => query.filter(column.ne(value)),
-                "contains" => query.filter(column.contains(value)),
                 "gt" => query.filter(column.gt(value)),
                 "gte" => query.filter(column.gte(value)),
                 "lt" => query.filter(column.lt(value)),
                 "lte" => query.filter(column.lte(value)),
                 _ => query,
-            };
+            }
         }
-        None => {}
-    }
-
-    query
+        (_, Operand::Scalar(value)) => match operator {
+            "eq" => query.filter(column.eq(value)),
+            "ne" => query.filter(column.ne(value)),
+            "gt" => query.filter(column.gt(value)),
+            "gte" => query.filter(column.gte(value)),
+            "lt" => query.filter(column.lt(value)),
+            "lte" => query.filter(column.lte(value)),
+            _ => match like_pattern(operator, &value) {
+                Some(pattern) => query.filter(column.like(pattern)),
+                None => query,
+            },
+        },
+    })
 }
 
 fn apply_member_sort(

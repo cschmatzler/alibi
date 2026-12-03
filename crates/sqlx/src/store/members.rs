@@ -8,8 +8,9 @@ use crate::schema::AuthSchema;
 use crate::sql::Sql;
 use crate::value::SqlValue;
 use alibi_core::error::{AuthError, AuthResult};
+use alibi_core::store::adapter::member_filter::{Operand, like_pattern};
 use alibi_core::store::{ListOrganizationMembersParams, MemberPageQuery, MemberStore};
-use alibi_core::{CreateMember, Member};
+use alibi_core::{CreateMember, Member, UserFilterValue};
 use async_trait::async_trait;
 use chrono::Utc;
 
@@ -65,11 +66,18 @@ impl<S: AuthSchema> SqlxStore<S> {
     }
 }
 
-/// A member predicate: one column comparison.
-struct Filter {
-    column: &'static str,
-    operator: &'static str,
-    value: SqlValue,
+enum Filter {
+    Comparison {
+        column: &'static str,
+        operator: &'static str,
+        value: SqlValue,
+    },
+    Membership {
+        column: &'static str,
+        negated: bool,
+        values: Vec<SqlValue>,
+    },
+    Never,
 }
 
 fn member_column(field: &str) -> Option<&'static str> {
@@ -83,53 +91,60 @@ fn member_column(field: &str) -> Option<&'static str> {
     }
 }
 
-fn member_filter(params: &ListOrganizationMembersParams) -> Option<Filter> {
-    let field = params.filter_field.as_deref()?;
-    let value = params.filter_value.as_deref()?;
-    let operator = params.filter_operator.as_deref().unwrap_or("eq");
-    match member_column(field)? {
-        "created_at" => {
-            let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(value) else {
-                return Some(Filter {
-                    column: "id",
-                    operator: " = ",
-                    value: "__better_auth_never_matches__".into(),
-                });
-            };
-            let parsed = parsed.with_timezone(&Utc);
-            let operator = match operator {
-                "eq" => " = ",
-                "ne" => " <> ",
-                "gt" => " > ",
-                "gte" => " >= ",
-                "lt" => " < ",
-                "lte" => " <= ",
-                _ => return None,
-            };
-            Some(Filter {
-                column: "created_at",
-                operator,
-                value: parsed.into(),
-            })
+fn member_filter(
+    field: Option<&str>,
+    operator: Option<&str>,
+    operand: Option<&UserFilterValue>,
+) -> AuthResult<Option<Filter>> {
+    let Some((column, operand)) = field.and_then(member_column).zip(operand) else {
+        return Ok(None);
+    };
+    let operator = operator.unwrap_or("eq");
+    let column_value = |value: String| {
+        if column == "created_at" {
+            chrono::DateTime::parse_from_rfc3339(&value)
+                .ok()
+                .map(|date| date.with_timezone(&Utc).into())
+        } else {
+            Some(value.into())
         }
-        column => {
-            let (operator, value) = match operator {
-                "eq" => (" = ", value.to_owned()),
-                "ne" => (" <> ", value.to_owned()),
-                "contains" => (" LIKE ", format!("%{value}%")),
-                "gt" => (" > ", value.to_owned()),
-                "gte" => (" >= ", value.to_owned()),
-                "lt" => (" < ", value.to_owned()),
-                "lte" => (" <= ", value.to_owned()),
-                _ => return None,
-            };
-            Some(Filter {
+    };
+    let value = match Operand::new(operand, operator)? {
+        Operand::Set { values, negated } => {
+            return Ok(Some(Filter::Membership {
                 column,
-                operator,
-                value: value.into(),
-            })
+                negated,
+                values: values.into_iter().filter_map(column_value).collect(),
+            }));
         }
+        Operand::Scalar(value) => value,
+    };
+    if column != "created_at"
+        && let Some(pattern) = like_pattern(operator, &value)
+    {
+        return Ok(Some(Filter::Comparison {
+            column,
+            operator: " LIKE ",
+            value: pattern.into(),
+        }));
     }
+    let Some(value) = column_value(value) else {
+        return Ok(Some(Filter::Never));
+    };
+    let operator = match operator {
+        "eq" => " = ",
+        "ne" => " <> ",
+        "gt" => " > ",
+        "gte" => " >= ",
+        "lt" => " < ",
+        "lte" => " <= ",
+        _ => return Ok(None),
+    };
+    Ok(Some(Filter::Comparison {
+        column,
+        operator,
+        value,
+    }))
 }
 
 fn member_where(
@@ -142,7 +157,28 @@ fn member_where(
     binding.compare(sql, "organization_id", " = ", organization_id)?;
     if let Some(filter) = filter {
         sql.push(" AND ");
-        binding.compare(sql, filter.column, filter.operator, filter.value.clone())?;
+        match filter {
+            Filter::Comparison {
+                column,
+                operator,
+                value,
+            } => binding.compare(sql, column, operator, value.clone())?,
+            Filter::Membership {
+                negated, values, ..
+            } if values.is_empty() => {
+                sql.push(if *negated { "1 = 1" } else { "1 = 0" });
+            }
+            Filter::Membership {
+                column,
+                negated,
+                values,
+            } => {
+                binding.column(sql, column)?;
+                sql.push(if *negated { " NOT IN " } else { " IN " });
+                binding.bind_list(sql, column, values.iter().cloned())?;
+            }
+            Filter::Never => sql.push("1 = 0"),
+        }
     }
     Ok(())
 }
@@ -396,7 +432,12 @@ where
         &self,
         params: &ListOrganizationMembersParams,
     ) -> AuthResult<(Vec<Member>, usize)> {
-        let filter = member_filter(params);
+        let value = params.filter_value.as_deref().map(UserFilterValue::from);
+        let filter = member_filter(
+            params.filter_field.as_deref(),
+            params.filter_operator.as_deref(),
+            value.as_ref(),
+        )?;
         let total = usize::try_from(
             self.count_members(&params.organization_id, filter.as_ref())
                 .await?,
@@ -441,16 +482,27 @@ where
         &self,
         params: &MemberPageQuery,
     ) -> AuthResult<(Vec<Member>, usize)> {
+        self.query_organization_members_page_with_filter(params, None)
+            .await
+    }
+
+    async fn query_organization_members_page_with_filter(
+        &self,
+        params: &MemberPageQuery,
+        filter: Option<&UserFilterValue>,
+    ) -> AuthResult<(Vec<Member>, usize)> {
         let filter_params = ListOrganizationMembersParams {
             organization_id: params.organization_id.clone(),
             sort_by: params.sort_by.clone(),
             sort_direction: params.sort_direction.clone(),
-            filter_field: params.filter_field.clone(),
-            filter_value: params.filter_value.clone(),
-            filter_operator: params.filter_operator.clone(),
             ..Default::default()
         };
-        let filter = member_filter(&filter_params);
+        let value = params.filter_operand(filter);
+        let filter = member_filter(
+            params.filter_field.as_deref(),
+            params.filter_operator.as_deref(),
+            value.as_ref(),
+        )?;
         let total = usize::try_from(
             self.count_members(&params.organization_id, filter.as_ref())
                 .await?,
@@ -484,7 +536,7 @@ where
     }
 
     async fn count_organization_owners(&self, org_id: &str) -> AuthResult<i64> {
-        let filter = Filter {
+        let filter = Filter::Comparison {
             column: "role",
             operator: " = ",
             value: "owner".into(),
