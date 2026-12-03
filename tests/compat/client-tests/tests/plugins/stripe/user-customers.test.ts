@@ -66,6 +66,13 @@ compatScenario(
           "ready:cus_null",
           "search:parameter-error",
           "parameters:parameter-error",
+          "search:deleted",
+          "parameters:deleted",
+          "create:deleted",
+          "before:cus_deleted",
+          "retrieve:cus_deleted",
+          "after:cus_deleted",
+          "ready:cus_deleted",
         ],
         links: {
           fresh: "cus_fresh",
@@ -77,8 +84,18 @@ compatScenario(
           malformed: "cus_malformed",
           null: "cus_null",
           "parameter-error": null,
+          deleted: "cus_deleted",
         },
-        logs: [],
+        logs: [
+          {
+            level: "warn",
+            message: "Stripe customers.search failed, falling back to customers.list",
+          },
+          {
+            level: "warn",
+            message: "Stripe customer cus_deleted was deleted, cannot update email",
+          },
+        ],
         organizations: {
           before: organization,
           after: organization,

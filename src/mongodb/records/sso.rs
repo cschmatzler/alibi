@@ -1,6 +1,6 @@
 use super::{apply_fields, js_object, optional_text, text, transaction::finish_typed_session};
 use crate::mongodb::{
-    MongoAdapter, MongoError, MongoOperations, MongoPredicate, MongoQuery, MongoResult,
+    MongoAdapter, MongoError, MongoOperations, MongoPredicate, MongoQuery, MongoResult, MongoSort,
 };
 use ::mongodb::bson::{Bson, Document, doc};
 use alibi_core::store::{
@@ -96,17 +96,8 @@ impl MongoAdapter {
         Ok(())
     }
 
-    async fn list_sso_rows(&self, filter: &[MongoPredicate]) -> AuthResult<Vec<SsoProvider>> {
-        let rows = self
-            .operations()
-            .find_many(
-                MODEL,
-                MongoQuery {
-                    filter,
-                    ..MongoQuery::default()
-                },
-            )
-            .await?;
+    async fn list_sso_rows(&self, query: MongoQuery<'_>) -> AuthResult<Vec<SsoProvider>> {
+        let rows = self.operations().find_many(MODEL, query).await?;
         let mut result = Vec::with_capacity(rows.len());
         for row in rows {
             result.push(self.project_provider(row).await?);
@@ -272,12 +263,39 @@ impl SsoProviderStore for MongoAdapter {
     }
 
     async fn list_sso_providers(&self) -> AuthResult<Vec<SsoProvider>> {
-        self.list_sso_rows(&[]).await
+        self.list_sso_rows(MongoQuery::default()).await
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Mongo query pagination follows JavaScript number semantics"
+    )]
+    async fn list_verified_sso_providers_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> AuthResult<Vec<SsoProvider>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        self.list_sso_rows(MongoQuery {
+            filter: &[MongoPredicate::equal("domainVerified", true)],
+            sort: Some(MongoSort {
+                field: "providerId",
+                descending: false,
+            }),
+            offset: Some(offset as f64),
+            limit: Some(limit as f64),
+            ..MongoQuery::default()
+        })
+        .await
     }
 
     async fn list_sso_providers_by_user(&self, id: &str) -> AuthResult<Vec<SsoProvider>> {
-        self.list_sso_rows(&[MongoPredicate::equal("userId", id)])
-            .await
+        self.list_sso_rows(MongoQuery {
+            filter: &[MongoPredicate::equal("userId", id)],
+            ..MongoQuery::default()
+        }).await
     }
 
     async fn count_sso_providers_by_user(&self, id: &str) -> AuthResult<usize> {

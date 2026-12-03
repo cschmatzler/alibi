@@ -1,4 +1,4 @@
-use super::organization::{field, signup};
+use super::organization::{field, signup, stripe_diagnostics};
 use crate::fixtures::startup_diagnostics_fixture::DiagnosticLog;
 use alibi::endpoint::EndpointCall;
 use alibi::middleware::RateLimitConfig;
@@ -17,10 +17,9 @@ use axum::Json;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 use tracing::instrument::WithSubscriber;
-use tracing_subscriber::layer::SubscriberExt;
 
 const CUSTOMER: &str = "stripeCustomerId";
-const CASES: [&str; 9] = [
+const CASES: [&str; 10] = [
     "fresh",
     "existing",
     "blocked",
@@ -30,6 +29,7 @@ const CASES: [&str; 9] = [
     "malformed",
     "null",
     "parameter-error",
+    "deleted",
 ];
 
 fn email(name: &str) -> String {
@@ -198,6 +198,9 @@ impl StripeApi for StripeUsers {
             (HttpMethod::Get, ["customers", id]) => {
                 let name = id.strip_prefix("cus_").ok_or_else(remote_error)?;
                 self.log("retrieve", id);
+                if name == "deleted" {
+                    return Ok(json!({"id": id, "deleted": true}));
+                }
                 Ok(json!({"id": id,"email":email(name)}))
             }
             _ => Err(remote_error()),
@@ -281,15 +284,17 @@ async fn observe(
         builder = builder.plugin(OrganizationPlugin::new());
     }
     let logs = DiagnosticLog::default();
-    let subscriber = tracing_subscriber::registry().with(logs.clone());
+    let subscriber = stripe_diagnostics(&logs);
     let auth = builder
         .plugin(remote.clone())
         .build()
-        .with_subscriber(subscriber)
+        .with_subscriber(subscriber.clone())
         .await?;
     let mut links = Map::new();
     for &name in names {
-        let (_, created) = signup(&auth, name, &email(name)).await?;
+        let (_, created) = signup(&auth, name, &email(name))
+            .with_subscriber(subscriber.clone())
+            .await?;
         let id = field(&created["user"], "id")?;
         let user = auth
             .context()

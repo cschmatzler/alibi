@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use tracing::instrument::WithSubscriber;
 use tracing_subscriber::{Layer as _, filter::filter_fn, layer::SubscriberExt};
 
-fn stripe_diagnostics(log: &DiagnosticLog) -> tracing::Dispatch {
+pub(super) fn stripe_diagnostics(log: &DiagnosticLog) -> tracing::Dispatch {
     let events = filter_fn(|metadata| {
         metadata.is_event() && metadata.target().starts_with("alibi_plugins::stripe")
     });

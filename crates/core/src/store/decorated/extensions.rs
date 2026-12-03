@@ -900,6 +900,15 @@ impl<S: AuthSchema> crate::store::SsoProviderStore for PluginStore<S> {
     async fn list_sso_providers(&self) -> AuthResult<Vec<crate::store::SsoProvider>> {
         self.inner.list_sso_providers().await
     }
+    async fn list_verified_sso_providers_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> AuthResult<Vec<crate::store::SsoProvider>> {
+        self.inner
+            .list_verified_sso_providers_page(offset, limit)
+            .await
+    }
     async fn create_sso_provider(
         &self,
         provider: crate::store::SsoProvider,

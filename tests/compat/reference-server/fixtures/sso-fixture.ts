@@ -270,7 +270,7 @@ export async function ssoFixture(base: BetterAuthOptions) {
       sso({
         domainVerification: { enabled: mode.startsWith("org-domain") },
         organizationProvisioning: {
-          ...(["org-dynamic", "org-disabled", "org-invitation"].includes(mode)
+          ...(["org-dynamic", "org-disabled", "org-invitation", "org-domain-role"].includes(mode)
             ? {
                 async getRole(data: any) {
                   roleEvents.push({
@@ -655,6 +655,7 @@ export async function ssoFixture(base: BetterAuthOptions) {
     ["user-resolution", betterAuth(resolutionOptions)],
     ["mutation-guard", betterAuth(mutationOptions)],
     ["org-domain", betterAuth(organizationOptions("org-domain"))],
+    ["org-domain-role", betterAuth(organizationOptions("org-domain-role"))],
     ["org-domain-disabled", betterAuth(organizationOptions("org-domain-disabled"))],
     ["org-dynamic", betterAuth(organizationOptions("org-dynamic"))],
     ["org-invitation", betterAuth(organizationOptions("org-invitation"))],
@@ -747,6 +748,7 @@ export async function ssoFixture(base: BetterAuthOptions) {
       "org-dynamic",
       "org-invitation",
       "org-domain",
+      "org-domain-role",
       "org-domain-disabled",
     ].includes(input.mode)
       ? input.mode

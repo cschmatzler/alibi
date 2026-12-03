@@ -12,15 +12,19 @@ export async function socialDomainMembershipFlow(ctx: ScenarioContext, http: boo
       .map((raw) => raw.split(";")[0])
       .join("; ");
   const observed = [];
-  for (const [index, caseName] of ["verified", "unverified", "disabled", "ambiguous"].entries()) {
+  const cases = ["verified", "unverified", "disabled", "ambiguous", "provider-order"];
+  for (const [index, caseName] of cases.entries()) {
+    const checkProviderOrder = caseName === "provider-order";
+    const mode = checkProviderOrder
+      ? "org-domain-role"
+      : caseName === "disabled"
+        ? "org-domain-disabled"
+        : "org-domain";
     const control = (input: Record<string, unknown>) =>
       actor.fetch(`${ctx.baseURL}/__test/server-api/sso`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...input,
-          mode: caseName === "disabled" ? "org-domain-disabled" : "org-domain",
-        }),
+        body: JSON.stringify({ ...input, mode }),
         redirect: "manual",
       });
     const owner = await control({
@@ -35,16 +39,55 @@ export async function socialDomainMembershipFlow(ctx: ScenarioContext, http: boo
     const headers = { cookie: cookies(owner) };
     const domain = `${caseName}-${transport}.company.test`;
     const idp = (await (await control({ action: "idp" })).json()) as any;
-    const organizations = [];
-    for (let target = 0; target < (caseName === "ambiguous" ? 2 : 1); target++) {
-      const organizationResponse = await control({
-        action: "org-create",
-        headers,
-        body: { name: "Domain company", slug: `domain-${caseName}-${transport}-${target}` },
+    const organizations: string[] = [];
+    const providerIds = checkProviderOrder
+      ? [`domain-${transport}-Z`, `domain-${transport}-a`]
+      : Array.from(
+          { length: caseName === "ambiguous" ? 2 : 1 },
+          (_, target) => `domain-${caseName}-${transport}-${target}`,
+        );
+    if (checkProviderOrder) {
+      await control({ action: "role-reset" });
+      const decoyOwner = await control({
+        action: "signup",
+        body: {
+          email: ctx.uniqueEmail(`domain-decoy-owner-${transport}`),
+          name: "Other provider owner",
+          password: "password123",
+        },
       });
-      expect(organizationResponse.status).toBe(200);
-      const organizationId = ((await organizationResponse.json()) as any).id;
-      const providerId = `domain-${caseName}-${transport}-${target}`;
+      expect(decoyOwner.status).toBe(200);
+      const { user } = (await decoyOwner.json()) as { user?: { id: string } };
+      if (!user?.id) throw new Error("SSO fixture signup returned no user ID");
+      for (let index = 0; index < 100; index++) {
+        const providerId = `aaa-${transport}-${index}`;
+        const seeded = await control({
+          action: "seed-provider",
+          body: {
+            id: providerId,
+            providerId,
+            userId: user.id,
+            issuer: idp.base,
+            domain: `${providerId}.unrelated.test`,
+            domainVerified: true,
+          },
+        });
+        expect(await seeded.json()).toBe(true);
+      }
+    }
+    for (const [target, providerId] of providerIds.entries()) {
+      let organizationId = checkProviderOrder ? organizations[0] : undefined;
+      if (organizationId === undefined) {
+        const organization = await control({
+          action: "org-create",
+          headers,
+          body: { name: "Domain company", slug: `domain-${caseName}-${transport}-${target}` },
+        });
+        expect(organization.status).toBe(200);
+        const row = (await organization.json()) as { id: string };
+        organizationId = row.id;
+        organizations.push(organizationId);
+      }
       const registered = await control({
         headers,
         body: {
@@ -60,7 +103,7 @@ export async function socialDomainMembershipFlow(ctx: ScenarioContext, http: boo
           },
         },
       });
-      expect(registered.status).toBe(200);
+      expect(registered.status, providerId).toBe(200);
       const token = ((await registered.json()) as any).domainVerificationToken;
       await control({
         action: "dns-records",
@@ -69,7 +112,6 @@ export async function socialDomainMembershipFlow(ctx: ScenarioContext, http: boo
       expect(
         (await control({ action: "verify-domain", headers, body: { providerId } })).status,
       ).toBe(204);
-      organizations.push(organizationId);
     }
     const email = `${ctx.uniqueEmail(`domain-employee-${caseName}`).split("@")[0]}@${domain}`;
     const subject = (http ? 810 : 710) + index;
@@ -110,21 +152,31 @@ export async function socialDomainMembershipFlow(ctx: ScenarioContext, http: boo
         await control({ action: "account-row", providerId: "gitlab", accountId: String(subject) })
       ).json(),
     ).not.toBe(null);
+    const assigned = caseName === "verified" || checkProviderOrder;
     for (const organizationId of organizations) {
       const member = (await (
         await control({ action: "member-row", organizationId, userId: session.user.id })
       ).json()) as any;
-      if (caseName === "verified") {
-        expect(member.role).toBe("member");
+      if (assigned) {
+        expect(member.role).toBe(checkProviderOrder ? "admin" : "member");
       } else {
         expect(member).toBe(null);
       }
     }
-    observed.push({
-      caseName,
-      assigned: caseName === "verified",
-      organizations: organizations.length,
-    });
+    if (checkProviderOrder) {
+      const roles = await (await control({ action: "role-events" })).json();
+      expect(roles).toEqual([
+        {
+          userId: session.user.id,
+          email,
+          providerId: providerIds[1],
+          organizationId: organizations[0],
+          profile: {},
+          tokenPresent: false,
+        },
+      ]);
+    }
+    observed.push({ caseName, assigned, organizations: organizations.length });
   }
   return observed;
 }

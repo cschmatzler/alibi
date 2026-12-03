@@ -66,6 +66,17 @@ pub trait SsoProviderStore: Send + Sync {
             "SSO persistence is not supported by this store",
         ))
     }
+    /// Read verified providers in ascending provider ID order with an explicit page size.
+    async fn list_verified_sso_providers_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> AuthResult<Vec<SsoProvider>> {
+        let mut providers = self.list_sso_providers().await?;
+        providers.retain(|row| row.domain_verified == Some(true));
+        providers.sort_by(|left, right| left.provider_id.cmp(&right.provider_id));
+        Ok(providers.into_iter().skip(offset).take(limit).collect())
+    }
     async fn create_sso_provider(&self, _provider: SsoProvider) -> AuthResult<SsoProvider> {
         Err(AuthError::config(
             "SSO persistence is not supported by this store",

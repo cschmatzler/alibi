@@ -152,7 +152,9 @@ impl UserCustomerSync {
                 tracing::error!(%error, "Stripe customer email synchronization failed");
             }
         } else {
-            let _ = database.update_user_record(&user.id, customer_update(id)).await?;
+            let _ = database
+                .update_user_record(&user.id, customer_update(id))
+                .await?;
         }
         if let Some(hooks) = &self.hooks {
             _ = user
@@ -169,7 +171,11 @@ async fn sync_email(api: &dyn StripeApi, id: &str, email: Option<&str>) -> AuthR
         .request(HttpMethod::Get, &["customers", id], &[])
         .await
         .map_err(customer_error)?;
-    if customer["deleted"] != true && customer["email"].as_str() != email {
+    if customer["deleted"] == true {
+        tracing::warn!("Stripe customer {id} was deleted, cannot update email");
+        return Ok(());
+    }
+    if customer["email"].as_str() != email {
         let _ = post(api, &["customers", id], &json!({"email": email}))
             .await
             .map_err(customer_error)?;

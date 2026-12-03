@@ -50,6 +50,11 @@ const tests = await selectedPinnedTests(
 for (const test of tests) {
   compatScenario(test.name, async (ctx) => {
     const observations: unknown[] = [];
+    const expectedError = test.name.endsWith("should not support 'openid' scope")
+      ? "Only the Auth Server should utilize the openid scope"
+      : test.name.endsWith("should fail unsupported scope")
+        ? 'Unsupported scope write:posts. If external, please add to "externalScopes"'
+        : undefined;
     await test.run({
       expect,
       BetterAuthError,
@@ -72,6 +77,12 @@ for (const test of tests) {
             error?: string;
             configuration?: boolean;
           };
+          expect(output.error).toBe(expectedError);
+          if (expectedError === undefined) {
+            expect(output.document).toEqual(
+              expect.objectContaining({ resource: expect.any(String) }),
+            );
+          }
           observations.push(output);
           if (output.error !== undefined) {
             throw output.configuration

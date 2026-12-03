@@ -243,6 +243,7 @@ impl<S: tracing::Subscriber> Layer<S> for DiagnosticLog {
                 .0
                 .starts_with("Ignoring invalid `advanced.ipAddress.trustedProxies`")
             || message.0 == "Organization plugin not found"
+            || message.0 == "Stripe customers.search failed, falling back to customers.list"
             || message.0.starts_with("seatPriceId is configured on a plan")
             || message
                 .0
@@ -251,7 +252,9 @@ impl<S: tracing::Subscriber> Layer<S> for DiagnosticLog {
             || message.0.starts_with("Stripe webhook:")
             || message.0.starts_with("Stripe customer ")
             || message.0.starts_with("Synced organization name to Stripe:")
-            || message.0.starts_with("Failed to sync organization to Stripe:")
+            || message
+                .0
+                .starts_with("Failed to sync organization to Stripe:")
             || message.0.starts_with("Failed to sync seats to Stripe:")
         {
             self.0.lock().unwrap().push(json!({

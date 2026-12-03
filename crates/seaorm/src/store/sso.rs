@@ -11,7 +11,7 @@ use alibi_core::{
 use async_trait::async_trait;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, ExprTrait, Iterable, PaginatorTrait,
-    QueryFilter, QuerySelect, QueryTrait, Select, Set, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, Set, TransactionTrait,
 };
 #[async_trait]
 impl<S: AuthSchema> SsoProviderStore for SeaOrmStore<S>
@@ -93,6 +93,34 @@ where
             super::select_models_limited(query, self.scoped_connection(), self.find_many_limit())
                 .await?;
         project_rows(rows, &self.config.advanced.database.sso_provider_fields).await
+    }
+    async fn list_verified_sso_providers_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> AuthResult<Vec<SsoProvider>> {
+        use sea_orm::sea_query::{Alias, Expr};
+        let connection = self.scoped_connection();
+        let database = &self.config.advanced.database;
+        let field = database
+            .sso_provider
+            .as_ref()
+            .map_or("domainVerified", |mapping| {
+                mapping.predicate_field("domainVerified")
+            });
+        let rows = provider_select(
+            &database.sso_provider_fields,
+            connection.get_database_backend(),
+        )
+        .filter(Expr::col((Entity, Alias::new(field))).eq(true))
+        .order_by_asc(Column::ProviderId)
+        .limit(u64::try_from(limit).unwrap_or(u64::MAX))
+        .offset(u64::try_from(offset).unwrap_or(u64::MAX))
+        .into_model::<ProviderRow>()
+        .all(connection)
+        .await
+        .map_err(map_db_err)?;
+        project_rows(rows, &database.sso_provider_fields).await
     }
     async fn create_sso_provider(&self, row: SsoProvider) -> AuthResult<SsoProvider> {
         let extra = alibi_core::store::prepare_sso_fields(

@@ -83,6 +83,33 @@ where
         let rows = self.exec().fetch_all::<ProviderRow>(sql).await?;
         project_rows(rows, self.exec()).await
     }
+    async fn list_verified_sso_providers_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> AuthResult<Vec<SsoProvider>> {
+        let exec = self.exec();
+        let mut sql = provider_select(exec);
+        sql.push(" WHERE ");
+        let field = self
+            .config()
+            .advanced
+            .database
+            .sso_provider
+            .as_ref()
+            .map_or("domainVerified", |mapping| {
+                mapping.predicate_field("domainVerified")
+            });
+        sql.compare(Model::TABLE, field, " = ", true);
+        sql.push(" ORDER BY ");
+        sql.column(Model::TABLE, "providerId");
+        sql.push(" LIMIT ");
+        sql.bind(i64::try_from(limit).unwrap_or(i64::MAX));
+        sql.push(" OFFSET ");
+        sql.bind(i64::try_from(offset).unwrap_or(i64::MAX));
+        let rows = exec.fetch_all::<ProviderRow>(sql).await?;
+        project_rows(rows, exec).await
+    }
     async fn create_sso_provider(&self, row: SsoProvider) -> AuthResult<SsoProvider> {
         let extra = prepare_fields(self.exec(), &row.additional_fields, true).await?;
         let mut active = ActiveRow::new();

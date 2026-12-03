@@ -280,6 +280,7 @@ async fn customers(
             .cloned());
     }
 
+    tracing::warn!("Stripe customers.search failed, falling back to customers.list");
     let mut cursor: Option<String> = None;
     loop {
         let mut fields = vec![("limit", "100")];

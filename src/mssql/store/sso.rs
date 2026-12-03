@@ -6,7 +6,7 @@ use super::{
         Bindings, FIELD_STORAGE, additional_fields, id, optional_boolean, optional_text, required,
     },
 };
-use crate::mssql::{MssqlComparison as Compare, MssqlConnection, MssqlRelation, Row};
+use crate::mssql::{MssqlComparison as Compare, MssqlConnection, MssqlOrder, MssqlRelation, Row};
 use alibi_core::{
     AuthError, AuthResult,
     store::{
@@ -116,6 +116,10 @@ impl MssqlStore {
             scope,
         )
         .await?;
+        self.project_sso_rows(rows).await
+    }
+
+    async fn project_sso_rows(&self, rows: Vec<Row>) -> AuthResult<Vec<SsoProvider>> {
         let mut providers = Vec::with_capacity(rows.len());
         for row in rows {
             providers.push(self.project_sso(row).await?);
@@ -331,6 +335,33 @@ impl SsoProviderStore for MssqlStore {
 
     async fn list_sso_providers(&self) -> AuthResult<Vec<SsoProvider>> {
         self.project_sso_page(&[]).await
+    }
+
+    async fn list_verified_sso_providers_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> AuthResult<Vec<SsoProvider>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let scope = [(self.sso_column("domainVerified"), Compare::Equal(&true))];
+        let order = MssqlOrder {
+            column: self.sso_column("providerId"),
+            descending: false,
+        };
+        let rows = self
+            .sso_model()
+            .find_many(
+                &mut self.database.connect().await?,
+                &[],
+                filter(&scope),
+                Some(order),
+                Some(i64::try_from(limit).unwrap_or(i64::MAX)),
+                Some(i64::try_from(offset).unwrap_or(i64::MAX)),
+            )
+            .await?;
+        self.project_sso_rows(rows).await
     }
 
     async fn list_sso_providers_by_user(&self, user: &str) -> AuthResult<Vec<SsoProvider>> {

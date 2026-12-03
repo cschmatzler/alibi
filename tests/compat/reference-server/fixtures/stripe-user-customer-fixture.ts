@@ -14,6 +14,7 @@ const cases = [
   "malformed",
   "null",
   "parameter-error",
+  "deleted",
 ] as const;
 const email = (name: string) => `${name}@stripe-fixture.test`;
 
@@ -83,7 +84,7 @@ async function observeCustomers(
       },
       async retrieve(id: string) {
         calls.push(`retrieve:${id}`);
-        return { id, email: email(id.slice(4)) };
+        return id === "cus_deleted" ? { id, deleted: true } : { id, email: email(id.slice(4)) };
       },
     },
   };
@@ -96,9 +97,14 @@ async function observeCustomers(
     emailAndPassword: { enabled: true },
     rateLimit: { enabled: false },
     logger: {
-      level: "error",
+      level: "warn",
       log(level, message) {
-        if (message === "Organization plugin not found") logs.push({ level, message });
+        if (
+          message === "Organization plugin not found" ||
+          message === "Stripe customers.search failed, falling back to customers.list" ||
+          message === "Stripe customer cus_deleted was deleted, cannot update email"
+        )
+          logs.push({ level, message });
       },
     },
     databaseHooks: {

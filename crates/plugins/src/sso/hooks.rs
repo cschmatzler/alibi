@@ -66,20 +66,28 @@ impl SsoPlugin {
         let Some(domain) = user.email().and_then(super::domains::email_domain) else {
             return Ok(());
         };
-        let mut providers: Vec<_> = ctx
-            .database
-            .list_sso_providers()
-            .await?
-            .into_iter()
-            .filter(|provider| {
+        const PAGE_SIZE: usize = 100;
+        let mut offset = 0;
+        let mut providers = Vec::new();
+        loop {
+            let page = ctx
+                .database
+                .list_verified_sso_providers_page(offset, PAGE_SIZE)
+                .await?;
+            let count = page.len();
+            providers.extend(page.into_iter().filter(|provider| {
                 provider.domain_verified == Some(true)
                     && provider
                         .organization_id
                         .as_deref()
                         .is_some_and(|id| !id.is_empty())
                     && super::domains::matches(&domain, &provider.domain)
-            })
-            .collect();
+            }));
+            if count < PAGE_SIZE {
+                break;
+            }
+            offset += count;
+        }
         let organizations: std::collections::HashSet<_> = providers
             .iter()
             .filter_map(|provider| provider.organization_id.as_deref())
@@ -87,17 +95,25 @@ impl SsoPlugin {
         if organizations.len() != 1 {
             return Ok(());
         }
-        providers.sort_by(|left, right| left.provider_id.cmp(&right.provider_id));
-        if let Some(provider) = providers.first() {
-            self.provision_organization(
-                &ctx.trusted_user_view(&user)?,
-                provider,
-                ctx,
-                &serde_json::json!({}).into(),
-                None,
-            )
-            .await?;
-        }
-        Ok(())
+        let collator = icu_collator::Collator::try_new(
+            icu_collator::CollatorPreferences::default(),
+            icu_collator::options::CollatorOptions::default(),
+        )
+        .map_err(|error| alibi_core::AuthError::internal(error.to_string()))?;
+        // For equal locale comparisons, retain the first provider in adapter order.
+        let Some(provider) = providers
+            .iter()
+            .min_by(|left, right| collator.compare(&left.provider_id, &right.provider_id))
+        else {
+            return Ok(());
+        };
+        self.provision_organization(
+            &ctx.trusted_user_view(&user)?,
+            provider,
+            ctx,
+            &serde_json::json!({}).into(),
+            None,
+        )
+        .await
     }
 }

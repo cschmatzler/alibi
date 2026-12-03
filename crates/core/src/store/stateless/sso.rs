@@ -59,6 +59,24 @@ impl SsoProviderStore for StatelessStore {
         self.list_sso_rows(None).await
     }
 
+    async fn list_verified_sso_providers_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> AuthResult<Vec<SsoProvider>> {
+        let page = {
+            let state = self.lock()?;
+            let mut rows: Vec<_> = state
+                .sso_providers
+                .values()
+                .filter(|row| row.domain_verified == Some(true))
+                .collect();
+            rows.sort_by(|left, right| left.provider_id.cmp(&right.provider_id));
+            rows.into_iter().skip(offset).take(limit).cloned().collect()
+        };
+        self.project_sso_rows(page).await
+    }
+
     async fn create_sso_provider(&self, mut row: SsoProvider) -> AuthResult<SsoProvider> {
         row.additional_fields =
             prepare_sso_fields(&self.sso_fields, &row.additional_fields, true).await?;
@@ -110,6 +128,10 @@ impl StatelessStore {
                 .filter(|row| user_id.is_none_or(|id| row.user_id.as_deref() == Some(id)))
                 .cloned(),
         );
+        self.project_sso_rows(rows).await
+    }
+
+    async fn project_sso_rows(&self, rows: Vec<SsoProvider>) -> AuthResult<Vec<SsoProvider>> {
         let mut projected = Vec::with_capacity(rows.len());
         for row in rows {
             projected.push(project_sso_provider(&self.sso_fields, row).await?);
