@@ -24,10 +24,11 @@ compatScenario(
         invalidEmail: Command;
         invalidData: Command;
         invalidShape: Command;
-        first: Command;
+        first: Command & { displayedStoredUser: boolean };
+        second: Command & { displayedStoredUser: boolean };
         refused: Command;
         duplicate: Command;
-        displayedStoredUser: boolean;
+        signedInEmail: string;
         users: unknown[];
         accounts: unknown[];
       };
@@ -72,21 +73,46 @@ compatScenario(
     }
     expect(output.admin.first).toMatchObject({
       code: 0,
+      displayedStoredUser: true,
       stdout:
         "Admin user created successfully.\nUser ID: <stored user>\nEmail: admin@example.test\nRole: admin\n",
     });
-    expect(output.admin.displayedStoredUser).toBe(true);
     expect(output.admin.refused.code).toBe(2);
     expect(output.admin.refused.stderr).toContain("--yes");
     expect(output.admin.duplicate).toMatchObject({
       code: 1,
       stderr: "Error: User already exists. Use another email.\n",
     });
+    expect(output.admin.second).toMatchObject({
+      code: 0,
+      displayedStoredUser: true,
+      stdout:
+        "Admin user created successfully.\nUser ID: <stored user>\nEmail: second@example.test\nRole: user\n",
+    });
+    expect(output.admin.signedInEmail).toBe("second@example.test");
     expect(output.admin.users).toEqual([
-      { name: "Admin", email: "admin@example.test", role: "admin", emailVerified: 0 },
+      { name: "Admin", email: "admin@example.test", role: "admin", emailVerified: 0, image: null },
+      {
+        name: "Operations",
+        email: "second@example.test",
+        role: "user",
+        emailVerified: 1,
+        image: "https://example.test/operations.png",
+      },
     ]);
     expect(output.admin.accounts).toEqual([
-      { providerId: "credential", hasPassword: 1, userLinked: true, accountLinked: true },
+      {
+        email: "admin@example.test",
+        providerId: "credential",
+        hasPassword: 1,
+        accountLinked: true,
+      },
+      {
+        email: "second@example.test",
+        providerId: "credential",
+        hasPassword: 1,
+        accountLinked: true,
+      },
     ]);
     return output;
   },

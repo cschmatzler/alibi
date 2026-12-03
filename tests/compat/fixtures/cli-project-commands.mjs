@@ -13,7 +13,9 @@ const instrumentedDateUpdate =
 
 async function observeAdmin(project, database, run) {
   const email = "admin@example.test";
-  const credential = ["--email", email, "--password", "fixture-admin-password123"];
+  const secondEmail = "second@example.test";
+  const password = "fixture-admin-password123";
+  const credential = ["--email", email, "--password", password];
   const missingPlugin = await run(["create-admin", ...credential, "--yes"]);
   const adminModule = new URL("better-auth/dist/plugins/admin/index.mjs", published).href;
   const betterAuth = new URL("better-auth/dist/index.mjs", published).href;
@@ -23,19 +25,17 @@ async function observeAdmin(project, database, run) {
 import { auth as base } from "./auth.js";
 import { betterAuth } from ${JSON.stringify(betterAuth)};
 import { admin } from ${JSON.stringify(adminModule)};
-export const auth = betterAuth({ ...base.options, plugins: [admin()] });
+export const auth = betterAuth({
+  ...base.options,
+  emailAndPassword: { enabled: true, requireEmailVerification: true },
+  plugins: [admin()],
+});
 `,
   );
   const adminOptions = ["--config", "admin-auth.js"];
   const migration = await run(["migrate", ...adminOptions, "--yes"]);
   const create = (args) => run(["create-admin", ...adminOptions, ...args]);
-  const invalidEmail = await create([
-    "--email",
-    "not-an-email",
-    "--password",
-    credential[3],
-    "--yes",
-  ]);
+  const invalidEmail = await create(["--email", "not-an-email", "--password", password, "--yes"]);
   const invalidData = await create([...credential, "--data", "{", "--yes"]);
   const invalidShape = await create([...credential, "--data", "[]", "--yes"]);
   const first = await create([
@@ -44,38 +44,65 @@ export const auth = betterAuth({ ...base.options, plugins: [admin()] });
     '{"emailVerified":true}',
     "--no-email-verified",
   ]);
-  const refused = await create(["--email", "second@example.test", "--password", credential[3]]);
+  const refused = await create(["--email", secondEmail, "--password", password]);
   const duplicate = await create([...credential, "--yes"]);
+  const second = await create([
+    "--email",
+    secondEmail.toUpperCase(),
+    "--password",
+    password,
+    "--name",
+    "Operations",
+    "--role",
+    "user",
+    "--data",
+    '{"image":"https://example.test/operations.png","emailVerified":false}',
+    "--force",
+  ]);
+  const { auth } = await import(pathToFileURL(join(project, "admin-auth.js")).href);
+  let signedInEmail;
+  try {
+    const signedIn = await auth.api.signInEmail({ body: { email: secondEmail, password } });
+    signedInEmail = signedIn.user.email;
+  } finally {
+    auth.options.database.close();
+  }
   const connection = new DatabaseSync(database, { readOnly: true });
   try {
     const users = connection
-      .prepare('select id, name, email, role, emailVerified from "user"')
+      .prepare('select id, name, email, role, emailVerified, image from "user" order by email')
       .all();
     const accounts = connection
       .prepare(
-        'select userId, accountId, providerId, password is not null as hasPassword from "account"',
+        `select "user".email, userId, accountId, providerId, password is not null as hasPassword
+         from "account" left join "user" on "user".id = "account".userId order by "user".email`,
       )
       .all();
-    const owner = users.find((user) => user.email === email);
-    const displayedId = first.stdout.match(/^User ID: (.+)$/m)?.[1];
+    const observedUser = (result, email) => {
+      const displayedId = result.stdout.match(/^User ID: (.+)$/m)?.[1];
+      return {
+        ...result,
+        stdout: displayedId ? result.stdout.replace(displayedId, "<stored user>") : result.stdout,
+        displayedStoredUser:
+          displayedId !== undefined &&
+          users.find((user) => user.email === email)?.id === displayedId,
+      };
+    };
     return {
       missingPlugin,
       migration,
       invalidEmail,
       invalidData,
       invalidShape,
-      first: {
-        ...first,
-        stdout: displayedId ? first.stdout.replace(displayedId, "<stored user>") : first.stdout,
-      },
+      first: observedUser(first, email),
+      second: observedUser(second, secondEmail),
       refused,
       duplicate,
-      displayedStoredUser: displayedId !== undefined && owner?.id === displayedId,
+      signedInEmail,
       users: users.map(({ id: _id, ...user }) => user),
       accounts: accounts.map(({ userId, accountId, ...account }) => ({
         ...account,
-        userLinked: owner?.id === userId,
-        accountLinked: owner?.id === accountId,
+        accountLinked: userId === accountId,
       })),
     };
   } finally {
