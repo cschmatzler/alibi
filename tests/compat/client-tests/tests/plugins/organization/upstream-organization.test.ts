@@ -69,12 +69,63 @@ const teams = await selectedPinnedTests(
     "should update a team with explicit organizationId in data",
   ],
 );
+const organizationReadPath =
+  "packages/better-auth/src/plugins/organization/routes/crud-org.test.ts";
+const organizationReadDigest = "7ea5f22620ba4ea5550a3e1cd4ead88c596b2d7d9187bf9d7219604c336d7469";
+const fullOrganizationReads = await selectedPinnedTests(
+  organizationReadPath,
+  organizationReadDigest,
+  "get-full-organization",
+  [
+    "should get organization by organizationId",
+    "should get organization by organizationSlug",
+    "should return null when no active organization and no query params",
+    "should throw BAD_REQUEST when organization doesn't exist",
+    "should include invitations in the response",
+    "should prioritize organizationSlug over organizationId when both are provided",
+    "should allow listing members with membersLimit",
+    "should use default membershipLimit when no membersLimit is specified",
+  ],
+);
+const metadataReads = await selectedPinnedTests(
+  organizationReadPath,
+  organizationReadDigest,
+  "get-organization",
+  [
+    "should get organization metadata by organizationId",
+    "should get organization metadata by organizationSlug",
+    "should fall back to the active organization",
+    "should return null when no active organization and no query params",
+    "should throw BAD_REQUEST when organization doesn't exist",
+    "should not include members or invitations unlike getFullOrganization",
+  ],
+);
+const memberReadStart = Date.now();
+class MemberReadClock extends Date {
+  static override now() {
+    return memberReadStart;
+  }
+}
+const memberReads = await selectedPinnedTests(
+  "packages/better-auth/src/plugins/organization/routes/crud-members.test.ts",
+  "a0b6e4395a221f49cf39c0131483f575b0f1e66018e2e24fcfc8c1a0f1b78f30",
+  "listMembers",
+  [
+    "should return all members",
+    "should return all members by organization slug",
+    "should limit the number of members",
+    "should offset the members",
+    "should filter the members",
+    "should filter the members verifying the operator functionality",
+    "should list members by organization id",
+  ],
+);
 
-async function setup(ctx: ScenarioContext, profile?: FixtureProfile) {
+async function setup(ctx: ScenarioContext, profile?: FixtureProfile, teamsEnabled = true) {
   const actor = ctx.actor("pinned-organization", profile);
   const client = createAuthClient({
     baseURL: `${ctx.baseURL}${profile ? authProfilePath(profile) : "/api/auth"}`,
-    plugins: [organizationClient({ teams: { enabled: true } })],
+    plugins: [organizationClient({ teams: { enabled: teamsEnabled } })],
     fetchOptions: {
       customFetchImpl: (input, init) => actor.fetch(input, { ...init, credentials: "omit" }),
     },
@@ -121,6 +172,66 @@ async function setup(ctx: ScenarioContext, profile?: FixtureProfile) {
     ORGANIZATION_ERROR_CODES,
   };
 }
+
+async function setupOrganizationReads(
+  ctx: ScenarioContext,
+  primary: { name: string; slug: string; metadata: Record<string, string> },
+  secondary: { name: string; slug: string; metadata: Record<string, string> },
+) {
+  const bindings = await setup(ctx, "server-dispatch", false);
+  const fetchOptions = { headers: bindings.headers };
+  const org = await bindings.client.organization.create({ ...primary, fetchOptions });
+  const secondOrg = await bindings.client.organization.create({ ...secondary, fetchOptions });
+  expect(org.error).toBeNull();
+  expect(secondOrg.error).toBeNull();
+  const direct = pinnedServerApi(ctx);
+  const auth = {
+    api: {
+      signUpEmail: (options: Parameters<typeof direct>[1]) => direct("signUpEmail", options),
+      addMember: (options: Parameters<typeof direct>[1]) => direct("addMember", options),
+    },
+  };
+  return { ...bindings, org, secondOrg, auth };
+}
+
+const readOrganizations = [
+  { name: "test", slug: "test", metadata: { test: "test" } },
+  { name: "test-second", slug: "test-second", metadata: { test: "second-org" } },
+] as const;
+
+compatScenario("pinned full organization reads use the published client", async (ctx) => {
+  await replayPinnedTests(
+    fullOrganizationReads,
+    await setupOrganizationReads(ctx, ...readOrganizations),
+  );
+});
+
+compatScenario("pinned organization metadata reads use the published client", async (ctx) => {
+  const bindings = await setupOrganizationReads(
+    ctx,
+    { name: "meta-org", slug: "meta-org", metadata: { plan: "pro" } },
+    { name: "meta-org-second", slug: "meta-org-second", metadata: { plan: "free" } },
+  );
+  await replayPinnedTests(metadataReads, bindings);
+});
+
+compatScenario("pinned organization member reads use the published client", async (ctx) => {
+  const bindings = await setupOrganizationReads(ctx, ...readOrganizations);
+  const { auth, org } = bindings;
+  const organizationId = z.object({ id: z.string() }).parse(org.data).id;
+  const newUser = z.object({ user: z.object({ id: z.string() }) });
+  for (let index = 0; index < 10; index++) {
+    const { user } = newUser.parse(
+      await auth.api.signUpEmail({
+        body: { email: `test${index}@test.com`, name: `test${index}`, password: "password" },
+      }),
+    );
+    await auth.api.addMember({ body: { organizationId, userId: user.id, role: "member" } });
+  }
+  // The pinned date filter derives its request from Date.now(). Keep the cutoff
+  // identical across the two executions while the servers use their own clocks.
+  await replayPinnedTests(memberReads, { ...bindings, Date: MemberReadClock });
+});
 
 compatScenario("pinned organization lifecycle assertions use the published client", async (ctx) => {
   const bindings = await setup(ctx);
