@@ -11,6 +11,7 @@ import { writeArtifact } from "../../../../support/files.ts";
 import {
   assertExactJsonModelPayload,
   assertExactJsonResponses,
+  exactJsonResponseOptions,
 } from "../../../support/assurance/exact-json";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
@@ -375,7 +376,10 @@ compatScenario(
       }
     }
 
-    const update = await owner.client.updateUser({ name: "Updated output" });
+    const update = await owner.client.updateUser(
+      { name: "Updated output" },
+      exactJsonResponseOptions(200, { status: true }),
+    );
     expect(update.error).toBeNull();
 
     const updatedSession = await owner.client.getSession();
@@ -506,7 +510,13 @@ compatScenario(
       password: "Password123!",
       label: "throw",
     };
-    const failedSignup = await rejected.client.signUp.email(rejectedInput);
+    const failedSignup = await rejected.client.signUp.email(
+      rejectedInput,
+      exactJsonResponseOptions(422, {
+        code: "FAILED_TO_CREATE_USER",
+        message: "Failed to create user",
+      }),
+    );
     expect(failedSignup.error).toMatchObject({ status: 422, code: "FAILED_TO_CREATE_USER" });
 
     const failed = await ctx.rawRequest({ path: "/__test/additional-fields/state?profile=output" });
@@ -738,16 +748,25 @@ compatScenario(
     const original = stateSchema.parse(before.body);
     const rejections: unknown[] = [];
 
-    for (const [name, extra, code] of [
-      ["missing", {}, "MISSING_FIELD"],
-      ["invalid", { label: "reject" }, "VALIDATION_ERROR"],
-      ["readonly", { label: "allowed", readonly: "forbidden" }, "FIELD_NOT_ALLOWED"],
-      ["input-error", { label: "explode" }, "FAILED_TO_CREATE_USER"],
+    for (const [name, extra, status, code, message] of [
+      ["missing", {}, 400, "MISSING_FIELD", "label is required"],
+      ["invalid", { label: "reject" }, 400, "VALIDATION_ERROR", "Label rejected"],
+      [
+        "readonly",
+        { label: "allowed", readonly: "forbidden" },
+        400,
+        "FIELD_NOT_ALLOWED",
+        "readonly is not allowed to be set",
+      ],
+      ["input-error", { label: "explode" }, 422, "FAILED_TO_CREATE_USER", "Failed to create user"],
     ] as const) {
       const actor = ctx.actor(`policy-${name}`, "additional-policy-fields");
       const input = { email: ctx.uniqueEmail(name), name, password: "Password123!", ...extra };
-      const result = await actor.client.signUp.email(input);
-      expect(result.error).toMatchObject({ status: name === "input-error" ? 422 : 400, code });
+      const result = await actor.client.signUp.email(
+        input,
+        exactJsonResponseOptions(status, { code, message }),
+      );
+      expect(result.error).toMatchObject({ status, code });
 
       const state = await ctx.rawRequest({
         path: "/__test/additional-fields/state?profile=policy",
@@ -797,11 +816,20 @@ compatScenario(
       id: foreignId,
       unknown: "discard-again",
     };
-    const update = await owner.client.updateUser(updateInput);
+    const update = await owner.client.updateUser(
+      updateInput,
+      exactJsonResponseOptions(200, { status: true }),
+    );
     expect(update.error).toBeNull();
 
     const forbiddenInput = { name: "Updated policy owner", hidden: "cannot-update-secret" };
-    const forbidden = await owner.client.updateUser(forbiddenInput);
+    const forbidden = await owner.client.updateUser(
+      forbiddenInput,
+      exactJsonResponseOptions(400, {
+        code: "FIELD_NOT_ALLOWED",
+        message: "hidden is not allowed to be set",
+      }),
+    );
     expect(forbidden.error).toMatchObject({ status: 400, code: "FIELD_NOT_ALLOWED" });
 
     const model = await readSessionModel(
@@ -881,7 +909,11 @@ compatScenario(
       password: "Password123!",
       label: "promise",
     };
-    const signup = await rejected.client.signUp.email(input);
+    const unsupported = exactJsonResponseOptions(500, {
+      code: "ASYNC_VALIDATION_NOT_SUPPORTED",
+      message: "Async validation is not supported",
+    });
+    const signup = await rejected.client.signUp.email(input, unsupported);
     expect(signup.error).toMatchObject({
       status: 500,
       code: "ASYNC_VALIDATION_NOT_SUPPORTED",
@@ -889,7 +921,7 @@ compatScenario(
     });
 
     const updateInput = { name: "Async foreign", label: "update-promise" };
-    const update = await foreign.client.updateUser(updateInput);
+    const update = await foreign.client.updateUser(updateInput, unsupported);
     expect(update.error).toMatchObject({ status: 500, code: "ASYNC_VALIDATION_NOT_SUPPORTED" });
 
     const read = await exactSession(
@@ -1386,7 +1418,13 @@ compatScenario(
     expect(read.data?.session).not.toHaveProperty("label");
 
     const rejectedInput = { name: "Plugin owner", role: "cannot-update-role" };
-    const rejected = await owner.client.updateUser(rejectedInput);
+    const rejected = await owner.client.updateUser(
+      rejectedInput,
+      exactJsonResponseOptions(400, {
+        code: "FIELD_NOT_ALLOWED",
+        message: "role is not allowed to be set",
+      }),
+    );
     expect(rejected.error).toMatchObject({ status: 400, code: "FIELD_NOT_ALLOWED" });
 
     const after = await ctx.rawRequest({ path: "/__test/additional-fields/state?profile=plugin" });
