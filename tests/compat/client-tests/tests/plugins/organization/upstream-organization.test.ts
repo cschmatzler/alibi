@@ -117,6 +117,9 @@ const memberReads = await selectedPinnedTests(
     "should offset the members",
     "should filter the members",
     "should filter the members verifying the operator functionality",
+    "should filter the members with 'in' operator",
+    "should filter the members with 'not_in' operator",
+    "should filter the members with 'starts_with' operator",
     "should list members by organization id",
   ],
 );
@@ -231,6 +234,18 @@ compatScenario("pinned organization member reads use the published client", asyn
   // The pinned date filter derives its request from Date.now(). Keep the cutoff
   // identical across the two executions while the servers use their own clocks.
   await replayPinnedTests(memberReads, { ...bindings, Date: MemberReadClock });
+  for (const filter of [
+    { filterOperator: "in" as const, filterValue: ["member", "nonexistent"] },
+    { filterOperator: "ends_with" as const, filterValue: "ber" },
+  ]) {
+    const result = await bindings.client.organization.listMembers({
+      fetchOptions: { headers: bindings.headers },
+      query: { filterField: "role", ...filter },
+    });
+    expect(result.error).toBeNull();
+    expect(result.data?.total).toBe(10);
+    expect(result.data?.members.map(({ role }) => role)).toEqual(Array(10).fill("member"));
+  }
 });
 
 compatScenario("pinned organization lifecycle assertions use the published client", async (ctx) => {
