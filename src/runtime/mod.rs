@@ -96,13 +96,17 @@ impl<S: AuthSchema> AuthBuilder<S> {
 
 impl<S: AuthSchema> Alibi<S> {
     async fn resolve_request_config(&self, request: &AuthRequest) -> AuthResult<AuthConfig> {
-        let mut config = self.config.resolve_request(request).await?;
+        let config = self.config.resolve_request(request).await?;
+        Ok(self.refresh_request_environment(config))
+    }
+
+    fn refresh_request_environment(&self, mut config: AuthConfig) -> AuthConfig {
         // HTTP and dynamic direct calls rebuild trust from the current environment.
         config
             .trusted_origins
             .drain(self.startup_environment_origins.clone());
         append_environment_origins(&mut config);
-        Ok(config)
+        config
     }
 
     /// Check the attached adapter's live schema explicitly.

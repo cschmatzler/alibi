@@ -1,4 +1,10 @@
 //! Observe the initialized auth options through the ordinary builder.
+use alibi::config::{
+    BaseUrlProtocol, DynamicBaseUrl, TrustedOriginsResolver, TrustedProvidersResolver,
+};
+use alibi::endpoint::{
+    EndpointCall, EndpointDefinition, EndpointOptions, EndpointResponse, ServerEndpoint,
+};
 use alibi::utils::cookie_utils::{related_cookie_name, session_token_cookie_attributes};
 use alibi::{
     AuthBuilder, AuthConfig, AuthContext, AuthPlugin, AuthRequest, AuthResponse, AuthResult,
@@ -8,7 +14,10 @@ use alibi::{
 use axum::{Json, Router, routing::post};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex},
+};
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -21,6 +30,7 @@ struct Options {
     resolved_trusted_providers: Option<Vec<String>>,
     resolved_trusted_origins: Option<FixtureTrustedOrigins>,
     request: Option<Request>,
+    direct_context: Option<DirectContext>,
     api_key_configuration_ids: Option<Vec<Option<String>>>,
     report_base_url_error: bool,
     trusted_origins: Vec<String>,
@@ -38,6 +48,205 @@ struct Request {
     headers: BTreeMap<String, String>,
     #[serde(default, rename = "checkOrigins")]
     check_origins: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DirectContext {
+    #[serde(rename = "baseURL")]
+    base_url: DirectBaseUrl,
+    baseline_path: Option<String>,
+    #[serde(default)]
+    cross_subdomain: bool,
+    #[serde(default)]
+    trust_proxy: bool,
+    calls: Vec<DirectCall>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DirectBaseUrl {
+    allowed_hosts: Vec<String>,
+    fallback: Option<String>,
+    protocol: Option<DirectProtocol>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum DirectProtocol {
+    Auto,
+    Http,
+    Https,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DirectCall {
+    url: Option<String>,
+    headers: Option<HashMap<String, String>>,
+    #[serde(default)]
+    request_headers: HashMap<String, String>,
+}
+
+#[derive(Clone, Default)]
+struct DirectSourceObservations(Arc<Mutex<Vec<Value>>>);
+
+impl DirectSourceObservations {
+    fn record(&self, request: Option<&AuthRequest>) -> &'static str {
+        self.0
+            .lock()
+            .expect("fixture recorder is available")
+            .push(request.map_or(Value::Null, |request| {
+                json!({
+                    "method": format!("{:?}", request.method()).to_ascii_uppercase(),
+                    "url": request.url().map(url::Url::as_str),
+                    "marker": request.header("x-marker"),
+                })
+            }));
+        if request.is_some() {
+            "request"
+        } else {
+            "initial"
+        }
+    }
+
+    fn take(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.0.lock().expect("fixture recorder is available"))
+    }
+}
+
+#[async_trait::async_trait]
+impl TrustedOriginsResolver for DirectSourceObservations {
+    async fn resolve_initial(&self) -> AuthResult<Vec<String>> {
+        Ok(vec![format!("https://{}.fixture.test", self.record(None))])
+    }
+
+    async fn resolve(&self, request: &AuthRequest) -> AuthResult<Vec<String>> {
+        Ok(vec![format!(
+            "https://{}.fixture.test",
+            self.record(Some(request))
+        )])
+    }
+}
+
+#[async_trait::async_trait]
+impl TrustedProvidersResolver for DirectSourceObservations {
+    async fn resolve(&self, request: Option<&AuthRequest>) -> AuthResult<Vec<String>> {
+        Ok(vec![self.record(request).into(), String::new()])
+    }
+}
+
+struct DirectContextEndpoint;
+
+#[async_trait::async_trait]
+impl AuthPlugin<alibi::store::StatelessSchema> for DirectContextEndpoint {
+    fn name(&self) -> &'static str {
+        "direct-context"
+    }
+
+    fn routes(&self) -> Vec<AuthRoute> {
+        Vec::new()
+    }
+
+    fn server_endpoints(&self) -> Vec<EndpointDefinition> {
+        vec![EndpointDefinition {
+            name: "observeDirect",
+            operation_id: "observeDirect",
+            path: Some("/observe-direct".into()),
+            method: HttpMethod::Post,
+        }]
+    }
+
+    async fn on_request(
+        &self,
+        _: &AuthRequest,
+        _: &AuthContext<alibi::store::StatelessSchema>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        Ok(None)
+    }
+
+    async fn on_endpoint(
+        &self,
+        call: &EndpointCall,
+        ctx: &AuthContext<alibi::store::StatelessSchema>,
+    ) -> AuthResult<EndpointResponse> {
+        let config = &ctx.config;
+        let cookie = session_token_cookie_attributes(config);
+        EndpointResponse::json(&json!({
+            "baseURL": format!("{}{}", config.base_url, config.base_path),
+            "cookieName": related_cookie_name(config, "session_token"),
+            "cookieSecure": cookie.secure.unwrap_or(false),
+            "cookieDomain": cookie.domain,
+            "initialTrusted": config.is_origin_trusted("https://initial.fixture.test"),
+            "requestTrusted": config.is_origin_trusted("https://request.fixture.test"),
+            "trustedProviders": config.account.account_linking.trusted_providers,
+            "requestPresent": call.request().is_some(),
+            "marker": call.headers().and_then(|headers| headers.get("x-marker")),
+        }))
+    }
+}
+
+async fn observe_direct_context(secret: &'static str, input: DirectContext) -> AuthResult<Value> {
+    let origins = DirectSourceObservations::default();
+    let providers = DirectSourceObservations::default();
+    let mut config = AuthConfig::new(secret)
+        .dynamic_base_url(DynamicBaseUrl {
+            allowed_hosts: input.base_url.allowed_hosts,
+            fallback: input.base_url.fallback,
+            protocol: input.base_url.protocol.map(|protocol| match protocol {
+                DirectProtocol::Auto => BaseUrlProtocol::Auto,
+                DirectProtocol::Http => BaseUrlProtocol::Http,
+                DirectProtocol::Https => BaseUrlProtocol::Https,
+            }),
+        })
+        .trusted_origins_resolver(origins.clone())
+        .trusted_providers_resolver(providers.clone());
+    config.advanced.trust_forwarded_host = input.trust_proxy;
+    if input.cross_subdomain {
+        config = config.cross_sub_domain_cookies("");
+    }
+    if let Some(path) = input.baseline_path {
+        config = config.base_path(path);
+    }
+    let auth = AuthBuilder::without_database(config)
+        .plugin(DirectContextEndpoint)
+        .build()
+        .await?;
+    let mut results = Vec::with_capacity(input.calls.len());
+    for call in input.calls {
+        let request = if let Some(url) = call.url {
+            let url = url::Url::parse(&url)
+                .map_err(|error| alibi::AuthError::internal(error.to_string()))?;
+            let mut request = AuthRequest::new(HttpMethod::Post, url.path()).with_url(url);
+            request.headers = call.request_headers;
+            Some(request)
+        } else {
+            None
+        };
+        let result = auth
+            .dispatch_endpoint(
+                ServerEndpoint::<Value>::new("direct-context", "observeDirect"),
+                EndpointOptions {
+                    headers: call.headers,
+                    request,
+                    ..Default::default()
+                },
+            )
+            .await;
+        results.push(match result {
+            Ok(output) => output.decode()?,
+            Err(error) => {
+                let alibi::AuthError::Api {
+                    status, message, ..
+                } = error.error
+                else {
+                    return Err(error.error);
+                };
+                json!({ "error": message, "status": status })
+            }
+        });
+    }
+    Ok(json!({ "results": results, "origins": origins.take(), "providers": providers.take() }))
 }
 
 #[derive(Deserialize)]
@@ -185,6 +394,9 @@ struct CrossSubDomainCookies {
 async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     use chrono::Duration;
 
+    if let Some(direct) = options.direct_context {
+        return observe_direct_context(secret, direct).await;
+    }
     if let Some(ids) = options.api_key_configuration_ids {
         return observe_api_key_configurations(secret, ids).await;
     }

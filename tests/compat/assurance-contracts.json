@@ -2346,6 +2346,28 @@
       "mutations": ["npm:better-auth/dist/context/helpers.mjs#negate-condition:3503:3525"]
     },
     {
+      "id": "dynamic-direct-trust-callback-source",
+      "claim": "Direct calls resolve dynamic authority before dispatch. Trust callbacks receive the original Request, a GET at the resolved URL with host-bearing logical headers, or no request when the fallback supplies authority by itself.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/context/helpers.ts", "kind": "export", "name": "pickSource" },
+        { "source": "git:packages/better-auth/src/context/helpers.ts", "kind": "export", "name": "resolveRequestContext" },
+        { "id": "npm:better-auth/dist/context/helpers.mjs#export:7425:7435:pickSource" },
+        { "id": "npm:better-auth/dist/context/helpers.mjs#export:7472:7493:resolveRequestContext" },
+        { "id": "npm:better-auth/dist/api/to-auth-endpoints.mjs#function:0" }
+      ],
+      "scenarios": [
+        "direct dynamic trust callbacks preserve their request source without a fallback",
+        "direct dynamic trust callbacks preserve their request source with an HTTPS fallback",
+        "direct dynamic trust callbacks preserve their request source with a mounted HTTP fallback"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/context/helpers.mjs#negate-condition:4461:4517",
+        "npm:better-auth/dist/context/helpers.mjs#negate-condition:6251:6257",
+        "npm:better-auth/dist/api/to-auth-endpoints.mjs#negate-condition:1095:1128",
+        "npm:better-auth/dist/context/helpers.mjs#negate-condition:6574:6626"
+      ]
+    },
+    {
       "id": "trusted-origin-environment",
       "claim": "Startup and HTTP callback validation include nonempty comma-separated environment origins. They preserve whitespace and combine environment entries with configured origins.",
       "upstream": [

@@ -3,7 +3,7 @@ use crate::utils::wildcard;
 use crate::{AuthError, AuthRequest, AuthResult};
 use async_trait::async_trait;
 use regex::Regex;
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 /// Protocol used when resolving a dynamic base URL. `None` on the config
 /// infers the request scheme, while trusting HTTPS (and HTTP loopback) origins.
@@ -29,7 +29,8 @@ pub struct DynamicBaseUrl {
 /// base-origin policy. Errors abort dispatch before authentication side effects.
 #[async_trait]
 pub trait TrustedOriginsResolver: Send + Sync {
-    /// Resolve origins for the initial auth context before any request exists.
+    /// Resolve origins when no request exists, including at initialization and
+    /// when a direct call uses the dynamic base URL fallback without a source.
     async fn resolve_initial(&self) -> AuthResult<Vec<String>> {
         Ok(Vec::new())
     }
@@ -55,13 +56,21 @@ impl std::fmt::Debug for dyn TrustedProvidersResolver {
 }
 
 impl DynamicBaseUrl {
-    fn resolve_source(&self, request: &AuthRequest, trust_proxy: bool) -> AuthResult<String> {
-        let host = request_base_host(request, trust_proxy).filter(|value| !value.is_empty());
-        if let Some(host) = host.as_deref().filter(|host| {
-            self.allowed_hosts
-                .iter()
-                .any(|pattern| matches_base_host_pattern(host, pattern))
-        }) {
+    fn resolve_source(
+        &self,
+        request: Option<&AuthRequest>,
+        trust_proxy: bool,
+    ) -> AuthResult<String> {
+        let host = request
+            .and_then(|request| request_base_host(request, trust_proxy))
+            .filter(|value| !value.is_empty());
+        if let Some(request) = request
+            && let Some(host) = host.as_deref().filter(|host| {
+                self.allowed_hosts
+                    .iter()
+                    .any(|pattern| matches_base_host_pattern(host, pattern))
+            })
+        {
             let protocol = request_base_protocol(request, self.protocol, trust_proxy);
             return Ok(format!("{protocol}://{host}"));
         }
@@ -88,7 +97,23 @@ impl DynamicBaseUrl {
         path: &str,
         trust_proxy: bool,
     ) -> AuthResult<String> {
-        base_url_with_path(&self.resolve_source(request, trust_proxy)?, path)
+        base_url_with_path(&self.resolve_source(Some(request), trust_proxy)?, path)
+    }
+}
+
+enum RequestSource<'a> {
+    Request(&'a AuthRequest),
+    Headers(AuthRequest),
+    Absent,
+}
+
+impl RequestSource<'_> {
+    const fn request(&self) -> Option<&AuthRequest> {
+        match self {
+            Self::Request(request) => Some(request),
+            Self::Headers(request) => Some(request),
+            Self::Absent => None,
+        }
     }
 }
 
@@ -136,10 +161,57 @@ impl AuthConfig {
     /// Fails when no permitted host or fallback exists, the fallback is invalid,
     /// or an application trust resolver fails.
     pub async fn resolve_request(&self, request: &AuthRequest) -> AuthResult<Self> {
+        self.resolve_request_source(RequestSource::Request(request))
+            .await
+    }
+
+    /// Resolve the dynamic URL and trust policy for a direct endpoint call.
+    /// Only logical headers that carry a host participate in URL resolution.
+    /// Trust callbacks receive the physical request or a GET to the resolved
+    /// URL with the supplied headers. With no source they receive no request.
+    ///
+    /// # Errors
+    /// Fails when a dynamic URL or an application trust policy fails to resolve.
+    #[doc(hidden)]
+    pub async fn resolve_direct_request(
+        &self,
+        request: Option<&AuthRequest>,
+        headers: Option<&HashMap<String, String>>,
+    ) -> AuthResult<Self> {
+        let source = if let Some(request) = request {
+            RequestSource::Request(request)
+        } else if let Some(headers) = headers.filter(|headers| {
+            headers.contains_key("host") || headers.contains_key("x-forwarded-host")
+        }) {
+            let mut request = AuthRequest::new(crate::HttpMethod::Get, &self.base_path);
+            request.headers = headers.clone();
+            RequestSource::Headers(request)
+        } else {
+            if self
+                .dynamic_base_url
+                .as_ref()
+                .is_some_and(|dynamic| dynamic.fallback.as_ref().is_none_or(String::is_empty))
+            {
+                return Err(AuthError::config(
+                    "Dynamic baseURL could not be resolved for this direct auth.api call. Pass `headers: request.headers` (or `request`) to the call, or add `fallback` to your baseURL config.",
+                ));
+            }
+            RequestSource::Absent
+        };
+        self.resolve_request_source(source).await
+    }
+
+    async fn resolve_request_source(&self, mut source: RequestSource<'_>) -> AuthResult<Self> {
         let mut config = self.clone();
         if let Some(dynamic) = &self.dynamic_base_url {
-            let base = dynamic.resolve_source(request, self.advanced.trust_forwarded_host)?;
+            let base =
+                dynamic.resolve_source(source.request(), self.advanced.trust_forwarded_host)?;
             let parsed = validate_base_url(&base)?;
+            if let RequestSource::Headers(mut request) = source {
+                let url = validate_base_url(&base_url_with_path(&base, &self.base_path)?)?;
+                url.path().clone_into(&mut request.path);
+                source = RequestSource::Headers(request.with_url(url));
+            }
             config.base_url = if parsed.path().trim_end_matches('/').is_empty() {
                 base.trim_end_matches('/').to_owned()
             } else {
@@ -177,6 +249,7 @@ impl AuthConfig {
                 config.trusted_origins.push(origin);
             }
         } else if config.base_url.is_empty()
+            && let Some(request) = source.request()
             && let Some(base) = resolve_static_base_url(
                 None,
                 &config.base_path,
@@ -188,17 +261,17 @@ impl AuthConfig {
             config.base_url = validate_base_url(&base)?.origin().ascii_serialization();
         }
         if let Some(resolver) = &self.trusted_origins_resolver {
-            config.trusted_origins.extend(
-                resolver
-                    .resolve(request)
-                    .await?
-                    .into_iter()
-                    .filter(|origin| !origin.is_empty()),
-            );
+            let origins = match source.request() {
+                Some(request) => resolver.resolve(request).await?,
+                None => resolver.resolve_initial().await?,
+            };
+            config
+                .trusted_origins
+                .extend(origins.into_iter().filter(|origin| !origin.is_empty()));
         }
         if let Some(resolver) = &self.account.account_linking.trusted_providers_resolver {
             config.account.account_linking.trusted_providers = resolver
-                .resolve(Some(request))
+                .resolve(source.request())
                 .await
                 .map_err(|_| {
                     AuthError::CallbackFailure(Box::new(AuthError::internal(

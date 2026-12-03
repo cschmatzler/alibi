@@ -358,3 +358,129 @@ compatScenario(
     ]);
   },
 );
+
+type DirectCall = {
+  url?: string;
+  requestHeaders?: Record<string, string>;
+  headers?: Record<string, string>;
+};
+
+const directCalls: DirectCall[] = [
+  {},
+  { headers: {} },
+  { headers: { "x-marker": "without-host" } },
+  { headers: { host: "exact.fixture.test", "x-marker": "host" } },
+  { headers: { host: "localhost:8080", "x-marker": "loopback" } },
+  { headers: { host: "unlisted.fixture.test", "x-marker": "unlisted" } },
+  { headers: { "x-forwarded-host": "tenant.preview.fixture.test", "x-marker": "forwarded-host" } },
+  {
+    headers: {
+      host: "exact.fixture.test",
+      "x-forwarded-host": "tenant.preview.fixture.test",
+      "x-forwarded-proto": "http",
+      "x-marker": "proxy",
+    },
+  },
+  {
+    url: "https://exact.fixture.test/physical?entry=1",
+    headers: { host: "unlisted.fixture.test", "x-marker": "logical" },
+    requestHeaders: { "x-marker": "physical" },
+  },
+  {
+    url: "http://tenant.preview.fixture.test/physical?entry=2",
+    requestHeaders: { host: "exact.fixture.test", "x-marker": "physical-host" },
+  },
+  { url: "https://unlisted.fixture.test/physical?entry=3" },
+];
+
+const allowedHosts = ["exact.fixture.test", "*.preview.fixture.test", "localhost:8080"];
+const noDirectSource =
+  "Dynamic baseURL could not be resolved for this direct auth.api call. Pass `headers: request.headers` (or `request`) to the call, or add `fallback` to your baseURL config.";
+
+for (const [fallbackLabel, fallback] of [
+  ["without a fallback", undefined],
+  ["with an HTTPS fallback", "https://fallback.fixture.test"],
+  ["with a mounted HTTP fallback", "http://fallback.fixture.test/alternate"],
+] as const) {
+  compatScenario(
+    `direct dynamic trust callbacks preserve their request source ${fallbackLabel}`,
+    async (ctx) => {
+      const probes = [];
+      const expected = [];
+      for (const protocol of [undefined, "auto", "http", "https"] as const) {
+        for (const trustProxy of [false, true]) {
+          for (const crossSubdomain of [false, true]) {
+            for (const baselinePath of [undefined, "/custom-auth"]) {
+              probes.push({
+                directContext: {
+                  baseURL: { allowedHosts, fallback, protocol },
+                  baselinePath,
+                  crossSubdomain,
+                  trustProxy,
+                  calls: directCalls,
+                },
+              });
+              const receipts: ({ method: string; url: string; marker: string | null } | null)[] = [
+                null,
+              ];
+              const results = directCalls.map(
+                ({
+                  url,
+                  headers,
+                  requestHeaders,
+                }): Record<string, string | boolean | number | string[] | null> => {
+                  const hasSource = Boolean(url || headers?.host || headers?.["x-forwarded-host"]);
+                  const sourceHeaders = url ? requestHeaders : headers;
+                  const host =
+                    (trustProxy ? sourceHeaders?.["x-forwarded-host"] : undefined) ??
+                    sourceHeaders?.host ??
+                    (url ? new URL(url).host : undefined);
+                  const known = host !== undefined && host !== "unlisted.fixture.test";
+                  if (!fallback && !known) {
+                    const error = !hasSource
+                      ? noDirectSource
+                      : host === undefined
+                        ? "Could not determine host from request headers. Please provide a fallback URL in your baseURL config."
+                        : `Host "${host}" is not in the allowed hosts list. Allowed hosts: ${allowedHosts.join(", ")}. Add this host to your allowedHosts config or provide a fallback URL.`;
+                    return { error, status: 500 };
+                  }
+                  const scheme =
+                    protocol === "http" || protocol === "https"
+                      ? protocol
+                      : ((trustProxy ? sourceHeaders?.["x-forwarded-proto"] : undefined) ??
+                        (url ? new URL(url).protocol.slice(0, -1) : undefined) ??
+                        (host === "localhost:8080" ? "http" : "https"));
+                  const base = new URL(known ? `${scheme}://${host}` : fallback!);
+                  const baseURL = `${base.origin}${base.pathname === "/" ? (baselinePath ?? "/api/auth") : base.pathname}`;
+                  const secure = crossSubdomain ? base.protocol === "https:" : protocol !== "http";
+                  receipts.push(
+                    hasSource
+                      ? {
+                          method: url ? "POST" : "GET",
+                          url: url ?? baseURL,
+                          marker: sourceHeaders?.["x-marker"] ?? null,
+                        }
+                      : null,
+                  );
+                  return {
+                    baseURL,
+                    cookieName: `${secure ? "__Secure-" : ""}better-auth.session_token`,
+                    cookieSecure: secure,
+                    cookieDomain: crossSubdomain ? base.hostname : null,
+                    initialTrusted: !hasSource,
+                    requestTrusted: hasSource,
+                    trustedProviders: [hasSource ? "request" : "initial"],
+                    requestPresent: Boolean(url),
+                    marker: headers?.["x-marker"] ?? null,
+                  };
+                },
+              );
+              expected.push({ results, origins: receipts, providers: receipts });
+            }
+          }
+        }
+      }
+      await initialize(ctx, probes, expected);
+    },
+  );
+}

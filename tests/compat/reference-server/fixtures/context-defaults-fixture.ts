@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { apiKey } from "@better-auth/api-key";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
-import { createAuthEndpoint } from "better-auth/api";
+import { APIError, createAuthEndpoint } from "better-auth/api";
 
 import contextSecrets from "../../fixtures/context-secrets.json" with { type: "json" };
 
@@ -20,7 +20,85 @@ type Probe = Options & {
   reportBaseUrlError?: boolean;
   resolvedTrustedOrigins?: { initial: string[]; request: string[] };
   request?: { url: string; headers?: Record<string, string>; checkOrigins?: string[] };
+  directContext?: {
+    baseURL: Exclude<BetterAuthOptions["baseURL"], string | undefined>;
+    baselinePath?: string;
+    crossSubdomain?: boolean;
+    trustProxy?: boolean;
+    calls: DirectCall[];
+  };
 };
+
+type DirectCall = {
+  url?: string;
+  headers?: Record<string, string>;
+  requestHeaders?: Record<string, string>;
+};
+
+async function observeDirectContext(config: NonNullable<Probe["directContext"]>, secret: string) {
+  function observation(request?: Request) {
+    return request
+      ? { method: request.method, url: request.url, marker: request.headers.get("x-marker") }
+      : null;
+  }
+  const origins: ReturnType<typeof observation>[] = [];
+  const providers: ReturnType<typeof observation>[] = [];
+  const auth = betterAuth({
+    secret,
+    baseURL: config.baseURL,
+    basePath: config.baselinePath,
+    advanced: {
+      trustedProxyHeaders: config.trustProxy,
+      crossSubDomainCookies: { enabled: config.crossSubdomain ?? false },
+    },
+    trustedOrigins(request) {
+      origins.push(observation(request));
+      return [request ? "https://request.fixture.test" : "https://initial.fixture.test"];
+    },
+    account: {
+      accountLinking: {
+        trustedProviders(request) {
+          providers.push(observation(request));
+          return [request ? "request" : "initial", ""];
+        },
+      },
+    },
+    plugins: [
+      {
+        id: "direct-context",
+        endpoints: {
+          observeDirect: createAuthEndpoint("/observe-direct", { method: "POST" }, async (ctx) => {
+            const cookie = ctx.context.authCookies.sessionToken;
+            return ctx.json({
+              baseURL: ctx.context.baseURL,
+              cookieName: cookie.name,
+              cookieSecure: cookie.attributes.secure ?? false,
+              cookieDomain: cookie.attributes.domain ?? null,
+              initialTrusted: ctx.context.isTrustedOrigin("https://initial.fixture.test"),
+              requestTrusted: ctx.context.isTrustedOrigin("https://request.fixture.test"),
+              trustedProviders: ctx.context.trustedProviders,
+              requestPresent: Boolean(ctx.request),
+              marker: new Headers(ctx.headers).get("x-marker"),
+            });
+          }),
+        },
+      },
+    ],
+    logger: { level: "error" },
+    telemetry: { enabled: false },
+  });
+  const results = [];
+  for (const { url, headers, requestHeaders } of config.calls) {
+    const request = url ? new Request(url, { method: "POST", headers: requestHeaders }) : undefined;
+    try {
+      results.push(await auth.api.observeDirect({ headers, request, asResponse: false }));
+    } catch (error) {
+      if (!(error instanceof APIError)) throw error;
+      results.push({ error: error.message, status: error.statusCode });
+    }
+  }
+  return { results, origins, providers };
+}
 
 function keyName(key: string | undefined) {
   return Object.entries(contextSecrets).find(([, candidate]) => key === candidate)?.[0] ?? null;
@@ -166,8 +244,10 @@ async function observe(
 export async function contextDefaultsFixture(request: Request, secret: string) {
   const probes = (await request.json()) as Probe[];
   const results = [];
-  for (const { apiKeyConfigurationIds, reportBaseUrlError, ...probe } of probes) {
-    if (apiKeyConfigurationIds) {
+  for (const { apiKeyConfigurationIds, directContext, reportBaseUrlError, ...probe } of probes) {
+    if (directContext) {
+      results.push(await observeDirectContext(directContext, secret));
+    } else if (apiKeyConfigurationIds) {
       try {
         const plugin = apiKey(
           apiKeyConfigurationIds.map((id) => (id === null ? {} : { configId: id })),

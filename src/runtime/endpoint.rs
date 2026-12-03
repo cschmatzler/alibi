@@ -7,7 +7,7 @@ use alibi_core::endpoint::{
     is_endpoint_api_error, with_endpoint_call_context,
 };
 use alibi_core::instrumentation::{AuthSpan, http_method_name};
-use alibi_core::{AuthContext, AuthError, AuthRequest, AuthSchema, HttpMethod};
+use alibi_core::{AuthContext, AuthError, AuthRequest, AuthSchema};
 use std::sync::Arc;
 
 impl<S: AuthSchema> Alibi<S> {
@@ -103,29 +103,12 @@ impl<S: AuthSchema> Alibi<S> {
         &self,
         call: &EndpointCall,
     ) -> Result<Option<AuthContext<S>>, AuthError> {
-        let Some(dynamic) = &self.config.dynamic_base_url else {
+        if self.config.dynamic_base_url.is_none() {
             return Ok(None);
-        };
-        // A real Request owns authority even when logical headers disagree.
-        // Headers alone are a source only when they carry a host; they must not
-        // become the endpoint's optional physical Request or confer credentials.
-        let headers = call.headers().filter(|headers| {
-            headers.contains_key("host") || headers.contains_key("x-forwarded-host")
-        });
-        let mut logical = AuthRequest::new(HttpMethod::Get, self.config.base_path.clone());
-        if let Some(headers) = headers {
-            logical.headers = headers.clone();
-        }
-        let source = call.request().or_else(|| headers.map(|_| &logical));
-        if source.is_none() && dynamic.fallback.as_ref().is_none_or(String::is_empty) {
-            return Err(AuthError::Api {
-                status: 500,
-                code: None,
-                message: "Dynamic baseURL could not be resolved for this direct auth.api call. Pass `headers: request.headers` (or `request`) to the call, or add `fallback` to your baseURL config.".into(),
-            });
         }
         let config = self
-            .resolve_request_config(source.unwrap_or(&logical))
+            .config
+            .resolve_direct_request(call.request(), call.headers())
             .await
             .map_err(|error| match error {
                 AuthError::Config(message) => AuthError::Api {
@@ -136,7 +119,7 @@ impl<S: AuthSchema> Alibi<S> {
                 error => error,
             })?;
         let mut context = self.context.clone();
-        context.config = Arc::new(config);
+        context.config = Arc::new(self.refresh_request_environment(config));
         Ok(Some(context))
     }
 
