@@ -2,6 +2,7 @@ import { expect } from "vitest";
 
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
+import { assertScimItemResponse } from "./item-response";
 
 const SCIM_USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User";
 const SCIM_GROUP_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:Group";
@@ -30,7 +31,7 @@ const fullUser = {
   },
 };
 
-function resourceFixture(ctx: ScenarioContext, schemas = [SCIM_USER_SCHEMA]) {
+function resourceFixture(ctx: ScenarioContext, schemas = [SCIM_USER_SCHEMA], proofMethod?: string) {
   const { fetch } = ctx.actor("pinned-scim-resource");
   async function send(
     method: "GET" | "PATCH" | "POST" | "PUT",
@@ -40,11 +41,17 @@ function resourceFixture(ctx: ScenarioContext, schemas = [SCIM_USER_SCHEMA]) {
   ) {
     const headers = new Headers({ accept: mediaType, authorization: `Bearer ${token}` });
     if (body !== undefined) headers.set("content-type", mediaType);
-    const response = await fetch(`${profilePath}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    const target = `${profilePath}${path}`;
+    const request = () =>
+      fetch(target, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const response =
+      method === proofMethod
+        ? await assertScimItemResponse(ctx.baseURL, target, method, headers, request)
+        : await request();
     return { status: response.status, resource: await response.json() };
   }
   async function createUser(body: Record<string, unknown>) {
@@ -82,14 +89,39 @@ const casingCases = await selectedPinnedTests(
     "applies differently cased keys under pathless alias and qualified paths",
   ],
 );
+const itemProofMethods = new Map([
+  ["still rejects a null active value", "GET"],
+  ["rejects null for active and required attributes without applying the PATCH", "GET"],
+  ["rejects Active: null and keys that differ only by letter case", "GET"],
+  ["clears attributes a PUT sends as null", "PUT"],
+  ["treats null Group attributes as unassigned", "PUT"],
+  ["deactivates a User through a PUT that sends Active", "PUT"],
+  ["clears single-valued attributes a replace or add sets to null", "PATCH"],
+  ["clears the null sub-attributes of a complex value and applies the rest", "PATCH"],
+  ["clears null attributes in a pathless replace", "PATCH"],
+  ["clears null sub-attributes of selected and replaced multi-valued entries", "PATCH"],
+  [
+    "clears a filtered entry's null sub-attributes when the update also changes its selector",
+    "PATCH",
+  ],
+  ["treats clearing a field on an unmatched filtered entry as a no-op", "PATCH"],
+  ["clears null sub-attributes of single-element array values", "PATCH"],
+  ["clears Enterprise attributes through the enterprise path alias", "PATCH"],
+  ["ignores null read-only attributes in a pathless Group PATCH", "PATCH"],
+  ["applies PATCH values whose keys use different letter case", "PATCH"],
+  ["applies Group attributes and members sent with different letter case", "PATCH"],
+  ["normalizes Microsoft Entra string Booleans sent under a differently cased key", "PATCH"],
+  ["applies differently cased keys under pathless alias and qualified paths", "PATCH"],
+]);
 for (const [cases, schemas] of [
   [nullCases, [SCIM_USER_SCHEMA]],
   [casingCases, [SCIM_USER_SCHEMA, SCIM_ENTERPRISE_USER_SCHEMA]],
 ] as const) {
   for (const test of cases) {
     compatScenario(`pinned ${test.name}`, async (ctx) => {
+      const method = itemProofMethods.get(test.name.split(" > ").at(-1)!);
       await replayPinnedTests([test], {
-        createFixture: () => resourceFixture(ctx, [...schemas]),
+        createFixture: () => resourceFixture(ctx, [...schemas], method),
         expect,
         fullUser,
         SCIM_USER_SCHEMA,
