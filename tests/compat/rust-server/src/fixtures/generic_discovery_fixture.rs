@@ -269,6 +269,7 @@ pub(crate) async fn router(
     );
     router = router.nest(path, auth.clone().axum_router().with_state(auth));
     let controls = Router::new()
+        .route("/__test/generic-discovery/entra-tenants", post(entra_tenants))
         .route(
             "/__test/generic-discovery/control",
             post(
@@ -295,6 +296,30 @@ pub(crate) async fn router(
         .with_state(fixture.clone());
     Ok((router.merge(controls), fixture))
 }
+async fn entra_tenants(Json(tenants): Json<Vec<Option<String>>>) -> Json<Vec<Value>> {
+    Json(
+        tenants
+            .into_iter()
+            .map(|tenant| {
+                match GenericOAuthConfig::microsoft_entra_id(
+                    "entra-client",
+                    "entra-fixture-secret",
+                    tenant.as_deref().unwrap_or_default(),
+                ) {
+                    Ok(preset) => json!({
+                        "authorizationUrl": preset.authorization_url,
+                        "tokenUrl": preset.token_url,
+                        "discoveryUrl": preset.discovery_url,
+                        "requireIdTokenVerification": preset.require_id_token_verification,
+                    }),
+                    Err(alibi::AuthError::Config(error)) => json!({ "error": error }),
+                    Err(error) => json!({ "error": error.to_string() }),
+                }
+            })
+            .collect(),
+    )
+}
+
 async fn metadata(
     State(f): State<Fixture>,
     Path(mode): Path<String>,

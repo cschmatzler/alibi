@@ -205,3 +205,44 @@ compatScenario("Stripe records a deleted customer during an organization rename"
   expect(response.status).toBe(200);
   return response.body;
 });
+
+compatScenario(
+  "Stripe logs failed organization and seat synchronization and retains local writes",
+  async (ctx) => {
+    const response = await ctx.rawRequest({
+      path: "/api/auth/__test/stripe-organization?scenario=remote-errors",
+      expectedJson: {
+        name: "Renamed",
+        nameSyncLogs: [
+          {
+            level: "error",
+            message: "Failed to sync organization to Stripe: Customer update unavailable",
+          },
+        ],
+        seatSyncLogs: Array.from({ length: 2 }, () => ({
+          level: "error",
+          message: "Failed to sync seats to Stripe: Seat update unavailable",
+        })),
+        seatsAfterAdd: 1,
+        seatsAfterRemove: 1,
+        blocked: {
+          code: "ORGANIZATION_HAS_ACTIVE_SUBSCRIPTION",
+          message: "Cannot delete organization with active subscription",
+        },
+        organizationStillExists: true,
+        calls: [
+          "customer:read",
+          "customer:rename",
+          "subscription:read",
+          "subscription:seats:2",
+          "subscription:read",
+          "subscription:seats:1",
+          "subscription:list:first",
+          "subscription:list:next",
+        ],
+      },
+    });
+    expect(response.status).toBe(200);
+    return response.body;
+  },
+);

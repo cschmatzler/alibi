@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 
+import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
@@ -8,7 +9,11 @@ compatScenario(
   async (ctx) => {
     const profile = "stripe-subscriptions";
     const owner = ctx.actor("stripe-lifecycle", profile);
-    const request = async (route: string, payload?: unknown) => {
+    const request = async (
+      route: string,
+      payload?: unknown,
+      model?: Parameters<typeof assertExactJsonModelPayload>[2],
+    ) => {
       const response = await owner.fetch(
         `${ctx.baseURL}${authProfilePath(profile)}/subscription/${route}`,
         {
@@ -19,11 +24,9 @@ compatScenario(
           redirect: "manual",
         },
       );
-      return {
-        status: response.status,
-        location: response.headers.get("location"),
-        data: response.status === 302 ? null : ((await response.json()) as unknown),
-      };
+      const data: unknown = response.status === 302 ? null : await response.json();
+      if (model !== undefined) assertExactJsonModelPayload(response, data, model);
+      return { status: response.status, location: response.headers.get("location"), data };
     };
     const signup = await owner.client.signUp.email({
       name: "Stripe Lifecycle",
@@ -31,19 +34,29 @@ compatScenario(
       password: "password123",
     });
     expect(signup.error).toBeNull();
-    const portal = await request("billing-portal", {
-      returnUrl: "/billing",
-      locale: "en",
-      disableRedirect: true,
-    });
+    expect(signup.data).not.toBeNull();
+    const referenceId = signup.data!.user.id;
+    const portal = await request(
+      "billing-portal",
+      {
+        returnUrl: "/billing",
+        locale: "en",
+        disableRedirect: true,
+      },
+      { url: "https://billing.fixture.test/portal", redirect: false },
+    );
     expect(portal).toMatchObject({
       status: 200,
       data: { url: "https://billing.fixture.test/portal", redirect: false },
     });
-    const cancel = await request("cancel", {
-      returnUrl: "/billing",
-      subscriptionId: "sub_fixture",
-    });
+    const cancel = await request(
+      "cancel",
+      {
+        returnUrl: "/billing",
+        subscriptionId: "sub_fixture",
+      },
+      { url: "https://billing.fixture.test/cancel", redirect: true },
+    );
     expect(cancel).toMatchObject({
       status: 200,
       data: { url: "https://billing.fixture.test/cancel", redirect: true },
@@ -58,12 +71,27 @@ compatScenario(
       expect(invalid.status).toBe(400);
       invalidLocales.push(invalid);
     }
-    const restored = await request("restore", { subscriptionId: "sub_fixture" });
+    const restored = await request(
+      "restore",
+      { subscriptionId: "sub_fixture" },
+      {
+        id: "sub_fixture",
+        status: "active",
+        cancel_at_period_end: false,
+      },
+    );
     expect(restored).toMatchObject({
       status: 200,
       data: { id: "sub_fixture", status: "active", cancel_at_period_end: false },
     });
-    const repeated = await request("restore", { subscriptionId: "sub_fixture" });
+    const repeated = await request(
+      "restore",
+      { subscriptionId: "sub_fixture" },
+      {
+        code: "SUBSCRIPTION_NOT_PENDING_CHANGE",
+        message: "Subscription has no pending cancellation or scheduled plan change",
+      },
+    );
     expect(repeated).toMatchObject({
       status: 400,
       data: { code: "SUBSCRIPTION_NOT_PENDING_CHANGE" },
@@ -80,8 +108,22 @@ compatScenario(
       location: `${ctx.baseURL}/completed?x=cs_unpaid&y=cs_unpaid`,
       data: null,
     });
-    const before = await request("list");
-    expect(before.data).toMatchObject([{ id: "lifecycle" }]);
+    const lifecycle = {
+      id: "lifecycle",
+      referenceId,
+      plan: "Standard",
+      status: "active",
+      billingInterval: "month",
+      stripeCustomerId: "cus_fixture",
+      stripeSubscriptionId: "sub_fixture",
+      cancelAtPeriodEnd: false,
+      cancelAt: null,
+      canceledAt: null,
+      limits: { seats: 3 },
+      priceId: "price_monthly",
+    };
+    const before = await request("list", undefined, [lifecycle]);
+    expect(before.status).toBe(200);
     const done = await request(
       "success?checkoutSessionId=cs_fixture&callbackURL=%2Fcompleted%3Fsession%3D%7BCHECKOUT_SESSION_ID%7D",
     );
@@ -90,26 +132,29 @@ compatScenario(
       location: `${ctx.baseURL}/completed?session=cs_fixture`,
     });
 
-    const subscriptions = await request("list");
-    expect(subscriptions).toMatchObject({
-      status: 200,
-      data: [
-        { id: "lifecycle", cancelAtPeriodEnd: false, cancelAt: null, canceledAt: null },
-        {
-          id: "pending",
-          plan: "standard",
-          status: "active",
-          seats: 2.5,
-          stripeSubscriptionId: "sub_checkout",
-          periodStart: "1970-01-01T00:00:00.000Z",
-          periodEnd: "2026-01-01T00:00:00.000Z",
-          trialStart: "2025-01-01T00:00:00.000Z",
-          trialEnd: "2025-02-01T00:00:00.000Z",
-          endedAt: "2023-01-01T00:00:00.000Z",
-          priceId: "price_yearly",
-        },
-      ],
-    });
+    const subscriptions = await request("list", undefined, [
+      lifecycle,
+      {
+        id: "pending",
+        referenceId,
+        plan: "standard",
+        status: "active",
+        seats: 2.5,
+        stripeSubscriptionId: "sub_checkout",
+        billingInterval: "year",
+        periodStart: "1970-01-01T00:00:00.000Z",
+        periodEnd: "2026-01-01T00:00:00.000Z",
+        trialStart: "2025-01-01T00:00:00.000Z",
+        trialEnd: "2025-02-01T00:00:00.000Z",
+        endedAt: "2023-01-01T00:00:00.000Z",
+        cancelAtPeriodEnd: false,
+        cancelAt: null,
+        canceledAt: null,
+        limits: { seats: 3 },
+        priceId: "price_yearly",
+      },
+    ]);
+    expect(subscriptions.status).toBe(200);
     return {
       portal,
       cancel,

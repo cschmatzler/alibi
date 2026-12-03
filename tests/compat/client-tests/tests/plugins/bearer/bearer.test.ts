@@ -3,6 +3,7 @@ import { createAuthClient } from "better-auth/client";
 import { multiSessionClient } from "better-auth/client/plugins";
 import { expect } from "vitest";
 
+import { assertExactJsonResponses } from "../../../support/assurance/exact-json";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 
@@ -26,6 +27,23 @@ function receipt(response: Response) {
     token: response.headers.get("set-auth-token"),
     expose: response.headers.get("access-control-expose-headers"),
   };
+}
+
+async function verifySessionResponse(ctx: ScenarioContext, profile: Profile, signed: string) {
+  const actor = ctx.actor("bearer-session-model", profile);
+  const headers = { authorization: `Bearer ${signed}` };
+  const direct = await actor.fetch(`${ctx.baseURL}/__test/server-api/bearer`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ profile, headers }),
+  });
+  const http = await actor.fetch(`${ctx.baseURL}${authProfilePath(profile)}/get-session`, {
+    headers,
+  });
+  expect(direct.status).toBe(200);
+  expect(http.status).toBe(200);
+  const sessionResult = await assertExactJsonResponses(http, direct);
+  return sessionResult as { user: { id: string }; session: { userId: string } };
 }
 
 for (const profile of ["bearer-default", "bearer-signed", "bearer-composition"] as const) {
@@ -90,6 +108,8 @@ for (const profile of ["bearer-default", "bearer-signed", "bearer-composition"] 
         expect(issued.expose).toBe("X-First, X-Second, set-auth-token");
       }
 
+      const sessionResponse = await verifySessionResponse(ctx, profile, signed);
+      expect(sessionResponse.user.id).toBe(first.data.user.id);
       const ownerState = await ctx.readUserState({ userId: first.data.user.id });
       const foreignState = await ctx.readUserState({ userId: other.data.user.id });
       const results = [];
@@ -327,6 +347,8 @@ for (const profile of ["bearer-renamed-cookie", "bearer-secure-cookie"] as const
       }
       const ownerId = first.data!.user.id;
       const foreignId = other.data!.user.id;
+      const sessionResponse = await verifySessionResponse(ctx, profile, issued!.token!);
+      expect(sessionResponse.user.id).toBe(ownerId);
       expect((await owner.getSession()).data?.user.id).toBe(ownerId);
       expect((await foreign.getSession()).data?.user.id).toBe(foreignId);
       const before = await ctx.readUserState({ userId: ownerId });

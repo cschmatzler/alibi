@@ -251,6 +251,8 @@ impl<S: tracing::Subscriber> Layer<S> for DiagnosticLog {
             || message.0.starts_with("Stripe webhook:")
             || message.0.starts_with("Stripe customer ")
             || message.0.starts_with("Synced organization name to Stripe:")
+            || message.0.starts_with("Failed to sync organization to Stripe:")
+            || message.0.starts_with("Failed to sync seats to Stripe:")
         {
             self.0.lock().unwrap().push(json!({
                 "level": event.metadata().level().as_str().to_ascii_lowercase(),

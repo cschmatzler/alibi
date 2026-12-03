@@ -207,7 +207,8 @@ compatScenario(
 
 compatScenario("CIMD computes freshness from cache directives, age and HTTP dates", async (ctx) => {
   const nonce = ctx.uniqueToken("freshness");
-  const cases: [string, Record<string, string>, (string | null)[]][] = [
+  type FreshnessCase = [string, Record<string, string>, (string | null)[]];
+  const cases: FreshnessCase[] = [
     ["implicit lifetime", {}, [null]],
     ["quoted lifetime", { "cache-control": 'max-age="300"' }, [null]],
     ["extra quotes", { "cache-control": 'max-age=""300""' }, [null, revision]],
@@ -232,6 +233,20 @@ compatScenario("CIMD computes freshness from cache directives, age and HTTP date
     ["age equals lifetime", { age: "300", "cache-control": "max-age=300" }, [null, revision]],
     ["invalid age", { age: "9007199254740992", "cache-control": "max-age=300" }, [null]],
     ["invalid lifetime", { "cache-control": "max-age=9007199254740992" }, [null, revision]],
+    ...[
+      9007199254740971, 9007199254740929, 9007199254740886, 9007199254740843,
+    ].flatMap<FreshnessCase>((seconds) => [
+      [
+        `rounded cache age ${seconds}`,
+        { age: String(seconds - 1), "cache-control": `max-age=${seconds}` },
+        [null, revision],
+      ],
+      [
+        `positive shared lifetime ${seconds}`,
+        { age: String(seconds - 3), "cache-control": `s-maxage=${seconds}, max-age=0` },
+        [null],
+      ],
+    ]),
     [
       "legacy response date",
       { date: "01/02/2024 GMT", "cache-control": "max-age=300" },

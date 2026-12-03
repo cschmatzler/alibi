@@ -836,6 +836,7 @@ pub(crate) async fn router(
                         Some("existing-quantity") => organization::Mode::ExistingQuantity,
                         Some("missing-items") => organization::Mode::MissingItems,
                         Some("deleted-customer") => organization::Mode::DeletedCustomer,
+                        Some("remote-errors") => organization::Mode::RemoteErrors,
                         _ => organization::Mode::Subscription,
                     };
                     organization::probe(organization_config.clone(), memory, mode)

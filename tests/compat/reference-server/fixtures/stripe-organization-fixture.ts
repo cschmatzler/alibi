@@ -31,7 +31,9 @@ export async function stripeOrganizationFixture(
   };
   const calls: string[] = [];
   const nameSyncLogs: { level: string; message: string }[] = [];
-  let quantity = scenario === "existing-quantity" ? 2 : 1;
+  const seatSyncLogs: { level: string; message: string }[] = [];
+  const remoteErrors = scenario === "remote-errors";
+  let quantity = remoteErrors ? 99 : scenario === "existing-quantity" ? 2 : 1;
   let organizationId: string | undefined;
   let customerParameters: Record<string, unknown> | undefined;
   const stripeClient = {
@@ -70,6 +72,7 @@ export async function stripeOrganizationFixture(
           throw new Error("Unexpected organization customer update");
         }
         calls.push("customer:rename");
+        if (remoteErrors) throw new Error("Customer update unavailable");
       },
     },
     subscriptions: {
@@ -94,8 +97,9 @@ export async function stripeOrganizationFixture(
         ) {
           throw new Error("Unexpected subscription seat update");
         }
+        calls.push(`subscription:seats:${item.quantity}`);
+        if (remoteErrors) throw new Error("Seat update unavailable");
         quantity = item.quantity;
-        calls.push(`subscription:seats:${quantity}`);
       },
       list(params: Stripe.SubscriptionListParams) {
         if (params.customer === "cus_org_checkout") {
@@ -147,9 +151,15 @@ export async function stripeOrganizationFixture(
         if (
           typeof message === "string" &&
           (message.startsWith("Stripe customer ") ||
-            message.startsWith("Synced organization name to Stripe:"))
+            message.startsWith("Synced organization name to Stripe:") ||
+            message.startsWith("Failed to sync organization to Stripe:"))
         ) {
           nameSyncLogs.push({ level, message });
+        } else if (
+          typeof message === "string" &&
+          message.startsWith("Failed to sync seats to Stripe:")
+        ) {
+          seatSyncLogs.push({ level, message });
         }
       },
     },
@@ -314,6 +324,7 @@ export async function stripeOrganizationFixture(
   return Response.json({
     name: renamed.name,
     nameSyncLogs,
+    ...(remoteErrors ? { seatSyncLogs } : {}),
     seatsAfterAdd: seatsAfterAdd ?? null,
     seatsAfterRemove: seatsAfterRemove ?? null,
     blocked,

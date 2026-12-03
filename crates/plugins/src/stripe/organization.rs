@@ -21,7 +21,10 @@ pub(crate) async fn organization_renamed<S: AuthSchema>(
         (ctx.extensions.get::<OrganizationBilling>(), organization)
         && let Err(error) = billing.sync_name(ctx, organization).await
     {
-        tracing::error!(%error, "Stripe organization name synchronization failed");
+        tracing::error!(
+            "Failed to sync organization to Stripe: {}",
+            diagnostic_reason(&error)
+        );
     }
 }
 
@@ -42,7 +45,10 @@ pub(crate) async fn organization_members_changed<S: AuthSchema>(
     if let Some(billing) = ctx.extensions.get::<OrganizationBilling>()
         && let Err(error) = billing.sync_seats(ctx, organization_id).await
     {
-        tracing::error!(%error, "Stripe organization seat synchronization failed");
+        tracing::error!(
+            "Failed to sync seats to Stripe: {}",
+            diagnostic_reason(&error)
+        );
     }
 }
 
@@ -85,7 +91,7 @@ impl OrganizationBilling {
             .api
             .request(HttpMethod::Get, &["customers", &id], &[])
             .await
-            .map_err(stripe_request_error)?;
+            .map_err(stripe_sync_request_error)?;
         if customer["deleted"] == true {
             tracing::warn!("Stripe customer {id} was deleted");
             return Ok(());
@@ -97,7 +103,7 @@ impl OrganizationBilling {
                 &json!({"name": organization.name}),
             )
             .await
-            .map_err(stripe_request_error)?;
+            .map_err(stripe_sync_request_error)?;
             let previous_name = customer
                 .get("name")
                 .map_or("undefined", |name| name.as_str().unwrap_or("null"));
@@ -206,7 +212,7 @@ impl OrganizationBilling {
             .api
             .request(HttpMethod::Get, &["subscriptions", id], &[])
             .await
-            .map_err(stripe_request_error)?;
+            .map_err(stripe_sync_request_error)?;
         if !active(&remote) {
             return Ok(());
         }
@@ -233,7 +239,7 @@ impl OrganizationBilling {
         let _ = post(self.api.as_ref(), &["subscriptions", stripe_id], &json!({
             "items": [item],
             "proration_behavior": plan.proration_behavior.as_deref().unwrap_or("create_prorations"),
-        })).await.map_err(stripe_request_error)?;
+        })).await.map_err(stripe_sync_request_error)?;
         store
             .update_subscription(
                 &local.id,
@@ -246,4 +252,15 @@ impl OrganizationBilling {
 fn stripe_request_error(error: StripeApiError) -> AuthError {
     tracing::error!(code = error.code, "Stripe organization request failed");
     AuthError::internal("Stripe organization request failed")
+}
+
+fn stripe_sync_request_error(error: StripeApiError) -> AuthError {
+    AuthError::internal(error.message)
+}
+
+fn diagnostic_reason(error: &AuthError) -> std::borrow::Cow<'_, str> {
+    match error {
+        AuthError::Internal(message) => std::borrow::Cow::Borrowed(message),
+        _ => std::borrow::Cow::Owned(error.to_string()),
+    }
 }

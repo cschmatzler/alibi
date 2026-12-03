@@ -145,7 +145,9 @@ impl GenericOAuthConfig {
             .map(|guid| guid.hyphenated().to_string())
             .filter(|guid| guid.eq_ignore_ascii_case(tenant))
             .ok_or_else(|| {
-                AuthError::config("The Microsoft Entra ID preset requires a concrete tenant GUID")
+                AuthError::config(
+                    "The generic microsoftEntraId helper requires a concrete Microsoft Entra tenant GUID. Use the built-in Microsoft provider for common, organizations, or consumers.",
+                )
             })?;
         let authority = format!("https://login.microsoftonline.com/{guid}");
         let mut config = Self::oidc_preset(

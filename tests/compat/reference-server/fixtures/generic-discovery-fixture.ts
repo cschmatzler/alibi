@@ -287,6 +287,29 @@ export async function genericDiscoveryFixture(base: BetterAuthOptions) {
     async handle(request: Request) {
       const url = new URL(request.url);
       const p = url.pathname;
+      if (p === "/__test/generic-discovery/entra-tenants" && request.method === "POST") {
+        const tenants = (await request.json()) as (string | null)[];
+        return Response.json(
+          tenants.map((tenantId) => {
+            try {
+              const preset = microsoftEntraId({
+                clientId: "entra-client",
+                clientSecret: "entra-fixture-secret",
+                tenantId: tenantId as string,
+              });
+              return {
+                authorizationUrl: preset.authorizationUrl,
+                tokenUrl: preset.tokenUrl,
+                discoveryUrl: preset.discoveryUrl,
+                requireIdTokenVerification: preset.requireIdTokenVerification,
+              };
+            } catch (error) {
+              if (!(error instanceof Error)) throw error;
+              return { error: error.message };
+            }
+          }),
+        );
+      }
       if (p === "/__test/generic-discovery/control" && request.method === "POST") {
         control = await request.json();
         return Response.json({ status: true });

@@ -110,6 +110,80 @@ export const auth = betterAuth({
   }
 }
 
+async function observeProjectDiagnostics(root, project, run, normalize) {
+  const projectManifest = join(project, "package.json");
+  const originalManifest = await readFile(projectManifest, "utf8");
+  await symlink(
+    fileURLToPath(new URL("better-auth", published)),
+    join(project, "node_modules/better-auth"),
+    "dir",
+  );
+  await writeFile(
+    projectManifest,
+    JSON.stringify({
+      type: "module",
+      dependencies: { "better-auth": "^1.0.0", react: "^19.0.0" },
+      devDependencies: { "drizzle-orm": "^0.45.0", pg: "^8.0.0" },
+    }),
+  );
+  await writeFile(
+    join(project, "info-auth.js"),
+    `
+import { betterAuth } from "better-auth";
+export const auth = betterAuth({
+  baseURL: "http://localhost:3000",
+  appName: "Alibi parity fixture",
+  secret: "fixture-signing-secret-that-must-be-redacted",
+  trustedOrigins: ["https://client.example.test"],
+  logger: { disabled: true },
+  plugins: [{ id: "diagnostic-probe", config: {
+    serviceToken: "fixture-service-token-that-must-be-redacted",
+    tokens: ["fixture-token-array-value"],
+    privateKey: { pem: "fixture-key-value", version: 2, encrypted: true },
+    callbackURL: "https://client.example.test/callback",
+  } }],
+});
+`,
+  );
+  const info = async (config) => {
+    const result = normalize(
+      await run(root, ["info", "--cwd=project", "--config", config, "--json"]),
+    );
+    if (result.code !== 0) return { ...result, data: null };
+    const { stdout, ...metadata } = result;
+    const data = JSON.parse(stdout);
+    if (!/^\d+(?:\.\d+)? GB$/.test(data.system.freeMemory)) {
+      throw new Error("Expected available memory in gigabytes");
+    }
+    data.system.freeMemory = "<available memory>";
+    return { ...metadata, data };
+  };
+  const configured = await info("info-auth.js");
+  const missing = await info("missing-auth.js");
+  await writeFile(projectManifest, originalManifest);
+
+  const mcp = async (...flags) => normalize(await run(project, ["mcp", ...flags]));
+  const options = await mcp();
+  const configurations = {};
+  for (const [mode, filename, existing] of [
+    ["--manual", "mcp.json", { existing: { url: "https://example.test/mcp" } }],
+    ["--open-code", "opencode.json", { theme: "system", mcp: { existing: { type: "local" } } }],
+  ]) {
+    const path = join(project, filename);
+    const created = await mcp(mode);
+    const initial = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, JSON.stringify(existing));
+    const merged = await mcp(mode);
+    const afterMerge = JSON.parse(await readFile(path, "utf8"));
+    const invalid = '{"invalid":';
+    await writeFile(path, invalid);
+    const refused = await mcp(mode);
+    const retained = (await readFile(path, "utf8")) === invalid;
+    configurations[filename] = { created, initial, merged, afterMerge, refused, retained };
+  }
+  return { configured, missing, options, configurations };
+}
+
 export async function observeProjectCommands(run) {
   const root = await mkdtemp(join(tmpdir(), "alibi-cli-project-"));
   const project = join(root, "project");
@@ -199,7 +273,8 @@ export const auth = betterAuth({
     const admin = await observeAdmin(project, database, async (args) =>
       normalize(await run(project, args)),
     );
-    return { version, help, generation, migration, repeated, tables, admin };
+    const diagnostics = await observeProjectDiagnostics(root, project, run, normalize);
+    return { version, help, generation, migration, repeated, tables, admin, diagnostics };
   } finally {
     await rm(root, { force: true, recursive: true });
   }

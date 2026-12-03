@@ -18,6 +18,23 @@ compatScenario(
       migration: Command;
       repeated: Command;
       tables: string[];
+
+      diagnostics: {
+        configured: { code: number; stderr: string; data: { betterAuth: unknown } };
+        missing: { code: number; stderr: string; data: { betterAuth: unknown } };
+        options: Command;
+        configurations: Record<
+          string,
+          {
+            created: Command;
+            initial: unknown;
+            merged: Command;
+            afterMerge: unknown;
+            refused: Command;
+            retained: boolean;
+          }
+        >;
+      };
       admin: {
         missingPlugin: Command;
         migration: Command;
@@ -114,6 +131,74 @@ compatScenario(
         accountLinked: true,
       },
     ]);
+    const info = output.diagnostics.configured;
+    expect(info).toMatchObject({
+      code: 0,
+      data: {
+        frameworks: [{ name: "react", version: "^19.0.0" }],
+        databases: [
+          { name: "pg", version: "^8.0.0" },
+          { name: "drizzle", version: "^0.45.0" },
+        ],
+        betterAuth: {
+          version: UPSTREAM_VERSION,
+          config: {
+            baseURL: "http://localhost:3000",
+            appName: "Alibi parity fixture",
+            secret: "[REDACTED]",
+            trustedOrigins: ["https://client.example.test"],
+            plugins: [
+              {
+                name: "diagnostic-probe",
+                config: {
+                  serviceToken: "[REDACTED]",
+                  tokens: "[REDACTED]",
+                  privateKey: { pem: "[REDACTED]", version: 2, encrypted: true },
+                  callbackURL: "https://client.example.test/callback",
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(output.diagnostics.missing).toMatchObject({
+      code: 0,
+      data: { betterAuth: { version: UPSTREAM_VERSION, config: null, error: expect.any(String) } },
+    });
+    expect(output.diagnostics.options.code).toBe(0);
+    expect(output.diagnostics.options.stderr).toBe("");
+    expect(output.diagnostics.options.stdout).toContain("--manual");
+    expect(output.diagnostics.options.stdout).toContain("--open-code");
+    const endpoint = "https://mcp.better-auth.com/mcp";
+    const manual = output.diagnostics.configurations["mcp.json"]!;
+    expect(manual.initial).toEqual({ "better-auth": { url: endpoint } });
+    expect(manual.afterMerge).toEqual({
+      existing: { url: "https://example.test/mcp" },
+      "better-auth": { url: endpoint },
+    });
+    const openCode = output.diagnostics.configurations["opencode.json"]!;
+    const openCodeMcp = { "better-auth": { type: "remote", url: endpoint, enabled: true } };
+    expect(openCode.initial).toEqual({
+      $schema: "https://opencode.ai/config.json",
+      mcp: openCodeMcp,
+    });
+    expect(openCode.afterMerge).toEqual({
+      $schema: "https://opencode.ai/config.json",
+      theme: "system",
+      mcp: { existing: { type: "local" }, ...openCodeMcp },
+    });
+    for (const config of [manual, openCode]) {
+      expect(config.created.code).toBe(0);
+      expect(config.merged.code).toBe(0);
+      expect(config.refused.code).toBe(1);
+      expect([config.created.stderr, config.merged.stderr, config.refused.stderr]).toEqual([
+        "",
+        "",
+        "",
+      ]);
+      expect(config.retained).toBe(true);
+    }
     return output;
   },
   [],

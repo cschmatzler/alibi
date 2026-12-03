@@ -130,46 +130,53 @@ impl CacheHeaders {
         if directives.contains_key("no-cache") {
             return Some(Duration::ZERO);
         }
-        let age = self.value("age").and_then(seconds).unwrap_or_default();
+        let age = self
+            .value("age")
+            .and_then(cache_seconds_millis)
+            .unwrap_or_default();
         let now = now.timestamp_millis();
         let response_date = self.value("date").and_then(parse_date_millis);
-        let apparent_age = response_date.map_or(Duration::ZERO, |date| elapsed_ms(now, date));
+        let apparent_age = response_date.map_or(0.0, |date| elapsed_ms(now, date));
         let current_age = age.max(apparent_age);
         let key = if directives.contains_key("s-maxage") {
             "s-maxage"
         } else {
             "max-age"
         };
-        let lifetime = if let Some(value) = directives.get(key) {
+        let lifetime_ms = if let Some(value) = directives.get(key) {
             if duplicates.contains(key) {
-                Duration::ZERO
+                0.0
             } else {
-                seconds(value)
-                    .unwrap_or_default()
-                    .saturating_sub(current_age)
+                cache_seconds_millis(value).map_or(0.0, |lifetime| lifetime - current_age)
             }
         } else if let Some(expires) = self.value("expires").and_then(parse_date_millis) {
-            elapsed_ms(expires, response_date.unwrap_or(now)).saturating_sub(current_age)
+            elapsed_ms(expires, response_date.unwrap_or(now)) - current_age
         } else {
-            cap
+            return Some(cap);
         };
-        Some(cap.min(lifetime))
+        // Upstream rounds each operand to a JavaScript number before subtracting ages.
+        Some(cap.min(Duration::from_secs_f64(lifetime_ms.max(0.0) / 1000.0)))
     }
 }
 
-fn elapsed_ms(later: i64, earlier: i64) -> Duration {
-    Duration::from_millis(u64::try_from(later - earlier).unwrap_or_default())
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "JavaScript dates are milliseconds represented as binary64"
+)]
+fn elapsed_ms(later: i64, earlier: i64) -> f64 {
+    (later as f64 - earlier as f64).max(0.0)
 }
 
-fn seconds(value: &str) -> Option<Duration> {
+fn cache_seconds_millis(value: &str) -> Option<f64> {
     if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     value
-        .parse::<u64>()
+        .parse::<f64>()
         .ok()
-        .filter(|seconds| *seconds <= 9_007_199_254_740_991)
-        .map(Duration::from_secs)
+        .filter(|seconds| *seconds <= 9_007_199_254_740_991.0)
+        .map(|seconds| seconds * 1000.0)
 }
 
 fn declared_body_too_large(headers: &reqwest::header::HeaderMap) -> bool {

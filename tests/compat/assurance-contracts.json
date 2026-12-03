@@ -672,6 +672,19 @@
       ]
     },
     {
+      "id": "generic-oauth-entra-tenant-authority",
+      "claim": "The Microsoft Entra preset accepts only a concrete tenant GUID, lowercases it for all generated endpoints, and explains how to configure a multi-tenant authority.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/plugins/generic-oauth/providers/microsoft-entra-id.ts", "kind": "option", "name": "MicrosoftEntraIdOptions.tenantId" },
+        { "source": "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.d.mts", "kind": "option", "name": "MicrosoftEntraIdOptions.tenantId" }
+      ],
+      "scenarios": ["Microsoft Entra preset canonicalizes tenant GUIDs and rejects non-tenant authorities"],
+      "mutations": [
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:1020:1056",
+        "npm:better-auth/dist/plugins/generic-oauth/providers/microsoft-entra-id.mjs#negate-condition:1101:1181"
+      ]
+    },
+    {
       "id": "generic-oauth-entra-userinfo",
       "claim": "The Microsoft Entra ID preset keeps the verified token object ID as account identity, accepts UserInfo only for its matching subject, retains the token profile without an access token or usable UserInfo, and rejects invalid object IDs before looking up UserInfo.",
       "upstream": [
@@ -3731,6 +3744,18 @@
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:69866:69888",
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:70013:70054",
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:72426:72460"
+      ]
+    },
+    {
+      "id": "stripe-organization-sync-errors",
+      "claim": "Remote customer and seat update failures log the corresponding Stripe diagnostic. The organization rename and membership changes still succeed, while the local Stripe subscription keeps its previous seat count.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/index.ts", "kind": "export", "name": "stripe" }
+      ],
+      "scenarios": ["Stripe logs failed organization and seat synchronization and retains local writes"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#omit-effect:70065:70154",
+        "npm:@better-auth/stripe/dist/index.mjs#omit-effect:72643:72788"
       ]
     },
     {

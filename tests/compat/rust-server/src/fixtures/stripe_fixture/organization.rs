@@ -21,6 +21,7 @@ struct RemoteState {
     quantity: u32,
     missing_items: bool,
     deleted_customer: bool,
+    remote_errors: bool,
     calls: Vec<String>,
     organization_id: Option<String>,
     customer_parameters: Option<Value>,
@@ -117,6 +118,13 @@ impl StripeApi for OrganizationStripe {
             (HttpMethod::Post, ["customers", "cus_org"])
                 if parameter("name") == Some("Renamed") =>
             {
+                if state.remote_errors {
+                    state.calls.push("customer:rename".into());
+                    return Err(StripeApiError {
+                        code: None,
+                        message: "Customer update unavailable".into(),
+                    });
+                }
                 ("customer:rename".into(), json!({}))
             }
             (HttpMethod::Get, ["subscriptions", "sub_org"]) if state.missing_items => (
@@ -142,8 +150,16 @@ impl StripeApi for OrganizationStripe {
                 let quantity = parameter("items[0][quantity]")
                     .and_then(|quantity| quantity.parse().ok())
                     .ok_or_else(unexpected)?;
+                let call = format!("subscription:seats:{quantity}");
+                if state.remote_errors {
+                    state.calls.push(call);
+                    return Err(StripeApiError {
+                        code: None,
+                        message: "Seat update unavailable".into(),
+                    });
+                }
                 state.quantity = quantity;
-                (format!("subscription:seats:{quantity}"), json!({}))
+                (call, json!({}))
             }
             (HttpMethod::Get, ["subscriptions"])
                 if parameter("customer") == Some("cus_org")
@@ -251,6 +267,7 @@ pub(super) enum Mode {
     ExistingQuantity,
     MissingItems,
     DeletedCustomer,
+    RemoteErrors,
 }
 
 pub(super) async fn probe(config: AuthConfig, memory: bool, mode: Mode) -> AuthResult<Json<Value>> {
@@ -281,9 +298,14 @@ async fn probe_store<S: AuthSchema>(
     mode: Mode,
 ) -> AuthResult<Json<Value>> {
     let remote = OrganizationStripe(Arc::new(Mutex::new(RemoteState {
-        quantity: if mode == Mode::ExistingQuantity { 2 } else { 1 },
+        quantity: match mode {
+            Mode::ExistingQuantity => 2,
+            Mode::RemoteErrors => 99,
+            _ => 1,
+        },
         missing_items: mode == Mode::MissingItems,
         deleted_customer: mode == Mode::DeletedCustomer,
+        remote_errors: mode == Mode::RemoteErrors,
         calls: Vec::new(),
         organization_id: None,
         customer_parameters: None,
@@ -377,12 +399,15 @@ async fn probe_store<S: AuthSchema>(
     )
     .with_subscriber(subscriber)
     .await?;
+    let seat_logs = DiagnosticLog::default();
+    let seat_subscriber = tracing::Dispatch::new(tracing_subscriber::registry().with(seat_logs.clone()));
     let added = Box::pin(auth.dispatch_endpoint(
         OrganizationPlugin::add_member_endpoint(&serde_json::from_value(json!({
             "userId": target_id, "organizationId": organization_id, "role": "member",
         }))?)?,
         alibi::endpoint::EndpointOptions::default(),
     ))
+    .with_subscriber(seat_subscriber.clone())
     .await
     .map_err(|failure| failure.error)?
     .into_response()?;
@@ -408,6 +433,7 @@ async fn probe_store<S: AuthSchema>(
         &cookie,
         200,
     )
+    .with_subscriber(seat_subscriber)
     .await?;
     let seats_after_remove = seats().await?;
     let (_, blocked) = post(
@@ -435,6 +461,9 @@ async fn probe_store<S: AuthSchema>(
         "organizationStillExists": retained,
         "calls": state.calls,
     });
+    if mode == Mode::RemoteErrors {
+        observation["seatSyncLogs"] = json!(seat_logs.entries());
+    }
     if mode == Mode::Organization {
         observation["subscriptionRoutesPresent"] = json!(
             auth.routes()
