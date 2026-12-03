@@ -239,6 +239,38 @@
       ]
     },
     {
+      "id": "oauth-provider-discovery-wrappers",
+      "claim": "Both discovery wrappers take their effective base URL from the physical request. They preserve application headers and custom cache policy, and set the JSON content type.",
+      "upstream": [
+        { "source": "git:packages/oauth-provider/src/metadata.ts", "kind": "export", "name": "metadataResponse" },
+        { "source": "git:packages/oauth-provider/src/metadata.ts", "kind": "export", "name": "oauthProviderAuthServerMetadata" },
+        { "source": "git:packages/oauth-provider/src/metadata.ts", "kind": "export", "name": "oauthProviderOpenIdConfigMetadata" },
+        { "source": "npm:@better-auth/oauth-provider/dist/index.mjs", "kind": "export", "name": "metadataResponse" },
+        { "source": "npm:@better-auth/oauth-provider/dist/index.mjs", "kind": "export", "name": "oauthProviderAuthServerMetadata" },
+        { "source": "npm:@better-auth/oauth-provider/dist/index.mjs", "kind": "export", "name": "oauthProviderOpenIdConfigMetadata" }
+      ],
+      "scenarios": [
+        "dynamic baseURL metadata wrappers > oauthProviderAuthServerMetadata resolves baseURL from the incoming request",
+        "dynamic baseURL metadata wrappers > oauthProviderOpenIdConfigMetadata resolves baseURL from the incoming request",
+        "Discovery wrappers preserve custom cache headers and use the incoming authority"
+      ],
+      "mutations": ["npm:@better-auth/oauth-provider/dist/authorize-BNRNu0Vn.mjs#negate-condition:148919:148948"]
+    },
+    {
+      "id": "oauth-provider-advertised-auth-methods",
+      "claim": "An advertised authentication method list must be nonempty and unique at startup. Discovery preserves the configured order and rejects unsupported methods after extension configuration is available.",
+      "upstream": [
+        { "source": "git:packages/oauth-provider/src/extensions.ts", "kind": "export", "name": "validateAdvertisedAuthMethodsShape" },
+        { "source": "git:packages/oauth-provider/src/extensions.ts", "kind": "export", "name": "assertAdvertisedAuthMethodsSupported" }
+      ],
+      "scenarios": ["OAuth Provider validates advertised metadata and pairwise secrets at the same phase"],
+      "mutations": [
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:5374:5394",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:5564:5580",
+        "npm:@better-auth/oauth-provider/dist/resource-challenge-C6hgNsuG.mjs#negate-condition:6220:6242"
+      ]
+    },
+    {
       "id": "sso-oidc-discovery-responses",
       "claim": "OIDC discovery distinguishes HTTP timeouts, missing documents, unexpected status, redirects, empty responses, invalid JSON, missing fields and issuer mismatches. Rejected discovery leaves no stored provider.",
       "upstream": [

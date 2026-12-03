@@ -158,6 +158,10 @@ impl<S: AuthSchema> AuthPlugin<S> for JwtPlugin {
     }
 
     async fn on_init(&self, ctx: &mut AuthInitContext<S>) -> AuthResult<()> {
+        use super::oauth_provider::ValidateOAuthJwtIssuer;
+        if ctx.extensions.get::<ValidateOAuthJwtIssuer>().is_some() {
+            ValidateOAuthJwtIssuer::check(&ctx.config, self.config.claims.issuer.as_deref())?;
+        }
         ctx.extensions.insert(self.clone());
         ctx.extensions.insert(JwtDiscoveryOptions {
             issuer: self.config.claims.issuer.clone(),

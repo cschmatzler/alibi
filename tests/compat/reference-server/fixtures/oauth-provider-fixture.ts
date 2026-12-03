@@ -8,6 +8,9 @@ export function oauthProviderDiscovery(baseURL: string) {
       "oauth",
       "disabled",
       "configured",
+      "oauth-registration",
+      "trailing",
+      "root-issuer",
       "registry",
       "registry-oauth",
       "registry-empty",
@@ -21,6 +24,7 @@ export function oauthProviderDiscovery(baseURL: string) {
           betterAuth({
             secret: "local-oauth-provider-reference-secret-with-32-chars",
             baseURL,
+            ...(mode === "trailing" ? { advanced: { skipTrailingSlashes: true } } : {}),
             plugins: [
               jwt(
                 mode === "configured"
@@ -32,7 +36,11 @@ export function oauthProviderDiscovery(baseURL: string) {
                         keyPairConfig: { alg: "EdDSA" },
                       },
                     }
-                  : {},
+                  : mode === "root-issuer"
+                    ? { jwt: { issuer: baseURL } }
+                    : mode === "disabled"
+                      ? { jwt: { issuer: "https://unused.fixture.test/tenant" } }
+                      : {},
               ),
               oauthProvider({
                 ...(mode.startsWith("extensions")
@@ -105,6 +113,9 @@ export function oauthProviderDiscovery(baseURL: string) {
                 loginPage: "/login",
                 consentPage: "/consent",
                 ...(mode === "oauth" ? { scopes: ["read"] } : {}),
+                ...(mode === "oauth-registration"
+                  ? { scopes: ["create:test"], allowDynamicClientRegistration: true }
+                  : {}),
                 ...(mode === "disabled" ? { disableJwtPlugin: true } : {}),
                 ...(mode === "configured"
                   ? {
@@ -121,8 +132,11 @@ export function oauthProviderDiscovery(baseURL: string) {
         ] as const,
     ),
   );
-  return async (mode: string, operation = "getOAuthServerConfig") =>
-    operation === "getOpenIdConfig"
-      ? instances.get(mode)!.api.getOpenIdConfig({ asResponse: true })
-      : instances.get(mode)!.api.getOAuthServerConfig({ asResponse: true });
+  return {
+    endpoint: async (mode: string, operation: string) =>
+      operation === "getOpenIdConfig"
+        ? instances.get(mode)!.api.getOpenIdConfig({ asResponse: true })
+        : instances.get(mode)!.api.getOAuthServerConfig({ asResponse: true }),
+    handle: (mode: string, request: Request) => instances.get(mode)!.handler(request),
+  };
 }

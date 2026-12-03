@@ -104,6 +104,7 @@ import { oauthAuthorizationUrls } from "./fixtures/oauth-authorization-urls";
 import { oauthRequestValues } from "./fixtures/oauth-request-values";
 import { secretRotation } from "./fixtures/secret-rotation";
 import { oauthPopupFixture } from "./fixtures/oauth-popup-fixture";
+import { oauthProviderDiscoveryControl } from "./fixtures/oauth-provider-discovery-control";
 import { oauthProviderDiscovery } from "./fixtures/oauth-provider-fixture";
 import { oauthProxyFixture } from "./fixtures/oauth-proxy-fixture";
 import { createOneTapProfiles, googleOneTapJwks, oneTapState } from "./fixtures/one-tap-fixture";
@@ -3293,6 +3294,7 @@ async function oneTimeTokenControl(request: Request, url: URL): Promise<Response
 
 const openApiInstances = openApiProfiles(PORT, database);
 const oauthProviderMetadata = oauthProviderDiscovery(`http://localhost:${PORT}`);
+const oauthDiscoveryControl = oauthProviderDiscoveryControl(`http://localhost:${PORT}`);
 const mcpResource = "https://mcp.fixture.test/mcp/";
 const createMcpAuth = () =>
   betterAuth({
@@ -4284,11 +4286,21 @@ const server = await serveFixture({
       if (url.pathname === "/__test/server-api/sso" && request.method === "POST") {
         return ssoControl(request);
       }
+      if (url.pathname === "/__test/server-api/oauth-provider-discovery" && request.method === "POST") {
+        return oauthDiscoveryControl(request);
+      }
       if (url.pathname === "/__test/server-api/oauth-provider-metadata") {
-        return oauthProviderMetadata(
+        return oauthProviderMetadata.endpoint(
           url.searchParams.get("mode") ?? "default",
           url.searchParams.get("operation") ?? "getOAuthServerConfig",
         );
+      }
+      const metadataMode = request.headers.get("x-test-oauth-discovery-mode");
+      if (
+        metadataMode &&
+        /\/\.well-known\/(oauth-authorization-server|openid-configuration)(\/|$)/.test(url.pathname)
+      ) {
+        return oauthProviderMetadata.handle(metadataMode, request);
       }
       for (const [name, instance] of openApiInstances) {
         if (url.pathname === `/__test/profiles/${name}/api/auth/__test/server-api/schema`) {

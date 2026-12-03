@@ -273,12 +273,14 @@ impl alibi::plugins::OAuthClientDiscovery for MetadataDiscovery {
 
 #[path="../../../../fixtures/oauth/extension-metadata.rs"]
 mod extension_metadata;
+#[path = "oauth_provider_discovery_control.rs"]
+mod discovery_control;
 pub(crate) async fn router(
     config: &AuthConfig,
     database: DatabaseConnection,
 ) -> AuthResult<Router> {
     let mut instances = HashMap::new();
-    for mode in ["default", "oauth", "disabled", "configured", "registry", "registry-oauth", "registry-empty","extensions","extensions-oauth","extensions-mutation"] {
+    for mode in ["default", "oauth", "disabled", "configured", "registry", "registry-oauth", "registry-empty","extensions","extensions-oauth","extensions-mutation", "oauth-registration", "trailing", "root-issuer"] {
         let mut provider = OAuthProviderConfig::default();
         if mode.starts_with("registry") {
             provider.client_discoveries=["metadata-first","metadata-second"].into_iter().map(|id|Arc::new(MetadataDiscovery{id,empty:mode=="registry-empty"}) as Arc<dyn alibi::plugins::OAuthClientDiscovery>).collect();
@@ -292,6 +294,7 @@ pub(crate) async fn router(
         }
         if mode == "disabled" {
             provider.disable_jwt_plugin = true;
+            jwt.claims.issuer = Some("https://unused.fixture.test/tenant".into());
         }
         if mode == "configured" {
             provider.advertised_scopes = Some(vec!["read".into()]);
@@ -302,6 +305,15 @@ pub(crate) async fn router(
             jwt.jwks_path = "/keys".into();
             jwt.remote_url = Some("https://keys.fixture.test/jwks".into());
         }
+        if mode == "oauth-registration" {
+            provider.scopes = vec!["create:test".into()];
+            provider.allow_dynamic_client_registration = true;
+        }
+        if mode == "root-issuer" {
+            jwt.claims.issuer = Some(config.base_url.clone());
+        }
+        let mut config = config.clone();
+        config.advanced.skip_trailing_slashes = mode == "trailing";
         let auth = Arc::new(
             AuthBuilder::<TestSchema>::new(config.clone())
                 .store(crate::backend::store::<TestSchema>(
@@ -315,6 +327,8 @@ pub(crate) async fn router(
         );
         instances.insert(mode.to_owned(), auth);
     }
+    let public_routes = public_metadata_routes(&instances)
+        .merge(discovery_control::router(config, database.clone()).await?);
     let registry_state=Arc::new(RegistryState::default());
     let client_privileges = Arc::new(client_privileges::ClientPrivileges::default());
     let remote_state=Arc::new(RemoteResource{mode:std::sync::Mutex::new("valid".into()),uri:std::sync::Mutex::new("https://client.fixture.test/jwks".into()),document:std::sync::Mutex::new(remote_document("RSA","RS256","first")),fetches:std::sync::Mutex::default()});
@@ -566,7 +580,7 @@ pub(crate) async fn router(
     >::new()));
     let seed_identifiers=Arc::new(resource_identifiers::Identifiers::default());
     let registration_resource_client_ids=Arc::new(OperatorClientIds{calls:std::sync::atomic::AtomicUsize::new(0),empty:false});
-    Ok(Router::new().nest("/__test/profiles/oauth-response-fields/api/auth",response_fields_routes).route("/__test/server-api/oauth-provider-clients",axum::routing::post(move |axum::Json(input):axum::Json<serde_json::Value>| {
+    Ok(public_routes.nest("/__test/profiles/oauth-response-fields/api/auth",response_fields_routes).route("/__test/server-api/oauth-provider-clients",axum::routing::post(move |axum::Json(input):axum::Json<serde_json::Value>| {
         let logout_database=logout_database.clone();
         let logout_context=logout_context.clone();
         let seeded_auth=seeded_auth.clone();
@@ -1198,6 +1212,53 @@ pub(crate) async fn router(
             }
         }),
     ))
+}
+
+fn public_metadata_routes(instances: &HashMap<String, Arc<alibi::Alibi<TestSchema>>>) -> Router {
+    use axum::{extract::{MatchedPath, Request}, http::StatusCode, routing::any};
+    use tower::ServiceExt as _;
+
+    let services = Arc::new(
+        instances
+            .iter()
+            .map(|(mode, auth)| {
+                let router = auth.clone().axum_router().with_state::<()>(auth.clone());
+                let service = Router::new()
+                    .nest_service("/api/auth", router.clone())
+                    .fallback_service(router);
+                (mode.clone(), service)
+            })
+            .collect::<HashMap<String, Router>>(),
+    );
+    let forward = any(move |mut request: Request| {
+        let service = request
+            .headers()
+            .get("x-test-oauth-discovery-mode")
+            .and_then(|mode| mode.to_str().ok())
+            .and_then(|mode| services.get(mode))
+            .cloned();
+        // The forwarded router matches its own paths using the original URI.
+        _ = request.extensions_mut().remove::<MatchedPath>();
+        async move {
+            match service {
+                Some(service) => service.oneshot(request).await.expect("auth router is infallible"),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    });
+    [
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/oauth-authorization-server/{*issuer}",
+        "/.well-known/openid-configuration",
+        "/api/auth/.well-known/oauth-authorization-server",
+        "/api/auth/.well-known/oauth-authorization-server/",
+        "/api/auth/.well-known/openid-configuration",
+        "/api/auth/.well-known/openid-configuration/",
+        "/tenant/.well-known/oauth-authorization-server",
+        "/tenant/.well-known/openid-configuration",
+    ]
+    .into_iter()
+    .fold(Router::new(), |router, path| router.route(path, forward.clone()))
 }
 
 struct DpopReservationCapture<'a>{delegate:&'a dyn alibi::plugins::oauth2::DpopReplayReservations,observed:std::sync::Mutex<Option<alibi::plugins::oauth2::DpopVerificationReservation>>}

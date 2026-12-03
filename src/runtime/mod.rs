@@ -2,6 +2,7 @@ use body::parse_dispatch_body;
 mod body;
 mod builder;
 mod builtin;
+mod discovery;
 mod endpoint;
 mod endpoint_hooks;
 mod endpoint_registry;

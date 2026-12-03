@@ -36,6 +36,21 @@ fn router(auth: Arc<Alibi<AppAuthSchema>>) -> Router {
 - Nest it at `AuthConfig::base_path` (`/api/auth` by default). Auth dispatch itself owns method matching, disabled paths and trailing-slash policy, so the nested router answers `405`/`404` exactly like the reference server rather than Axum's own defaults.
 - The extractors need `Arc<Alibi<S>>` in the router state.
 
+### OAuth Provider discovery
+
+When using `OAuthProviderPlugin`, forward the RFC 8414 discovery URL to the auth router. With the default `/api/auth` issuer path, add this route to the application router alongside the auth mount.
+
+```rust,ignore
+.route_service(
+    "/.well-known/oauth-authorization-server/api/auth",
+    auth.clone().axum_router().with_state::<()>(auth.clone()),
+)
+```
+
+The auth mount already serves `/api/auth/.well-known/oauth-authorization-server` and, with the `openid` scope, `/api/auth/.well-known/openid-configuration`. If you override the JWT issuer, forward the discovery URLs for that issuer's path to the auth router.
+
+For application-owned discovery routes with custom response headers, use `Alibi::oauth_provider_auth_server_metadata` or `Alibi::oauth_provider_open_id_config_metadata`. Pass the incoming `AuthRequest` so a dynamic base URL resolves from that request.
+
 ## Resolve sessions with `SessionLayer`
 
 `SessionLayer` runs get-session for each request, as Better Auth's `getSessionFromCtx` does for its own endpoints: it reads and validates the cookie cache, renews an aging session (`update_age`/`expires_in`), clears the cookies of an ended one, and appends the resulting `Set-Cookie` headers to your handler's response. Handlers read the session with `ResolvedSession`:

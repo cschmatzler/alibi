@@ -1,7 +1,10 @@
 //! OAuth provider configuration, RFC 9728 discovery, and MCP request admission.
 mod handler;
 mod token;
-use super::{OAuthProviderConfig, OAuthProviderPlugin, endpoint_url, normalize_issuer};
+use super::{
+    METADATA_CACHE_CONTROL, OAuthProviderConfig, OAuthProviderPlugin, endpoint_url,
+    normalize_issuer,
+};
 use alibi_core::{
     AuthContext, AuthError, AuthRequest, AuthResponse, AuthResult, AuthSchema, HttpMethod,
 };
@@ -14,7 +17,6 @@ pub use token::{
 };
 
 const DISCOVERY_PATH: &str = "/.well-known/oauth-protected-resource";
-const CACHE_CONTROL: &str = "public, max-age=15, stale-while-revalidate=15, stale-if-error=86400";
 
 #[derive(Clone, Debug)]
 pub(super) struct McpResource {
@@ -118,7 +120,7 @@ impl OAuthProviderPlugin {
         let headers = |response: AuthResponse| {
             response
                 .with_header("Content-Type", "application/json")
-                .with_header("Cache-Control", CACHE_CONTROL)
+                .with_header("Cache-Control", METADATA_CACHE_CONTROL)
         };
         if *request.method() == HttpMethod::Head {
             return Ok(Some(headers(AuthResponse::new(200))));

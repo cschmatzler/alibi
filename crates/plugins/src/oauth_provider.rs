@@ -85,7 +85,7 @@ use alibi_core::endpoint::{
 };
 use alibi_core::{
     AuthContext, AuthError, AuthPlugin, AuthRequest, AuthResponse, AuthResult, AuthRoute,
-    AuthSchema, HttpMethod,
+    AuthSchema, Headers, HttpMethod,
 };
 pub use assertion::consume_client_assertion;
 use async_trait::async_trait;
@@ -276,8 +276,8 @@ pub struct OAuthProviderConfig {
     pub client_registration_require_pkce: Option<bool>,
     /// Let confidential `private_key_jwt` clients replace their own inline
     /// `jwks` at `/oauth2/client/rotate-keys`, authenticated by a client
-    /// assertion signed with a current key. Refused with serial ids, which
-    /// cannot keep the single-use assertion marker.
+    /// assertion signed with a current key. Requires a persistent adapter
+    /// and derived IDs for the single-use assertion marker.
     pub allow_client_key_rotation: bool,
     /// `application_type` for dynamic registrations that omit it. A sent value
     /// is never overridden; managed clients and metadata documents are unaffected.
@@ -416,6 +416,65 @@ impl OAuthProviderPlugin {
     pub fn get_open_id_config_endpoint() -> ServerEndpoint<Value> {
         ServerEndpoint::new("oauth-provider", "getOpenIdConfig")
     }
+
+    fn issuer_metadata_request<S: AuthSchema>(
+        &self,
+        req: &AuthRequest,
+        ctx: &AuthContext<S>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        const OAUTH_METADATA_PATH: &str = "/.well-known/oauth-authorization-server";
+        const OIDC_METADATA_PATH: &str = "/.well-known/openid-configuration";
+
+        // The transport URL keeps the full path when a host nests its auth router.
+        let path = req.url().map_or_else(|| req.path(), url::Url::path);
+        let path = if ctx.config.advanced.skip_trailing_slashes {
+            path.trim_end_matches('/')
+        } else {
+            path
+        };
+        let inserted = path.strip_prefix(OAUTH_METADATA_PATH);
+        let appended = path.strip_suffix(OAUTH_METADATA_PATH).or_else(|| {
+            path.strip_suffix(OIDC_METADATA_PATH)
+                .filter(|_| self.supports_openid())
+        });
+        if inserted.is_none() && appended.is_none() {
+            return Ok(None);
+        }
+
+        let jwt_issuer = (!self.config.disable_jwt_plugin)
+            .then(|| ctx.extensions.get::<super::jwt::JwtDiscoveryOptions>())
+            .flatten()
+            .and_then(|jwt| {
+                jwt.issuer
+                    .as_deref()
+                    .and_then(|issuer| url::Url::parse(issuer).ok())
+            });
+        let Some(issuer) = jwt_issuer.or_else(|| url::Url::parse(&endpoint_url(ctx, "")).ok())
+        else {
+            return Ok(None);
+        };
+        let issuer_path = issuer.path().strip_suffix('/').unwrap_or(issuer.path());
+        if inserted != Some(issuer_path) && appended != Some(issuer_path) {
+            return Ok(None);
+        }
+
+        if !matches!(req.method(), HttpMethod::Get | HttpMethod::Head) {
+            return Ok(Some(
+                AuthResponse::new(405).with_header("Allow", "GET, HEAD"),
+            ));
+        }
+        let metadata = alibi_core::utils::json::JsValue::from(self.metadata(ctx)?);
+        let mut response = metadata_response(&metadata, Headers::new())?;
+        if *req.method() == HttpMethod::Head {
+            response.body.clear();
+        }
+        Ok(Some(response))
+    }
+
+    fn supports_openid(&self) -> bool {
+        self.config.scopes.iter().any(|scope| scope == "openid")
+    }
+
     fn metadata<S: AuthSchema>(&self, ctx: &AuthContext<S>) -> AuthResult<Value> {
         let jwt = if self.config.disable_jwt_plugin {
             None
@@ -434,6 +493,7 @@ impl OAuthProviderPlugin {
         let issuer = normalize_issuer(issuer);
         let grants = self.supported_grant_types();
         let endpoint_auth = self.supported_auth_methods(false);
+        self.validate_advertised_auth_methods(&endpoint_auth)?;
         let mut token_auth = endpoint_auth.clone();
         if self.config.allow_unauthenticated_client_registration
             || !self.config.client_discoveries.is_empty()
@@ -475,7 +535,7 @@ impl OAuthProviderPlugin {
                 json!(format!("{base}/oauth2/register")),
             );
         }
-        if self.config.scopes.iter().any(|scope| scope == "openid") {
+        if self.supports_openid() {
             _ = output.insert("claims_supported".into(), json!(self.supported_claims()));
             _ = output.insert("claims_parameter_supported".into(), json!(true));
             _ = output.insert(
@@ -522,6 +582,45 @@ impl OAuthProviderPlugin {
         self.apply_metadata_extensions(ctx, Value::Object(contributed))
     }
 }
+
+const METADATA_CACHE_CONTROL: &str =
+    "public, max-age=15, stale-while-revalidate=15, stale-if-error=86400";
+
+/// Serialize an OAuth discovery document with the default cache policy.
+/// A supplied `Cache-Control` value takes precedence.
+///
+/// # Errors
+/// Returns a serialization error when the document cannot be encoded as JSON.
+pub fn metadata_response(
+    document: &alibi_core::utils::json::JsValue,
+    mut headers: Headers,
+) -> AuthResult<AuthResponse> {
+    if !headers.contains_key("Cache-Control") {
+        _ = headers.insert("Cache-Control", METADATA_CACHE_CONTROL);
+    }
+    _ = headers.insert("Content-Type", "application/json");
+    let mut response = AuthResponse::json_value(200, document)?;
+    response.headers = headers;
+    Ok(response)
+}
+
+/// The JWT plugin can initialize after the OAuth provider.
+#[derive(Clone, Copy)]
+pub(super) struct ValidateOAuthJwtIssuer;
+
+impl ValidateOAuthJwtIssuer {
+    pub(super) fn check(config: &alibi_core::AuthConfig, issuer: Option<&str>) -> AuthResult<()> {
+        let issuer = match issuer {
+            Some(issuer) => issuer,
+            None if config.dynamic_base_url.is_some() => return Ok(()),
+            None => &config.base_url,
+        };
+        url::Url::parse(issuer)
+            .map(|_| ())
+            .map_err(|_| AuthError::config("Invalid URL"))
+    }
+}
+
 /// `Object.prototype` member names that a JS claim merge must never assign.
 pub(super) fn is_reserved_property(key: &str) -> bool {
     matches!(
@@ -590,6 +689,9 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         req: &AuthRequest,
         ctx: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
+        if let Some(response) = self.issuer_metadata_request(req, ctx)? {
+            return Ok(Some(response));
+        }
         self.mcp_resource_metadata(req, ctx)
     }
 
@@ -1070,9 +1172,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         if call.operation_id() == "createOAuthClient" {
             return Box::pin(self.create_client(call.body_as()?, call, ctx)).await;
         }
-        if call.operation_id() == "getOpenIdConfig"
-            && !self.config.scopes.iter().any(|scope| scope == "openid")
-        {
+        if call.operation_id() == "getOpenIdConfig" && !self.supports_openid() {
             return Ok(EndpointResponse::error(AuthError::Api {
                 status: 404,
                 code: None,
@@ -1369,9 +1469,6 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
     }
     async fn on_init(&self, ctx: &mut alibi_core::AuthInitContext<S>) -> AuthResult<()> {
         self.validate_extensions()?;
-        if self.config.require_openid && !self.config.scopes.iter().any(|scope| scope == "openid") {
-            return Err(AuthError::config("requireOpenId requires openid in scopes"));
-        }
         for scope in self
             .config
             .client_registration_allowed_scopes
@@ -1390,19 +1487,15 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 )));
             }
         }
-        if self
-            .config
-            .advertised_scopes
-            .as_ref()
-            .is_some_and(|scopes| {
-                scopes
-                    .iter()
-                    .any(|scope| !self.config.scopes.contains(scope))
-            })
-        {
-            return Err(AuthError::config(
-                "advertisedMetadata.scopes_supported contains an unsupported scope",
-            ));
+        for scope in self.config.advertised_scopes.iter().flatten() {
+            if !self.config.scopes.contains(scope) {
+                return Err(AuthError::config(format!(
+                    "advertisedMetadata.scopes_supported {scope} not found in scopes"
+                )));
+            }
+        }
+        if self.config.require_openid && !self.supports_openid() {
+            return Err(AuthError::config("requireOpenId requires openid in scopes"));
         }
         let configured_resources = self
             .config
@@ -1432,11 +1525,12 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 }
             }
         }
+        self.validate_advertised_auth_methods_shape()?;
         if self
             .config
             .pairwise_secret
             .as_ref()
-            .is_some_and(|secret| !secret.is_empty() && secret.len() < 32)
+            .is_some_and(|secret| !secret.is_empty() && secret.encode_utf16().count() < 32)
         {
             return Err(AuthError::config(
                 "pairwiseSecret must be at least 32 characters long for adequate HMAC-SHA256 security",
@@ -1481,17 +1575,38 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 )));
             }
         }
-        // A replayed rotation assertion would hand over a client's keys, so
-        // rotation needs single-use assertion markers, which serial ids lose.
-        if self.config.allow_client_key_rotation && ctx.config.advanced.database.serial_ids() {
+        if ctx.config.session.secondary_storage.is_some() && !ctx.config.session.store_in_database {
             return Err(AuthError::config(
-                "`allowClientKeyRotation` requires single-use client assertions, which `advanced.database.generateId: \"serial\"` does not enforce",
+                "OAuth Provider requires `session.storeSessionInDatabase: true` when using secondaryStorage",
             ));
+        }
+        if self.config.allow_client_key_rotation {
+            let gap = if ctx.database.schema_adapter_id() == "memory" {
+                Some("the memory adapter")
+            } else if ctx.config.advanced.database.serial_ids() {
+                Some("`advanced.database.generateId: \"serial\"`")
+            } else {
+                None
+            };
+            if let Some(gap) = gap {
+                return Err(AuthError::config(format!(
+                    "`allowClientKeyRotation` requires single-use client assertions, which {gap} does not enforce"
+                )));
+            }
         }
         // A failed startup seed must not reject initialization; the first
         // resource lookup retries it.
         if let Err(error) = self.seed_resources(ctx.database.as_ref()).await {
             resource_seed::log_startup_seed_failure(&error);
+        }
+        if !self.config.disable_jwt_plugin {
+            if !ctx.has_plugin("jwt") {
+                return Err(AuthError::config("jwt_config"));
+            }
+            if let Some(jwt) = ctx.extensions.get::<super::jwt::JwtDiscoveryOptions>() {
+                ValidateOAuthJwtIssuer::check(&ctx.config, jwt.issuer.as_deref())?;
+            }
+            ctx.extensions.insert(ValidateOAuthJwtIssuer);
         }
         ctx.extensions.insert(resource_seed::SeedState::default());
         ctx.extensions.insert(discovery::TrustedClients {

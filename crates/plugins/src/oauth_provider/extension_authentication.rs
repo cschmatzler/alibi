@@ -1,6 +1,6 @@
 use super::{OAuthProviderConfig, OAuthProviderPlugin};
-use alibi_core::CallbackContext;
 use alibi_core::endpoint::EndpointError;
+use alibi_core::{AuthError, AuthResult, CallbackContext};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
@@ -34,7 +34,48 @@ pub trait OAuthClientAuthenticationStrategy: Send + Sync + std::fmt::Debug {
     ) -> Result<OAuthVerifiedClientAssertion, EndpointError>;
 }
 
+const ADVERTISED_AUTH_METHODS: &str = "advertisedMetadata.token_endpoint_auth_methods_supported";
+
 impl OAuthProviderPlugin {
+    pub(super) fn validate_advertised_auth_methods_shape(&self) -> AuthResult<()> {
+        let Some(methods) = &self.config.advertised_token_endpoint_auth_methods else {
+            return Ok(());
+        };
+        if methods.is_empty() {
+            return Err(AuthError::config(format!(
+                "{ADVERTISED_AUTH_METHODS} cannot be empty. Omit it to use the derived list."
+            )));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for method in methods {
+            if !seen.insert(method) {
+                return Err(AuthError::config(format!(
+                    "{ADVERTISED_AUTH_METHODS} lists {method} more than once"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_advertised_auth_methods(
+        &self,
+        confidential: &[String],
+    ) -> AuthResult<()> {
+        for method in self
+            .config
+            .advertised_token_endpoint_auth_methods
+            .iter()
+            .flatten()
+        {
+            if method != "none" && !confidential.contains(method) {
+                return Err(AuthError::config(format!(
+                    "{ADVERTISED_AUTH_METHODS} {method} is not a supported token endpoint auth method"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn supported_auth_methods(&self, include_none: bool) -> Vec<String> {
         super::unique(
             include_none

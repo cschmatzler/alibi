@@ -15,7 +15,14 @@ use axum::Json;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 use tracing::instrument::WithSubscriber;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::{Layer as _, filter::filter_fn, layer::SubscriberExt};
+
+fn stripe_diagnostics(log: &DiagnosticLog) -> tracing::Dispatch {
+    let events = filter_fn(|metadata| {
+        metadata.is_event() && metadata.target().starts_with("alibi_plugins::stripe")
+    });
+    tracing::Dispatch::new(tracing_subscriber::registry().with(log.clone().with_filter(events)))
+}
 
 struct RemoteState {
     quantity: u32,
@@ -389,7 +396,7 @@ async fn probe_store<S: AuthSchema>(
         Some(subscription)
     };
     let logger = DiagnosticLog::default();
-    let subscriber = tracing_subscriber::registry().with(logger.clone());
+    let subscriber = stripe_diagnostics(&logger);
     let (_, renamed) = post(
         &auth,
         "organization/update",
@@ -400,7 +407,7 @@ async fn probe_store<S: AuthSchema>(
     .with_subscriber(subscriber)
     .await?;
     let seat_logs = DiagnosticLog::default();
-    let seat_subscriber = tracing::Dispatch::new(tracing_subscriber::registry().with(seat_logs.clone()));
+    let seat_subscriber = stripe_diagnostics(&seat_logs);
     let added = Box::pin(auth.dispatch_endpoint(
         OrganizationPlugin::add_member_endpoint(&serde_json::from_value(json!({
             "userId": target_id, "organizationId": organization_id, "role": "member",
