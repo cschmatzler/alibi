@@ -101,15 +101,31 @@ function publicApiKey(row: Data) {
     updatedAt: date(row.updatedAt),
   };
 }
-function exactPublicBody(expected: Parameters<typeof assertExactJsonModelPayload>[2]) {
+function exactPublicBody(
+  expected: Parameters<typeof assertExactJsonModelPayload>[2],
+  status = 200,
+) {
   return {
     hookOptions: { cloneResponse: false },
     async onResponse({ response }: { response: Response }) {
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(status);
       assertExactJsonModelPayload(response, await response.clone().json(), expected);
     },
   };
 }
+const keyNotFoundResponse = exactPublicBody(
+  { code: "KEY_NOT_FOUND", message: "API Key not found" },
+  404,
+);
+const nonMemberResponse = exactPublicBody(
+  {
+    code: "USER_NOT_MEMBER_OF_ORGANIZATION",
+    message: "You are not a member of the organization that owns this API key.",
+  },
+  403,
+);
+const deleteSuccessResponse = exactPublicBody({ success: true });
+
 function exactListBody(
   rows: Data[],
   { total = rows.length, limit, offset }: { total?: number; limit?: number; offset?: number } = {},
@@ -384,10 +400,17 @@ for (const profile of profiles) {
       if (s.store === "custom") expect(entries(initial, "secondary")).toEqual([]);
       const foreignState = await ctx.readUserState({ userId: s.foreignId });
       const denied = [
-        await s.foreign.apiKey.get({ query: { id: key.id } }),
-        await s.foreign.apiKey.update({ keyId: key.id, name: "stolen" }),
-        await s.foreign.apiKey.delete({ keyId: key.id }),
-        await s.owner.apiKey.get({ query: { id: key.id, configId: "other" } }),
+        await s.foreign.apiKey.get({ query: { id: key.id }, fetchOptions: keyNotFoundResponse }),
+        await s.foreign.apiKey.update({
+          keyId: key.id,
+          name: "stolen",
+          fetchOptions: keyNotFoundResponse,
+        }),
+        await s.foreign.apiKey.delete({ keyId: key.id, fetchOptions: keyNotFoundResponse }),
+        await s.owner.apiKey.get({
+          query: { id: key.id, configId: "other" },
+          fetchOptions: keyNotFoundResponse,
+        }),
       ];
       const deniedVerification = [
         await s.verify(key.key, { configId: "other" }),
@@ -449,6 +472,7 @@ for (const profile of profiles) {
         const deleted = await s.owner.apiKey.delete({
           keyId: deletedKey.id,
           configId: deletedKey.configId!,
+          fetchOptions: deleteSuccessResponse,
         });
         expect(deleted.error).toBeNull();
         expect(deleted.data).toEqual({ success: true });
@@ -484,6 +508,7 @@ for (const profile of profiles) {
         }
         const missingAfterDeletion = await s.owner.apiKey.get({
           query: { id: deletedKey.id, configId: deletedKey.configId! },
+          fetchOptions: keyNotFoundResponse,
         });
         expect(missingAfterDeletion.error?.code).toBe("KEY_NOT_FOUND");
         expect(await snapshot(ctx)).toEqual(afterDeletion);
@@ -528,7 +553,10 @@ for (const profile of profiles) {
         expect(list.data!.total).toBe(1);
         observations.push({ list: ctx.snapshot(list), state: await snapshot(ctx) });
       } else {
-        const missing = await s.owner.apiKey.get({ query: { id: key.id } });
+        const missing = await s.owner.apiKey.get({
+          query: { id: key.id },
+          fetchOptions: keyNotFoundResponse,
+        });
         expect(missing.error).not.toBeNull();
         expect((await snapshot(ctx)).database).toEqual([]);
         observations.push({ missing: ctx.snapshot(missing), state: await snapshot(ctx) });
@@ -1208,6 +1236,7 @@ for (const profile of profiles) {
         name: "organization-key",
         configId: "organization",
         organizationId: organization.data!.id,
+        fetchOptions: exactCreatedKey(ctx, s.store, 1),
       });
       expect(created.error).toBeNull();
       const key = created.data!;
@@ -1215,29 +1244,46 @@ for (const profile of profiles) {
       indexes(before, s.store, key, s.fallback);
       const user = await ctx.readUserState({ userId: s.foreignId });
       const rejected = [
-        await s.foreign.apiKey.get({ query: { id: key.id, configId: "organization" } }),
+        await s.foreign.apiKey.get({
+          query: { id: key.id, configId: "organization" },
+          fetchOptions: nonMemberResponse,
+        }),
         await s.foreign.apiKey.update({
           keyId: key.id,
           configId: "organization",
           name: "stolen-org-key",
+          fetchOptions: nonMemberResponse,
         }),
-        await s.foreign.apiKey.delete({ keyId: key.id, configId: "organization" }),
+        await s.foreign.apiKey.delete({
+          keyId: key.id,
+          configId: "organization",
+          fetchOptions: nonMemberResponse,
+        }),
         await s.foreign.apiKey.create({
           name: "foreign-org-key",
           configId: "organization",
           organizationId: organization.data!.id,
+          fetchOptions: nonMemberResponse,
         }),
         await s.foreign.apiKey.list({
           query: { configId: "organization", organizationId: organization.data!.id },
+          fetchOptions: nonMemberResponse,
         }),
-        await s.owner.apiKey.get({ query: { id: key.id, configId: "default" } }),
+        await s.owner.apiKey.get({
+          query: { id: key.id, configId: "default" },
+          fetchOptions: keyNotFoundResponse,
+        }),
       ];
       expect(rejected.every((value) => value.error !== null)).toBe(true);
       expect(await snapshot(ctx)).toEqual(before);
       expect(await ctx.readUserState({ userId: s.foreignId })).toEqual(user);
-      const userList = await s.owner.apiKey.list({ query: { configId: "default" } });
+      const userList = await s.owner.apiKey.list({
+        query: { configId: "default" },
+        fetchOptions: exactListBody([]),
+      });
       const orgList = await s.owner.apiKey.list({
         query: { configId: "organization", organizationId: organization.data!.id },
+        fetchOptions: exactListBody(cachedRows(before, s.store, [key.id])),
       });
       expect(userList.data!.apiKeys).toEqual([]);
       expect(orgList.data!.apiKeys.map((row) => row.id)).toEqual([key.id]);

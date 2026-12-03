@@ -144,7 +144,8 @@ function exactSignup(
   email: string,
   policy: Parameters<typeof sessionModel>[2],
   profile?: string,
-  responseType: "signup" | "magic-link" = "signup",
+  responseType: "signup" | "magic-link" | "sign-in" = "signup",
+  previousSessionTokens: readonly string[] = [],
 ) {
   return {
     hookOptions: { cloneResponse: false },
@@ -155,6 +156,9 @@ function exactSignup(
       const readback = await fetch(url);
       expect(readback.status).toBe(200);
       const stored = stateSchema.parse(await readback.json());
+      stored.sessions = stored.sessions.filter(
+        (row) => !previousSessionTokens.includes(String(row.token)),
+      );
       const users = stored.users.filter((row) => row.email === email);
       expect(users, "committed signup row for the submitted email").toHaveLength(1);
       const { user, session } = sessionModel(stored, z.string().parse(users[0]!.id), policy);
@@ -162,6 +166,7 @@ function exactSignup(
         token: session.token,
         user,
         ...(responseType === "magic-link" && { session }),
+        ...(responseType === "sign-in" && { redirect: false }),
       });
     },
   };
@@ -424,7 +429,33 @@ compatScenario(
       },
     });
 
-    const listed = await owner.client.listAccounts();
+    const listed = await owner.client.listAccounts({
+      fetchOptions: {
+        hookOptions: { cloneResponse: false },
+        async onResponse({ response }) {
+          expect(response.status).toBe(200);
+          const accounts = updatedState.accounts.filter((row) => row.userId === user.id);
+          expect(accounts).toHaveLength(1);
+          const account = z
+            .object({
+              id: z.string(),
+              userId: z.string(),
+              accountId: z.string(),
+              providerId: z.string(),
+              createdAt: publicTimestamp,
+              updatedAt: publicTimestamp,
+            })
+            .parse(accounts[0]);
+          assertExactJsonModelPayload(response, await response.clone().json(), [
+            {
+              ...account,
+              label: { stored: nullableString.parse(accounts[0]!.label) },
+              scopes: [],
+            },
+          ]);
+        },
+      },
+    });
     expect(listed.error).toBeNull();
 
     const listedAccounts = z
@@ -902,10 +933,12 @@ compatScenario(
   "additional cached output keeps raw creation and completed callbacks distinct from authenticated filtered cache and physical read snapshots",
   async (ctx) => {
     const foreign = ctx.actor("cached-foreign", "additional-cached-fields");
+    const foreignEmail = ctx.uniqueEmail("cached-foreign");
     const foreignSignup = await foreign.client.signUp.email({
-      email: ctx.uniqueEmail("cached-foreign"),
+      email: foreignEmail,
       name: "Cached foreign",
       password: "Password123!",
+      fetchOptions: exactSignup(ctx, foreignEmail, "transformed", "cached"),
     });
     expect(foreignSignup.error).toBeNull();
 
@@ -915,14 +948,18 @@ compatScenario(
     expect(before.status).toBe(200);
 
     const owner = ctx.actor("cached-owner", "additional-cached-fields");
+    const ownerEmail = ctx.uniqueEmail("cached-owner");
+    const ownerSignupOptions = exactSignup(ctx, ownerEmail, "transformed", "cached");
     let issuedCookies: string[] = [];
     const signup = await owner.client.signUp.email({
-      email: ctx.uniqueEmail("cached-owner"),
+      email: ownerEmail,
       name: "Cached owner",
       password: "Password123!",
       fetchOptions: {
-        onResponse({ response }) {
+        ...ownerSignupOptions,
+        async onResponse({ response }) {
           issuedCookies = response.headers.getSetCookie();
+          await ownerSignupOptions.onResponse({ response });
         },
       },
     });
@@ -1064,6 +1101,16 @@ compatScenario(
       currentPassword: "wrong-password-184",
       newPassword: "Replacement184!",
       revokeOtherSessions: true,
+      fetchOptions: {
+        hookOptions: { cloneResponse: false },
+        async onResponse({ response }) {
+          expect(response.status).toBe(400);
+          assertExactJsonModelPayload(response, await response.clone().json(), {
+            code: "INVALID_PASSWORD",
+            message: "Invalid password",
+          });
+        },
+      },
     });
     expect(rejected.error).toMatchObject({ status: 400, code: "INVALID_PASSWORD" });
 
@@ -1080,6 +1127,7 @@ compatScenario(
       currentPassword: "Password123!",
       newPassword: "Replacement184!",
       revokeOtherSessions: true,
+      fetchOptions: exactSignup(ctx, ownerEmail, "transformed", "cached"),
     });
     expect(replacement.error).toBeNull();
 
@@ -1161,6 +1209,9 @@ compatScenario(
     const signIn = await signedIn.client.signIn.email({
       email: z.string().parse(signup.data?.user.email),
       password: "Replacement184!",
+      fetchOptions: exactSignup(ctx, ownerEmail, "transformed", "cached", "sign-in", [
+        replacementData.token,
+      ]),
     });
     expect(signIn.error).toBeNull();
     expect(signIn.data?.user).toMatchObject({ id: userId, label: { stored: "user-initial" } });
