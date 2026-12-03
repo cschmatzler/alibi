@@ -452,6 +452,7 @@ export function compatScenario(
     readonly anonymousCancellationClock?: true;
     readonly scimUserPatchClock?: true;
     readonly verificationDefaultClock?: true;
+    readonly pinnedOrganizationLifecycleClock?: true;
     readonly sessionCookieSecret?: string;
     /** External service required by this scenario; register an explicit skip when absent. */
     readonly requiresEnvironment?: string;

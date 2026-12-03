@@ -317,6 +317,7 @@ export function createTracingFetch(
         (request.method === "GET" &&
           [
             "/__test/anonymous/state",
+            "/__test/verification-email",
             "/__test/organization-member-addition/state",
             "/__test/social-provider/state",
             "/__test/user-validation/state",
@@ -331,13 +332,15 @@ export function createTracingFetch(
                 ? "jwt-keyring"
                 : url.pathname === "/__test/anonymous/state"
                   ? "anonymous"
-                  : url.pathname.includes("organization-member-addition")
-                    ? "member-addition"
-                    : url.pathname.includes("managed-secrets")
-                      ? "managed-secrets"
-                      : url.pathname.includes("user-validation")
-                        ? "user-validation"
-                        : "social-provider",
+                  : url.pathname === "/__test/verification-email"
+                    ? "verification-email"
+                    : url.pathname.includes("organization-member-addition")
+                      ? "member-addition"
+                      : url.pathname.includes("managed-secrets")
+                        ? "managed-secrets"
+                        : url.pathname.includes("user-validation")
+                          ? "user-validation"
+                          : "social-provider",
             body,
             digest: createHash("sha256").update(JSON.stringify(body)).digest("hex"),
           };
@@ -450,6 +453,12 @@ export function createTracingFetch(
               }
             : {}),
           ...(url.pathname === "/__test/server-api/bearer" ||
+          (actor === "pinned-organization" &&
+            [
+              "/api/auth/send-verification-email",
+              "/api/auth/organization/create",
+              "/api/auth/organization/set-active",
+            ].includes(url.pathname)) ||
           url.pathname === "/__test/verification-state" ||
           url.pathname === "/__test/social-provider/profile" ||
           /\/(?:email-otp\/send-verification-otp|sign-in\/(?:magic-link|social)|one-time-token\/generate)$/.test(

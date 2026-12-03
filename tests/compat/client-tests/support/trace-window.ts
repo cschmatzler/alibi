@@ -34,6 +34,7 @@ export type RequestWindow = {
   controlObservation?: {
     kind:
       | "anonymous"
+      | "verification-email"
       | "member-addition"
       | "social-provider"
       | "user-validation"
