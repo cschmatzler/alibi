@@ -785,17 +785,29 @@ compatScenario(
         window.reactClient.twoFactor.enable({ password: "password123" }),
       );
       expect(enabled.error).toBeNull();
+      const enrollment = z
+        .strictObject({
+          method: z.literal("totp"),
+          totpURI: z.string(),
+          backupCodes: z.array(z.string().regex(/^[A-Za-z0-9]{5}-[A-Za-z0-9]{5}$/)).length(10),
+        })
+        .safeParse(enabled.data);
+      expect(enrollment.success, "TOTP enrollment and backup-code format").toBe(true);
+      const { totpURI } = enrollment.data!;
+      const secret = URL.parse(totpURI)?.searchParams.get("secret") ?? "";
+      expect(/^[A-Z2-7]{51}[AQ]$/.test(secret), "canonical 32-byte TOTP secret").toBe(true);
+      const issuer = "Better Auth";
+      const params = new URLSearchParams({ secret, issuer, digits: "6", period: "30" });
+      const expectedURI = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(email)}?${params}`;
+      expect(totpURI === expectedURI, "TOTP enrollment URI").toBe(true);
       await settledSession(page, {
         userId: owner.data!.user.id,
         twoFactorEnabled: false,
         readsAfter: beforeEnableReads,
       });
-      if (!enabled.data || !("totpURI" in enabled.data)) {
-        throw new Error("Expected real TOTP enrollment");
-      }
       const verified = await page.evaluate(
         (code) => window.reactClient.twoFactor.verifyTotp({ code }),
-        await generateCurrentTotp(enabled.data.totpURI),
+        await generateCurrentTotp(totpURI),
       );
       expect(verified.error).toBeNull();
       const enrolled = await settledSession(page, {
@@ -828,7 +840,7 @@ compatScenario(
       expect(afterPending.sessions).toEqual(beforePending.sessions);
       const authenticated = await page.evaluate(
         (code) => window.reactClient.twoFactor.verifyTotp({ code }),
-        await generateCurrentTotp(enabled.data.totpURI),
+        await generateCurrentTotp(totpURI),
       );
       expect(authenticated.error).toBeNull();
       const afterProof = await settledSession(page, {
