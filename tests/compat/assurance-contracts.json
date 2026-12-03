@@ -220,6 +220,49 @@
       ]
     },
     {
+      "id": "sso-oidc-callback-state",
+      "claim": "OIDC callback state checks retain the stored proof on a correlation or decoding failure, preserve an explicit error destination, and use the configured error page by default. A correlated expired payload is consumed and returns state_mismatch.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/oauth2/state.ts", "kind": "export", "name": "parseState" },
+        { "source": "git:packages/better-auth/src/state.ts", "kind": "export", "name": "parseGenericState" }
+      ],
+      "scenarios": [
+        "SSO default callback preserves state on pre-admission failures",
+        "SSO shared callback preserves state on pre-admission failures"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/oauth2/state.mjs#negate-condition:2592:2612",
+        "npm:better-auth/dist/state.mjs#negate-condition:5060:5127",
+        "npm:better-auth/dist/state.mjs#negate-condition:5949:5982"
+      ]
+    },
+    {
+      "id": "sso-oidc-user-mapping",
+      "claim": "OIDC profile mapping passes application-selected extra claims to the user resolver along with the standard mapped fields. Missing claims are omitted and standard profile fields and provider subject keep their declared sources.",
+      "upstream": [
+        { "id": "git:packages/sso/src/types.ts#export:326:525:OIDCMapping" }
+      ],
+      "scenarios": ["SSO oidc user resolution continue preserves transaction and account ownership"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:168770:168815"
+      ]
+    },
+    {
+      "id": "api-key-node-reference-lock",
+      "claim": "Two secondary API key mutations for one reference publish ordered list changes, a different reference can publish while the first is held, and a failed holder releases its turn.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/adapter.ts#export:8974:9813:withRefListLock" },
+        { "id": "git:packages/api-key/src/adapter.test.ts#upstream-test:289:966:withRefListLock > serializes concurrent tasks for the same refKey on Node" },
+        { "id": "git:packages/api-key/src/adapter.test.ts#upstream-test:970:1428:withRefListLock > allows tasks for different refKeys to proceed independently on Node" },
+        { "id": "git:packages/api-key/src/adapter.test.ts#upstream-test:1432:1812:withRefListLock > continues executing subsequent tasks even if previous task failed on Node" }
+      ],
+      "scenarios": [
+        "API key secondary reference locks serialize each owner independently",
+        "API key secondary reference lock releases after a failed writer"
+      ],
+      "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:9144:9161"]
+    },
+    {
       "id": "sso-saml-error-query-replacement",
       "claim": "SAML ACS signature errors replace duplicate error parameters and reserialize retained parameters. Relative destinations used by request correlation errors preserve query text and append a URI-component-encoded error. Success returns the configured destination directly.",
       "upstream": [

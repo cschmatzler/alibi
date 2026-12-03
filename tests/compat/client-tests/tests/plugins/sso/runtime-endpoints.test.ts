@@ -57,8 +57,7 @@ compatScenario(
       expect(await response.json()).toBe(true);
       return config;
     };
-    const signIn = () =>
-      control({ action: "sign-in", body: { providerId, callbackURL: `${ctx.baseURL}/complete` } });
+    const signIn = () => control({ action: "sign-in", body: { providerId } });
     const count = async () => {
       const response = await control({ action: "auth-state-count" });
       expect(response.status).toBe(200);

@@ -60,63 +60,77 @@ impl SsoPlugin {
             return redirect_error(&default_error, "state_not_found", None);
         };
         let cookie = get_cookie(request, &state_cookie_name(&ctx.config));
-        let payload: Option<OAuthStatePayload> = match ctx.config.account.store_state_strategy {
+        let error_target = |payload: &OAuthStatePayload| {
+            payload
+                .error_url
+                .as_deref()
+                .filter(|url| !url.is_empty())
+                .unwrap_or(&default_error)
+                .to_owned()
+        };
+        let matching_state = |payload: &OAuthStatePayload| {
+            payload
+                .additional_data
+                .get("oauthState")
+                .and_then(Value::as_str)
+                == Some(state)
+        };
+        let payload = match ctx.config.account.store_state_strategy {
             OAuthStateStrategy::Database => {
                 let identifier = state_verification_identifier(state);
-                let proof = ctx.verifications().find(&identifier).await?;
-                let payload = proof
-                    .as_ref()
-                    .and_then(|proof| proof.value().ok())
-                    .and_then(|value| serde_json::from_str::<OAuthStatePayload>(value).ok());
-                if let Some(payload) = payload.as_ref()
-                    && !ctx.config.account.skip_state_cookie_check
-                    && cookie
-                        .as_deref()
-                        .and_then(|cookie| verify_cookie_value(cookie, ctx.config.current_secret()))
-                        .as_deref()
-                        != Some(state)
+                let Some(proof) = ctx.verifications().find(&identifier).await? else {
+                    return redirect_error(&default_error, "state_mismatch", None);
+                };
+                let Some(payload) = proof
+                    .value()
+                    .ok()
+                    .and_then(|value| serde_json::from_str::<OAuthStatePayload>(value).ok())
+                else {
+                    return redirect_error(&default_error, "internal_server_error", None);
+                };
+                if !matching_state(&payload)
+                    || (!ctx.config.account.skip_state_cookie_check
+                        && cookie
+                            .as_deref()
+                            .and_then(|cookie| {
+                                verify_cookie_value(cookie, ctx.config.current_secret())
+                            })
+                            .as_deref()
+                            != Some(state))
                 {
-                    return redirect_error(
-                        payload.error_url.as_deref().unwrap_or(&default_error),
-                        "state_mismatch",
-                        None,
-                    );
+                    return redirect_error(&error_target(&payload), "state_mismatch", None);
                 }
-                if payload.is_some() && ctx.verifications().consume(&identifier).await?.is_none() {
-                    None
-                } else {
-                    payload
+                if ctx.verifications().consume(&identifier).await?.is_none() {
+                    return redirect_error(&default_error, "state_mismatch", None);
                 }
+                payload
             }
-            OAuthStateStrategy::Cookie => cookie.as_deref().and_then(|cookie| {
-                crate::oauth::state::decode_cookie_state_value(&ctx.config, cookie).ok()
-            }),
-            OAuthStateStrategy::Automatic => None,
-        };
-        let Some(payload) = payload else {
-            return redirect_error(&default_error, "state_mismatch", None);
+            OAuthStateStrategy::Cookie => {
+                let Some(token) = cookie.as_deref() else {
+                    return redirect_error(&default_error, "state_mismatch", None);
+                };
+                let Ok(payload) =
+                    crate::oauth::state::decode_cookie_state_value(&ctx.config, token)
+                else {
+                    return redirect_error(&default_error, "state_invalid", None);
+                };
+                if !matching_state(&payload) {
+                    return redirect_error(&error_target(&payload), "state_mismatch", None);
+                }
+                payload
+            }
+            OAuthStateStrategy::Automatic => {
+                return redirect_error(&default_error, "state_mismatch", None);
+            }
         };
         let clear = create_clear_cookie(&state_cookie_name(&ctx.config), &ctx.config)?;
-        let target = payload
-            .error_url
-            .as_deref()
-            .filter(|url| !url.is_empty())
-            .unwrap_or(&payload.callback_url);
-        let fail =
-            |error: &str, description: Option<&str>| -> AuthResult<EndpointResponse> {
-                Ok(redirect_error(target, error, description)?
-                    .with_header("Set-Cookie", clear.clone()))
-            };
-        if payload
-            .additional_data
-            .get("oauthState")
-            .and_then(Value::as_str)
-            != Some(state)
-        {
-            return fail("state_mismatch", None);
-        }
+        let target = error_target(&payload);
+        let fail = |error: &str, description: Option<&str>| -> AuthResult<EndpointResponse> {
+            Ok(redirect_error(&target, error, description)?
+                .with_header("Set-Cookie", clear.clone()))
+        };
         if payload.expires_at < chrono::Utc::now().timestamp_millis() {
-            return fail("state_expired", None);
+            return fail("state_mismatch", None);
         }
         // Shared callbacks derive the provider only from protected state.
         let provider_id = match provider_id {
@@ -352,9 +366,9 @@ impl SsoPlugin {
             } else {
                 verified.ok_or_else(|| api(400, "user_info_endpoint_not_found"))?
             };
+            let mapping = config.get("mapping");
             let field = |name: &str, default: &str| {
-                config
-                    .get("mapping")
+                mapping
                     .and_then(|mapping| mapping.get(name))
                     .and_then(Value::as_str)
                     .filter(|field| !field.is_empty())
@@ -365,10 +379,31 @@ impl SsoPlugin {
                 profile
                     .get(field(name, default))
                     .and_then(Value::as_str)
-                    .map(str::to_owned)
+                    .filter(|value| !value.is_empty())
             };
+            let additional_fields = mapping
+                .and_then(|mapping| mapping.get("extraFields"))
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, claim)| {
+                    if matches!(
+                        name.as_str(),
+                        "id" | "email" | "emailVerified" | "name" | "image"
+                    ) {
+                        return None;
+                    }
+                    let value = profile.get(claim.as_str()?)?;
+                    Some((
+                        name.as_str().into(),
+                        alibi_core::utils::json::JsValue::from(value.clone()),
+                    ))
+                })
+                .collect();
             let user = OAuthUserInfo {
-                id: text("id", "sub")
+                id: profile
+                    .get("sub")
+                    .and_then(Value::as_str)
                     .filter(|value| !value.is_empty())
                     .ok_or_else(|| api(400, "missing_user_info"))?
                     .into(),
@@ -390,7 +425,7 @@ impl SsoPlugin {
                     && super::provider_email_verified(
                         profile.get(field("emailVerified", "email_verified")),
                     ),
-                additional_fields: alibi_core::utils::json::JsObject::new(),
+                additional_fields,
             };
             let tokens = OAuthTokenSet {
                 id_token: raw

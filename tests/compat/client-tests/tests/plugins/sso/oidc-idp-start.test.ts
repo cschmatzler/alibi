@@ -3,35 +3,17 @@ import { createHash } from "node:crypto";
 import { expect } from "vitest";
 
 import { compatScenario } from "../../../support/scenario";
-import { createTracingFetch, type TraceEntry } from "../../../support/trace";
 
 compatScenario(
   "SSO restarts opt-in IdP callbacks with new provider-bound authorization",
   async (ctx) => {
-    const control = async (
-      input: Record<string, unknown>,
-      mode = "configured",
-      peerOrigin?: string,
-    ) => {
-      const traces: TraceEntry[] = [];
-      const actor = peerOrigin
-        ? createTracingFetch(ctx.baseURL, "idp-restart", traces)
-        : ctx.actor().fetch;
-      const response = await actor(`${ctx.baseURL}/__test/server-api/sso`, {
+    const control = (input: Record<string, unknown>, mode = "configured") =>
+      ctx.actor().fetch(`${ctx.baseURL}/__test/server-api/sso`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ mode, ...input }),
         redirect: "manual",
       });
-      for (const trace of traces) {
-        const location = trace.responseHeaders.location;
-        if (location && peerOrigin && new URL(location, ctx.baseURL).origin === peerOrigin) {
-          trace.responseHeaders.location = `https://idp.fixture.invalid${location.slice(peerOrigin.length)}`;
-        }
-      }
-      ctx.recordTransport(traces);
-      return response;
-    };
     const cookies = (response: Response) =>
       response.headers
         .getSetCookie()
@@ -107,11 +89,7 @@ compatScenario(
     ] as const) {
       const email = ctx.uniqueEmail(`idp-start-${mode}`);
       await control({ action: "idp", email }, mode);
-      const response = await control(
-        { action: "callback", params: { providerId }, query: { code: unsolicited } },
-        mode,
-        base,
-      );
+      const response = await callback(providerId, { code: unsolicited }, mode);
       expect(response.status).toBe(302);
       const url = new URL(response.headers.get("location")!);
       expect(`${url.origin}${url.pathname}`).toBe(`${base}/authorize`);

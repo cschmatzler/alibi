@@ -201,6 +201,16 @@ pub(crate) async fn router(config:&AuthConfig,database:DatabaseConnection)->Auth
  let row=auth.store().get_latest_verification_by_identifier(input["identifier"].as_str().unwrap()).await.unwrap();
  return Json(row.map(|row|serde_json::json!({"id":row.id(),"identifier":row.identifier(),"value":row.value(),"expiresAt":row.expires_at()}))).into_response();
  }
+ if input["action"] == "set-proof-value" {
+     let row = auth.store().update_verification_by_identifier(
+         input["identifier"].as_str().unwrap(),
+         alibi::UpdateVerification {
+             value: input["value"].as_str().map(str::to_owned),
+             ..Default::default()
+         },
+     ).await.unwrap();
+     return Json(row.is_some()).into_response();
+ }
  if input["action"]=="expire-proof" {
  auth.store().update_verification_by_identifier(input["identifier"].as_str().unwrap(),alibi::UpdateVerification{expires_at:Some(chrono::Utc::now()-chrono::Duration::seconds(1)),..Default::default()}).await.unwrap();
  return Json(serde_json::json!({"expired":true})).into_response();

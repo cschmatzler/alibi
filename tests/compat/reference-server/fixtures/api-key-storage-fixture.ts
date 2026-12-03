@@ -26,6 +26,7 @@ export async function apiKeyStorageFixture(
   let holdAt = -1;
   let captureBeforeWait = false;
   let holdOperation = "";
+  let holdKey: string | undefined;
   let activeStorage = 0;
   let entered = 0;
   const blocked = new Set<() => void>();
@@ -40,8 +41,12 @@ export async function apiKeyStorageFixture(
     for (const sender of blocked) sender();
     blocked.clear();
   }
-  async function hold(operation: string, name: string) {
-    if (holdOperation === operation && holdStore === name) {
+  async function hold(operation: string, name: string, key: string) {
+    if (
+      holdOperation === operation &&
+      holdStore === name &&
+      (holdKey === undefined || holdKey === key)
+    ) {
       const wait = new Promise<void>((resolve) => blocked.add(resolve));
       entered++;
       notify();
@@ -79,6 +84,7 @@ export async function apiKeyStorageFixture(
           await hold(
             `get-${key.startsWith("api-key:by-ref:") ? "reference" : key.startsWith("api-key:by-id:") ? "id" : "hash"}`,
             name,
+            key,
           );
         }
         if (key.startsWith("api-key:") && failure === "get" && failStore === name) {
@@ -98,7 +104,7 @@ export async function apiKeyStorageFixture(
           : key.startsWith("api-key:by-ref:")
             ? "reference"
             : "hash";
-        if (key.startsWith("api-key:")) await hold(`set-${kind}`, name);
+        if (key.startsWith("api-key:")) await hold(`set-${kind}`, name, key);
         if (key.startsWith("api-key:") && failure === `set-${kind}` && failStore === name) {
           failure = "";
           throw new Error("application storage veto");
@@ -119,7 +125,7 @@ export async function apiKeyStorageFixture(
           : key.startsWith("api-key:by-ref:")
             ? "reference"
             : "hash";
-        if (key.startsWith("api-key:")) await hold(`delete-${kind}`, name);
+        if (key.startsWith("api-key:")) await hold(`delete-${kind}`, name, key);
         if (key.startsWith("api-key:") && failure === `delete-${kind}` && failStore === name) {
           failure = "";
           throw new Error("application storage veto");
@@ -347,6 +353,7 @@ export async function apiKeyStorageFixture(
           holdStore = input.holdStore ?? failStore;
           holdAt = input.holdAt ?? -1;
           holdOperation = input.holdOperation ?? "";
+          holdKey = input.holdKey;
           captureBeforeWait = !!input.captureBeforeWait;
           hashReads = 0;
           entered = 0;
@@ -355,6 +362,24 @@ export async function apiKeyStorageFixture(
           await new Promise<void>((resolve) => {
             const listener = () => {
               if (entered >= input.count) {
+                listeners.delete(listener);
+                resolve();
+              }
+            };
+            listeners.add(listener);
+            listener();
+          });
+          break;
+        case "wait-for-key-index":
+          await new Promise<void>((resolve) => {
+            const listener = () => {
+              const entries = maps.get(input.store)!.entries();
+              if (
+                [...entries].some(
+                  ([key, entry]) =>
+                    key.startsWith("api-key:by-id:") && JSON.parse(entry.value).name === input.name,
+                )
+              ) {
                 listeners.delete(listener);
                 resolve();
               }

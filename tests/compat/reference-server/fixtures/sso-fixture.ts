@@ -1065,6 +1065,15 @@ export async function ssoFixture(base: BetterAuthOptions) {
         { headers: { "content-type": "application/json" } },
       );
     }
+    if (input.action === "set-proof-value") {
+      const { adapter } = await auth.$context;
+      const row = await adapter.update({
+        model: "verification",
+        where: [{ field: "identifier", value: input.identifier }],
+        update: { value: input.value },
+      });
+      return Response.json(Boolean(row));
+    }
     if (input.action === "expire-proof") {
       const context = await auth.$context;
       await context.adapter.update({

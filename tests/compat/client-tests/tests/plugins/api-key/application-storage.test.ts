@@ -1733,3 +1733,53 @@ compatScenario(
   },
   ["POST /api-key/create", "POST /api-key/delete"],
 );
+
+for (const fails of [false, true]) {
+  const title = fails
+    ? "API key secondary reference lock releases after a failed writer"
+    : "API key secondary reference locks serialize each owner independently";
+  compatScenario(title, async (ctx) => {
+    const s = await setup(ctx, "api-key-storage-custom");
+    const referenceKey = `api-key:by-ref:${s.ownerId}`;
+    await control(ctx, {
+      action: "configure",
+      store: s.store,
+      holdOperation: "set-reference",
+      holdKey: referenceKey,
+    });
+    let second: ReturnType<typeof s.owner.apiKey.create> | undefined;
+    const first = s.owner.apiKey.create({ name: "first" });
+    try {
+      const barrier = await control(ctx, { action: "wait", count: 1 });
+      expect(barrier).toMatchObject({ entered: 1, pending: 1 });
+      second = s.owner.apiKey.create({ name: "second" });
+      await control(ctx, { action: "wait-for-key-index", store: s.store, name: "second" });
+
+      const foreign = await s.foreign.apiKey.create({ name: "independent" });
+      expect(foreign.error).toBeNull();
+      const during = entries(await snapshot(ctx), s.store).filter(
+        ({ namespace }) => namespace === "reference",
+      );
+      expect(during).toHaveLength(1);
+      expect(during[0]!.value).toEqual([{ id: foreign.data!.id }]);
+      if (fails) {
+        await control(ctx, { action: "configure", store: s.store, failure: "set-reference" });
+      }
+    } finally {
+      await control(ctx, { action: "release" });
+    }
+
+    const admitted = await first;
+    expect(admitted.error?.status ?? null).toBe(fails ? 500 : null);
+    expect((await second!).error).toBeNull();
+
+    const ownerList = await s.owner.apiKey.list({ query: { configId: "default" } });
+    expect(ownerList.error).toBeNull();
+    expect(ownerList.data!.apiKeys.map(({ name }) => name)).toEqual(
+      fails ? ["second"] : ["first", "second"],
+    );
+    const foreignList = await s.foreign.apiKey.list({ query: { configId: "default" } });
+    expect(foreignList.error).toBeNull();
+    expect(foreignList.data!.apiKeys.map(({ name }) => name)).toEqual(["independent"]);
+  });
+}

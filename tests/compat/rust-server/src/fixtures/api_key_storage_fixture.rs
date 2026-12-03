@@ -44,6 +44,7 @@ struct State {
     hold_at: i64,
     capture_before_wait: bool,
     hold_operation: String,
+    hold_key: Option<String>,
     entered: usize,
     blocked: Vec<oneshot::Sender<()>>,
     active: usize,
@@ -229,10 +230,13 @@ impl Store {
         self.app.state.lock().unwrap().active += 1;
         StorageActivity(self.app.clone())
     }
-    async fn hold(&self, operation: &str) {
+    async fn hold(&self, operation: &str, key: &str) {
         let receiver = {
             let mut state = self.app.state.lock().unwrap();
-            if state.hold_operation == operation && state.hold_store == self.name {
+            if state.hold_operation == operation
+                && state.hold_store == self.name
+                && state.hold_key.as_deref().is_none_or(|held| held == key)
+            {
                 let (sender, receiver) = oneshot::channel();
                 state.blocked.push(sender);
                 state.entered += 1;
@@ -301,7 +305,7 @@ impl ApiKeyStorage for Store {
             self.app.notify();
             let _ = receiver.await;
         }
-        self.hold(&format!("get-{}", Self::kind(key))).await;
+        self.hold(&format!("get-{}", Self::kind(key)), key).await;
         self.veto("get")?;
         Ok(if capture {
             captured
@@ -311,7 +315,7 @@ impl ApiKeyStorage for Store {
     }
     async fn set(&self, key: &str, value: &str, ttl: Option<Duration>) -> AuthResult<()> {
         let _activity = self.activity();
-        self.hold(&format!("set-{}", Self::kind(key))).await;
+        self.hold(&format!("set-{}", Self::kind(key)), key).await;
         self.veto(&format!("set-{}", Self::kind(key)))?;
         self.app
             .state
@@ -332,7 +336,7 @@ impl ApiKeyStorage for Store {
     }
     async fn delete(&self, key: &str) -> AuthResult<()> {
         let _activity = self.activity();
-        self.hold(&format!("delete-{}", Self::kind(key))).await;
+        self.hold(&format!("delete-{}", Self::kind(key)), key).await;
         self.veto(&format!("delete-{}", Self::kind(key)))?;
         self.app
             .state
@@ -695,12 +699,32 @@ pub(crate) async fn router(
                             input["captureBeforeWait"].as_bool().unwrap_or(false);
                         state.hold_operation =
                             input["holdOperation"].as_str().unwrap_or("").to_owned();
+                        state.hold_key = input["holdKey"].as_str().map(str::to_owned);
                         state.hash_reads = 0;
                         state.entered = 0;
                     }
                     "wait" => {
                         app.wait(usize::try_from(input["count"].as_u64().unwrap()).unwrap())
                             .await
+                    }
+                    "wait-for-key-index" => {
+                        let mut changed = app.changed.subscribe();
+                        let name = input["name"].as_str().unwrap();
+                        let store = input["store"].as_str().unwrap();
+                        loop {
+                            let ready =
+                                app.state.lock().unwrap().maps[store]
+                                    .iter()
+                                    .any(|(key, entry)| {
+                                        key.starts_with("api-key:by-id:")
+                                            && serde_json::from_str::<Value>(&entry.value)
+                                                .is_ok_and(|value| value["name"] == name)
+                                    });
+                            if ready {
+                                break;
+                            }
+                            let _ = changed.changed().await;
+                        }
                     }
                     "release" => app.release(),
                     "drain" => app.drain().await,

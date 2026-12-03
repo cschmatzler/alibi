@@ -81,6 +81,9 @@ for (const protocol of ["saml", "oidc"]) {
           ).status,
         ).toBe(200);
         const providerId = `resolver-${protocol}-${mode}`;
+        const mappedClaims = protocol === "oidc" && mode === "continue";
+        const flags = { scopes: ["reports"], optedIn: true };
+
         const idp = (await (await control({ action: "idp" })).json()) as any;
         const cert = await readFixtureFile(
           new URL("../../../../fixtures/salesforce-transport/leaf.pem", import.meta.url),
@@ -112,6 +115,19 @@ for (const protocol of ["saml", "oidc"]) {
                     tokenEndpoint: `${idp.base}/token`,
                     jwksEndpoint: `${idp.base}/jwks`,
                     userInfoEndpoint: `${idp.base}/userinfo`,
+                    ...(mappedClaims
+                      ? {
+                          mapping: {
+                            extraFields: {
+                              department: "dept",
+                              flags: "flags",
+                              missing: "missingClaim",
+                              name: "alternateName",
+                              image: "alternateImage",
+                            },
+                          },
+                        }
+                      : {}),
                   },
                 }),
           },
@@ -132,6 +148,19 @@ for (const protocol of ["saml", "oidc"]) {
                         ? "signature"
                         : "valid",
                   email,
+                  ...(mappedClaims
+                    ? {
+                        profile: {
+                          sub: "employee-subject",
+                          email,
+                          name: "SSO employee",
+                          dept: "Publishing",
+                          flags,
+                          alternateName: "Unselected name",
+                          alternateImage: "https://example.test/unselected.png",
+                        },
+                      }
+                    : {}),
                 })
               ).status,
             ).toBe(200);
@@ -280,6 +309,7 @@ for (const protocol of ["saml", "oidc"]) {
             email,
             name: "SSO employee",
             emailVerified: false,
+            ...(mappedClaims ? { department: "Publishing", flags } : {}),
           });
           if (protocol === "saml") {
             expect(event.input.providerAttributes.email).toBe(email);
