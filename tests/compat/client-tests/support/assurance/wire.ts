@@ -8,21 +8,33 @@ import { assuranceEvent, assurancePhase } from "./evidence";
 import { rememberExactJsonResponse } from "./exact-json";
 import { mutateJsonBody } from "./json-wire";
 
-type WireTarget = {
+export type WireRequestTarget = {
   method: string;
   route: string;
-  operator: string;
-  pointer: string[];
-  scenario: string;
   occurrence?: string;
 };
 
-function wireMutationId({ method, route, operator, pointer, scenario, occurrence }: WireTarget) {
+type WireTarget = WireRequestTarget & {
+  operator: string;
+  pointer: string[];
+  scenario: string;
+};
+
+export function wireMutationId({
+  method,
+  route,
+  operator,
+  pointer,
+  scenario,
+  occurrence,
+}: WireTarget) {
   const identity = occurrence
     ? [method, route, operator, pointer, scenario, occurrence]
     : [method, route, operator, pointer];
   return `wire:${digest(JSON.stringify(identity)).slice(0, 24)}`;
 }
+
+export const wireOccurrenceSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
 
 export const wireMutationSchema = z
   .object({
@@ -40,10 +52,7 @@ export const wireMutationSchema = z
     ]),
     pointer: z.array(z.string()),
     scenario: z.string(),
-    occurrence: z
-      .string()
-      .regex(/^[a-z][a-z0-9-]*$/)
-      .optional(),
+    occurrence: wireOccurrenceSchema.optional(),
   })
   .strict()
   .refine(
@@ -136,8 +145,7 @@ const transportHeaders = new Set([
   "set-cookie",
 ]);
 
-/** Discover mutation targets from actual oracle responses, never from assertions. */
-export async function mutateTransport(request: Request, response: Response): Promise<Response> {
+function resolveWireRequest(request: Request): WireRequestTarget | undefined {
   const phase = assurancePhase();
   const binding = boundRequests.getStore();
   if (binding) {
@@ -160,12 +168,26 @@ export async function mutateTransport(request: Request, response: Response): Pro
         concretePath: new URL(request.url).pathname,
       });
     }
+    return { method: binding.method, route: binding.route, occurrence: binding.occurrence };
   }
-  const route = binding?.route ?? routeFor(request);
-  const occurrence = binding?.occurrence;
-  if (route) rememberExactJsonResponse(response, request.method, route, occurrence);
+  const route = routeFor(request);
+  if (route) return { method: request.method, route };
+}
 
-  if (!phase || !route || (!configured && process.env.COMPAT_ASSURANCE_DISCOVER_WIRE !== "1")) {
+/** Discover mutation targets from actual oracle responses, never from assertions. */
+export async function mutateTransport(
+  request: Request,
+  response: Response,
+  observeTarget?: (target: WireRequestTarget) => void,
+): Promise<Response> {
+  const target = resolveWireRequest(request);
+  if (!target) return response;
+  const { method, route, occurrence } = target;
+  observeTarget?.(target);
+  rememberExactJsonResponse(response, method, route, occurrence);
+
+  const phase = assurancePhase();
+  if (!phase || (!configured && process.env.COMPAT_ASSURANCE_DISCOVER_WIRE !== "1")) {
     return response;
   }
 
@@ -174,7 +196,7 @@ export async function mutateTransport(request: Request, response: Response): Pro
     configured &&
     phase.label === "Rust" &&
     configured.route === route &&
-    configured.method === request.method &&
+    configured.method === method &&
     configured.occurrence === occurrence &&
     (!occurrence || configured.scenario === phase.name);
 
@@ -193,16 +215,9 @@ export async function mutateTransport(request: Request, response: Response): Pro
     json = false;
   }
 
-  function discover(operator: WireMutation["operator"], pointer: string[]) {
-    const target = {
-      route: route!,
-      method: request.method,
-      operator,
-      pointer,
-      scenario: phase!.name,
-      ...(occurrence && { occurrence }),
-    };
-    const id = wireMutationId(target);
+  const discover = (operator: WireMutation["operator"], pointer: string[]) => {
+    const mutation = { ...target, operator, pointer, scenario: phase.name };
+    const id = wireMutationId(mutation);
 
     if (discovered.has(id)) {
       return;
@@ -210,12 +225,12 @@ export async function mutateTransport(request: Request, response: Response): Pro
 
     discovered.add(id);
     const candidate: WireMutation = {
-      ...target,
+      ...mutation,
       id,
       kind: "wire",
     };
     assuranceEvent({ event: "wire-candidate", candidate });
-  }
+  };
 
   if (isDiscovery) {
     discover("change-status", []);

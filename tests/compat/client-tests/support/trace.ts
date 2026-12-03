@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 
 import { Cookie, CookieJar } from "tough-cookie";
 
-import { mutateTransport } from "./assurance/wire";
+import { rememberTracedStatus } from "./assurance/exact-status";
+import { mutateTransport, type WireRequestTarget } from "./assurance/wire";
 import { exactHttpFetch } from "./exact-http";
 import { jsonShape } from "./normalize";
 import { oauthProtocolQuotaSeconds } from "./oauth-protocol-quota";
@@ -205,7 +206,17 @@ export function createTracingFetch(
       const startedAt = Date.now();
       const transport =
         headers.has("host") || headers.has("sec-fetch-mode") ? exactHttpFetch : fetch;
-      const response = await mutateTransport(outbound, await transport(outbound));
+      const observedResponse = await transport(outbound);
+      let statusTarget: WireRequestTarget | undefined;
+      const response = await mutateTransport(
+        outbound,
+        observedResponse,
+        process.env.COMPAT_ASSURANCE_EXACT_STATUS === "1" && url.origin === origin.origin
+          ? (target) => {
+              statusTarget = target;
+            }
+          : undefined,
+      );
 
       if (credentials) {
         for (const cookie of response.headers.getSetCookie()) {
@@ -544,6 +555,13 @@ export function createTracingFetch(
         entry.responseErrorBody = rejected;
       }
 
+      if (statusTarget && response === observedResponse) {
+        rememberTracedStatus(
+          entry,
+          { ...statusTarget, actor, dispatch: order, redirectHop: redirects },
+          response,
+        );
+      }
       traceOrder.set(entry, order);
       const position = traces.findIndex((previous) => (traceOrder.get(previous) ?? -1) > order);
       traces.splice(position < 0 ? traces.length : position, 0, entry);

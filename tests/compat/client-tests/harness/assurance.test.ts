@@ -711,6 +711,29 @@ test("baseline shards preserve scenario evidence and reject duplicate or stale r
   }
 });
 
+const statusRoute = "/api/auth/get-session";
+const statusIdentity = ["GET", statusRoute, "change-status", []];
+const statusCandidate = {
+  id: `wire:${digest(JSON.stringify(statusIdentity)).slice(0, 24)}`,
+  kind: "wire",
+  method: "GET",
+  route: statusRoute,
+  operator: "change-status",
+  pointer: [],
+  scenario: "owner",
+};
+
+function exactStatusReceipt(runId: string, dispatch = 0) {
+  const request = { actor: "reader", dispatch, method: "GET", route: statusRoute, redirectHop: 0 };
+  return {
+    event: "wire-exact-status",
+    runId,
+    scenario: "owner",
+    reference: { request: { ...request }, status: 200 },
+    candidate: { request: { ...request }, status: 200 },
+  };
+}
+
 test("suite receipts restore streamed journals and reject changed bytes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "alibi-assurance-journal-"));
   try {
@@ -737,6 +760,7 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       ...registered.map((name) => ({ event: "registered", runId: original.runId, name })),
       ...outcomes.map((outcome) => ({ ...outcome, event: "finished", runId: original.runId })),
       exact,
+      exactStatusReceipt(original.runId),
     ];
     const journal = events.map((event) => JSON.stringify(event)).join("\n") + "\n";
     await writeFile(journalPath, journal);
@@ -748,6 +772,7 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       wireCandidates,
       wireReceipts,
       exactJsonPairs: [...(exactJsonPairs ?? []), exact],
+      exactStatusPairs: [exactStatusReceipt(original.runId)],
     });
 
     await writeFile(journalPath, journal + "\n");
@@ -1174,6 +1199,32 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   expect(attached.summary.mutationDetections).toBe(1);
   expect(attached.summary.provenContracts).toBe(1);
   expect(attached.errors).toEqual([]);
+
+  const exactStatusScope = scoped();
+  const statusCampaign = exactStatusScope.reference.campaign;
+  statusCampaign.baseline.wireCandidates.push(statusCandidate);
+  statusCampaign.universe.push(statusCandidate.id);
+  statusCampaign.notRun.push(statusCandidate.id);
+  statusCampaign.baseline.exactStatusPairs = [exactStatusReceipt(statusCampaign.runId)];
+  const confirmedStatus = statusCampaign.confirmation!;
+  const managedStatus = exactStatusScope.parity.suite;
+  const checkStatus = (expected: number) => {
+    const report = sharedReport(exactStatusScope);
+    expect(report.errors).toEqual([]);
+    expect(report.summary.exactStatusMutationDetections).toBe(expected);
+    expect(report.summary.mutationDetections).toBe(1 + expected);
+    expect(report.unresolvedMutations.includes(statusCandidate.id)).toBe(expected === 0);
+  };
+  managedStatus.exactStatusPairs = [exactStatusReceipt(managedStatus.runId)];
+  checkStatus(0); // Baseline-only reference evidence.
+  confirmedStatus.exactStatusPairs = [exactStatusReceipt(statusCampaign.runId, 1)];
+  checkStatus(0); // Both phases saw the route, but at different dispatches.
+  confirmedStatus.exactStatusPairs = [exactStatusReceipt(statusCampaign.runId)];
+  checkStatus(1);
+  delete managedStatus.exactStatusPairs;
+  checkStatus(0); // The attached candidate must also exercise the exact comparator gate.
+  managedStatus.exactStatusPairs = [exactStatusReceipt(managedStatus.runId, 1)];
+  checkStatus(0);
 
   for (const invalidate of [
     ({ parity }: ReturnType<typeof scoped>) => {

@@ -49,6 +49,7 @@ import {
   withClientCoverage,
 } from "./assurance/evidence";
 import { assertExactJsonModelPayload } from "./assurance/exact-json";
+import { pairedTracedStatus } from "./assurance/exact-status";
 import { createAuthClientWitness, type SdkExportReceipt } from "./assurance/sdk-export";
 import { RUST_BASE_URL, requireHealthy, TS_BASE_URL } from "./config";
 import {
@@ -531,10 +532,20 @@ export function compatScenario(
         };
         // Retain one identity graph across values and transport, and give the
         // trace shape markers their explicit scope when comparing type labels.
+        const statusPairs: NonNullable<ReturnType<typeof pairedTracedStatus>>[] = [];
         const differences = compareValues(
           { observation: ts.observation, traces: ts.traces },
           { observation: rust.observation, traces: rust.traces },
           comparison,
+          process.env.COMPAT_ASSURANCE_EXACT_STATUS === "1"
+            ? (index, reference, candidate) => {
+                const left = ts.traces[index];
+                const right = rust.traces[index];
+                if (!left || !right) return;
+                const receipt = pairedTracedStatus(scenarioName, left, right, reference, candidate);
+                if (receipt) statusPairs.push(receipt);
+              }
+            : undefined,
         );
         const { clientDiffs, rawDiffs, unclassified } = classifyDifferences(differences);
         outcome.paths = differences.map((difference) => difference.path);
@@ -583,6 +594,7 @@ export function compatScenario(
         failure = "infrastructure";
         await recordCoverage(scenarioName, ts.traces, stateTransitions, TS_BASE_URL);
         if (rust.sdkExport) outcome.sdkExport = rust.sdkExport;
+        for (const receipt of statusPairs) assuranceEvent(receipt);
         outcome.status = "passed";
       } catch (error) {
         const cause = error instanceof PinnedTestReplayError ? error.cause : error;

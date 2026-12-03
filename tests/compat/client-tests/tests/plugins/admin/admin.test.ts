@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   committedFixtureUserByEmail,
   committedFixtureUserSessions,
+  exactFixtureEmailSignIn,
 } from "../../../support/fixture-auth-response";
 import { compatScenario } from "../../../support/scenario";
 import { adminActor, signUpAndPromoteAdmin } from "./helpers";
@@ -82,6 +83,7 @@ compatScenario(
     const signInWithNewPassword = await admin.client.signIn.email({
       email: createdEmail,
       password: "newpassword123",
+      fetchOptions: await exactFixtureEmailSignIn(ctx, createdEmail, "full"),
     });
 
     const removeUser = await admin.adminClient.admin.removeUser({

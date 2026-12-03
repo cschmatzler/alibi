@@ -79,6 +79,7 @@ const { positionals, values } = parseArgs({
     "report-only": { type: "boolean", default: false },
     "skip-mutations": { type: "boolean", default: false },
     "focused-mutations-only": { type: "boolean", default: false },
+    "verify-exact-status": { type: "boolean", default: false },
     "verify-exact-json": { type: "boolean", default: false },
     replay: { type: "string" },
     seed: { type: "string" },
@@ -110,6 +111,7 @@ if (values.help) {
   --report-only           Allow coverage gaps; execution errors still fail
   --skip-mutations        Produce a gap report with mutation evidence missing
   --focused-mutations-only  Replay mutations with a scenario shortlist and leave other gaps open
+  --verify-exact-status  Record literal numeric status gates in pristine comparisons
   --verify-exact-json     Replay JSON field mutations for complete response assertions
   --seed N --steps N --profile NAME   Generated lifecycle parameters
   --replay FILE           Exact generated case for replay/reduction
@@ -175,6 +177,9 @@ if ((values.directory || values["include-run"] || values["reference-run"]) && ve
   );
 }
 
+if (values["verify-exact-status"] && !["run", "mutate"].includes(verb)) {
+  throw new Error("--verify-exact-status requires run or mutate");
+}
 if (
   values["verify-exact-json"] &&
   (!["run", "mutate"].includes(verb) || values["skip-mutations"])
@@ -433,6 +438,7 @@ if (verb === "generate") {
       mode === "reference-only" && Boolean(mutationPlan || values["record-reference-scope"]);
     const env: Record<string, string | undefined> = {
       COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT: fixtureEnvironment,
+      COMPAT_ASSURANCE_EXACT_STATUS: values["verify-exact-status"] ? "1" : undefined,
     };
     if (values.scenario) {
       env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)]);

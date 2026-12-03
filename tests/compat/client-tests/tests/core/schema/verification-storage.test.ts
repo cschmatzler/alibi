@@ -87,6 +87,34 @@ function exactSuccessBody(expected: JsonModel) {
   };
 }
 
+function exactCommittedAuth(
+  ctx: ScenarioContext,
+  email: string,
+  shape: "token" | "password" = "token",
+  previousSessionIds: readonly string[] = [],
+) {
+  return {
+    hookOptions: { cloneResponse: false },
+    async onResponse({ response }: { response: Response }) {
+      expect(response.status).toBe(200);
+      const committed = await state(ctx);
+      const users = committed.users.filter((user) => user.email === email);
+      expect(users, "committed fixture principal").toHaveLength(1);
+      const user = publicVerificationUser.parse(users[0]);
+      const sessions = committed.sessions.filter(
+        (session) => session.userId === user.id && !previousSessionIds.includes(session.id),
+      );
+      expect(sessions, "selected committed fixture session").toHaveLength(1);
+      const session = publicVerificationSession.parse(sessions[0]);
+      await exactSuccessBody({
+        token: session.token,
+        user,
+        ...(shape === "password" && { redirect: false }),
+      }).onResponse({ response });
+    },
+  };
+}
+
 async function configure(ctx: ScenarioContext, action: Row = {}, fault: Row = {}) {
   const response = await call(ctx, { operation: "configure", action, fault });
   expect(response.status).toBe(200);
@@ -1002,7 +1030,11 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
       const client = ctx.actor("otp-owner", profile(mode)).client;
       const email = ctx.uniqueEmail("global-otp");
       const identifier = `sign-in-otp-${email}`;
-      const sent = await client.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
+      const sent = await client.emailOtp.sendVerificationOtp({
+        email,
+        type: "sign-in",
+        fetchOptions: exactSuccessBody({ success: true }),
+      });
       expect(sent.error).toBeNull();
 
       const initial = await state(ctx);
@@ -1037,6 +1069,7 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         email,
         otp: delivery.otp,
         name: "Global OTP Owner",
+        fetchOptions: exactCommittedAuth(ctx, email),
       });
       expect(completed.error).toBeNull();
       expect(completed.data?.user.emailVerified).toBe(true);
@@ -1141,6 +1174,7 @@ for (const mode of ["hashed", "custom"] as const) {
         email,
         password: "password123",
         name: "Global Factor Owner",
+        fetchOptions: exactCommittedAuth(ctx, email),
       });
       expect(signup.error).toBeNull();
 
@@ -1163,7 +1197,9 @@ for (const mode of ["hashed", "custom"] as const) {
         ],
       ]);
       await configure(ctx);
-      const sent = await client.twoFactor.sendOtp({});
+      const sent = await client.twoFactor.sendOtp({
+        fetchOptions: exactSuccessBody({ status: true }),
+      });
       expect(sent.error).toBeNull();
 
       const initial = await state(ctx);
@@ -1187,7 +1223,10 @@ for (const mode of ["hashed", "custom"] as const) {
       expect(issued(retry, mode, logical).expiresAt).toBe(issued(initial, mode, logical).expiresAt);
       expect(retry.verifications).toHaveLength(1);
 
-      const completed = await client.twoFactor.verifyOtp({ code });
+      const completed = await client.twoFactor.verifyOtp({
+        code,
+        fetchOptions: exactCommittedAuth(ctx, email),
+      });
       expect(completed.error).toBeNull();
       expect(completed.data?.user.twoFactorEnabled).toBe(true);
 
@@ -1367,12 +1406,15 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         email,
         password: "password123",
         name: "Global OTT Owner",
+        fetchOptions: exactCommittedAuth(ctx, email),
       });
       expect(signup.error).toBeNull();
 
       const original = await owner.getSession();
       await configure(ctx);
-      const generated = await owner.oneTimeToken.generate();
+      const generated = await owner.oneTimeToken.generate({
+        fetchOptions: exactSuccessBody({ token: `ott-proof:${sha(email)}` }),
+      });
       expect(generated.error).toBeNull();
       expect(generated.data?.token).toBe(`ott-proof:${sha(signup.data!.user.email)}`);
 
@@ -1427,7 +1469,9 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
       const revocable = await owner.oneTimeToken.generate();
       expect(revocable.error).toBeNull();
 
-      const signout = await owner.signOut();
+      const signout = await owner.signOut({
+        fetchOptions: exactSuccessBody({ success: true }),
+      });
       expect(signout.error).toBeNull();
 
       const revoked = await consumer.oneTimeToken.verify({ token: generated.data!.token });
@@ -1626,7 +1670,11 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
           })),
         },
       };
-      const emailSignIn = await owner.signIn.email({ email, password });
+      const emailSignIn = await owner.signIn.email({
+        email,
+        password,
+        fetchOptions: exactCommittedAuth(ctx, email, "password", [oauthSession.id]),
+      });
       expect(emailSignIn.error).toBeNull();
       expect(emailSignIn.data!.user.id).toBe(current.data!.user.id);
       expect(emailSignIn.data!.token).not.toBe(oauthSession.token);
@@ -2008,6 +2056,7 @@ for (const mode of ["cache-default", "mixed-default"] as const) {
         email,
         password: "password123",
         name: "Default Lifetime Owner",
+        fetchOptions: exactCommittedAuth(ctx, email),
       });
       expect(signup.error).toBeNull();
 
@@ -2015,12 +2064,14 @@ for (const mode of ["cache-default", "mixed-default"] as const) {
       const otp = await owner.emailOtp.sendVerificationOtp({
         email: ctx.uniqueEmail("default-otp"),
         type: "sign-in",
+        fetchOptions: exactSuccessBody({ success: true }),
       });
       expect(otp.error).toBeNull();
 
       const magic = await owner.signIn.magicLink({
         email: ctx.uniqueEmail("default-magic"),
         metadata: { mode: "actual default" },
+        fetchOptions: exactSuccessBody({ status: true }),
       });
       expect(magic.error).toBeNull();
 
