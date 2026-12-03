@@ -74,6 +74,7 @@ const { positionals, values } = parseArgs({
     "reference-only": { type: "boolean", default: false },
     "report-only": { type: "boolean", default: false },
     "skip-mutations": { type: "boolean", default: false },
+    "focused-mutations-only": { type: "boolean", default: false },
     "verify-exact-json": { type: "boolean", default: false },
     replay: { type: "string" },
     seed: { type: "string" },
@@ -99,6 +100,7 @@ if (values.help) {
   --reference-only        Two upstream fixtures for harness validation; never Rust evidence
   --report-only           Allow coverage gaps; execution errors still fail
   --skip-mutations        Produce a gap report with mutation evidence missing
+  --focused-mutations-only  Replay mutations with a scenario shortlist and leave other gaps open
   --verify-exact-json     Replay JSON field mutations for complete response assertions
   --seed N --steps N --profile NAME   Generated lifecycle parameters
   --replay FILE           Exact generated case for replay/reduction
@@ -155,6 +157,12 @@ if (
   (!["run", "mutate"].includes(verb) || values["skip-mutations"])
 ) {
   throw new Error("--verify-exact-json requires a mutation campaign");
+}
+if (
+  values["focused-mutations-only"] &&
+  (!["run", "mutate"].includes(verb) || values["skip-mutations"])
+) {
+  throw new Error("--focused-mutations-only requires a mutation campaign");
 }
 
 async function readCampaignReceipt(directory: string): Promise<Campaign> {
@@ -586,6 +594,7 @@ ${cliBuild.stderr}`);
             budget,
             jobs,
             suiteJobs,
+            focusedOnly: values["focused-mutations-only"],
             priority: policy.contracts.flatMap((contract) => contract.mutations),
             owners,
             only: values.mutation,

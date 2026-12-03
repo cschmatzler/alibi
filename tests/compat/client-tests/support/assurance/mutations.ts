@@ -288,6 +288,7 @@ export async function mutationCampaign(options: {
   budget: number;
   jobs?: number;
   suiteJobs: number;
+  focusedOnly?: boolean;
   priority: string[];
   owners: ReadonlyMap<string, readonly string[]>;
   only?: string[];
@@ -380,17 +381,28 @@ export async function mutationCampaign(options: {
       throw new Error(`Mutation identifiers do not exist in this inventory: ${unknown.join(", ")}`);
     }
 
-    const selected = [...new Set(wanted)]
-      .filter((id) => !assertedWire.has(id))
-      .slice(0, options.budget);
-    const selectedIds = new Set(selected);
+    const pending = [...new Set(wanted)].filter((id) => !assertedWire.has(id));
+    const planned = options.focusedOnly ? pending : pending.slice(0, options.budget);
     const registered = new Set(baseline.registered);
-    const scenarioOwners = new Map(
-      selected.flatMap((id) => {
+    const owners = new Map(
+      planned.flatMap((id) => {
         const names = [...new Set(options.owners.get(id)?.filter((name) => registered.has(name)))];
         return names.length ? [[id, names] as const] : [];
       }),
     );
+    const baselineClean = cleanSuite(baseline);
+    const replayPlan = baselineClean
+      ? planMutationScenarios(
+          options.inventory,
+          baseline,
+          planned.map((id) => byId.get(id)!),
+          owners,
+        )
+      : new Map<string, string[]>();
+    const selected = options.focusedOnly
+      ? planned.filter((id) => replayPlan.has(id)).slice(0, options.budget)
+      : planned;
+    const selectedIds = new Set(selected);
     const campaign: Campaign = {
       schemaVersion: 1,
       runId: options.runId,
@@ -398,24 +410,18 @@ export async function mutationCampaign(options: {
       baseline,
       universe: [...byId.keys()],
       selected,
-      scenarioOwners: Object.fromEntries(scenarioOwners),
+      scenarioOwners: Object.fromEntries([...owners].filter(([id]) => selectedIds.has(id))),
       results: [],
       notRun: [...byId.keys()].filter((id) => !selectedIds.has(id)),
       errors: [],
     };
 
-    if (!cleanSuite(baseline)) {
+    if (!baselineClean) {
       campaign.errors.push(
         "Pristine upstream baseline failed; mutation results cannot be credited",
       );
       campaign.notRun = campaign.universe;
     } else {
-      const replayPlan = planMutationScenarios(
-        options.inventory,
-        baseline,
-        selected.map((id) => byId.get(id)!),
-        scenarioOwners,
-      );
       const runMutation = async (index: number, id: string): Promise<Verdict> => {
         const mutation = byId.get(id)!;
         const directory = join(options.directory, `mutation-${index}`);
@@ -471,30 +477,32 @@ export async function mutationCampaign(options: {
             }
           };
           const focusedScenarios = replayPlan.get(id);
-          const focusDirectory = join(directory, "focused");
-          let suite = focusedScenarios
-            ? await execute(focusDirectory, focusedScenarios)
-            : undefined;
-          if (
-            suite &&
-            classifyMutation(mutation, baseline, suite, focusedScenarios).status === "killed"
-          ) {
-            await Promise.all(
-              ["suite.json", "events.jsonl"].map((file) =>
-                copyFile(
-                  join(focusDirectory, file),
-                  join(directory, file),
-                  constants.COPYFILE_FICLONE,
-                ),
-              ),
-            );
-          } else {
-            suite = await execute(directory);
+          const focusDirectory = options.focusedOnly ? directory : join(directory, "focused");
+          if (focusedScenarios) {
+            const suite = await execute(focusDirectory, focusedScenarios);
+            const verdict = classifyMutation(mutation, baseline, suite, focusedScenarios);
+            if (options.focusedOnly || verdict.status === "killed") {
+              if (!options.focusedOnly) {
+                await Promise.all(
+                  ["suite.json", "events.jsonl"].map((file) =>
+                    copyFile(
+                      join(focusDirectory, file),
+                      join(directory, file),
+                      constants.COPYFILE_FICLONE,
+                    ),
+                  ),
+                );
+              }
+              return { ...verdict, execution: compactMutationSuite(suite) };
+            }
           }
+          const suite = await execute(directory);
           // Classification uses mutation counters and failure evidence. Branch
           // hit maps remain in the journal linked from the suite receipt.
-          const execution = compactMutationSuite(suite);
-          return { ...classifyMutation(mutation, baseline, suite, focusedScenarios), execution };
+          return {
+            ...classifyMutation(mutation, baseline, suite),
+            execution: compactMutationSuite(suite),
+          };
         } catch (error) {
           return {
             id,

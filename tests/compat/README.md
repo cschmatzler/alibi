@@ -299,6 +299,9 @@ focused replay counts only when the scenario
 reaches the mutation and fails a behavioral assertion. The runner replays the
 full selected suite when the focused replay does not detect the mutation. Clean
 runs of the full selected suite remain required before and after the campaign.
+Use `--focused-mutations-only` for an initial pass over a large batch. Mutations
+without a shortlist stay unrun, and an inconclusive replay retains its journal
+and stays unresolved. Run another campaign when a gap needs a broader replay.
 
 Each command owns a fresh directory under `artifacts/assurance/`, containing:
 
