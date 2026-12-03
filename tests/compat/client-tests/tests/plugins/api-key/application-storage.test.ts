@@ -99,8 +99,7 @@ function publicApiKey(row: Data) {
     updatedAt: date(row.updatedAt),
   };
 }
-function exactListBody(rows: Data[]) {
-  const expected = { apiKeys: rows.map(publicApiKey), total: rows.length };
+function exactPublicBody(expected: Parameters<typeof assertExactJsonModelPayload>[2]) {
   return {
     hookOptions: { cloneResponse: false },
     async onResponse({ response }: { response: Response }) {
@@ -108,6 +107,9 @@ function exactListBody(rows: Data[]) {
       assertExactJsonModelPayload(response, await response.clone().json(), expected);
     },
   };
+}
+function exactListBody(rows: Data[]) {
+  return exactPublicBody({ apiKeys: rows.map(publicApiKey), total: rows.length });
 }
 function hash(key: string) {
   return createHash("sha256").update(key).digest("base64url");
@@ -270,13 +272,13 @@ compatScenario(
       const created = await client.apiKey.create({ name });
       expect(created.error).toBeNull();
       expect(created.data!.id).toMatch(id);
-      indexes(
-        await snapshot(ctx),
-        "secondary",
-        created.data!,
-        profile === "api-key-storage-fallback",
-      );
-      const retrieved = await client.apiKey.get({ query: { id: created.data!.id } });
+      const state = await snapshot(ctx);
+      indexes(state, "secondary", created.data!, profile === "api-key-storage-fallback");
+      const keyId = created.data!.id;
+      const retrieved = await client.apiKey.get({
+        query: { id: keyId },
+        fetchOptions: exactPublicBody(publicApiKey(cachedRows(state, "secondary", [keyId])[0]!)),
+      });
       expect(retrieved.error).toBeNull();
       expect(retrieved.data).toMatchObject({ id: created.data!.id, name });
       results.push(ctx.snapshot(retrieved));
@@ -436,7 +438,11 @@ for (const profile of profiles) {
       observations.push({ misindexed, rejectedList: ctx.snapshot(rejectedList) });
       await control(ctx, { action: "clear" });
       if (s.fallback) {
-        const reload = await s.owner.apiKey.get({ query: { id: key.id } });
+        const row = initial.database.find((row) => row.id === key.id)!;
+        const reload = await s.owner.apiKey.get({
+          query: { id: key.id },
+          fetchOptions: exactPublicBody(publicApiKey(row)),
+        });
         expect(reload.error).toBeNull();
         const loaded = await snapshot(ctx);
         indexes(loaded, s.store, key, true);
@@ -1160,7 +1166,11 @@ for (const profile of profiles) {
       expect(readFailure.error?.status).toBe(500);
       expect(await snapshot(ctx)).toEqual(listed);
       await control(ctx, { action: "configure" });
-      const read = await s.owner.apiKey.get({ query: { id: key.id, configId: "organization" } });
+      const row = cachedRows(listed, s.store, [key.id])[0]!;
+      const read = await s.owner.apiKey.get({
+        query: { id: key.id, configId: "organization" },
+        fetchOptions: exactPublicBody(publicApiKey(row)),
+      });
       expect(read.error).toBeNull();
       const after = await snapshot(ctx);
       expect(after).toEqual(listed);
@@ -1445,8 +1455,11 @@ compatScenario(
       patch: { metadata: legacyRawMetadata },
     });
     const beforeLegacyRead = await snapshot(ctx);
+    const legacyId = (issued[0]!.body as Data).id;
+    const legacyRow = cachedRows(beforeLegacyRead, "group-0", [legacyId])[0]!;
     const legacyGet = await s.owner.apiKey.get({
-      query: { id: (issued[0]!.body as Data).id, configId: "group-0" },
+      query: { id: legacyId, configId: "group-0" },
+      fetchOptions: exactPublicBody(publicApiKey({ ...legacyRow, metadata: legacyMetadata })),
     });
     expect(legacyGet.error).toBeNull();
     expect((ctx.snapshot(legacyGet) as Data).data.metadata).toEqual(legacyMetadata);
@@ -1694,8 +1707,7 @@ compatScenario(
       });
     }
     await control(ctx, { action: "clear" });
-    const read = async () => {
-      const { database } = await snapshot(ctx);
+    const metadataState = ({ database }: Awaited<ReturnType<typeof snapshot>>) => {
       return Object.fromEntries(
         [...keys].map(([name, key]) => {
           const row = database.find((entry) => entry.id === key.id)!;
@@ -1703,8 +1715,15 @@ compatScenario(
         }),
       );
     };
-    const before = await read();
-    const get = await s.owner.apiKey.get({ query: { id: keys.get("a-get")!.id } });
+    const read = async () => metadataState(await snapshot(ctx));
+    const initial = await snapshot(ctx);
+    const before = metadataState(initial);
+    const getId = keys.get("a-get")!.id;
+    const getRow = initial.database.find((row) => row.id === getId)!;
+    const get = await s.owner.apiKey.get({
+      query: { id: getId },
+      fetchOptions: exactPublicBody(publicApiKey({ ...getRow, metadata: normalized })),
+    });
     expect(get.error).toBeNull();
     expect(get.data!.metadata).toEqual(sdkMetadata);
     const afterGet = await read();
