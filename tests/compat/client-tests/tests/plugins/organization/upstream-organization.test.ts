@@ -237,6 +237,7 @@ compatScenario("pinned organization member reads use the published client", asyn
   for (const filter of [
     { filterOperator: "in" as const, filterValue: ["member", "nonexistent"] },
     { filterOperator: "ends_with" as const, filterValue: "ber" },
+    { filterOperator: "starts_with" as const, filterValue: "m_m" },
   ]) {
     const result = await bindings.client.organization.listMembers({
       fetchOptions: { headers: bindings.headers },
@@ -246,6 +247,18 @@ compatScenario("pinned organization member reads use the published client", asyn
     expect(result.data?.total).toBe(10);
     expect(result.data?.members.map(({ role }) => role)).toEqual(Array(10).fill("member"));
   }
+  const invalidFilter = await ctx
+    .actor("pinned-organization", "server-dispatch")
+    .fetch(
+      "/api/auth/organization/list-members?filterField=role&filterOperator=in&filterValue=member",
+      {
+        credentials: "omit",
+        headers: bindings.headers,
+      },
+    );
+  expect(invalidFilter.status).toBe(500);
+  expect(invalidFilter.headers.get("content-type")).toBeNull();
+  expect(await invalidFilter.text()).toBe("");
 });
 
 compatScenario("pinned organization lifecycle assertions use the published client", async (ctx) => {
