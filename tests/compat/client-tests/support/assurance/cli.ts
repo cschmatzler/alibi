@@ -80,6 +80,7 @@ const { positionals, values } = parseArgs({
     "skip-mutations": { type: "boolean", default: false },
     "focused-mutations-only": { type: "boolean", default: false },
     "verify-exact-status": { type: "boolean", default: false },
+    "verify-exact-headers": { type: "boolean", default: false },
     "verify-exact-json": { type: "boolean", default: false },
     replay: { type: "string" },
     seed: { type: "string" },
@@ -112,6 +113,7 @@ if (values.help) {
   --skip-mutations        Produce a gap report with mutation evidence missing
   --focused-mutations-only  Replay mutations with a scenario shortlist and leave other gaps open
   --verify-exact-status  Record literal numeric status gates in pristine comparisons
+  --verify-exact-headers Record literal header removal gates in pristine comparisons
   --verify-exact-json     Replay JSON field mutations for complete response assertions
   --seed N --steps N --profile NAME   Generated lifecycle parameters
   --replay FILE           Exact generated case for replay/reduction
@@ -177,8 +179,10 @@ if ((values.directory || values["include-run"] || values["reference-run"]) && ve
   );
 }
 
-if (values["verify-exact-status"] && !["run", "mutate"].includes(verb)) {
-  throw new Error("--verify-exact-status requires run or mutate");
+for (const option of ["verify-exact-status", "verify-exact-headers"] as const) {
+  if (values[option] && !["run", "mutate"].includes(verb)) {
+    throw new Error(`--${option} requires run or mutate`);
+  }
 }
 if (
   values["verify-exact-json"] &&
@@ -436,6 +440,7 @@ if (verb === "generate") {
     const env: Record<string, string | undefined> = {
       COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT: fixtureEnvironment,
       COMPAT_ASSURANCE_EXACT_STATUS: values["verify-exact-status"] ? "1" : undefined,
+      COMPAT_ASSURANCE_EXACT_HEADERS: values["verify-exact-headers"] ? "1" : undefined,
     };
     if (values.scenario) {
       env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)]);

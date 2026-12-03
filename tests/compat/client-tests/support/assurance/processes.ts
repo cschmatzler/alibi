@@ -347,6 +347,7 @@ export type SuiteResult = {
   wireReceipts: unknown[];
   exactJsonPairs?: unknown[];
   exactStatusPairs?: unknown[];
+  exactHeaderPairs?: unknown[];
   errors: string[];
 };
 
@@ -403,6 +404,7 @@ export const suiteSchema = z
     wireReceipts: z.array(z.unknown()),
     exactJsonPairs: z.array(z.unknown()).optional(),
     exactStatusPairs: z.array(z.unknown()).optional(),
+    exactHeaderPairs: z.array(z.unknown()).optional(),
     errors: z.array(z.string()),
   })
   .strict();
@@ -414,6 +416,7 @@ const suiteJournalFields = {
   wireReceipts: true,
   exactJsonPairs: true,
   exactStatusPairs: true,
+  exactHeaderPairs: true,
 } as const;
 const suiteReceiptSchema = suiteSchema.omit(suiteJournalFields).extend({
   journalDigest: z.string().regex(/^[0-9a-f]{64}$/),
@@ -427,6 +430,7 @@ async function readSuiteJournal(path: string, runId: string) {
   const wireReceipts: unknown[] = [];
   const exactJsonPairs: unknown[] = [];
   const exactStatusPairs: unknown[] = [];
+  const exactHeaderPairs: unknown[] = [];
   let foreign = false;
   function readEvent(line: Buffer) {
     if (!line.length || (line.length === 1 && line[0] === 0x0d)) return;
@@ -450,6 +454,9 @@ async function readSuiteJournal(path: string, runId: string) {
         break;
       case "wire-exact-status":
         exactStatusPairs.push(event);
+        break;
+      case "wire-exact-header":
+        exactHeaderPairs.push(event);
         break;
     }
   }
@@ -481,6 +488,7 @@ async function readSuiteJournal(path: string, runId: string) {
       wireReceipts,
       exactJsonPairs,
       ...(exactStatusPairs.length > 0 && { exactStatusPairs }),
+      ...(exactHeaderPairs.length > 0 && { exactHeaderPairs }),
     },
     journalDigest: hash.digest("hex"),
     foreign,
@@ -547,6 +555,7 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
     errors.push("Baseline shards have different execution fingerprints, test filters or positions");
   }
   const exactStatusPairs = shards.flatMap((suite) => suite.exactStatusPairs ?? []);
+  const exactHeaderPairs = shards.flatMap((suite) => suite.exactHeaderPairs ?? []);
   if (new Set(registered).size !== registered.length) {
     errors.push("A compatibility scenario was registered in multiple baseline shards");
   }
@@ -565,6 +574,7 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
     wireReceipts: shards.flatMap(({ wireReceipts }) => wireReceipts),
     exactJsonPairs: shards.flatMap(({ exactJsonPairs }) => exactJsonPairs ?? []),
     ...(exactStatusPairs.length > 0 && { exactStatusPairs }),
+    ...(exactHeaderPairs.length > 0 && { exactHeaderPairs }),
     errors,
   };
 }
@@ -618,6 +628,7 @@ export async function runSuite(options: {
         COMPAT_ASSURANCE_WIRE_MUTATION: undefined,
         COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
         COMPAT_ASSURANCE_EXACT_STATUS: undefined,
+        COMPAT_ASSURANCE_EXACT_HEADERS: undefined,
         COMPAT_ASSURANCE_REPLAY: undefined,
         COMPAT_ASSURANCE_SCENARIOS: undefined,
         ...options.env,

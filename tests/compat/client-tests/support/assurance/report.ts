@@ -4,7 +4,7 @@ import { digest, upstreamPin } from "./common";
 import { controlFlowArms } from "./control-flow";
 import { coverageSchema } from "./evidence";
 import { exactJsonDetections, exactJsonPairSchema } from "./exact-json";
-import { confirmedExactStatusDetections } from "./exact-status";
+import { confirmedExactTransportDetections } from "./exact-transport";
 import {
   exportAliasEdges,
   matchingOptionDeclarations,
@@ -223,7 +223,7 @@ function validateRun(
   surfaces: ReadonlyMap<string, Surface>,
   sourceCandidates: ReadonlyMap<string, Mutation>,
   { suite: rawSuite, campaign: rawCampaign, controls, mode }: EvidenceRun,
-  managedStatusSuite?: SuiteResult,
+  managedTransportSuite?: SuiteResult,
 ) {
   const suite = suiteSchema.parse(rawSuite);
   const campaign = rawCampaign && campaignSchema.parse(rawCampaign);
@@ -419,26 +419,36 @@ function validateRun(
     }
   }
   const exactStatusMutationIds = new Set<string>();
+  const exactHeaderMutationIds = new Set<string>();
   if (
     campaignValid &&
     campaign?.confirmation &&
     errors.length === 0 &&
-    (campaign.baseline.exactStatusPairs?.length || campaign.confirmation.exactStatusPairs?.length)
+    [campaign.baseline, campaign.confirmation].some(
+      ({ exactStatusPairs, exactHeaderPairs }) =>
+        exactStatusPairs?.length || exactHeaderPairs?.length,
+    )
   ) {
     try {
       // The mutation campaign uses two upstream fixtures even for a local parity run.
-      const proved = confirmedExactStatusDetections(
+      const proved = confirmedExactTransportDetections(
         [...candidates.values()].filter((item) => item.kind === "wire"),
         campaign.baseline,
         campaign.confirmation,
-        mode === "parity" ? suite : managedStatusSuite,
+        mode === "parity" ? suite : managedTransportSuite,
       );
-      for (const [id, owners] of proved) {
-        detections.set(id, [...new Set([...(detections.get(id) ?? []), ...owners])]);
-        exactStatusMutationIds.add(id);
+      for (const [proofs, ids] of [
+        [proved.status, exactStatusMutationIds],
+        [proved.headers, exactHeaderMutationIds],
+      ] as const) {
+        for (const [id, owners] of proofs) {
+          detections.set(id, [...new Set([...(detections.get(id) ?? []), ...owners])]);
+          ids.add(id);
+        }
       }
-    } catch (error) {
-      errors.push(`Exact status mutation evidence is invalid: ${String(error)}`);
+    } catch {
+      // Schema failures can contain incoming data. Publish only the evidence failure.
+      errors.push("Exact transport mutation evidence is invalid");
     }
   }
   return {
@@ -449,6 +459,7 @@ function validateRun(
     detections,
     exactJsonMutationIds,
     exactStatusMutationIds,
+    exactHeaderMutationIds,
     campaignValid,
     errors,
   };
@@ -591,6 +602,7 @@ export function assuranceReportForRuns(
   const detections = new Map<string, Set<string>>();
   const exactJsonMutationIds = new Set<string>();
   const exactStatusMutationIds = new Set<string>();
+  const exactHeaderMutationIds = new Set<string>();
   const registered = new Set<string>();
   const passed = new Set<string>();
   const pinnedTests = new Map<string, Set<string>>();
@@ -628,6 +640,7 @@ export function assuranceReportForRuns(
     hasValidCampaign ||= !!validated.campaignValid;
     for (const id of validated.exactJsonMutationIds) exactJsonMutationIds.add(id);
     for (const id of validated.exactStatusMutationIds) exactStatusMutationIds.add(id);
+    for (const id of validated.exactHeaderMutationIds) exactHeaderMutationIds.add(id);
     for (const id of validated.hits) hits.add(id);
     for (const outcome of validated.suite.outcomes) {
       if (outcome.status !== "passed") continue;
@@ -702,6 +715,7 @@ export function assuranceReportForRuns(
       for (const [id, candidate] of shared.candidates) candidates.set(id, candidate);
       for (const id of shared.exactJsonMutationIds) exactJsonMutationIds.add(id);
       for (const id of shared.exactStatusMutationIds) exactStatusMutationIds.add(id);
+      for (const id of shared.exactHeaderMutationIds) exactHeaderMutationIds.add(id);
       for (const [id, names] of shared.detections) {
         const owners = detections.get(id) ?? new Set();
         for (const name of names) owners.add(name);
@@ -931,6 +945,7 @@ export function assuranceReportForRuns(
       mutationDetections: detections.size,
       exactJsonMutationDetections: exactJsonMutationIds.size,
       exactStatusMutationDetections: exactStatusMutationIds.size,
+      exactHeaderMutationDetections: exactHeaderMutationIds.size,
       unresolvedMutations: unresolvedMutations.length,
     },
     contracts,

@@ -145,6 +145,10 @@ const transportHeaders = new Set([
   "set-cookie",
 ]);
 
+export function isApplicationWireHeader(name: string): boolean {
+  return /^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(name) && !transportHeaders.has(name);
+}
+
 function resolveWireRequest(request: Request): WireRequestTarget | undefined {
   const phase = assurancePhase();
   const binding = boundRequests.getStore();
@@ -236,7 +240,7 @@ export async function mutateTransport(
     discover("change-status", []);
 
     for (const name of response.headers.keys()) {
-      if (!transportHeaders.has(name)) {
+      if (isApplicationWireHeader(name)) {
         discover("drop-header", [name]);
       }
     }
@@ -330,6 +334,22 @@ export async function mutateTransport(
     return response;
   }
 
+  return reconstructResponse(response, headers, status, output);
+}
+
+/** Check the header after the same body and header reconstruction used by replay. */
+export function contentTypeAfterRemoval(response: Response, body: string): string | null {
+  const headers = new Headers(response.headers);
+  headers.delete("content-type");
+  return reconstructResponse(response, headers, response.status, body).headers.get("content-type");
+}
+
+function reconstructResponse(
+  response: Response,
+  headers: Headers,
+  status: number,
+  output: string,
+): Response {
   headers.delete("content-length");
   headers.delete("transfer-encoding");
   const replacement = new Response([204, 205, 304].includes(status) ? null : output, {

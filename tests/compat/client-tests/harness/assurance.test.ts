@@ -734,6 +734,26 @@ function exactStatusReceipt(runId: string, dispatch = 0) {
   };
 }
 
+const headerName = "x-fixture";
+const headerCandidate = {
+  ...statusCandidate,
+  operator: "drop-header",
+  pointer: [headerName],
+  id: `wire:${digest(JSON.stringify(["GET", statusRoute, "drop-header", [headerName]])).slice(0, 24)}`,
+};
+
+function exactHeaderReceipt(runId: string, dispatch = 0) {
+  const { candidate, reference, scenario } = exactStatusReceipt(runId, dispatch);
+  return {
+    event: "wire-exact-header",
+    runId,
+    scenario,
+    header: headerName,
+    reference: { request: reference.request },
+    candidate: { request: candidate.request },
+  };
+}
+
 test("suite receipts restore streamed journals and reject changed bytes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "alibi-assurance-journal-"));
   try {
@@ -761,6 +781,7 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       ...outcomes.map((outcome) => ({ ...outcome, event: "finished", runId: original.runId })),
       exact,
       exactStatusReceipt(original.runId),
+      exactHeaderReceipt(original.runId),
     ];
     const journal = events.map((event) => JSON.stringify(event)).join("\n") + "\n";
     await writeFile(journalPath, journal);
@@ -773,6 +794,7 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       wireReceipts,
       exactJsonPairs: [...(exactJsonPairs ?? []), exact],
       exactStatusPairs: [exactStatusReceipt(original.runId)],
+      exactHeaderPairs: [exactHeaderReceipt(original.runId)],
     });
 
     await writeFile(journalPath, journal + "\n");
@@ -1225,6 +1247,31 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   checkStatus(0); // The attached candidate must also exercise the exact comparator gate.
   managedStatus.exactStatusPairs = [exactStatusReceipt(managedStatus.runId, 1)];
   checkStatus(0);
+
+  statusCampaign.baseline.wireCandidates.push(headerCandidate);
+  statusCampaign.universe.push(headerCandidate.id);
+  statusCampaign.notRun.push(headerCandidate.id);
+  statusCampaign.baseline.exactHeaderPairs = [exactHeaderReceipt(statusCampaign.runId)];
+  const checkHeader = (expected: number) => {
+    const report = sharedReport(exactStatusScope);
+    expect(report.errors).toEqual([]);
+    expect(report.summary.exactHeaderMutationDetections).toBe(expected);
+    expect(report.summary.exactStatusMutationDetections).toBe(1);
+    expect(report.summary.mutationDetections).toBe(2 + expected);
+    expect(report.unresolvedMutations.includes(headerCandidate.id)).toBe(expected === 0);
+  };
+  managedStatus.exactStatusPairs = [exactStatusReceipt(managedStatus.runId)];
+  managedStatus.exactHeaderPairs = [exactHeaderReceipt(managedStatus.runId)];
+  checkHeader(0);
+  confirmedStatus.exactHeaderPairs = [exactHeaderReceipt(statusCampaign.runId)];
+  checkHeader(1);
+  managedStatus.exactHeaderPairs = [exactHeaderReceipt(managedStatus.runId, 1)];
+  checkHeader(0);
+  managedStatus.exactHeaderPairs = [
+    { ...exactHeaderReceipt(managedStatus.runId), header: "set-cookie" },
+  ];
+  expect(sharedReport(exactStatusScope).summary.exactHeaderMutationDetections).toBe(0);
+  expect(sharedReport(exactStatusScope).reference).toBeUndefined();
 
   for (const invalidate of [
     ({ parity }: ReturnType<typeof scoped>) => {

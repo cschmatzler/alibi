@@ -143,6 +143,7 @@ export function compareValues(
   right: unknown,
   context: ComparisonContext,
   exactTraceStatus?: (index: number, reference: number, candidate: number) => void,
+  exactTraceHeader?: (index: number, header: string, reference: string, candidate: string) => void,
 ): Difference[] {
   const differences: Difference[] = [];
   const identities = new Map<string, string>();
@@ -7050,6 +7051,9 @@ export function compareValues(
     } else if (exactTraceStatus && typeof a === "number" && typeof b === "number") {
       const index = /^traces\.(\d+)\.responseStatus$/.exec(path)?.[1];
       if (index !== undefined) exactTraceStatus(Number(index), a, b);
+    } else if (exactTraceHeader && typeof a === "string" && typeof b === "string") {
+      const match = /^traces\.(\d+)\.responseHeaders\.(.+)$/.exec(path);
+      if (match?.[2] === key) exactTraceHeader(Number(match[1]), key, a, b);
     }
   }
 

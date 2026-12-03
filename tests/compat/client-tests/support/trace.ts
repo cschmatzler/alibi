@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { Cookie, CookieJar } from "tough-cookie";
 
-import { rememberTracedStatus } from "./assurance/exact-status";
+import { rememberTracedTransport } from "./assurance/exact-transport";
 import { mutateTransport, type WireRequestTarget } from "./assurance/wire";
 import { exactHttpFetch } from "./exact-http";
 import { jsonShape } from "./normalize";
@@ -211,7 +211,9 @@ export function createTracingFetch(
       const response = await mutateTransport(
         outbound,
         observedResponse,
-        process.env.COMPAT_ASSURANCE_EXACT_STATUS === "1" && url.origin === origin.origin
+        url.origin === origin.origin &&
+          (process.env.COMPAT_ASSURANCE_EXACT_STATUS === "1" ||
+            process.env.COMPAT_ASSURANCE_EXACT_HEADERS === "1")
           ? (target) => {
               statusTarget = target;
             }
@@ -556,10 +558,11 @@ export function createTracingFetch(
       }
 
       if (statusTarget && response === observedResponse) {
-        rememberTracedStatus(
+        rememberTracedTransport(
           entry,
           { ...statusTarget, actor, dispatch: order, redirectHop: redirects },
           response,
+          responseText,
         );
       }
       traceOrder.set(entry, order);
