@@ -40,6 +40,18 @@ impl SsoPlugin {
             .as_deref()
             .filter(|url| !url.is_empty())
             .map_or_else(|| format!("{base}/error"), str::to_owned);
+        if query.get("state").is_none()
+            && query
+                .get("code")
+                .and_then(Value::as_str)
+                .is_some_and(|code| !code.is_empty())
+            && let Some(provider_id) = provider_id
+            && let Some(response) = self
+                .restart_idp_initiated(provider_id, request, ctx)
+                .await?
+        {
+            return Ok(response);
+        }
         let Some(state) = query
             .get("state")
             .and_then(Value::as_str)
@@ -238,7 +250,8 @@ impl SsoPlugin {
             None
         };
         let exchange = async {
-            let (client, token_url) = outbound_client(token_endpoint, ctx).await?;
+            let (client, token_url) =
+                super::discovery::outbound_client("tokenEndpoint", token_endpoint, ctx).await?;
             let mut grant = client.post(token_url);
             if let Some(assertion) = client_assertion.as_ref() {
                 let signed_assertion = assertion
@@ -316,7 +329,8 @@ impl SsoPlugin {
                 .and_then(Value::as_str)
                 .filter(|endpoint| !endpoint.is_empty())
             {
-                let (client, info_url) = outbound_client(endpoint, ctx).await?;
+                let (client, info_url) =
+                    super::discovery::outbound_client("userInfoEndpoint", endpoint, ctx).await?;
                 let profile = client
                     .get(info_url)
                     .bearer_auth(access)
@@ -584,6 +598,52 @@ impl SsoPlugin {
         }
         Ok(EndpointResponse::from_http_response(response))
     }
+
+    async fn restart_idp_initiated<S: AuthSchema>(
+        &self,
+        provider_id: &str,
+        request: &impl SessionRequest,
+        ctx: &AuthContext<S>,
+    ) -> AuthResult<Option<EndpointResponse>> {
+        let Some(provider) = self.find_provider(provider_id, ctx).await? else {
+            return Ok(None);
+        };
+        let Some(config) = provider
+            .oidc_config
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .filter(|config| {
+                config.get("allowIdpInitiated").and_then(Value::as_bool) == Some(true)
+            })
+        else {
+            return Ok(None);
+        };
+        let config = match super::discovery::ensure(&config, &provider.issuer, ctx).await {
+            Ok(config) => config,
+            Err(error) => {
+                tracing::error!(provider_id, issuer = provider.issuer, %error, "IDP-initiated bounce skipped: OIDC discovery failed");
+                return Ok(None);
+            }
+        };
+        if config
+            .get("authorizationEndpoint")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+        {
+            return Ok(None);
+        }
+        // The unsolicited code only starts a new authorization request. Redemption still needs
+        // the fresh state bound to this provider and that request's PKCE verifier when configured.
+        let (url, cookie) = self
+            .start_oidc_authorization(&Value::Null, &provider, &config, request, ctx)
+            .await?;
+        Ok(Some(
+            EndpointResponse::from_http_response(crate::authentication_helpers::redirect(
+                url.as_str(),
+            ))
+            .with_header("Set-Cookie", cookie),
+        ))
+    }
 }
 fn redirect_error(
     target: &str,
@@ -596,60 +656,5 @@ fn redirect_error(
     let url = append_query_params(target, [("error", error)].into_iter().chain(description))?;
     Ok(EndpointResponse::from_http_response(
         crate::authentication_helpers::redirect(&url),
-    ))
-}
-pub(super) async fn outbound_client<S: AuthSchema>(
-    endpoint: &str,
-    ctx: &AuthContext<S>,
-) -> AuthResult<(reqwest::Client, url::Url)> {
-    let mut builder = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
-        .no_proxy();
-    let url = url::Url::parse(endpoint).map_err(|e| AuthError::internal(e.to_string()))?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err(AuthError::internal("Invalid OIDC endpoint URL"));
-    }
-    if !ctx.config.is_redirect_target_trusted(endpoint) {
-        let host = url
-            .host_str()
-            .ok_or_else(|| AuthError::internal("Invalid OIDC endpoint host"))?;
-        let addresses = tokio::net::lookup_host((host, url.port_or_known_default().unwrap_or(443)))
-            .await
-            .map_err(|e| AuthError::internal(e.to_string()))?
-            .collect::<Vec<_>>();
-        if addresses.is_empty()
-            || addresses.iter().any(|address| match address.ip() {
-                std::net::IpAddr::V4(ip) => {
-                    ip.is_private()
-                        || ip.is_loopback()
-                        || ip.is_link_local()
-                        || ip.is_unspecified()
-                        || ip.is_multicast()
-                        || ip.is_broadcast()
-                }
-                std::net::IpAddr::V6(ip) => {
-                    ip.is_loopback()
-                        || ip.is_unique_local()
-                        || ip.is_unicast_link_local()
-                        || ip.is_unspecified()
-                        || ip.is_multicast()
-                }
-            })
-        {
-            return Err(AuthError::internal(
-                "OIDC endpoint resolves to a private or reserved address",
-            ));
-        }
-        builder = builder.resolve_to_addrs(host, &addresses);
-    }
-    Ok((
-        builder
-            .build()
-            .map_err(|error| AuthError::internal(error.to_string()))?,
-        url,
     ))
 }

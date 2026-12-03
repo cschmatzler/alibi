@@ -115,6 +115,28 @@ impl SsoPlugin {
             ctx,
         )
         .await?;
+        let (url, cookie) = self
+            .start_oidc_authorization(&body, &provider, &config, request, ctx)
+            .await?;
+        Ok(
+            EndpointResponse::json(&json!({"url":url.to_string(),"redirect":true}))?
+                .with_header("Set-Cookie", cookie),
+        )
+    }
+
+    pub(super) async fn start_oidc_authorization<S: AuthSchema>(
+        &self,
+        body: &Value,
+        provider: &SsoProvider,
+        config: &Value,
+        request: &impl SessionRequest,
+        ctx: &AuthContext<S>,
+    ) -> AuthResult<(url::Url, String)> {
+        let string = |name: &str| {
+            body.get(name)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+        };
         let endpoint = config
             .get("authorizationEndpoint")
             .and_then(Value::as_str)
@@ -142,7 +164,7 @@ impl SsoPlugin {
         let mut server_context = serde_json::Map::new();
         _ = server_context.insert(
             "ssoProviderReference".into(),
-            provider_reference(&provider, self.config.domain_verification)?,
+            provider_reference(provider, self.config.domain_verification)?,
         );
         if let Some(query) =
             crate::oauth_provider::interaction::admitted_query(request.extensions())
@@ -205,15 +227,12 @@ impl SsoPlugin {
             redirect_uri: &redirect,
             code_verifier: (config.get("pkce") == Some(&json!(true))).then_some(verifier.as_str()),
             scopes: &scopes,
-            login_hint: string("loginHint").or(email),
+            login_hint: string("loginHint").or_else(|| string("email")),
             additional_params: &additional_params,
             ..Default::default()
         }
         .build()?;
-        Ok(
-            EndpointResponse::json(&json!({"url":url.to_string(),"redirect":true}))?
-                .with_header("Set-Cookie", cookie),
-        )
+        Ok((url, cookie))
     }
 }
 pub(super) fn random(length: usize) -> String {

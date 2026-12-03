@@ -2,6 +2,8 @@
 use super::{AuthContext, AuthError, AuthResult, AuthSchema, Value, json};
 use alibi_core::utils::json::{JsString, JsValue};
 use reqwest::StatusCode;
+use std::{net::SocketAddr, time::Duration};
+
 pub(super) const ENDPOINT_FIELDS: &[&str] = &[
     "authorizationEndpoint",
     "tokenEndpoint",
@@ -16,21 +18,94 @@ pub(super) fn validate_endpoints(input: &Value, trusted: &impl Fn(&str) -> bool)
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
         {
-            let url = absolute(field, value)?;
-            let host = url.host_str().unwrap_or_default();
-            if !super::endpoint_host::public(host) && !trusted(url.as_str()) {
-                return Err(failure(
-                    400,
-                    "discovery_private_host",
-                    format!(
-                        "The {field} URL ({url}) is not publicly routable: {host}. If this is an internal IdP, add its origin to trustedOrigins."
-                    ),
-                ));
-            }
+            validate_endpoint(field, value, trusted)?;
         }
     }
     Ok(())
 }
+
+fn validate_endpoint(
+    field: &str,
+    value: &str,
+    trusted: &impl Fn(&str) -> bool,
+) -> AuthResult<url::Url> {
+    let url = absolute(field, value)?;
+    let host = url.host_str().unwrap_or_default();
+    if !super::endpoint_host::public(host) && !trusted(url.as_str()) {
+        return Err(failure(
+            400,
+            "discovery_private_host",
+            format!(
+                "The {field} URL ({url}) is not publicly routable: {host}. If this is an internal IdP, add its origin to trustedOrigins."
+            ),
+        ));
+    }
+    Ok(url)
+}
+
+async fn server_endpoint<S: AuthSchema>(
+    field: &str,
+    value: &str,
+    ctx: &AuthContext<S>,
+    allow_dns_error: bool,
+) -> AuthResult<(url::Url, Vec<SocketAddr>)> {
+    let is_trusted = |url: &str| ctx.config.is_redirect_target_trusted(url);
+    let url = validate_endpoint(field, value, &is_trusted)?;
+    if let Some(url::Host::Domain(host)) = url.host()
+        && !is_trusted(url.as_str())
+    {
+        let addresses =
+            match tokio::net::lookup_host((host, url.port_or_known_default().unwrap_or(443))).await
+            {
+                Ok(addresses) => addresses.collect::<Vec<_>>(),
+                Err(_) if allow_dns_error => Vec::new(),
+                Err(error) => return Err(AuthError::internal(error.to_string())),
+            };
+        if let Some(address) = addresses
+            .iter()
+            .map(SocketAddr::ip)
+            .find(|address| !super::endpoint_host::public(&address.to_string()))
+        {
+            return Err(failure(
+                400,
+                "discovery_private_host",
+                format!(
+                    "The {field} host \"{host}\" resolves to a non-publicly-routable address ({address}). If this is an internal IdP, add its origin to trustedOrigins."
+                ),
+            ));
+        }
+        if addresses.is_empty() && !allow_dns_error {
+            return Err(AuthError::internal(
+                "OIDC endpoint did not resolve to an address",
+            ));
+        }
+        return Ok((url, addresses));
+    }
+    Ok((url, Vec::new()))
+}
+
+pub(super) async fn outbound_client<S: AuthSchema>(
+    field: &str,
+    endpoint: &str,
+    ctx: &AuthContext<S>,
+) -> AuthResult<(reqwest::Client, url::Url)> {
+    let (url, addresses) = server_endpoint(field, endpoint, ctx, false).await?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(AuthError::internal("Invalid OIDC endpoint URL"));
+    }
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .no_proxy();
+    if let Some(host) = url.host_str().filter(|_| !addresses.is_empty()) {
+        builder = builder.resolve_to_addrs(host, &addresses);
+    }
+    let client = builder
+        .build()
+        .map_err(|error| AuthError::internal(error.to_string()))?;
+    Ok((client, url))
+}
+
 const REQUIRED: &[&str] = &[
     "issuer",
     "authorization_endpoint",
@@ -57,7 +132,7 @@ pub(super) async fn resolve<S: AuthSchema>(
         );
     let url = absolute("discoveryEndpoint", &endpoint)?;
     trusted(&url, "main discovery endpoint", ctx)?;
-    let (client, url) = super::callback::outbound_client(url.as_str(), ctx).await?;
+    let (client, url) = outbound_client("discoveryEndpoint", url.as_str(), ctx).await?;
     let response = client
         .get(url)
         .send()
@@ -305,6 +380,16 @@ pub(super) async fn ensure<S: AuthSchema>(
             if let Some(value) = hydrated.get(field) {
                 _ = output.insert(field.into(), value.clone());
             }
+        }
+    }
+    for field in ["tokenEndpoint", "userInfoEndpoint", "jwksEndpoint"] {
+        if let Some(endpoint) = output
+            .get(field)
+            .and_then(Value::as_str)
+            .filter(|endpoint| !endpoint.is_empty())
+        {
+            // A DNS error alone is deferred until the fetch, which must pin a vetted answer.
+            server_endpoint(field, endpoint, ctx, true).await?;
         }
     }
     Ok(Value::Object(output))

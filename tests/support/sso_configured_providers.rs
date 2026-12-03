@@ -13,6 +13,19 @@ pub(crate) fn providers(base: &str) -> Vec<SsoDefaultProvider> {
             private_key: None,
         },
         SsoDefaultProvider {
+            provider_id: "configured-oidc-start".into(),
+            domain: "start.oidc.company.test".into(),
+            oidc_config: Some(json!({
+                "issuer": base,
+                "clientId": "enterprise-client",
+                "clientSecret": "stored-secret",
+                "pkce": true,
+                "allowIdpInitiated": true,
+            })),
+            saml_config: None,
+            private_key: None,
+        },
+        SsoDefaultProvider {
             private_key: None,
             provider_id: "configured-saml".into(),
             domain: "saml.company.test".into(),

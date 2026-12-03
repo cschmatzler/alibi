@@ -112,6 +112,17 @@ export async function ssoFixture(base: BetterAuthOptions) {
       },
     },
     {
+      providerId: "configured-oidc-start",
+      domain: "start.oidc.company.test",
+      oidcConfig: {
+        issuer: idp.base,
+        clientId: "enterprise-client",
+        clientSecret: "stored-secret",
+        pkce: true,
+        allowIdpInitiated: true,
+      },
+    },
+    {
       providerId: "configured-saml",
       domain: "saml.company.test",
       samlConfig: {
@@ -1270,6 +1281,24 @@ export async function ssoFixture(base: BetterAuthOptions) {
         where: [{ field: "providerId", value: input.providerId }],
       });
       return new Response(JSON.stringify(row), { headers: { "content-type": "application/json" } });
+    }
+    if (input.action === "seed-oidc-config") {
+      const { adapter } = await auth.$context;
+      const row = await adapter.update({
+        model: "ssoProvider",
+        where: [{ field: "providerId", value: input.providerId }],
+        update: { oidcConfig: JSON.stringify(input.oidcConfig) },
+      });
+      return Response.json(Boolean(row));
+    }
+    if (input.action === "auth-state-count") {
+      const { adapter } = await auth.$context;
+      return Response.json(
+        await adapter.count({
+          model: "verification",
+          where: [{ field: "identifier", operator: "starts_with", value: "auth-state:" }],
+        }),
+      );
     }
     return auth.api.registerSSOProvider({
       body: input.body,

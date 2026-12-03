@@ -189,6 +189,37 @@
       ]
     },
     {
+      "id": "sso-oidc-runtime-endpoints",
+      "claim": "OIDC sign-in validates stored token, user-info and JWKS endpoint URLs in that order before writing authorization state. A trusted origin can host server endpoints and the browser authorization endpoint keeps its own policy.",
+      "upstream": [
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "assertServerFetchedOIDCEndpointsAllowed" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "function", "name": "assertServerFetchedOIDCEndpointsAllowed" }
+      ],
+      "scenarios": ["SSO checks stored server endpoints before issuing authorization state"],
+      "mutations": ["npm:@better-auth/sso/dist/index.mjs#negate-condition:20269:20273"]
+    },
+    {
+      "id": "sso-oidc-idp-start",
+      "claim": "A provider-specific OIDC callback with a nonempty code and absent state restarts authorization only for an opted-in provider. The new state binds the provider and PKCE verifier when configured, including when completion uses the shared callback.",
+      "upstream": [
+        { "id": "git:packages/sso/src/types.ts#option:1865:1905:OIDCConfig.allowIdpInitiated" },
+        { "id": "npm:@better-auth/sso/dist/index-CndkJEsk.d.mts#option:3965:4005:OIDCConfig.allowIdpInitiated" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "function", "name": "bounceIfIdpInitiated" },
+        { "id": "git:packages/sso/src/oidc.test.ts#upstream-test:74691:75355:SSO OIDC IDP-initiated bounce > should bounce a stateless OIDC callback to the provider's authorize endpoint when allowIdpInitiated is true" },
+        { "id": "git:packages/sso/src/oidc.test.ts#upstream-test:75359:75745:SSO OIDC IDP-initiated bounce > should not bounce when the `code` parameter is empty" },
+        { "id": "git:packages/sso/src/oidc.test.ts#upstream-test:75749:76237:SSO OIDC IDP-initiated bounce > should not bounce on an empty `state=` parameter, only on truly stateless callbacks" },
+        { "id": "git:packages/sso/src/oidc.test.ts#upstream-test:76241:78213:SSO OIDC IDP-initiated bounce > should carry ssoProviderId in the bounced state when options.redirectURI is configured" },
+        { "id": "git:packages/sso/src/oidc.test.ts#upstream-test:78217:78573:SSO OIDC IDP-initiated bounce > should redirect to the error page for providers without the flag" }
+      ],
+      "scenarios": ["SSO restarts opt-in IdP callbacks with new provider-bound authorization"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:178634:178674",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:179035:179064",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:179714:179725",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:180146:180190"
+      ]
+    },
+    {
       "id": "sso-saml-error-query-replacement",
       "claim": "SAML ACS signature errors replace duplicate error parameters and reserialize retained parameters. Relative destinations used by request correlation errors preserve query text and append a URI-component-encoded error. Success returns the configured destination directly.",
       "upstream": [

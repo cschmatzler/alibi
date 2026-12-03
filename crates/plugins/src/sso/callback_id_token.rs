@@ -44,7 +44,7 @@ pub(super) async fn verify<S: AuthSchema>(
     {
         return Err(invalid());
     }
-    let (client, endpoint) = super::callback::outbound_client(endpoint, ctx)
+    let (client, endpoint) = super::discovery::outbound_client("jwksEndpoint", endpoint, ctx)
         .await
         .map_err(|_| invalid())?;
     let jwks = client

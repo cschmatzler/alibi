@@ -170,6 +170,32 @@ pub(crate) async fn router(config:&AuthConfig,database:DatabaseConnection)->Auth
  let mut row=serde_json::to_value(row).unwrap();if !matches!(mode,"domain"|"storage-schema"|"storage-swap"|"storage-domain-swap") {if let Some(object)=row.as_object_mut(){_=object.remove("domainVerified");}}
  return Json(row).into_response();
  }
+ if input["action"] == "seed-oidc-config" {
+     let provider_id = input["providerId"].as_str().unwrap();
+     let store = auth.store();
+     let Some(row) = store.get_sso_provider(provider_id).await.unwrap() else {
+         return Json(false).into_response();
+     };
+     let oidc_config = input["oidcConfig"].to_string();
+     let updated = store.update_sso_provider(&row.id, provider_id, &move |existing| {
+         let mut provider = existing.clone();
+         provider.oidc_config = Some(oidc_config.clone());
+         Ok(alibi::store::SsoProviderUpdate {
+             provider,
+             identity_changed: false,
+             authentication_boundary_changed: false,
+             additional_field_changes: Default::default(),
+         })
+     }).await.unwrap();
+     return Json(updated.is_some()).into_response();
+ }
+ if input["action"] == "auth-state-count" {
+     use alibi::seaorm::sea_orm::{ConnectionTrait, Statement};
+     let statement = Statement::from_string(database.get_database_backend(),
+         "SELECT COUNT(*) AS count FROM verification WHERE identifier LIKE 'auth-state:%'".to_owned());
+     let row = database.query_one_raw(statement).await.unwrap().unwrap();
+     return Json(row.try_get::<i64>("", "count").unwrap()).into_response();
+ }
  if input["action"]=="proof" {
  use alibi::AuthVerification as _;
  let row=auth.store().get_latest_verification_by_identifier(input["identifier"].as_str().unwrap()).await.unwrap();
