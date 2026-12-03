@@ -1,8 +1,8 @@
 use super::*;
-use alibi::AuthUser as _;
+use alibi::{AuthError, AuthUser as _};
 use alibi::plugins::{
-    StripePlan, StripePlugin, StripeSubscriptionLookup, StripeSubscriptionStore,
-    StripeSubscriptions,
+    StripePlan, StripePlugin, StripeSubscription, StripeSubscriptionLookup,
+    StripeSubscriptionStore, StripeSubscriptions,
 };
 use alibi::store::{SchemaMigrator, TransactionStore as _, UserStore as _};
 
@@ -13,6 +13,7 @@ backend_tests!(
     stripe_migration_uses_the_mapped_user_customer_column,
 );
 postgres_tests!(
+    stripe_postgres_seats_match_the_published_kysely_adapter,
     stripe_subscription_rows_support_checkout_and_active_lookup,
     stripe_signup_links_customer_before_the_application_callback,
     stripe_organization_hooks_sync_seats_and_guard_deletion,
@@ -228,6 +229,98 @@ async fn stripe_subscription_rows_support_checkout_and_active_lookup<B: Backend>
             .await?
             .is_empty()
     );
+    B::close(connection).await
+}
+
+async fn stripe_postgres_seats_match_the_published_kysely_adapter<B: Backend>(
+    db: Db,
+) -> TestResult {
+    let (connection, store) = db.migrated::<B>(SECRET).await?;
+    store.migrate_stripe(false).await?;
+    let subscriptions = store.stripe_subscriptions().unwrap();
+    let reference = tokio::process::Command::new("node")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/compat/fixtures/postgres-stripe-seat-values.mjs"
+        ))
+        .env("STRIPE_FIXTURE_POSTGRES_URL", &db.url)
+        .output()
+        .await?;
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let reference: Value = serde_json::from_slice(&reference.stdout)?;
+    assert_eq!(reference["betterAuth"], "1.7.29");
+    let cases = reference["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 1_031);
+
+    for (index, case) in cases.iter().enumerate() {
+        let make_row = |id: String, seats: Value| StripeSubscription {
+            id,
+            reference_id: "owner".into(),
+            plan: "standard".into(),
+            status: "active".into(),
+            fields: [("seats".into(), seats)].into(),
+        };
+        let observed = |result: alibi::AuthResult<StripeSubscription>| -> TestResult<Value> {
+            match result {
+                Ok(row) => {
+                    let seats = row.fields["seats"].as_f64().map(|seats| {
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            reason = "PostgreSQL returned an integer column"
+                        )]
+                        let integer = seats as i32;
+                        integer
+                    });
+                    Ok(json!({"seats": seats, "status": row.status}))
+                }
+                Err(error) if matches!(&error, AuthError::Database(_)) => {
+                    Ok(json!({"error": true}))
+                }
+                Err(error) => Err(error.into()),
+            }
+        };
+        let inserted = subscriptions
+            .insert_subscription(make_row(
+                format!("rust-insert-{index}"),
+                case["seats"].clone(),
+            ))
+            .await;
+        assert_eq!(
+            observed(inserted)?,
+            case["inserted"],
+            "insert seats {}",
+            case["seats"]
+        );
+
+        let existing = subscriptions
+            .insert_subscription(make_row(format!("rust-update-{index}"), json!(17)))
+            .await?;
+        let patch = json!({"seats": case["seats"], "status": "trialing"});
+        let updated = subscriptions
+            .update_subscription_returning(&existing.id, patch.as_object().unwrap().clone())
+            .await
+            .map(Option::unwrap);
+        assert_eq!(
+            observed(updated)?,
+            case["updated"],
+            "update seats {}",
+            case["seats"]
+        );
+        let saved = subscriptions
+            .find_subscription(StripeSubscriptionLookup::LocalId(&existing.id))
+            .await?
+            .unwrap();
+        assert_eq!(
+            observed(Ok(saved))?,
+            case["saved"],
+            "persisted seats {}",
+            case["seats"]
+        );
+    }
     B::close(connection).await
 }
 

@@ -11,7 +11,7 @@ use alibi_core::store::{
 use alibi_core::{AuthError, AuthResult, AuthSchema, AuthUser};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityName, EntityTrait,
-    ExprTrait, IdenStatic, Iterable, QueryFilter, Set,
+    ExprTrait, FromQueryResult, IdenStatic, Iterable, QueryFilter, Set,
     sea_query::{Alias, Expr, Query},
 };
 use serde_json::{Map, Value};
@@ -275,8 +275,9 @@ where
         if fields.is_empty() {
             return Ok(());
         }
-        let _ = subscription_update(id, fields)
-            .exec(self.scoped_connection())
+        let connection = self.scoped_connection();
+        let _ = subscription_update(connection.get_database_backend(), id, fields)
+            .exec(connection)
             .await
             .map_err(map_db_err)?;
         Ok(())
@@ -293,9 +294,10 @@ where
                 .find_subscription(StripeSubscriptionLookup::LocalId(id))
                 .await;
         }
-        let update = subscription_update(id, fields);
         let connection = self.scoped_connection();
-        let row = if connection.get_database_backend() == DbBackend::MySql {
+        let backend = connection.get_database_backend();
+        let update = subscription_update(backend, id, fields);
+        let row = if backend == DbBackend::MySql {
             let tx = connection.begin_immediate().await?;
             _ = update.exec(&tx).await.map_err(map_db_err)?;
             let row = Entity::find_by_id(id.to_owned())
@@ -345,8 +347,35 @@ where
         } else {
             row.id
         };
+        let mut fields = subscription_columns(row.fields)?;
+        if db.get_database_backend() == DbBackend::Postgres {
+            fields.retain(|(column, _)| !matches!(column, Column::Plan | Column::Status));
+            fields.extend([
+                (Column::Id, id.into()),
+                (Column::ReferenceId, row.reference_id.into()),
+                (Column::Plan, row.plan.into()),
+                (Column::Status, row.status.into()),
+            ]);
+            let (columns, values): (Vec<_>, Vec<_>) = fields
+                .into_iter()
+                .map(|(column, value)| (column, postgres_subscription_value(column, value)))
+                .unzip();
+            let mut query = Query::insert();
+            _ = query
+                .into_table(Entity)
+                .columns(columns)
+                .values(values)
+                .map_err(|error| AuthError::internal(error.to_string()))?
+                .returning_all();
+            let inserted = db
+                .query_one_raw(DbBackend::Postgres.build(&query))
+                .await
+                .map_err(map_db_err)?
+                .ok_or_else(|| AuthError::internal("Stripe subscription insert returned no row"))?;
+            return subscription(Model::from_query_result(&inserted, "").map_err(map_db_err)?);
+        }
         let mut active = <ActiveModel as Default>::default();
-        for (column, value) in subscription_columns(row.fields)? {
+        for (column, value) in fields {
             active.set(column, value);
         }
         active.id = Set(id);
@@ -422,14 +451,32 @@ fn subscription_columns(
 }
 
 fn subscription_update(
+    backend: DbBackend,
     id: &str,
     fields: Vec<(Column, sea_orm::Value)>,
 ) -> sea_orm::UpdateMany<Entity> {
     let mut update = Entity::update_many().filter(Column::Id.eq(id));
     for (column, value) in fields {
-        update = update.col_expr(column, Expr::value(value));
+        let value = if backend == DbBackend::Postgres {
+            postgres_subscription_value(column, value)
+        } else {
+            Expr::value(value)
+        };
+        update = update.col_expr(column, value);
     }
     update
+}
+
+fn postgres_subscription_value(column: Column, value: sea_orm::Value) -> Expr {
+    if matches!(column, Column::Seats)
+        && let sea_orm::Value::Double(seats) = value
+    {
+        // node-postgres sends numbers as text, so PostgreSQL applies integer input
+        // validation instead of rounding an IEEE 754 value on assignment.
+        let text = seats.map(|number| ryu_js::Buffer::new().format(number).to_owned());
+        return Expr::value(text).cast_as(Alias::new("int4"));
+    }
+    Expr::value(value)
 }
 
 fn subscription(row: Model) -> AuthResult<StripeSubscription> {
