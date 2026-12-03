@@ -1,6 +1,43 @@
 import { expect } from "vitest";
 
+import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario } from "../../../support/scenario";
+
+const pinnedDiscovery = await selectedPinnedTests(
+  "packages/scim/src/discovery.test.ts",
+  "1428d64b29a326bd929e51927f0c007b1774145a33d9625bbb916c3e631afce0",
+  "SCIM discovery",
+);
+
+compatScenario("pinned SCIM discovery assertions use the server API", async (ctx) => {
+  const { fetch } = ctx.actor("pinned-scim-discovery");
+  const call = (api: string) => async (options?: { params: Record<string, string> }) => {
+    const response = await fetch(`${ctx.baseURL}/__test/server-api/scim?operation=discovery-sdk`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ api, params: options?.params, mode: "response" }),
+    });
+    expect(response.headers.get("x-better-auth-scim-response")).toBe("1");
+    const body = await response.json();
+    if (!response.ok) throw Object.assign(new Error(`SCIM returned ${response.status}`), { body });
+    return body;
+  };
+  const api = {
+    async getSCIMServiceProviderConfig() {
+      const config = await call("getSCIMServiceProviderConfig")();
+      const path = "/api/auth/scim/v2/ServiceProviderConfig";
+      expect(config.meta.location).toBe(`${ctx.baseURL}/__test/profiles/scim${path}`);
+      // The pinned fixture exposes the default origin and base path.
+      return { ...config, meta: { ...config.meta, location: `http://localhost:3000${path}` } };
+    },
+    getSCIMResourceTypes: call("getSCIMResourceTypes"),
+    getSCIMSchemas: call("getSCIMSchemas"),
+    getSCIMResourceType: call("getSCIMResourceType"),
+    getSCIMSchema: call("getSCIMSchema"),
+  };
+  await replayPinnedTests(pinnedDiscovery, { expect, createDiscoveryTestAuth: () => ({ api }) });
+});
+
 compatScenario(
   "SCIM discovery SDK preserves logical marker headers and JSON responses across all operations",
   async (ctx) => {

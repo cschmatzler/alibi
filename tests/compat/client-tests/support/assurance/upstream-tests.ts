@@ -177,12 +177,13 @@ export async function pinnedClientTests(path: string, sha256: string) {
 /** Reuse named case bodies from suites whose setup is supplied by a paired fixture.
  * The case callback stays byte-for-byte identical apart from TypeScript erasure.
  * The caller supplies the same fixture inputs and bindings the original case uses.
+ * Omit titles to select an entire suite containing only direct, literal cases.
  */
 export async function selectedPinnedTests<Bindings extends Record<string, unknown>>(
   path: string,
   sha256: string,
   suiteName: string | readonly string[],
-  titles: readonly string[],
+  titles?: readonly string[],
 ) {
   const { text, statements } = await pinnedModule(path, sha256);
   const segments = typeof suiteName === "string" ? [suiteName] : suiteName;
@@ -243,8 +244,13 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
     }),
     ({ title }) => title,
   );
+  if (titles === undefined && (byTitle.size === 0 || byTitle.size !== suite.length)) {
+    throw new Error(
+      `Expected only unique literal tests in pinned suite: ${path} > ${qualifiedName}`,
+    );
+  }
   return Promise.all(
-    titles.map(async (title) => {
+    (titles ?? [...byTitle.keys()]).map(async (title) => {
       const name = `${qualifiedName} > ${title}`;
       const matches = byTitle.get(title);
       const match = matches?.[0];
