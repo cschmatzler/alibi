@@ -52,6 +52,10 @@ impl AuthAccount for MongoAccount {
     fn additional_js_fields(&self) -> AuthResult<JsObject> {
         Ok(self.additional.clone())
     }
+
+    fn adapter_js_fields(&self, _: &std::collections::BTreeSet<String>) -> AuthResult<JsObject> {
+        self.additional_js_fields()
+    }
 }
 
 impl MongoAccount {

@@ -130,8 +130,8 @@ impl MongoAdapter {
         if !self.options.transactions {
             return Ok(None);
         }
-        // Declared indexes have to exist before the transaction can write to
-        // their collections. Field indexes still start in the background.
+        // A catalog change from our own index setup can conflict with the first
+        // transaction that writes a collection.
         self.initialize_indexes().await?;
         let mut session = self
             .database

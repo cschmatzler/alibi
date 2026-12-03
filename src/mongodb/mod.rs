@@ -222,12 +222,11 @@ impl MongoAdapter {
             ) {
                 continue;
             }
-            if let Some(index) = FieldIndex::for_configured_field(
-                &model.definition,
-                &model.collection,
-                name,
-                field,
-            ) && !indexes.iter().any(|existing| existing.same_definition(&index))
+            if let Some(index) =
+                FieldIndex::for_configured_field(&model.definition, &model.collection, name, field)
+                && !indexes
+                    .iter()
+                    .any(|existing| existing.same_definition(&index))
             {
                 indexes.push(index);
             }
@@ -242,11 +241,19 @@ impl MongoAdapter {
         Self::new(database, options, MongoModel::auth_defaults())
     }
 
-    /// Ensure every declared model index without waiting for a model write.
+    /// Ensure declared indexes and wait for generated field index attempts.
     pub async fn initialize_indexes(&self) -> MongoResult<()> {
         self.start_field_indexes();
         for model in self.models.values() {
             model.ensure_indexes().await?;
+        }
+        let fields = self
+            .field_indexes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for field in fields {
+            field.wait_until_settled().await;
         }
         Ok(())
     }

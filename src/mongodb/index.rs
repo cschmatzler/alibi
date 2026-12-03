@@ -11,6 +11,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU8, Ordering},
 };
 use tokio::runtime::Handle;
+use tokio::sync::Notify;
 use tracing::instrument::WithSubscriber;
 
 const PENDING: u8 = 0;
@@ -26,6 +27,7 @@ pub(super) struct FieldIndex {
     name: String,
     index: IndexModel,
     state: AtomicU8,
+    settled: Notify,
     warned: AtomicBool,
 }
 
@@ -107,6 +109,7 @@ impl FieldIndex {
             name,
             index,
             state: AtomicU8::new(PENDING),
+            settled: Notify::new(),
             warned: AtomicBool::new(false),
         }))
     }
@@ -128,6 +131,16 @@ impl FieldIndex {
         }
         let attempt = IndexAttempt(Arc::clone(self));
         _ = runtime.spawn(attempt.run().with_current_subscriber());
+    }
+
+    pub(super) async fn wait_until_settled(&self) {
+        loop {
+            let settled = self.settled.notified();
+            if self.state.load(Ordering::Acquire) != RUNNING {
+                return;
+            }
+            settled.await;
+        }
     }
 
     async fn build(&self) -> bool {
@@ -211,6 +224,7 @@ impl Drop for IndexAttempt {
             .0
             .state
             .compare_exchange(RUNNING, PENDING, Ordering::AcqRel, Ordering::Acquire);
+        self.0.settled.notify_waiters();
     }
 }
 
