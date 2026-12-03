@@ -8,9 +8,12 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import { writeArtifact } from "../../../../support/files.ts";
-import { assertExactJsonResponses } from "../../../support/assurance/exact-json";
+import {
+  assertExactJsonModelPayload,
+  assertExactJsonResponses,
+} from "../../../support/assurance/exact-json";
 import { authProfilePath } from "../../../support/profiles";
-import { compatScenario } from "../../../support/scenario";
+import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 
 async function observedCredential(account: Record<string, unknown>) {
   if (account.providerId !== "credential" || typeof account.password !== "string") {
@@ -48,6 +51,92 @@ const stateSchema = z
     events: z.array(z.record(z.string(), z.unknown())),
   })
   .passthrough();
+
+const nullableString = z.string().nullable();
+const storedUserFields = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+  emailVerified: z.boolean(),
+  image: nullableString,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  readonly: nullableString,
+});
+const storedSessionFields = z.object({
+  id: z.string(),
+  userId: z.string(),
+  token: z.string(),
+  // Storage may preserve sub-millisecond digits. The public date uses ISO milliseconds.
+  expiresAt: z.string().transform((timestamp) => new Date(timestamp).toISOString()),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  ipAddress: nullableString,
+  userAgent: nullableString,
+});
+const storedOptionalFields = z.object({ label: nullableString, omitted: nullableString });
+
+function sessionModel(
+  state: z.infer<typeof stateSchema>,
+  userId: string,
+  policy: "stored" | "transformed" | "plugin",
+) {
+  const users = state.users.filter((row) => row.id === userId);
+  const sessions = state.sessions.filter((row) => row.userId === userId);
+  expect(users).toHaveLength(1);
+  expect(sessions).toHaveLength(1);
+  const userRow = users[0]!;
+  const sessionRow = sessions[0]!;
+  const user = storedUserFields.parse(userRow);
+  const session = storedSessionFields.parse(sessionRow);
+
+  if (policy === "transformed") {
+    return {
+      user: { ...user, label: { stored: nullableString.parse(userRow.label) } },
+      session: { ...session, label: { stored: nullableString.parse(sessionRow.label) } },
+    };
+  }
+  if (policy === "plugin") {
+    return {
+      user: {
+        ...user,
+        omitted: nullableString.parse(userRow.omitted),
+        role: `observed:${z.string().parse(userRow.role)}`,
+      },
+      session: { ...session, omitted: nullableString.parse(sessionRow.omitted) },
+    };
+  }
+  return {
+    user: { ...user, ...storedOptionalFields.parse(userRow) },
+    session: { ...session, ...storedOptionalFields.parse(sessionRow) },
+  };
+}
+
+async function readSessionModel(
+  ctx: ScenarioContext,
+  path: string,
+  userId: string,
+  policy: Parameters<typeof sessionModel>[2],
+) {
+  const stored = await ctx.rawRequest({ path });
+  expect(stored.status).toBe(200);
+  return sessionModel(stateSchema.parse(stored.body), userId, policy);
+}
+
+function exactSession(
+  actor: ReturnType<ScenarioContext["actor"]>,
+  expected: ReturnType<typeof sessionModel>,
+) {
+  return actor.client.getSession({
+    fetchOptions: {
+      hookOptions: { cloneResponse: false },
+      async onResponse({ response }) {
+        expect(response.status).toBe(200);
+        assertExactJsonModelPayload(response, await response.clone().json(), expected);
+      },
+    },
+  });
+}
 
 async function observedState(value: unknown) {
   const state = stateSchema.parse(value);
@@ -98,7 +187,8 @@ compatScenario(
     expect(user).not.toHaveProperty("privateColumn");
     expect(user).not.toHaveProperty("private_column");
 
-    const session = await owner.client.getSession();
+    const model = await readSessionModel(ctx, "/__test/additional-fields/state", user.id, "stored");
+    const session = await exactSession(owner, model);
     expect(session.error).toBeNull();
     expect(session.data?.user).toMatchObject({ id: user.id, label: "user-initial" });
     expect(session.data?.session).toMatchObject({ label: "session-initial" });
@@ -221,7 +311,7 @@ compatScenario(
       expect(record).not.toHaveProperty("private_column");
     }
 
-    const session = await owner.client.getSession();
+    const session = await exactSession(owner, sessionModel(createdState, user.id, "transformed"));
     expect(session.error).toBeNull();
 
     const read = z
@@ -475,7 +565,10 @@ compatScenario(
       ).toEqual(deliveryState[key]);
     }
 
-    const magicRead = await issuer.client.getSession();
+    const magicRead = await exactSession(
+      issuer,
+      sessionModel(issuedState, magicUser.id, "transformed"),
+    );
     expect(magicRead.error).toBeNull();
     expect(magicRead.data?.user).toMatchObject({
       id: magicUser.id,
@@ -627,7 +720,13 @@ compatScenario(
     const forbidden = await owner.client.updateUser(forbiddenInput);
     expect(forbidden.error).toMatchObject({ status: 400, code: "FIELD_NOT_ALLOWED" });
 
-    const read = await owner.client.getSession();
+    const model = await readSessionModel(
+      ctx,
+      "/__test/additional-fields/state?profile=policy",
+      user.id,
+      "stored",
+    );
+    const read = await exactSession(owner, model);
     expect(read.error).toBeNull();
     expect(read.data?.user).toMatchObject({
       id: user.id,
@@ -707,7 +806,10 @@ compatScenario(
     const update = await foreign.client.updateUser(updateInput);
     expect(update.error).toMatchObject({ status: 500, code: "ASYNC_VALIDATION_NOT_SUPPORTED" });
 
-    const read = await foreign.client.getSession();
+    const read = await exactSession(
+      foreign,
+      sessionModel(original, z.string().parse(foreignSignup.data?.user.id), "stored"),
+    );
     expect(read.error).toBeNull();
 
     const after = await ctx.rawRequest({
@@ -829,7 +931,7 @@ compatScenario(
       session: { hidden: "SESSION-SECRET" },
     });
 
-    const cached = await owner.client.getSession();
+    const cached = await exactSession(owner, sessionModel(createdState, userId, "transformed"));
     expect(cached.error).toBeNull();
     expect(cached.data?.user).toMatchObject({ id: userId, label: { stored: "user-initial" } });
     expect(cached.data?.session).toMatchObject({ label: { stored: "session-initial" } });
@@ -990,6 +1092,7 @@ compatScenario(
 
     const revoked = await ctx.rawRequest({
       path: "/__test/profiles/additional-cached-fields/api/auth/get-session?disableCookieCache=true",
+      expectedJson: null,
       headers: {
         cookie: issuedCookies
           .find((cookie) => cookie.startsWith("better-auth.session_token="))!
@@ -1159,7 +1262,13 @@ compatScenario(
       .parse(signup.data).user;
     expect(user).not.toHaveProperty("label");
 
-    const read = await owner.client.getSession();
+    const model = await readSessionModel(
+      ctx,
+      "/__test/additional-fields/state?profile=plugin",
+      user.id,
+      "plugin",
+    );
+    const read = await exactSession(owner, model);
     expect(read.error).toBeNull();
     expect(read.data?.user).toMatchObject({ id: user.id, role: "observed:plugin-role" });
     expect(read.data?.user).not.toHaveProperty("label");
@@ -1490,7 +1599,10 @@ compatScenario(
       account: { id: account.id, accountId: original.account_id, providerId: "atlassian" },
     });
 
-    const session = await owner.client.getSession();
+    const session = await exactSession(
+      owner,
+      sessionModel(createdState, z.string().parse(account.userId), "transformed"),
+    );
     expect(session.error).toBeNull();
     expect(session.data?.user).toMatchObject({
       id: account.userId,
