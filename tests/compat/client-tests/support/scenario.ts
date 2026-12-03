@@ -560,7 +560,7 @@ export function compatScenario(
               }
             : undefined,
           process.env.COMPAT_ASSURANCE_EXACT_HEADERS === "1"
-            ? (index, header, reference, candidate) => {
+            ? (index, header, reference, candidate, presenceOnly) => {
                 const left = ts.traces[index];
                 const right = rust.traces[index];
                 if (!left || !right) return;
@@ -571,6 +571,7 @@ export function compatScenario(
                   header,
                   reference,
                   candidate,
+                  presenceOnly,
                 );
                 if (receipt) transportPairs.push(receipt);
               }

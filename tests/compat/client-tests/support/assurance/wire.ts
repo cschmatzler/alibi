@@ -246,6 +246,17 @@ export async function mutateTransport(
     return response;
   }
 
+  if (active && configured.operator === "drop-header") {
+    const name = configured.pointer[0]!;
+    const replacement = await responseWithoutHeader(response, name);
+    recordWireMutation(
+      configured,
+      phase.name,
+      response.headers.has(name) && !replacement.headers.has(name),
+    );
+    return replacement;
+  }
+
   const text = await response.clone().text();
   let body: unknown;
   let json = true;
@@ -327,9 +338,6 @@ export async function mutateTransport(
   if (configured.operator === "change-status") {
     status = response.status === 200 ? 400 : 200;
     changed = true;
-  } else if (configured.operator === "drop-header") {
-    changed = headers.has(configured.pointer[0]!);
-    headers.delete(configured.pointer[0]!);
   } else if (configured.operator === "drop-cookie" || configured.operator === "drop-http-only") {
     changed = mutateCookies(headers, configured.operator, configured.pointer[0]!);
   } else if (!json && configured.operator === "change-value" && configured.pointer.length === 0) {
@@ -349,21 +357,25 @@ export async function mutateTransport(
     }
   }
 
-  assuranceEvent({
-    event: "wire-receipt",
-    id: configured.id,
-    scenario: phase.name,
-    route,
-    operator: configured.operator,
-    pointer: configured.pointer,
-    changed,
-  });
+  recordWireMutation(configured, phase.name, changed);
 
   if (!changed) {
     return response;
   }
 
   return reconstructResponse(response, headers, status, output);
+}
+
+function recordWireMutation(target: WireMutation, scenario: string, changed: boolean) {
+  assuranceEvent({
+    event: "wire-receipt",
+    id: target.id,
+    scenario,
+    route: target.route,
+    operator: target.operator,
+    pointer: target.pointer,
+    changed,
+  });
 }
 
 export function isNamedWireCookie(name: string): boolean {
@@ -404,21 +416,27 @@ export function cookiesAfterRemoval(
   return reconstructResponse(response, headers, response.status, body).headers.getSetCookie();
 }
 
-/** Check the header after the same body and header reconstruction used by replay. */
-export function contentTypeAfterRemoval(response: Response, body: string): string | null {
+/** Remove a header without decoding the Fetch body or inferring a new media type. */
+export async function responseWithoutHeader(response: Response, name: string): Promise<Response> {
+  if (!response.headers.has(name)) return response;
   const headers = new Headers(response.headers);
-  headers.delete("content-type");
-  return reconstructResponse(response, headers, response.status, body).headers.get("content-type");
+  headers.delete(name);
+  const bytes =
+    response.body === null ? null : new Uint8Array(await response.clone().arrayBuffer());
+  return reconstructResponse(response, headers, response.status, bytes, { preserveFraming: true });
 }
 
 function reconstructResponse(
   response: Response,
   headers: Headers,
   status: number,
-  output: string,
+  output: BodyInit | null,
+  { preserveFraming = false } = {},
 ): Response {
-  headers.delete("content-length");
-  headers.delete("transfer-encoding");
+  if (!preserveFraming) {
+    headers.delete("content-length");
+    headers.delete("transfer-encoding");
+  }
   const replacement = new Response([204, 205, 304].includes(status) ? null : output, {
     status,
     headers,

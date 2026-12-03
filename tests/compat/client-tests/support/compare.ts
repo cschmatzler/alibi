@@ -143,7 +143,13 @@ export function compareValues(
   right: unknown,
   context: ComparisonContext,
   exactTraceStatus?: (index: number, reference: number, candidate: number) => void,
-  exactTraceHeader?: (index: number, header: string, reference: string, candidate: string) => void,
+  exactTraceHeader?: (
+    index: number,
+    header: string,
+    reference: string,
+    candidate: string,
+    presenceOnly?: true,
+  ) => void,
   exactTraceCookies?: (
     index: number,
     reference: Record<string, unknown>,
@@ -6810,7 +6816,7 @@ export function compareValues(
 
       const cookieMapIndex =
         exactTraceCookies && /^traces\.(\d+)\.responseCookies$/.exec(path)?.[1];
-      const beforeCookieComparison = differences.length;
+      const beforeObjectComparison = differences.length;
       for (const childKey of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
         const childPath = path ? `${path}.${childKey}` : childKey;
         if (!Object.hasOwn(a, childKey) || !Object.hasOwn(b, childKey)) {
@@ -7053,10 +7059,28 @@ export function compareValues(
         }
       }
 
+      if (exactTraceHeader && differences.length === beforeObjectComparison) {
+        const index = /^traces\.(\d+)\.responseHeaders$/.exec(path)?.[1];
+        if (index !== undefined) {
+          // The object comparison checked presence before visiting the URL values.
+          for (const header of ["location", "content-location"]) {
+            const left = a[header];
+            const right = b[header];
+            if (
+              Object.hasOwn(a, header) &&
+              Object.hasOwn(b, header) &&
+              typeof left === "string" &&
+              typeof right === "string"
+            ) {
+              exactTraceHeader(Number(index), header, left, right, true);
+            }
+          }
+        }
+      }
       if (
         exactTraceCookies &&
         cookieMapIndex !== undefined &&
-        differences.length === beforeCookieComparison
+        differences.length === beforeObjectComparison
       ) {
         exactTraceCookies(
           Number(cookieMapIndex),
@@ -7083,7 +7107,9 @@ export function compareValues(
       if (index !== undefined) exactTraceStatus(Number(index), a, b);
     } else if (exactTraceHeader && typeof a === "string" && typeof b === "string") {
       const match = /^traces\.(\d+)\.responseHeaders\.(.+)$/.exec(path);
-      if (match?.[2] === key) exactTraceHeader(Number(match[1]), key, a, b);
+      if (match?.[2] === key && key !== "location" && key !== "content-location") {
+        exactTraceHeader(Number(match[1]), key, a, b);
+      }
     }
   }
 
