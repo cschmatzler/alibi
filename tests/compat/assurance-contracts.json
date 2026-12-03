@@ -129,6 +129,24 @@
       ]
     },
     {
+      "id": "cookie-prefix-and-session-selection",
+      "claim": "Raw session cookie selection accepts dot and legacy hyphen separators and honors configured names and prefixes. A present secure cookie takes precedence at each separator. Prefix stripping removes one leading reserved prefix.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/cookies/index.ts", "kind": "export", "name": "getSessionCookie" },
+        { "source": "git:packages/better-auth/src/cookies/cookie-utils.ts", "kind": "export", "name": "stripSecureCookiePrefix" }
+      ],
+      "scenarios": [
+        "pinned cookie prefixes and raw session selection match both runtimes",
+        "raw session cookie selection covers 1024 name and value combinations"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:364:398",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:433:465",
+        "npm:better-auth/dist/cookies/index.mjs#negate-condition:13165:13173",
+        "npm:better-auth/dist/cookies/index.mjs#negate-condition:13529:13541"
+      ]
+    },
+    {
       "id": "api-key-legacy-metadata-repair",
       "claim": "API key get, update and verification re-encode legacy metadata in the database. List repairs only its selected page. Read repairs preserve the key timestamp, and malformed legacy text becomes null.",
       "upstream": [

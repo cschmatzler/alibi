@@ -2,7 +2,9 @@ use alibi::AuthError;
 use alibi::plugins::access::{self, ActionRequest, AuthorizeResponse, Connector};
 use alibi::session::cookie_cache::runtime::chunked_cookie_value;
 use alibi::utils::{
-    cookie_utils::{parse_cookie_header, set_request_cookie},
+    cookie_utils::{
+        get_session_cookie, parse_cookie_header, set_request_cookie, strip_secure_cookie_prefix,
+    },
     email::create_placeholder_email,
     fetch_metadata::is_browser_fetch_request,
     host::{classify_host, is_loopback_host, is_loopback_ip, is_public_routable_host},
@@ -201,9 +203,26 @@ async fn observe_url(Json(probes): Json<Vec<UrlProbe>>) -> Json<Vec<Value>> {
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase")]
 enum CookieProbe {
-    Parse { header: String },
-    Chunked { header: Option<String>, name: String },
-    Set { header: Option<String>, name: String, value: String },
+    Parse {
+        header: String,
+    },
+    Chunked {
+        header: Option<String>,
+        name: String,
+    },
+    Set {
+        header: Option<String>,
+        name: String,
+        value: String,
+    },
+    StripPrefix {
+        name: String,
+    },
+    Session {
+        header: Option<String>,
+        prefix: Option<String>,
+        name: Option<String>,
+    },
 }
 
 async fn observe_cookie(Json(probes): Json<Vec<CookieProbe>>) -> Json<Vec<Value>> {
@@ -214,9 +233,27 @@ async fn observe_cookie(Json(probes): Json<Vec<CookieProbe>>) -> Json<Vec<Value>
                 CookieProbe::Parse { header } => {
                     json!(parse_cookie_header(&header).into_iter().collect::<Vec<_>>())
                 }
-                CookieProbe::Set { header, name, value } => {
-                    json!(set_request_cookie(header.as_deref().unwrap_or(""), &name, &value))
+                CookieProbe::Set {
+                    header,
+                    name,
+                    value,
+                } => {
+                    json!(set_request_cookie(
+                        header.as_deref().unwrap_or(""),
+                        &name,
+                        &value
+                    ))
                 }
+                CookieProbe::StripPrefix { name } => json!(strip_secure_cookie_prefix(&name)),
+                CookieProbe::Session {
+                    header,
+                    prefix,
+                    name,
+                } => json!(get_session_cookie(
+                    header.as_deref().unwrap_or_default(),
+                    prefix.as_deref(),
+                    name.as_deref(),
+                )),
                 CookieProbe::Chunked { header, name } => {
                     let mut headers = std::collections::HashMap::new();
                     if let Some(header) = header {

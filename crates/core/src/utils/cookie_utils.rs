@@ -9,6 +9,20 @@ use sha2::Sha256;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
+/// Prefix reserved for cookies with the Secure attribute.
+pub const SECURE_COOKIE_PREFIX: &str = "__Secure-";
+
+/// Prefix reserved for host-only secure cookies.
+pub const HOST_COOKIE_PREFIX: &str = "__Host-";
+
+/// Remove the first reserved prefix from a cookie name.
+#[must_use]
+pub fn strip_secure_cookie_prefix(name: &str) -> &str {
+    name.strip_prefix(SECURE_COOKIE_PREFIX)
+        .or_else(|| name.strip_prefix(HOST_COOKIE_PREFIX))
+        .unwrap_or(name)
+}
+
 pub(crate) fn decode_cookie_value(value: &str) -> Cow<'_, str> {
     if value.match_indices('%').any(|(offset, _)| {
         !value
@@ -54,6 +68,27 @@ pub fn parse_cookie_header(header: &str) -> indexmap::IndexMap<String, String> {
         _ = cookies.insert(name.to_owned(), decode_cookie_value(value).into_owned());
     }
     cookies
+}
+
+/// Read the raw session cookie value for routing and presence checks.
+/// Use the session manager to verify credentials.
+#[must_use]
+pub fn get_session_cookie(
+    header: &str,
+    prefix: Option<&str>,
+    name: Option<&str>,
+) -> Option<String> {
+    let prefix = prefix.unwrap_or("better-auth");
+    let name = name.unwrap_or("session_token");
+    let cookies = parse_cookie_header(header);
+    let find = |separator| {
+        let name = format!("{prefix}{separator}{name}");
+        cookies
+            .get(&format!("{SECURE_COOKIE_PREFIX}{name}"))
+            .or_else(|| cookies.get(&name))
+            .filter(|value| !value.is_empty())
+    };
+    find('.').or_else(|| find('-')).cloned()
 }
 
 /// Add or replace a cookie in a request header, encoding its semantic value.
