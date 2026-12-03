@@ -5,6 +5,7 @@ use crate::TestSchema;
 use alibi::{Alibi, AuthError, AuthResult};
 use axum::{
     Json, Router,
+    extract::Path as RoutePath,
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -24,7 +25,7 @@ pub(crate) fn router() -> Router<Arc<Alibi<TestSchema>>> {
         .route("/api/auth/__test/cli-check", get(check_probe))
         .route("/api/auth/__test/cli-config-check", get(config_check_probe))
         .route(
-            "/api/auth/__test/cli-project-commands",
+            "/api/auth/__test/cli-project-commands/{area}",
             get(project_commands_probe),
         )
         .route(
@@ -125,16 +126,20 @@ async fn config_check_probe() -> AuthResult<Json<Value>> {
     result.map(Json)
 }
 
-async fn project_commands_probe() -> AuthResult<Json<Value>> {
+async fn project_commands_probe(RoutePath(area): RoutePath<String>) -> AuthResult<Json<Value>> {
     let executable = CLI.get_or_try_init(build_cli).await?;
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/cli-project-commands.mjs");
     let output = Command::new("node")
         .arg(script)
         .arg(executable)
+        .arg(area)
         .kill_on_drop(true)
         .output()
         .await
         .map_err(io_error)?;
+    if output.status.code() == Some(2) {
+        return Err(AuthError::bad_request("Unknown CLI project command area"));
+    }
     if !output.status.success() {
         return Err(AuthError::internal(String::from_utf8_lossy(&output.stderr)));
     }

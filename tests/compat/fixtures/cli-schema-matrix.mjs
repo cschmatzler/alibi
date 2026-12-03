@@ -10,12 +10,12 @@ export function normalizeGeneratedSchema(schema) {
   return schema.replaceAll(instrumentedDateUpdate, ".$onUpdate(() => /* @__PURE__ */ new Date())");
 }
 
-const providers = {
+export const schemaMatrixProviders = {
   drizzle: ["sqlite", "mysql", "pg"],
   prisma: ["sqlite", "mysql", "postgresql"],
 };
 
-const cases = Object.entries(providers).flatMap(([generator, dialects]) =>
+const cases = Object.entries(schemaMatrixProviders).flatMap(([generator, dialects]) =>
   dialects.flatMap((provider) =>
     ["default", "serial", "uuid"].flatMap((id) =>
       [false, true].map((extended) => ({ generator, provider, id, extended })),
@@ -121,5 +121,12 @@ export async function observeCliSchemaMatrix(root, run, select = () => true) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  process.stdout.write(JSON.stringify(await observeCliSchemaMatrix(process.cwd())));
+  const [generator, provider] = process.argv.slice(2);
+  const select =
+    generator === undefined
+      ? undefined
+      : (row) => row.generator === generator && row.provider === provider;
+  process.stdout.write(
+    JSON.stringify(await observeCliSchemaMatrix(process.cwd(), undefined, select)),
+  );
 }
