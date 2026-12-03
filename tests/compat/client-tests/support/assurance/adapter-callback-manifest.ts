@@ -29,18 +29,24 @@ const erasedExpressions = new Set([
   "TSNonNullExpression",
 ]);
 
-function canonical(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(canonical);
+function canonical(node: unknown, rewrites?: ReadonlyMap<object, object | null>): unknown {
+  if (Array.isArray(node)) {
+    return node.flatMap((item) =>
+      rewrites?.get(item) === null ? [] : [canonical(item, rewrites)],
+    );
+  }
   if (!node || typeof node !== "object") return node;
+  const replacement = rewrites?.get(node);
+  if (replacement) return canonical(replacement, rewrites);
   const fields = node as Record<string, unknown>;
   if (typeof fields.type === "string" && erasedExpressions.has(fields.type)) {
-    return canonical(fields.expression);
+    return canonical(fields.expression, rewrites);
   }
   return Object.fromEntries(
     Object.entries(fields)
       .filter(([key, value]) => !syntaxMetadata.has(key) && value != null)
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, value]) => [key, canonical(value)]),
+      .map(([key, value]) => [key, canonical(value, rewrites)]),
   );
 }
 
@@ -59,15 +65,54 @@ function isErasedReference(path: NodePath, boundary: NodePath) {
   return false;
 }
 
-function bindings(callback: NodePath, factory: NodePath) {
+export function adapterCallbackProofs(callback: NodePath, factory: NodePath) {
   const identities = new Set<string>();
+  const rewrites = new Map<object, object | null>();
+  let usesEval = false;
   callback.traverse({
+    "TSTypeAliasDeclaration|TSInterfaceDeclaration"(path) {
+      if (path.listKey === "body" && path.parentPath?.isBlockStatement()) {
+        rewrites.set(path.node, null);
+      }
+    },
+    BlockStatement(path) {
+      const { body, directives } = path.node;
+      if (body.length !== 1 || body[0]?.type !== "ExpressionStatement" || directives.length) return;
+      const parent = path.parentPath;
+      const branch =
+        parent?.isIfStatement() && (path.key === "consequent" || path.key === "alternate");
+      const loop = parent?.isLoop() && path.key === "body";
+      if (branch || loop) rewrites.set(path.node, body[0]);
+    },
+    ObjectProperty(path) {
+      const { computed, key, shorthand, value } = path.node;
+      if (
+        shorthand &&
+        !computed &&
+        path.parentPath?.isObjectExpression() &&
+        key.type === "Identifier" &&
+        value.type === "Identifier" &&
+        key.name === value.name &&
+        key.name !== "__proto__"
+      ) {
+        rewrites.set(path.node, { ...path.node, shorthand: false });
+      }
+    },
     ReferencedIdentifier(path) {
       if (isErasedReference(path, callback)) return;
       const name = path.node.name;
+      if (name === "eval") usesEval = true;
       const binding = path.scope.getBinding(name);
       if (!binding) {
         identities.add(`global:${name}`);
+        if (name === "undefined") {
+          rewrites.set(path.node, {
+            type: "UnaryExpression",
+            operator: "void",
+            prefix: true,
+            argument: { type: "NumericLiteral", value: 0 },
+          });
+        }
         return;
       }
       if (
@@ -88,8 +133,36 @@ function bindings(callback: NodePath, factory: NodePath) {
       }
     },
   });
-  return [...identities].sort();
+  const refs = [...identities].sort();
+  if (refs.some((ref) => ref.startsWith("external:"))) return { exact: null, normalized: null };
+  return {
+    exact: digest(JSON.stringify([canonical(callback.node), refs])),
+    normalized: usesEval
+      ? null
+      : digest(
+          JSON.stringify([
+            canonical(callback.node, rewrites),
+            refs.filter((ref) => ref !== "global:undefined"),
+          ]),
+        ),
+  };
 }
+
+export function matchAdapterCallbackProof(
+  left: ReturnType<typeof adapterCallbackProofs>,
+  right: ReturnType<typeof adapterCallbackProofs>,
+) {
+  // Keep the original proof hash for callbacks that already match exactly.
+  if (left.exact && left.exact === right.exact) return left.exact;
+  return left.normalized === right.normalized ? left.normalized : null;
+}
+
+type CallbackRow = {
+  start: number;
+  end: number;
+  line: number;
+  proofs: ReturnType<typeof adapterCallbackProofs>;
+};
 
 function findFactories(text: string, types: boolean) {
   const tree = parse(text, { sourceType: "module", plugins: types ? ["typescript"] : [] });
@@ -98,7 +171,7 @@ function findFactories(text: string, types: boolean) {
     {
       object: [number, number];
       params: string;
-      rows: Map<string, { start: number; end: number; line: number; proof: string | null }>;
+      rows: Map<string, CallbackRow>;
     }
   >();
   traverse(tree, {
@@ -132,10 +205,7 @@ function findFactories(text: string, types: boolean) {
         const object = last?.isReturnStatement() ? last.get("argument") : body;
         if (!object.isObjectExpression()) throw new Error(`Unexpected adapter factory: ${factory}`);
 
-        const rows = new Map<
-          string,
-          { start: number; end: number; line: number; proof: string | null }
-        >();
+        const rows = new Map<string, CallbackRow>();
         for (const property of object.get("properties")) {
           if (property.isSpreadElement()) continue;
           if (!property.isObjectProperty() || property.node.computed) {
@@ -159,14 +229,11 @@ function findFactories(text: string, types: boolean) {
           if (!callback.isArrowFunctionExpression() || rows.has(key)) {
             throw new Error(`Ambiguous adapter callback: ${factory} > ${key}`);
           }
-          const refs = bindings(callback, fn);
           rows.set(key, {
             start: callback.node.start!,
             end: callback.node.end!,
             line: callback.node.loc!.start.line,
-            proof: refs.some((ref) => ref.startsWith("external:"))
-              ? null
-              : digest(JSON.stringify([canonical(callback.node), refs])),
+            proofs: adapterCallbackProofs(callback, fn),
           });
         }
         // TypeScript's optional marker on a factory parameter is erased.
@@ -225,7 +292,7 @@ export function verifyAdapterCallbackManifest(textByPath: ReadonlyMap<string, st
           runtimeCase?.end !== rEnd ||
           digest(source.slice(start, end)) !== sourceHash ||
           digest(runtime.slice(rStart, rEnd)) !== runtimeHash ||
-          (sourceCase?.proof === runtimeCase?.proof ? sourceCase?.proof : null) !== proof
+          matchAdapterCallbackProof(sourceCase.proofs, runtimeCase.proofs) !== proof
         )
           throw new Error(`Adapter callback identity changed: ${factory} > ${key}`);
       }
