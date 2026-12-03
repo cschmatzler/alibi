@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 import { getCookieCache } from "better-auth/cookies";
 import { symmetricDecodeJWT } from "better-auth/crypto";
@@ -1675,10 +1675,57 @@ compatScenario(
     ).toBe(200);
 
     const owner = ctx.actor("mapped-owner", "additional-provider-fields");
-    const start = await owner.client.signIn.social({
-      provider: "atlassian",
-      callbackURL: "/dashboard",
-    });
+    const startAtlassian = (callbackURL: string) =>
+      owner.client.signIn.social({
+        provider: "atlassian",
+        callbackURL,
+        fetchOptions: {
+          hookOptions: { cloneResponse: false },
+          async onResponse({ response }) {
+            expect(response.status).toBe(200);
+            const stored = await ctx.rawRequest({
+              path: "/__test/additional-fields/state?profile=provider",
+            });
+            expect(stored.status).toBe(200);
+            const payload = z.object({
+              callbackURL: z.literal(callbackURL),
+              oauthState: z.string(),
+              codeVerifier: z.string(),
+            });
+            const states = stateSchema.parse(stored.body).verifications.flatMap((row) => {
+              if (
+                typeof row.identifier !== "string" ||
+                !row.identifier.startsWith("auth-state:") ||
+                typeof row.value !== "string"
+              ) {
+                return [];
+              }
+              const parsed = payload.safeParse(JSON.parse(row.value));
+              if (!parsed.success || row.identifier !== `auth-state:${parsed.data.oauthState}`) {
+                return [];
+              }
+              return [parsed.data];
+            });
+            expect(states, "one committed OAuth state for the requested callback").toHaveLength(1);
+            const { oauthState, codeVerifier } = states[0]!;
+            const query = new URLSearchParams({
+              response_type: "code",
+              client_id: "fixture-social-client",
+              state: oauthState,
+              scope: "read:jira-user offline_access",
+              redirect_uri: `${ctx.baseURL}${authProfilePath("additional-provider-fields")}/callback/atlassian`,
+              code_challenge_method: "S256",
+              code_challenge: createHash("sha256").update(codeVerifier).digest("base64url"),
+              audience: "api.atlassian.com",
+            });
+            assertExactJsonModelPayload(response, await response.clone().json(), {
+              url: `https://auth.atlassian.com/authorize?${query}`,
+              redirect: true,
+            });
+          },
+        },
+      });
+    const start = await startAtlassian("/dashboard");
     expect(start.error).toBeNull();
 
     const url = new URL(start.data!.url!);
@@ -1850,10 +1897,7 @@ compatScenario(
       ).status,
     ).toBe(200);
 
-    const updateStart = await owner.client.signIn.social({
-      provider: "atlassian",
-      callbackURL: "/updated",
-    });
+    const updateStart = await startAtlassian("/updated");
     expect(updateStart.error).toBeNull();
 
     const updateUrl = new URL(updateStart.data!.url!);
