@@ -444,13 +444,21 @@ impl SessionStore<MssqlSchema> for MssqlStore {
     }
 
     async fn end_session_preserving(&self, token: &str) -> AuthResult<bool> {
-        self.expire_sessions_on(
-            &mut self.database.connect().await?,
-            "token",
-            token,
-            Utc::now(),
-        )
-        .await
+        self.database
+            .transaction(async |connection| {
+                let scope = [("token", Compare::Equal(&token))];
+                if MODEL
+                    .first_for_update(connection, filter(&scope))
+                    .await?
+                    .is_none()
+                {
+                    return Ok(false);
+                }
+                // A waiting claimant must compare against a clock sampled after the row lock.
+                self.expire_sessions_on(connection, "token", token, Utc::now())
+                    .await
+            })
+            .await
     }
 
     async fn end_user_sessions_preserving(&self, user: &str) -> AuthResult<bool> {
