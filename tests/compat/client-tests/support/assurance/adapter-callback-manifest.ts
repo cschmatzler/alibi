@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 
 import { parse } from "@babel/parser";
 import type { NodePath } from "@babel/traverse";
-import type { VariableDeclaration } from "@babel/types";
+import type { NumericLiteral, VariableDeclaration } from "@babel/types";
 
 import { adapterCallbackSources } from "../../../reference-server/fixtures/adapter-callbacks";
 import { digest } from "./common";
@@ -131,14 +131,89 @@ function inlineAdjacentCall(
   rewrites.set(use.node, init.node);
 }
 
+function exactIntegerLiteral(path: NodePath): NumericLiteral | undefined {
+  // Babel stores a rounded Number for literals. Require integer source syntax
+  // as well, so a rounded fractional spelling cannot enter the proof.
+  if (
+    path.isNumericLiteral() &&
+    typeof path.node.extra?.raw === "string" &&
+    /^(?:0|[1-9][0-9]*)$/.test(path.node.extra.raw) &&
+    Number.isSafeInteger(path.node.value)
+  )
+    return path.node;
+}
+
+function substituteIntegerConstant(
+  declaration: NodePath<VariableDeclaration>,
+  callback: NodePath,
+  rewrites: Map<object, NumericLiteral | null>,
+) {
+  const body = declaration.parentPath;
+  if (
+    declaration.node.kind !== "const" ||
+    declaration.listKey !== "body" ||
+    !body.isBlockStatement() ||
+    body.parentPath !== callback ||
+    declaration.node.declarations.length !== 1
+  )
+    return;
+  const [declarator] = declaration.get("declarations");
+  const id = declarator!.get("id");
+  const literal = exactIntegerLiteral(declarator!.get("init"));
+  if (!id.isIdentifier() || !literal) return;
+
+  const binding = id.scope.getBinding(id.node.name);
+  if (!binding?.constant || binding.path !== declarator || !binding.referencePaths.length) return;
+  for (const use of binding.referencePaths) {
+    const parent = use.parentPath;
+    if (
+      use.scope !== declaration.scope ||
+      !parent ||
+      !(
+        (parent.isCallExpression() && use.listKey === "arguments") ||
+        (parent.isBinaryExpression({ operator: "-" }) &&
+          (use.key === "left" || use.key === "right"))
+      )
+    )
+      return;
+
+    // Every use must be reached through a later direct statement of this body.
+    // Its binding has already initialized, even across a call or suspension.
+    let statement = use;
+    while (statement.parentPath && statement.parentPath !== body) statement = statement.parentPath;
+    if (statement.parentPath !== body || Number(statement.key) <= Number(declaration.key)) return;
+  }
+  rewrites.set(declaration.node, null);
+  for (const use of binding.referencePaths) rewrites.set(use.node, literal);
+}
+
 export function adapterCallbackProofs(callback: NodePath, factory: NodePath) {
   const identities = new Set<string>();
   const rewrites = new Map<object, object | null>();
   const inlined = new Map<object, object | null>();
+  const integers = new Map<object, NumericLiteral | null>();
   let usesEval = false;
+  let hasInexactLiteral = false;
   callback.traverse({
     VariableDeclaration(path) {
       inlineAdjacentCall(path, inlined);
+      substituteIntegerConstant(path, callback, integers);
+    },
+    NumericLiteral(path) {
+      if (!exactIntegerLiteral(path)) hasInexactLiteral = true;
+    },
+    BinaryExpression: {
+      exit(path) {
+        if (path.node.operator !== "-") return;
+        const [left, right] = [path.get("left"), path.get("right")].map(
+          (operand) => integers.get(operand.node) ?? exactIntegerLiteral(operand),
+        );
+        if (!left || !right) return;
+        const value = left.value - right.value;
+        if (value >= 0 && Number.isSafeInteger(value)) {
+          integers.set(path.node, { type: "NumericLiteral", value });
+        }
+      },
     },
     "TSTypeAliasDeclaration|TSInterfaceDeclaration"(path) {
       if (path.listKey === "body" && path.parentPath?.isBlockStatement()) {
@@ -205,7 +280,7 @@ export function adapterCallbackProofs(callback: NodePath, factory: NodePath) {
   });
   const refs = [...identities].sort();
   if (refs.some((ref) => ref.startsWith("external:"))) {
-    return { exact: null, normalized: null, inlined: null };
+    return { exact: null, normalized: null, inlined: null, integers: null };
   }
   const runtimeRefs = refs.filter((ref) => ref !== "global:undefined");
   return {
@@ -222,6 +297,16 @@ export function adapterCallbackProofs(callback: NodePath, factory: NodePath) {
             runtimeRefs,
           ]),
         ),
+    integers:
+      usesEval || hasInexactLiteral
+        ? null
+        : digest(
+            JSON.stringify([
+              "exact-nonnegative-integer-subtraction",
+              canonical(callback.node, new Map<object, object | null>([...rewrites, ...integers])),
+              runtimeRefs,
+            ]),
+          ),
   };
 }
 
@@ -232,7 +317,8 @@ export function matchAdapterCallbackProof(
   // Keep the original proof hash for callbacks that already match exactly.
   if (left.exact && left.exact === right.exact) return left.exact;
   if (left.normalized && left.normalized === right.normalized) return left.normalized;
-  return left.inlined === right.inlined ? left.inlined : null;
+  if (left.inlined && left.inlined === right.inlined) return left.inlined;
+  return left.integers === right.integers ? left.integers : null;
 }
 
 type CallbackRow = {

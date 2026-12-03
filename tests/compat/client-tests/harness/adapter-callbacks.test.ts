@@ -169,11 +169,48 @@ function passingRows() {
   });
 }
 
+test("adapter proof substitutes initialized integer constants and folds exact subtraction", () => {
+  const source = proofFor("const count = 10; await helper(count); expect(count - 2);");
+  const runtime = proofFor("await helper(10); expect(8);");
+  expect(matchAdapterCallbackProof(source, runtime)).toBe(source.integers);
+  expect(source.integers).not.toBeNull();
+});
+
+test.each([
+  ["fractional spelling", "const n = 5.0000000000000001; expect(n);", "expect(5);"],
+  ["fractional runtime spelling", "const n = 5; expect(n);", "expect(5.0000000000000001);"],
+  ["unsafe integer", "const n = 9007199254740992; expect(n);", "expect(9007199254740992);"],
+  ["nonfinite literal", "const n = 1e999; expect(n);", "expect(1e999);"],
+  ["coercion", "const n = 5; expect(n - '2');", "expect(3);"],
+  ["read before initialization", "expect(n); const n = 5;", "expect(5);"],
+  ["shadowing", "const n = 5; { const n = 6; expect(n); }", "{ expect(5); }"],
+  ["writes", "const n = 5; n = 6; expect(n);", "expect(5);"],
+  ["regex escape drift", String.raw`expect(/\d/i);`, "expect(/d/i);"],
+  ["regex flag drift", "expect(/x/i);", "expect(/x/g);"],
+  [
+    "escaping regex",
+    "const re = /x/g; const get = () => re; check(get);",
+    "const get = () => /x/g; check(get);",
+  ],
+  [
+    "reused regex",
+    "const re = /x/g; re.test('x'); re.test('x');",
+    "/x/g.test('x'); /x/g.test('x');",
+  ],
+  [
+    "earlier matcher evaluation",
+    "const re = /x/i; expect(check()).toMatch(re);",
+    "expect(check()).toMatch(/x/i);",
+  ],
+])("adapter constant proof rejects %s", (_reason, source, published) => {
+  expect(matchAdapterCallbackProof(proofFor(source), proofFor(published))).toBeNull();
+});
+
 test("adapter proof requires every expected callback row and a distinct passing Vitest task", () => {
   const rows = passingRows();
   expect(rows).toHaveLength(448);
   expect(adapterCallbackCases).toHaveLength(124);
-  expect(adapterCallbackCases.filter(({ bindingHash }) => bindingHash)).toHaveLength(117);
+  expect(adapterCallbackCases.filter(({ bindingHash }) => bindingHash)).toHaveLength(119);
   expect(verifyAdapterCallbackRows([...rows].reverse())).toBe(adapterCallbackReceipt);
 
   const first = rows[0]!;
@@ -266,7 +303,7 @@ test("the grouped report credits only matched source callbacks from an exact man
       controls,
       candidateBuiltByRun,
     });
-  expect(report(true).pinnedTestMappings).toHaveLength(117);
+  expect(report(true).pinnedTestMappings).toHaveLength(119);
   expect(report(true).unmapped).toEqual(
     adapterCallbackCases.filter(({ bindingHash }) => !bindingHash).map(({ id }) => id),
   );
