@@ -1,7 +1,10 @@
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { assertExactJsonModel } from "../../../support/assurance/exact-json";
+import {
+  assertExactJsonModel,
+  exactJsonResponseOptions,
+} from "../../../support/assurance/exact-json";
 import { compatScenario } from "../../../support/scenario";
 import {
   data,
@@ -27,6 +30,10 @@ compatScenario(
     const guest = orgActor(ctx, "guest");
     const unauthenticated = await guest.organization.listTeams({
       query: { organizationId: "missing" },
+      fetchOptions: exactJsonResponseOptions(401, {
+        code: "UNAUTHORIZED",
+        message: "Unauthorized",
+      }),
     });
     expect(unauthenticated.error).toMatchObject({ status: 401 });
 
@@ -110,12 +117,20 @@ compatScenario(
 
     const unauthenticatedMembers = await guest.organization.listTeamMembers({
       query: { teamId: team.id },
+      fetchOptions: exactJsonResponseOptions(401, {
+        code: "UNAUTHORIZED",
+        message: "Unauthorized",
+      }),
     });
     expect(unauthenticatedMembers.error).toMatchObject({ status: 401 });
 
     const forbiddenUpdate = await invitee.client.organization.updateTeam({
       teamId: team.id,
       data: { name: "Denied update" },
+      fetchOptions: exactJsonResponseOptions(403, {
+        code: "YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_TEAM",
+        message: "You are not allowed to update this team",
+      }),
     });
     expect(forbiddenUpdate.error).toMatchObject({
       status: 403,
@@ -144,13 +159,23 @@ compatScenario(
 
     const restricted = await invitee.client.organization.listUserTeams({
       query: { userId: owner.user.id, organizationId: org.id },
+      fetchOptions: exactJsonResponseOptions(403, {
+        code: "YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER",
+        message: "You are not allowed to update this member",
+      }),
     });
     expect(restricted.error).toMatchObject({
       status: 403,
       code: "YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_MEMBER",
     });
 
-    const forbiddenCreate = await invitee.client.organization.createTeam({ name: "Denied" });
+    const forbiddenCreate = await invitee.client.organization.createTeam({
+      name: "Denied",
+      fetchOptions: exactJsonResponseOptions(403, {
+        code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_TEAMS_IN_THIS_ORGANIZATION",
+        message: "You are not allowed to create teams in this organization",
+      }),
+    });
     expect(forbiddenCreate.error).toMatchObject({
       status: 403,
       code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_TEAMS_IN_THIS_ORGANIZATION",
@@ -229,6 +254,9 @@ compatScenario(
     const removeMember = await owner.client.organization.removeTeamMember({
       teamId: team.id,
       userId: invitee.user.id,
+      fetchOptions: exactJsonResponseOptions(200, {
+        message: "Team member removed successfully.",
+      }),
     });
     data(removeMember);
     const afterRemoval = await state(ctx, org.id);
@@ -236,7 +264,13 @@ compatScenario(
       [],
     );
 
-    const wrongTeam = await invitee.client.organization.setActiveTeam({ teamId: defaultTeam.id });
+    const wrongTeam = await invitee.client.organization.setActiveTeam({
+      teamId: defaultTeam.id,
+      fetchOptions: exactJsonResponseOptions(403, {
+        code: "USER_IS_NOT_A_MEMBER_OF_THE_TEAM",
+        message: "User is not a member of the team",
+      }),
+    });
     expect(wrongTeam.error).toMatchObject({
       status: 403,
       code: "USER_IS_NOT_A_MEMBER_OF_THE_TEAM",
@@ -249,6 +283,10 @@ compatScenario(
 
     const cannotRemoveActive = await owner.client.organization.removeTeam({
       teamId: defaultTeam.id,
+      fetchOptions: exactJsonResponseOptions(403, {
+        code: "YOU_ARE_NOT_ALLOWED_TO_DELETE_THIS_TEAM",
+        message: "You are not allowed to delete this team",
+      }),
     });
     expect(cannotRemoveActive.error).toMatchObject({
       status: 403,
@@ -256,7 +294,13 @@ compatScenario(
     });
 
     await owner.client.organization.setActiveTeam({ teamId: null });
-    const cannotRemoveLast = await owner.client.organization.removeTeam({ teamId: defaultTeam.id });
+    const cannotRemoveLast = await owner.client.organization.removeTeam({
+      teamId: defaultTeam.id,
+      fetchOptions: exactJsonResponseOptions(400, {
+        code: "UNABLE_TO_REMOVE_LAST_TEAM",
+        message: "Unable to remove last team",
+      }),
+    });
     expect(cannotRemoveLast.error).toMatchObject({
       status: 400,
       code: "UNABLE_TO_REMOVE_LAST_TEAM",

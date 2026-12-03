@@ -99,6 +99,22 @@ export function assertExactJsonModelPayload(
   }
 }
 
+export function exactJsonResponseOptions(status: number, model: z.input<typeof receipt.expected>) {
+  return {
+    hookOptions: { cloneResponse: false },
+    async onResponse({ response }: { response: Response }) {
+      if (response.status !== status) {
+        throw new AssertionError({
+          message: "Response status differs",
+          actual: response.status,
+          expected: status,
+        });
+      }
+      assertExactJsonModelPayload(response, await response.clone().json(), model);
+    },
+  };
+}
+
 /** Assert the complete JSON document without consuming the tested response. */
 export async function assertExactJsonResponses(
   response: Response,

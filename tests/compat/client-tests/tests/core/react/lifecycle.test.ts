@@ -3,7 +3,10 @@ import { chromium, type Page } from "playwright";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
+import {
+  assertExactJsonModelPayload,
+  exactJsonResponseOptions,
+} from "../../../support/assurance/exact-json";
 import { Authenticator } from "../../../support/authenticator";
 import {
   committedFixtureSession,
@@ -726,10 +729,43 @@ compatScenario(
   "React two-factor actions invalidate mounted security state and deliver the real redirect callback",
   async (ctx) => {
     const actor = ctx.actor("react-two-factor");
-    const { browser, page } = await openProbe(ctx, actor, { organizations: false });
+    const email = ctx.uniqueEmail("react-two-factor");
+    const modeledActor: typeof actor = {
+      ...actor,
+      async fetch(input, init) {
+        const path = new URL(input instanceof Request ? input.url : input, ctx.baseURL).pathname;
+        if (path === "/api/auth/two-factor/verify-totp") {
+          const user = await committedFixtureUserByEmail(ctx, email);
+          const before = await committedFixtureUserSessions(ctx, user.id);
+          const enrollment = !z.object({ twoFactorEnabled: z.boolean() }).parse(user)
+            .twoFactorEnabled;
+          expect(before).toHaveLength(enrollment ? 1 : 0);
+          const response = await actor.fetch(input, init);
+          // Enrollment returns the pre-request token and user while rotating
+          // the browser cookie. A sign-in proof returns the newly stored token.
+          const issued = enrollment ? before : await committedFixtureUserSessions(ctx, user.id);
+          expect(issued).toHaveLength(1);
+          await exactJsonResponseOptions(200, {
+            token: issued[0]!.token,
+            user,
+          }).onResponse({ response });
+          return response;
+        }
+        const response = await actor.fetch(input, init);
+        if (path === "/api/auth/sign-in/email") {
+          await exactJsonResponseOptions(200, {
+            twoFactorRedirect: true,
+            twoFactorMethods: ["totp", "otp"],
+          }).onResponse({ response });
+        } else if (path === "/api/auth/two-factor/disable") {
+          await exactJsonResponseOptions(200, { status: true }).onResponse({ response });
+        }
+        return response;
+      },
+    };
+    const { browser, page } = await openProbe(ctx, modeledActor, { organizations: false });
     try {
       await settledSession(page, { userId: null });
-      const email = ctx.uniqueEmail("react-two-factor");
       const owner = await page.evaluate(
         (email) =>
           window.reactClient.signUp.email({
@@ -873,7 +909,13 @@ compatScenario(
         const list = path.endsWith("/passkey/list-user-passkeys");
         const registration = path.endsWith("/passkey/verify-registration");
         const rename = path.endsWith("/passkey/update-passkey");
+        const deletion = path.endsWith("/passkey/delete-passkey");
         const before = list ? await storedPasskeys() : undefined;
+        const deleteId = deletion
+          ? z.object({ id: z.string() }).parse(JSON.parse(z.string().parse(init?.body))).id
+          : undefined;
+        const targetExists =
+          deleteId !== undefined && (await storedPasskeys()).some((row) => row.id === deleteId);
         const response = await actor.fetch(input, init);
         if (path.endsWith("/sign-up/email") && response.status === 200) {
           ownerId = (await committedFixtureUserByEmail(ctx, email)).id;
@@ -889,6 +931,14 @@ compatScenario(
             await response.clone().json(),
             rename ? { passkey: rows[0]! } : rows[0]!,
           );
+        } else if (deletion) {
+          const expected = targetExists
+            ? exactJsonResponseOptions(200, { status: true })
+            : exactJsonResponseOptions(404, {
+                code: "PASSKEY_NOT_FOUND",
+                message: "Passkey not found",
+              });
+          await expected.onResponse({ response });
         }
         return response;
       },

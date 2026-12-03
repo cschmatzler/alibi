@@ -29,7 +29,7 @@ const emailState = z.object({
   user: adminFields.extend({ id: z.string() }).nullable(),
   sessions: z.array(z.object({ token: z.string() })),
 });
-const sessionFields = z.object({
+const coreSessionFields = z.object({
   id: z.string(),
   userId: z.string(),
   token: z.string(),
@@ -38,6 +38,8 @@ const sessionFields = z.object({
   expiresAt: timestamp,
   ipAddress: nullableText,
   userAgent: nullableText,
+});
+const sessionFields = coreSessionFields.extend({
   impersonatedBy: nullableText,
   activeOrganizationId: nullableText,
   activeTeamId: nullableText,
@@ -108,6 +110,35 @@ export async function committedFixtureUserById(ctx: Context, userId: string) {
 async function committedSessions(ctx: Context) {
   const { snapshot } = await fixtureValue(ctx, "/__test/organization-invitation-stage/state");
   return z.array(sessionFields).parse(snapshot.sessions);
+}
+
+export async function committedCoreFixtureSession(
+  ctx: Context,
+  email: string,
+  getCachedValue: (key: string) => Promise<string | null>,
+) {
+  const { user, sessions } = await stateByEmail(ctx, email);
+  expect(user, "committed fixture user").not.toBeNull();
+  const id = user!.id;
+  const storedUser = await publicUser(ctx, { email }, user!, "core");
+  if (sessions.length) {
+    expect(sessions, "one database session").toHaveLength(1);
+    const rows = (await committedSessions(ctx)).filter((row) => row.userId === id);
+    expect(rows.map(({ token }) => token)).toEqual([sessions[0]!.token]);
+    return { user: storedUser, session: coreSessionFields.parse(rows[0]) };
+  }
+  const index = await getCachedValue(`active-sessions-${id}`);
+  expect(index, "published session index").not.toBeNull();
+  const [{ token, expiresAt }] = z
+    .tuple([z.object({ token: z.string(), expiresAt: z.number() })])
+    .parse(JSON.parse(index!));
+  const cached = await getCachedValue(token);
+  expect(cached, "published session row").not.toBeNull();
+  const { session } = z.object({ session: coreSessionFields }).parse(JSON.parse(cached!));
+  expect(session.token).toBe(token);
+  expect(session.userId).toBe(id);
+  expect(new Date(session.expiresAt).getTime()).toBe(expiresAt);
+  return { user: storedUser, session };
 }
 
 export async function committedFixtureUserSessions(ctx: Context, userId: string) {

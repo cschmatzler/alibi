@@ -4,6 +4,7 @@ import { parseSetCookieHeader, setCookieToHeader } from "better-auth/cookies";
 import { expect } from "vitest";
 import { z } from "zod";
 
+import { exactJsonResponseOptions } from "../../../support/assurance/exact-json";
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { exactFixtureEmailSignIn } from "../../../support/fixture-auth-response";
 import { compatScenario } from "../../../support/scenario";
@@ -88,16 +89,110 @@ const persistedUser = z.object({
   ),
 });
 
+type ExpectedRejection = { path: string; options: ReturnType<typeof exactJsonResponseOptions> };
+const forbiddenResponses = (
+  [
+    [
+      "should not allow non-admin to get user",
+      "get-user",
+      "YOU_ARE_NOT_ALLOWED_TO_GET_USER",
+      "You are not allowed to get user",
+    ],
+    [
+      "should not allow non-admin to create users",
+      "create-user",
+      "YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS",
+      "You are not allowed to create users",
+    ],
+    [
+      "should not allow non-admin to set user role",
+      "set-role",
+      "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE",
+      "You are not allowed to change users role",
+    ],
+    [
+      "should not allow non-admin to ban user",
+      "ban-user",
+      "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS",
+      "You are not allowed to ban users",
+    ],
+    [
+      "should not allow non-admin to unban user",
+      "unban-user",
+      "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS",
+      "You are not allowed to ban users",
+    ],
+    [
+      "should not allow non-admin to impersonate user",
+      "impersonate-user",
+      "YOU_ARE_NOT_ALLOWED_TO_IMPERSONATE_USERS",
+      "You are not allowed to impersonate users",
+    ],
+    [
+      "should not allow non-admin to revoke user sessions",
+      "revoke-user-sessions",
+      "YOU_ARE_NOT_ALLOWED_TO_REVOKE_USERS_SESSIONS",
+      "You are not allowed to revoke users sessions",
+    ],
+    [
+      "should not allow non-admin to set user password",
+      "set-user-password",
+      "YOU_ARE_NOT_ALLOWED_TO_SET_USERS_PASSWORD",
+      "You are not allowed to set users password",
+    ],
+    [
+      "should not allow non-admin to delete user",
+      "remove-user",
+      "YOU_ARE_NOT_ALLOWED_TO_DELETE_USERS",
+      "You are not allowed to delete users",
+    ],
+    [
+      "should not allow non-admin to update user",
+      "update-user",
+      "YOU_ARE_NOT_ALLOWED_TO_UPDATE_USERS",
+      "You are not allowed to update users",
+    ],
+  ] as const
+).map(
+  ([test, route, code, message]) =>
+    [
+      `Admin plugin > ${test}`,
+      {
+        path: `/api/auth/admin/${route}`,
+        options: exactJsonResponseOptions(403, { code, message }),
+      },
+    ] as const,
+);
+const expectedRejections = new Map<string, ExpectedRejection>(forbiddenResponses);
+expectedRejections.set("Admin plugin > should not allow banned user to sign in", {
+  path: "/api/auth/sign-in/email",
+  options: exactJsonResponseOptions(403, {
+    code: "BANNED_USER",
+    message:
+      "You have been banned from this application. Please contact support if you believe this is an error.",
+  }),
+});
+
 compatScenario(
   "pinned admin assertions cover user and session operations through the published client",
   async (ctx) => {
     const actor = ctx.actor("pinned-admin");
     const fetch = adminResponseFetch(ctx, actor.fetch);
+    let activeRejection: { model: ExpectedRejection; responses: number } | undefined;
     const client = createAuthClient({
       baseURL: ctx.baseURL,
       plugins: [adminClient()],
       fetchOptions: {
-        customFetchImpl: (input, init) => fetch(input, { ...init, credentials: "omit" }),
+        async customFetchImpl(input, init) {
+          const response = await fetch(input, { ...init, credentials: "omit" });
+          const pathname = new URL(input instanceof Request ? input.url : input, ctx.baseURL)
+            .pathname;
+          if (pathname === activeRejection?.model.path) {
+            await activeRejection.model.options.onResponse({ response });
+            activeRejection.responses++;
+          }
+          return response;
+        },
       },
     });
     const signInWithUser = async (email: string, password: string) => {
@@ -165,7 +260,21 @@ compatScenario(
       cookieSetter: setCookieToHeader,
       auth,
     };
-    await replayPinnedTests(users, bindings, ["newUser"]);
+    async function replay(cases: typeof users, shared: readonly (keyof typeof bindings)[] = []) {
+      for (const test of cases) {
+        const model = expectedRejections.get(test.name);
+        const evidence = model && { model, responses: 0 };
+        activeRejection = evidence;
+        try {
+          await replayPinnedTests([test], bindings, shared);
+          if (evidence) expect(evidence.responses, test.name).toBe(1);
+        } finally {
+          activeRejection = undefined;
+        }
+      }
+    }
+
+    await replay(users, ["newUser"]);
     expect(bindings.newUser).toBeDefined();
     const sorted = async (sortBy: string) => {
       const result = await client.admin.listUsers({
@@ -183,8 +292,8 @@ compatScenario(
     };
     expect(await sorted("_id")).toEqual(await sorted("id"));
     await signInWithUser(bindings.newUser!.email, "test");
-    await replayPinnedTests(sessionListing, bindings);
-    await replayPinnedTests(impersonationDenials, bindings);
+    await replay(sessionListing);
+    await replay(impersonationDenials);
 
     // The upstream session cases start with a signed-up target and one active impersonation.
     const target = await client.signUp.email(data);
@@ -195,8 +304,8 @@ compatScenario(
     );
     expect(impersonated.data?.user.id).toBe(target.data!.user.id);
 
-    await replayPinnedTests(impersonationAndRevocation, bindings);
-    await replayPinnedTests(passwordChangesAndDeletion, bindings);
-    await replayPinnedTests(profileUpdates, bindings);
+    await replay(impersonationAndRevocation);
+    await replay(passwordChangesAndDeletion);
+    await replay(profileUpdates);
   },
 );

@@ -2,7 +2,11 @@ import { setTimeout } from "node:timers/promises";
 
 import { expect } from "vitest";
 
-import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
+import {
+  assertExactJsonModelPayload,
+  exactJsonResponseOptions,
+} from "../../../support/assurance/exact-json";
+import { committedCoreFixtureSession } from "../../../support/fixture-auth-response";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
@@ -106,14 +110,23 @@ compatScenario(
       expect(response.status).toBe(200);
       return response.json();
     };
+    const readSession = (email: string) =>
+      committedCoreFixtureSession(ctx, email, async (key) => {
+        const url = new URL("/__test/rate-limit-secondary/control", ctx.baseURL);
+        url.searchParams.set("key", key);
+        const response = await fetch(url);
+        expect(response.status).toBe(200);
+        return (await response.json()).value;
+      });
     const wire: { status: number; cookies: string[] }[] = [];
     const signUp = (
       name: string,
       ip: string,
       options: { bypass?: boolean; failure?: typeof failureBody } = {},
     ) => {
+      const email = ctx.uniqueEmail(name);
       return ctx.actor(name, profile).client.signUp.email({
-        email: ctx.uniqueEmail(name),
+        email,
         password: "password123",
         name,
         fetchOptions: {
@@ -123,6 +136,11 @@ compatScenario(
             wire.push({ status: response.status, cookies: response.headers.getSetCookie() });
             if (options.failure) {
               assertExactJsonModelPayload(response, await response.clone().json(), options.failure);
+            } else {
+              const { session, user } = await readSession(email);
+              await exactJsonResponseOptions(200, { token: session.token, user }).onResponse({
+                response,
+              });
             }
           },
         },
@@ -158,7 +176,10 @@ compatScenario(
       expect(disabled.data?.user.email).toBe(ctx.uniqueEmail(`atomic-${mode}-disabled`));
       expect((await control()).events).not.toContain("increment");
       await control("normal");
-      const owner = await ctx.actor(`atomic-${mode}-disabled`, profile).client.getSession();
+      const expectedSession = await readSession(ctx.uniqueEmail(`atomic-${mode}-disabled`));
+      const owner = await ctx.actor(`atomic-${mode}-disabled`, profile).client.getSession({
+        fetchOptions: exactJsonResponseOptions(200, expectedSession),
+      });
       expect(owner.data?.user.id).toBe(disabled.data!.user.id);
       const first = await signUp(`atomic-${mode}-first`, ip);
       const second = await signUp(`atomic-${mode}-second`, ip);
