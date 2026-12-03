@@ -185,3 +185,119 @@ compatScenario(
     return { trial, current, afterTrialExpired, created };
   },
 );
+
+compatScenario(
+  "Stripe records why webhook events do not change subscription state",
+  async (ctx) => {
+    const profile = "stripe-subscriptions";
+    const owner = ctx.actor("stripe-diagnostic-owner", profile);
+    const hook = ctx.actor("stripe-diagnostic-hook", profile);
+    const base = `${ctx.baseURL}${authProfilePath(profile)}`;
+    const signup = await owner.client.signUp.email({
+      name: "Stripe Webhook Diagnostics",
+      email: ctx.uniqueEmail("stripe-diagnostics"),
+      password: "password123",
+    });
+    expect(signup.error).toBeNull();
+    const now = Math.floor(Date.now() / 1000);
+
+    const warn = (message: string) => [{ level: "warn", message: `Stripe webhook ${message}` }];
+    const noPlan = (id: string) =>
+      warn(`warning: Subscription ${id} has no items matching a configured plan`);
+    const unknownPrice = { price: { id: "price_unknown" } };
+    const eligibleItem = {
+      price: { id: "price_monthly", recurring: { interval: "month" } },
+      current_period_start: 1735689600,
+      current_period_end: 1767225600,
+      quantity: 1,
+    };
+    const remote = {
+      id: "sub_diagnostics",
+      customer: "cus_diagnostics",
+      status: "active",
+      cancel_at_period_end: false,
+      items: { data: [eligibleItem] },
+    };
+    const cases = [
+      [
+        "customer.subscription.created",
+        { ...remote, customer: null },
+        warn("warning: customer.subscription.created event received without customer ID"),
+      ],
+      [
+        "customer.subscription.created",
+        { ...remote, customer: "cus_unlinked" },
+        warn("warning: No user or organization found with stripeCustomerId: cus_unlinked"),
+      ],
+      [
+        "customer.subscription.created",
+        { ...remote, metadata: { subscriptionId: "diagnostics-incomplete" } },
+        [
+          {
+            level: "info",
+            message:
+              "Stripe webhook: Subscription already exists in database (id: diagnostics-incomplete), skipping creation",
+          },
+        ],
+      ],
+      ["customer.subscription.created", { ...remote, items: { data: [] } }, noPlan(remote.id)],
+      [
+        "customer.subscription.created",
+        { ...remote, items: { data: [unknownPrice] } },
+        warn("warning: No matching plan found for priceId: price_unknown"),
+      ],
+      [
+        "customer.subscription.updated",
+        { ...remote, items: { data: [unknownPrice, unknownPrice] } },
+        noPlan(remote.id),
+      ],
+      [
+        "customer.subscription.updated",
+        { ...remote, customer: "cus_unlinked" },
+        warn("warning: No subscription found for customerId: cus_unlinked"),
+      ],
+      [
+        "customer.subscription.updated",
+        remote,
+        warn(
+          "error: Multiple subscriptions found for customerId: cus_diagnostics and no active subscription is found",
+        ),
+      ],
+      [
+        "customer.subscription.deleted",
+        { id: remote.id },
+        warn("error: Subscription not found for subscriptionId: sub_diagnostics"),
+      ],
+      ["checkout.session.completed", { mode: "payment", subscription: "sub_without_items" }, []],
+      [
+        "checkout.session.completed",
+        { mode: "subscription", subscription: "sub_without_items" },
+        noPlan("sub_without_items"),
+      ],
+    ] as const;
+    const planLoads = [0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0];
+    const results = [];
+    for (const [index, [type, object, expectedDiagnostics]] of cases.entries()) {
+      const body = JSON.stringify({
+        type,
+        data: { object },
+        expectedHooks: [],
+        expectedDiagnostics,
+        expectedPlanLoads: planLoads[index],
+      });
+      const response = await hook.fetch(`${base}/stripe/webhook`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "stripe-signature": signature(body, now) },
+        body,
+      });
+      const output = await response.json();
+      expect({ status: response.status, output }, JSON.stringify([type, object])).toEqual({
+        status: 200,
+        output: { success: true },
+      });
+      results.push(output);
+    }
+    expect(await (await owner.fetch(`${base}/subscription/list`)).json()).toEqual([]);
+    return results;
+  },
+);

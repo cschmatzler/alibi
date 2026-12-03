@@ -205,6 +205,10 @@ impl DiagnosticLog {
     pub(super) fn entries(&self) -> Vec<Value> {
         self.0.lock().unwrap().clone()
     }
+
+    pub(super) fn take_entries(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
 }
 
 #[derive(Default)]
@@ -243,6 +247,8 @@ impl<S: tracing::Subscriber> Layer<S> for DiagnosticLog {
             || message
                 .0
                 .starts_with("Failed to resolve plans for seat pricing validation:")
+            || message.0.starts_with("Stripe webhook ")
+            || message.0.starts_with("Stripe webhook:")
         {
             self.0.lock().unwrap().push(json!({
                 "level": event.metadata().level().as_str().to_ascii_lowercase(),

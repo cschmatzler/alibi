@@ -3673,6 +3673,32 @@
       ]
     },
     {
+      "id": "stripe-webhook-diagnostics",
+      "claim": "Ignored or unmatched subscription events preserve the local list and emit the context-specific Stripe diagnostic. Empty item lists never load the plan source.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/hooks.ts", "kind": "export", "name": "onCheckoutSessionCompleted" },
+        { "source": "git:packages/stripe/src/hooks.ts", "kind": "export", "name": "onSubscriptionCreated" },
+        { "source": "git:packages/stripe/src/hooks.ts", "kind": "export", "name": "onSubscriptionUpdated" },
+        { "source": "git:packages/stripe/src/hooks.ts", "kind": "export", "name": "onSubscriptionDeleted" },
+        { "source": "git:packages/stripe/src/utils.ts", "kind": "export", "name": "resolvePlanItem" }
+      ],
+      "scenarios": ["Stripe records why webhook events do not change subscription state"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:5819:5825",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:8452:8525",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:8707:8716",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:11339:11356",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:11856:11876",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:12131:12141",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:12434:12443",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:12661:12666",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:14494:14503",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:15416:15426",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:15677:15685",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:19250:19262"
+      ]
+    },
+    {
       "id": "stripe-webhook-trial-expiration",
       "claim": "A Stripe update to incomplete-expired after a trial writes the status before invoking the update and trial-expiration callbacks. The expired subscription is absent from the active list.",
       "upstream": [

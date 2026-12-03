@@ -52,6 +52,8 @@ export function stripeFixture(options: BetterAuthOptions) {
     if (!condition) throw new Error(message);
   };
   const hookCalls: string[] = [];
+  const diagnostics: { level: string; message: string }[] = [];
+  let planLoads = 0;
   const subscriptionHook = (
     name: string,
     subscription: { stripeSubscriptionId?: string },
@@ -223,6 +225,7 @@ export function stripeFixture(options: BetterAuthOptions) {
       }),
       retrieve: async (id: string) => {
         if (id === "sub_fixture") return { id, status: "active", cancel_at_period_end: true };
+        if (id === "sub_without_items") return { id, items: { data: [] } };
         if (id === "sub_webhook_trial") {
           return {
             id,
@@ -335,6 +338,14 @@ export function stripeFixture(options: BetterAuthOptions) {
     baseURL: `${options.baseURL}${subscriptionsPath}/`,
     basePath: subscriptionsPath,
     database: memoryAdapter(data),
+    logger: {
+      level: "info",
+      log(level, message) {
+        if (message.startsWith("Stripe webhook ") || message.startsWith("Stripe webhook:")) {
+          diagnostics.push({ level, message });
+        }
+      },
+    },
     databaseHooks: {
       user: {
         create: {
@@ -348,6 +359,20 @@ export function stripeFixture(options: BetterAuthOptions) {
                 referenceId: user.id,
                 stripeCustomerId: "cus_webhook_fixture",
               });
+            }
+            if (user.name === "Stripe Webhook Diagnostics") {
+              const stored = data.user.find((record) => record.id === user.id);
+              if (stored) stored.stripeCustomerId = "cus_diagnostics";
+              for (const status of ["incomplete", "canceled"]) {
+                data.subscription.push({
+                  id: `diagnostics-${status}`,
+                  plan: "standard",
+                  status,
+                  billingInterval: "month",
+                  referenceId: user.id,
+                  stripeCustomerId: "cus_diagnostics",
+                });
+              }
             }
             if (user.name === "Stripe Upgrade Active") {
               data.subscription.push({
@@ -411,7 +436,28 @@ export function stripeFixture(options: BetterAuthOptions) {
         stripeClient: remoteClient,
         stripeWebhookSecret: "whsec_compat_fixture",
         onEvent: async (event) => {
-          const expected = (event as Stripe.Event & { expectedHooks?: string[] }).expectedHooks;
+          const {
+            expectedHooks: expected,
+            expectedDiagnostics,
+            expectedPlanLoads,
+          } = event as Stripe.Event & {
+            expectedHooks?: string[];
+            expectedDiagnostics?: typeof diagnostics;
+            expectedPlanLoads?: number;
+          };
+          if (expectedPlanLoads !== undefined) {
+            requireFixture(
+              expectedPlanLoads === planLoads,
+              `Unexpected Stripe plan source calls: ${planLoads}`,
+            );
+          }
+          const actualDiagnostics = diagnostics.splice(0);
+          if (expectedDiagnostics) {
+            requireFixture(
+              JSON.stringify(actualDiagnostics) === JSON.stringify(expectedDiagnostics),
+              `Unexpected Stripe diagnostics ${JSON.stringify(actualDiagnostics)}`,
+            );
+          }
           const actual = hookCalls.splice(0);
           if (expected) {
             requireFixture(
@@ -422,56 +468,59 @@ export function stripeFixture(options: BetterAuthOptions) {
         },
         subscription: {
           enabled: true,
-          plans: [
-            {
-              name: "Standard",
-              priceId: "price_monthly",
-              annualDiscountPriceId: "price_yearly",
-              limits: { seats: 3 },
-              lineItems: [{ price: "price_shared" }],
-              freeTrial: {
-                days: 7,
-                onTrialStart: async (subscription) =>
-                  subscriptionHook("TrialStarted", subscription),
-                onTrialEnd: async ({ subscription }) =>
-                  subscriptionHook("TrialEnded", subscription),
-                onTrialExpired: async (subscription) => {
-                  requireFixture(
-                    subscription.status === "incomplete_expired",
-                    "Trial expiry did not receive the updated status",
-                  );
-                  subscriptionHook("TrialExpired", subscription);
+          plans: () => {
+            planLoads++;
+            return [
+              {
+                name: "Standard",
+                priceId: "price_monthly",
+                annualDiscountPriceId: "price_yearly",
+                limits: { seats: 3 },
+                lineItems: [{ price: "price_shared" }],
+                freeTrial: {
+                  days: 7,
+                  onTrialStart: async (subscription) =>
+                    subscriptionHook("TrialStarted", subscription),
+                  onTrialEnd: async ({ subscription }) =>
+                    subscriptionHook("TrialEnded", subscription),
+                  onTrialExpired: async (subscription) => {
+                    requireFixture(
+                      subscription.status === "incomplete_expired",
+                      "Trial expiry did not receive the updated status",
+                    );
+                    subscriptionHook("TrialExpired", subscription);
+                  },
                 },
               },
-            },
-            {
-              name: "Metered",
-              priceId: "price_metered",
-              lineItems: [{ price: "price_extra" }],
-              prorationBehavior: "always_invoice",
-            },
-            {
-              name: "Lookup Preferred",
-              priceId: "price_monthly",
-              annualDiscountPriceId: "price_yearly",
-              lookupKey: "monthly-preferred",
-              annualDiscountLookupKey: "annual-preferred",
-            },
-            {
-              name: "Lookup Fallback",
-              priceId: "price_metered",
-              annualDiscountPriceId: "price_metered",
-              lookupKey: "empty",
-              annualDiscountLookupKey: "null-first",
-            },
-            {
-              name: "Lookup Unavailable",
-              priceId: "price_metered",
-              annualDiscountPriceId: "price_metered",
-              lookupKey: "rejected",
-              annualDiscountLookupKey: "missing-data",
-            },
-          ],
+              {
+                name: "Metered",
+                priceId: "price_metered",
+                lineItems: [{ price: "price_extra" }],
+                prorationBehavior: "always_invoice",
+              },
+              {
+                name: "Lookup Preferred",
+                priceId: "price_monthly",
+                annualDiscountPriceId: "price_yearly",
+                lookupKey: "monthly-preferred",
+                annualDiscountLookupKey: "annual-preferred",
+              },
+              {
+                name: "Lookup Fallback",
+                priceId: "price_metered",
+                annualDiscountPriceId: "price_metered",
+                lookupKey: "empty",
+                annualDiscountLookupKey: "null-first",
+              },
+              {
+                name: "Lookup Unavailable",
+                priceId: "price_metered",
+                annualDiscountPriceId: "price_metered",
+                lookupKey: "rejected",
+                annualDiscountLookupKey: "missing-data",
+              },
+            ];
+          },
           getCheckoutSessionParams: (_input, _request, ctx) => {
             const metadata = ctx.body.metadata as Record<string, unknown> | undefined;
             const params: Partial<Stripe.Checkout.SessionCreateParams> = {
@@ -547,13 +596,19 @@ export function stripeFixture(options: BetterAuthOptions) {
     }
     if (pathname.startsWith(`${path}/`)) return active.handler(request);
     if (pathname.startsWith(`${noSecretPath}/`)) return noSecret.handler(request);
-    if (pathname.startsWith(`${subscriptionsPath}/`)) return subscriptions.handler(request);
+    if (pathname.startsWith(`${subscriptionsPath}/`)) {
+      return subscriptions.$context.then(() => {
+        planLoads = 0;
+        return subscriptions.handler(request);
+      });
+    }
     return undefined;
   };
   return Object.assign(handle, {
     reset() {
       for (const rows of Object.values(data)) rows.length = 0;
       hookCalls.length = 0;
+      diagnostics.length = 0;
     },
   });
 }

@@ -226,6 +226,13 @@ impl StripeSubscriptions {
         self.plans.plans().await
     }
 
+    pub(super) async fn plans_for_items(&self, items: &[Value]) -> AuthResult<Vec<StripePlan>> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.plans().await
+    }
+
     pub(super) async fn validate_seat_pricing(&self) {
         let plans = Arc::clone(&self.plans);
         let check = async move {

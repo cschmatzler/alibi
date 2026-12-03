@@ -1,3 +1,4 @@
+use super::startup_diagnostics_fixture::DiagnosticLog;
 use crate::TestSchema;
 use alibi::integrations::axum::AxumIntegration;
 use alibi::middleware::RateLimitConfig;
@@ -17,7 +18,12 @@ use alibi::{
 };
 use axum::Router;
 use serde_json::{Map, Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::layer::SubscriberExt;
 
 mod organization;
 mod startup;
@@ -87,6 +93,10 @@ impl AdapterAfterHook<StatelessSchema> for FixtureSubscriptions {
             Some("Stripe Webhook Lifecycle") => {
                 &[("webhook-pending", "standard", "incomplete", "month")]
             }
+            Some("Stripe Webhook Diagnostics") => &[
+                ("diagnostics-incomplete", "standard", "incomplete", "month"),
+                ("diagnostics-canceled", "standard", "canceled", "month"),
+            ],
             _ => &[],
         };
         for (id, plan, status, interval) in fixtures {
@@ -114,6 +124,9 @@ impl AdapterAfterHook<StatelessSchema> for FixtureSubscriptions {
             }
             if *id == "webhook-pending" {
                 fields.insert("stripeCustomerId".into(), json!("cus_webhook_fixture"));
+            }
+            if id.starts_with("diagnostics-") {
+                fields.insert("stripeCustomerId".into(), json!("cus_diagnostics"));
             }
             rows.push(StripeSubscription {
                 id: (*id).into(),
@@ -189,6 +202,22 @@ impl StripeSubscriptionStore for FixtureSubscriptions {
             .collect())
     }
 
+    async fn list_stripe_customer_subscriptions(
+        &self,
+        customer_id: &str,
+        limit: usize,
+    ) -> AuthResult<Vec<StripeSubscription>> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| AuthError::internal("fixture lock failed"))?
+            .iter()
+            .filter(|row| row.string("stripeCustomerId") == Some(customer_id))
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+
     async fn find_subscription(
         &self,
         lookup: StripeSubscriptionLookup<'_>,
@@ -225,22 +254,25 @@ impl StripeSubscriptionStore for FixtureSubscriptions {
             .0
             .lock()
             .map_err(|_| AuthError::internal("fixture lock failed"))?;
-        Ok(rows.iter_mut().find(|record| record.id == id).map(|record| {
-            if let Some(plan) = patch
-                .remove("plan")
-                .and_then(|value| value.as_str().map(str::to_owned))
-            {
-                record.plan = plan;
-            }
-            if let Some(status) = patch
-                .remove("status")
-                .and_then(|value| value.as_str().map(str::to_owned))
-            {
-                record.status = status;
-            }
-            record.fields.extend(patch);
-            record.clone()
-        }))
+        Ok(rows
+            .iter_mut()
+            .find(|record| record.id == id)
+            .map(|record| {
+                if let Some(plan) = patch
+                    .remove("plan")
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                {
+                    record.plan = plan;
+                }
+                if let Some(status) = patch
+                    .remove("status")
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                {
+                    record.status = status;
+                }
+                record.fields.extend(patch);
+                record.clone()
+            }))
     }
 
     async fn delete_subscription(&self, id: &str) -> AuthResult<()> {
@@ -310,7 +342,24 @@ impl StripeSubscriptionStore for FixtureSubscriptions {
 struct FixtureStripeApi;
 
 #[derive(Clone, Default)]
-struct SubscriptionEvents(Arc<Mutex<Vec<String>>>);
+struct SubscriptionEvents {
+    calls: Arc<Mutex<Vec<String>>>,
+    diagnostics: DiagnosticLog,
+    plan_loads: Arc<AtomicUsize>,
+}
+
+struct FixturePlans {
+    plans: Vec<StripePlan>,
+    loads: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl alibi::plugins::StripePlanSource for FixturePlans {
+    async fn plans(&self) -> AuthResult<Vec<StripePlan>> {
+        _ = self.loads.fetch_add(1, Ordering::Relaxed);
+        Ok(self.plans.clone())
+    }
+}
 
 #[async_trait::async_trait]
 impl StripeSubscriptionEventHandler for SubscriptionEvents {
@@ -325,12 +374,16 @@ impl StripeSubscriptionEventHandler for SubscriptionEvents {
             ));
         }
         if event.kind == StripeSubscriptionEventKind::TrialExpired
-            && !event.subscription.is_some_and(|row| row.status == "incomplete_expired")
+            && !event
+                .subscription
+                .is_some_and(|row| row.status == "incomplete_expired")
         {
-            return Err(AuthError::internal("Trial expiry did not receive the updated status"));
+            return Err(AuthError::internal(
+                "Trial expiry did not receive the updated status",
+            ));
         }
         let mut calls = self
-            .0
+            .calls
             .lock()
             .map_err(|_| AuthError::internal("fixture lock failed"))?;
         calls.push(format!("{:?}", event.kind));
@@ -348,10 +401,26 @@ impl StripeEventHandler for SubscriptionEvents {
     async fn on_event(&self, event: &JsValue) -> AuthResult<()> {
         let calls = std::mem::take(
             &mut *self
-                .0
+                .calls
                 .lock()
                 .map_err(|_| AuthError::internal("fixture lock failed"))?,
         );
+        let diagnostics = self.diagnostics.take_entries();
+        let loads = self.plan_loads.load(Ordering::Relaxed);
+        if let Some(expected) = event.get("expectedPlanLoads") {
+            if expected.to_json_value()? != json!(loads) {
+                return Err(AuthError::internal(format!(
+                    "Unexpected Stripe plan source calls: {loads}"
+                )));
+            }
+        }
+        if let Some(expected) = event.get("expectedDiagnostics") {
+            if expected.to_json_value()? != json!(diagnostics) {
+                return Err(AuthError::internal(format!(
+                    "Unexpected Stripe diagnostics {diagnostics:?}"
+                )));
+            }
+        }
         if let Some(expected) = event.get("expectedHooks") {
             if expected.to_json_value()? != json!(calls) {
                 return Err(AuthError::internal(format!(
@@ -666,6 +735,9 @@ impl StripeApi for FixtureStripeApi {
             (HttpMethod::Get, ["subscriptions", "sub_fixture"]) => Ok(json!({
                 "id": "sub_fixture", "status": "active", "cancel_at_period_end": true,
             })),
+            (HttpMethod::Get, ["subscriptions", "sub_without_items"]) => {
+                Ok(json!({"id": "sub_without_items", "items": {"data": []}}))
+            }
             (HttpMethod::Get, ["subscriptions", "sub_webhook_trial"]) => Ok(json!({
                 "id": "sub_webhook_trial", "status": "trialing", "cancel_at_period_end": false,
                 "trial_start": 1735689600, "trial_end": 1738368000,
@@ -732,10 +804,11 @@ impl StripeFixtureReset {
             .map_err(|_| AuthError::internal("fixture lock failed"))?
             .clear();
         self.events
-            .0
+            .calls
             .lock()
             .map_err(|_| AuthError::internal("fixture lock failed"))?
             .clear();
+        _ = self.events.diagnostics.take_entries();
         Ok(())
     }
 }
@@ -795,48 +868,51 @@ pub(crate) async fn router(
     let events = SubscriptionEvents::default();
     let subscriptions = StripeSubscriptions::new(
         store.clone(),
-        vec![
-            StripePlan {
-                name: "Standard".into(),
-                price_id: Some("price_monthly".into()),
-                annual_discount_price_id: Some("price_yearly".into()),
-                limits: Some(json!({ "seats": 3 })),
-                line_items: vec![json!({"price": "price_shared"})],
-                free_trial_days: Some(7),
-                ..Default::default()
-            },
-            StripePlan {
-                name: "Metered".into(),
-                price_id: Some("price_metered".into()),
-                line_items: vec![json!({"price": "price_extra"})],
-                proration_behavior: Some("always_invoice".into()),
-                ..Default::default()
-            },
-            StripePlan {
-                name: "Lookup Preferred".into(),
-                price_id: Some("price_monthly".into()),
-                annual_discount_price_id: Some("price_yearly".into()),
-                lookup_key: Some("monthly-preferred".into()),
-                annual_discount_lookup_key: Some("annual-preferred".into()),
-                ..Default::default()
-            },
-            StripePlan {
-                name: "Lookup Fallback".into(),
-                price_id: Some("price_metered".into()),
-                annual_discount_price_id: Some("price_metered".into()),
-                lookup_key: Some("empty".into()),
-                annual_discount_lookup_key: Some("null-first".into()),
-                ..Default::default()
-            },
-            StripePlan {
-                name: "Lookup Unavailable".into(),
-                price_id: Some("price_metered".into()),
-                annual_discount_price_id: Some("price_metered".into()),
-                lookup_key: Some("rejected".into()),
-                annual_discount_lookup_key: Some("missing-data".into()),
-                ..Default::default()
-            },
-        ],
+        FixturePlans {
+            loads: events.plan_loads.clone(),
+            plans: vec![
+                StripePlan {
+                    name: "Standard".into(),
+                    price_id: Some("price_monthly".into()),
+                    annual_discount_price_id: Some("price_yearly".into()),
+                    limits: Some(json!({ "seats": 3 })),
+                    line_items: vec![json!({"price": "price_shared"})],
+                    free_trial_days: Some(7),
+                    ..Default::default()
+                },
+                StripePlan {
+                    name: "Metered".into(),
+                    price_id: Some("price_metered".into()),
+                    line_items: vec![json!({"price": "price_extra"})],
+                    proration_behavior: Some("always_invoice".into()),
+                    ..Default::default()
+                },
+                StripePlan {
+                    name: "Lookup Preferred".into(),
+                    price_id: Some("price_monthly".into()),
+                    annual_discount_price_id: Some("price_yearly".into()),
+                    lookup_key: Some("monthly-preferred".into()),
+                    annual_discount_lookup_key: Some("annual-preferred".into()),
+                    ..Default::default()
+                },
+                StripePlan {
+                    name: "Lookup Fallback".into(),
+                    price_id: Some("price_metered".into()),
+                    annual_discount_price_id: Some("price_metered".into()),
+                    lookup_key: Some("empty".into()),
+                    annual_discount_lookup_key: Some("null-first".into()),
+                    ..Default::default()
+                },
+                StripePlan {
+                    name: "Lookup Unavailable".into(),
+                    price_id: Some("price_metered".into()),
+                    annual_discount_price_id: Some("price_metered".into()),
+                    lookup_key: Some("rejected".into()),
+                    annual_discount_lookup_key: Some("missing-data".into()),
+                    ..Default::default()
+                },
+            ],
+        },
     )
     .checkout_parameters(CheckoutParameters)
     .subscription_events(events.clone());
@@ -857,13 +933,23 @@ pub(crate) async fn router(
             .build()
             .await?,
     );
+    let diagnostics = events.diagnostics.clone();
+    let plan_loads = events.plan_loads.clone();
+    let subscription_router =
+        auth.clone()
+            .axum_router()
+            .with_state(auth.clone())
+            .layer(axum::middleware::from_fn(
+                move |request: axum::extract::Request, next: axum::middleware::Next| {
+                    plan_loads.store(0, Ordering::Relaxed);
+                    let subscriber = tracing_subscriber::registry().with(diagnostics.clone());
+                    next.run(request).with_subscriber(subscriber)
+                },
+            ));
     let reset = StripeFixtureReset {
-        auth: auth.clone(),
+        auth,
         subscriptions: store,
         events,
     };
-    Ok((
-        router.nest(path, auth.clone().axum_router().with_state(auth)),
-        reset,
-    ))
+    Ok((router.nest(path, subscription_router), reset))
 }

@@ -120,9 +120,13 @@ impl StripeSubscriptions {
                     .request(HttpMethod::Get, &["subscriptions", stripe_id], &[])
                     .await
                     .map_err(stripe_bad_request)?;
-                let plans = self.plans().await?;
                 let items = subscription_items(&stripe);
-                let Some((item, Some(plan))) = resolve_plan_item(items, &plans) else {
+                let plans = self.plans_for_items(items).await?;
+                let Some((item, plan)) = resolve_plan_item(items, &plans) else {
+                    warn_missing_plan(&stripe);
+                    return Ok(());
+                };
+                let Some(plan) = plan else {
                     return Ok(());
                 };
                 let has_reference = text(&object["client_reference_id"])
@@ -164,23 +168,41 @@ impl StripeSubscriptions {
                     .await?;
             }
             "customer.subscription.created" => {
+                let Some(customer) = text(&object["customer"]) else {
+                    tracing::warn!(
+                        "Stripe webhook warning: customer.subscription.created event received without customer ID"
+                    );
+                    return Ok(());
+                };
                 let Some(lookup) = event_lookup(&object) else {
                     return Ok(());
                 };
-                let Some(customer) = text(&object["customer"]) else {
-                    return Ok(());
-                };
-                if store.find_subscription(lookup).await?.is_some() {
+                if let Some(subscription) = store.find_subscription(lookup).await? {
+                    tracing::info!(
+                        "Stripe webhook: Subscription already exists in database (id: {}), skipping creation",
+                        subscription.id
+                    );
                     return Ok(());
                 }
                 let Some(owner) =
                     customer_owner(store, client, customer, self.organizations).await?
                 else {
+                    tracing::warn!(
+                        "Stripe webhook warning: No user or organization found with stripeCustomerId: {customer}"
+                    );
                     return Ok(());
                 };
-                let plans = self.plans().await?;
                 let items = subscription_items(&object);
-                let Some((item, Some(plan))) = resolve_plan_item(items, &plans) else {
+                let plans = self.plans_for_items(items).await?;
+                let Some((item, plan)) = resolve_plan_item(items, &plans) else {
+                    warn_missing_plan(&object);
+                    return Ok(());
+                };
+                let Some(plan) = plan else {
+                    let price = text(&item["price"]["id"]).unwrap_or("undefined");
+                    tracing::warn!(
+                        "Stripe webhook warning: No matching plan found for priceId: {price}"
+                    );
                     return Ok(());
                 };
                 let Some(status) = text(&object["status"]) else {
@@ -208,6 +230,16 @@ impl StripeSubscriptions {
                         fields: fields.into_iter().collect(),
                     })
                     .await?;
+                let customer_type = if owner.organization {
+                    "organization"
+                } else {
+                    "user"
+                };
+                let stripe_id = text(&object["id"]).unwrap_or("undefined");
+                tracing::info!(
+                    "Stripe webhook: Created subscription {stripe_id} for {customer_type} {} from dashboard",
+                    local.reference_id
+                );
                 event.plan = Some(plan);
                 event.local = Some(&local);
                 event
@@ -215,9 +247,10 @@ impl StripeSubscriptions {
                     .await?;
             }
             "customer.subscription.updated" => {
-                let plans = self.plans().await?;
                 let items = subscription_items(&object);
+                let plans = self.plans_for_items(items).await?;
                 let Some((item, plan)) = resolve_plan_item(items, &plans) else {
+                    warn_missing_plan(&object);
                     return Ok(());
                 };
                 let Some(lookup) = event_lookup(&object) else {
@@ -240,6 +273,7 @@ impl StripeSubscriptions {
                     .update_subscription_returning(&previous.id, fields)
                     .await?
                 else {
+                    warn_missing_update(&previous.id);
                     return Ok(());
                 };
                 event.plan = plan;
@@ -282,6 +316,9 @@ impl StripeSubscriptions {
                     .find_subscription(StripeSubscriptionLookup::StripeId(stripe_id))
                     .await?
                 else {
+                    tracing::warn!(
+                        "Stripe webhook error: Subscription not found for subscriptionId: {stripe_id}"
+                    );
                     return Ok(());
                 };
                 let mut fields = stripe_termination_fields(&object);
@@ -289,15 +326,17 @@ impl StripeSubscriptions {
                     ("status".into(), json!("canceled")),
                     ("stripeScheduleId".into(), Value::Null),
                 ]);
-                if let Some(local) = store
+                let Some(local) = store
                     .update_subscription_returning(&previous.id, fields)
                     .await?
-                {
-                    event.local = Some(&local);
-                    event
-                        .emit(handler, StripeSubscriptionEventKind::Deleted)
-                        .await?;
-                }
+                else {
+                    warn_missing_update(&previous.id);
+                    return Ok(());
+                };
+                event.local = Some(&local);
+                event
+                    .emit(handler, StripeSubscriptionEventKind::Deleted)
+                    .await?;
             }
             _ => {}
         }
@@ -312,17 +351,32 @@ async fn existing_subscription(
     limit: alibi_core::config::FindManyLimit,
 ) -> AuthResult<Option<StripeSubscription>> {
     let exact = store.find_subscription(lookup).await?;
-    let Some(customer) = customer.filter(|_| exact.is_none()) else {
+    if exact.is_some() {
         return Ok(exact);
+    }
+    let mut local = match customer {
+        Some(customer) => {
+            store
+                .list_stripe_customer_subscriptions_page(customer, limit)
+                .await?
+        }
+        None => Vec::new(),
     };
-    let mut local = store
-        .list_stripe_customer_subscriptions_page(customer, limit)
-        .await?;
-    Ok(if local.len() == 1 {
-        local.pop()
-    } else {
-        local.into_iter().find(StripeSubscription::active)
-    })
+    let customer = customer.unwrap_or("undefined");
+    if local.is_empty() {
+        tracing::warn!("Stripe webhook warning: No subscription found for customerId: {customer}");
+        return Ok(None);
+    }
+    if local.len() == 1 {
+        return Ok(local.pop());
+    }
+    let active = local.into_iter().find(StripeSubscription::active);
+    if active.is_none() {
+        tracing::warn!(
+            "Stripe webhook error: Multiple subscriptions found for customerId: {customer} and no active subscription is found"
+        );
+    }
+    Ok(active)
 }
 
 async fn customer_owner(
@@ -341,30 +395,51 @@ async fn customer_owner(
         .request(HttpMethod::Get, &["customers", customer], &[])
         .await
         .map_err(stripe_bad_request)?;
-    if remote["deleted"] == true {
-        return Ok(None);
-    }
-    let metadata = &remote["metadata"];
-    let (organization, reference_id) = match metadata["customerType"].as_str() {
-        Some("user") => (false, text(&metadata["userId"])),
-        Some("organization") if organizations => (true, text(&metadata["organizationId"])),
-        _ => return Ok(None),
+    let metadata = if remote["deleted"] == true {
+        &Value::Null
+    } else {
+        &remote["metadata"]
     };
-    let Some(reference_id) = reference_id else {
+    let owner = match metadata["customerType"].as_str() {
+        Some("user") => text(&metadata["userId"]).map(|id| (false, id)),
+        Some("organization") => text(&metadata["organizationId"]).map(|id| (true, id)),
+        _ => None,
+    };
+    let Some((organization, reference_id)) = owner else {
+        tracing::warn!(
+            "Stripe webhook warning: Multiple records share stripeCustomerId {customer} and the customer does not identify its owner"
+        );
         return Ok(None);
     };
-    if store
-        .stripe_customer_id(reference_id, organization)
-        .await?
-        .as_deref()
-        != Some(customer)
+    if (organization && !organizations)
+        || store
+            .stripe_customer_id(reference_id, organization)
+            .await?
+            .as_deref()
+            != Some(customer)
     {
+        tracing::warn!(
+            "Stripe webhook warning: The owner recorded on Stripe customer {customer} does not hold that customer id"
+        );
         return Ok(None);
     }
     Ok(Some(StripeCustomerReference {
         reference_id: reference_id.into(),
         organization,
     }))
+}
+
+fn warn_missing_plan(subscription: &Value) {
+    let id = text(&subscription["id"]).unwrap_or("undefined");
+    tracing::warn!(
+        "Stripe webhook warning: Subscription {id} has no items matching a configured plan"
+    );
+}
+
+fn warn_missing_update(id: &str) {
+    tracing::warn!(
+        "Stripe webhook warning: Subscription {id} update returned no row (likely deleted concurrently), skipping callbacks"
+    );
 }
 
 fn text(value: &Value) -> Option<&str> {
