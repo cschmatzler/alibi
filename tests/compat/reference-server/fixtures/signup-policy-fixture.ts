@@ -37,6 +37,10 @@ export function createSignupPolicyFixture(database: Database, shared: BetterAuth
     "signup-zero-policy",
     "signup-username",
     "signup-username-limits",
+    "signup-username-min-four",
+    "signup-username-leetspeak",
+    "signup-username-display-validator",
+    "signup-username-prefix-validator",
     "signup-username-unicode",
     "signup-username-implicit",
     "signup-username-display-pre",
@@ -153,6 +157,21 @@ export function createSignupPolicyFixture(database: Database, shared: BetterAuth
                   ? { minUsernameLength: 2, maxUsernameLength: 5 }
                   : {}),
                 ...(name === "signup-username-preserve" ? { usernameNormalization: false } : {}),
+                ...(["signup-username-min-four", "signup-username-leetspeak"].includes(name)
+                  ? { minUsernameLength: 4 }
+                  : {}),
+                ...(name === "signup-username-leetspeak"
+                  ? {
+                      usernameNormalization: (value: string) =>
+                        value.replaceAll("0", "o").replaceAll("4", "a").toLowerCase(),
+                    }
+                  : {}),
+                ...(name === "signup-username-display-validator"
+                  ? { displayUsernameValidator: (value: string) => /^[a-zA-Z0-9_-]+$/.test(value) }
+                  : {}),
+                ...(name === "signup-username-prefix-validator"
+                  ? { usernameValidator: async (value: string) => value.startsWith("user_") }
+                  : {}),
                 ...([
                   "signup-username-pre",
                   "signup-username-post",

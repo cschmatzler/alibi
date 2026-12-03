@@ -223,6 +223,10 @@ pub(crate) async fn router(base: &AuthConfig, database: DatabaseConnection) -> A
         "signup-zero-policy",
         "signup-username",
         "signup-username-limits",
+        "signup-username-min-four",
+        "signup-username-leetspeak",
+        "signup-username-display-validator",
+        "signup-username-prefix-validator",
         "signup-username-unicode",
         "signup-username-implicit",
         "signup-username-display-pre",
@@ -579,6 +583,26 @@ fn username_policy(
         "signup-username-limits" => {
             policy.min_length = 2;
             policy.max_length = 5;
+        }
+        "signup-username-min-four" => policy.min_length = 4,
+        "signup-username-leetspeak" => {
+            policy.min_length = 4;
+            policy.normalization = UsernameNormalization::Custom(Arc::new(|value: &str| {
+                Ok(value.replace('0', "o").replace('4', "a").to_lowercase())
+            }));
+        }
+        "signup-username-display-validator" => {
+            policy.display_validator = Some(Arc::new(|value: String| async move {
+                Ok(!value.is_empty()
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+            }));
+        }
+        "signup-username-prefix-validator" => {
+            policy.validator = Some(Arc::new(|value: String| async move {
+                Ok(value.starts_with("user_"))
+            }));
         }
         "signup-username-preserve" => policy.normalization = UsernameNormalization::Preserve,
         "signup-username-pre" | "signup-username-post" | "signup-username-implicit" => {

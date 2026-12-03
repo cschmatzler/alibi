@@ -161,9 +161,6 @@ pub(super) async fn router(
             continue;
         }
         if name.starts_with("stateless-refresh-") {
-            config.session = config.session.stateless();
-            config.account.store_account_cookie = true;
-            config.account.store_state_strategy = alibi::OAuthStateStrategy::Cookie;
             config.session.cookie_cache = Some(alibi::CookieCacheConfig {
                 enabled: true,
                 max_age: 5.0,

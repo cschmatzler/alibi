@@ -127,7 +127,7 @@ impl SessionConfig {
     /// version, or renewal. Existing database defaults are unchanged.
     #[must_use]
     pub fn stateless(mut self) -> Self {
-        if !self.stateless {
+        if !self.stateless && matches!(self.cookie_refresh_cache, CookieRefreshCache::Disabled) {
             self.cookie_refresh_cache = CookieRefreshCache::Automatic;
         }
         self.stateless = true;

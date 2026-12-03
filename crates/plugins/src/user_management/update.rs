@@ -108,6 +108,7 @@ impl<S: alibi_core::AuthSchema> alibi_core::AuthPlugin<S> for BuiltinUserEndpoin
         let body = call
             .body()
             .ok_or_else(|| AuthError::bad_request("Missing profile input"))?;
+        validate_username_fields(context, body).await?;
         let (user, session) = context
             .require_cached_session(call)
             .await
@@ -153,6 +154,7 @@ pub async fn handle_update_user<S: alibi_core::AuthSchema>(
         .transpose()
         .map_err(|error| AuthError::bad_request(format!("Invalid JSON: {error}")))?;
     let body = validate_update_user_body(raw_body.as_ref())?;
+    validate_username_fields(context, body).await?;
     let (user, session) = context
         .require_cached_session(req)
         .await
@@ -167,6 +169,21 @@ fn validate_update_user_body(body: Option<&JsValue>) -> AuthResult<&JsValue> {
             crate::authentication_helpers::json_type(body)
         ))
     })
+}
+
+async fn validate_username_fields<S: alibi_core::AuthSchema>(
+    context: &AuthContext<S>,
+    body: &JsValue,
+) -> AuthResult<()> {
+    if let Some(policy) = context.extensions.get::<UsernameConfig>() {
+        if let Some(value) = body.get("username").and_then(JsValue::as_str) {
+            policy.validate_hook_value(value).await?;
+        }
+        if let Some(value) = body.get("displayUsername").and_then(JsValue::as_str) {
+            policy.validate_display(value).await?;
+        }
+    }
+    Ok(())
 }
 
 #[expect(
@@ -230,14 +247,6 @@ async fn update_user_core<S: alibi_core::AuthSchema>(
         serde_json::from_value(serde_json::Value::Object(writable_body))
             .map_err(|e| AuthError::bad_request(format!("Invalid JSON: {e}")))?;
     let policy = context.extensions.get::<UsernameConfig>();
-    if let Some(policy) = &policy {
-        if let Some(value) = &update_req.username {
-            policy.validate_hook_value(value).await?;
-        }
-        if let Some(value) = &update_req.display_username {
-            policy.validate_display(value).await?;
-        }
-    }
     let mut input_fields = raw_body
         .as_object()
         .ok_or_else(|| AuthError::bad_request("Invalid JSON object"))?

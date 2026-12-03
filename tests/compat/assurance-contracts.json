@@ -16,6 +16,29 @@
   ],
   "contracts": [
     {
+      "id": "username-update-validation-order",
+      "claim": "Profile updates validate a username's format before resolving the session. A valid username requires authentication before the adapter checks whether another user owns it.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/plugins/username/index.ts", "kind": "option", "name": "UsernameOptions.minUsernameLength" },
+        { "source": "npm:better-auth/dist/plugins/username/index.mjs", "kind": "function", "name": "username" }
+      ],
+      "scenarios": ["pinned username lifecycle assertions use the published client"],
+      "mutations": [
+        "npm:better-auth/dist/plugins/username/index.mjs#negate-condition:12221:12236",
+        "npm:better-auth/dist/plugins/username/index.mjs#negate-condition:12301:12330"
+      ]
+    },
+    {
+      "id": "stateless-configured-cache-renewal-age",
+      "claim": "A stateless session renews its cache below the configured remaining cache lifetime and preserves the embedded session expiry.",
+      "upstream": [
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.session.cookieCache.refreshCache.updateAge" },
+        { "source": "npm:@better-auth/core/dist/types/init-options.d.mts", "kind": "option", "name": "BetterAuthOptions.session.cookieCache.refreshCache.updateAge" }
+      ],
+      "scenarios": ["stateless compact cache renews only below configured remaining lifetime without extending the session"],
+      "mutations": ["npm:better-auth/dist/context/create-context.mjs#negate-condition:8915:8948"]
+    },
+    {
       "id": "api-key-cache-starting-characters",
       "claim": "Cache-only API keys preserve a starting-character substring that ends within a UTF-16 pair. Create, get, list, update, and verify return the same code unit, and both cache indexes retain it until deletion.",
       "upstream": [
@@ -212,7 +235,10 @@
         { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "export", "name": "normalizeUrl" },
         { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "export", "name": "needsRuntimeDiscovery" }
       ],
-      "scenarios": ["OIDC discovery utilities match endpoint normalization and truthiness"],
+      "scenarios": [
+        "OIDC discovery utilities match endpoint normalization and truthiness",
+        "the pinned OIDC discovery utility assertions pass for both runtimes"
+      ],
       "mutations": [
         "npm:@better-auth/sso/dist/index.mjs#negate-condition:28764:28833",
         "npm:@better-auth/sso/dist/index.mjs#negate-condition:30522:30529"

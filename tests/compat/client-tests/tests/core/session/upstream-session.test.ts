@@ -13,6 +13,7 @@ const cases = await selectedPinnedTests(
     "should set cookies correctly on sign in",
     "should return null when not authenticated",
     "should handle 'don't remember me' option",
+    "should set cookies correctly on sign in after changing config",
     "should clear session on sign out",
     "should list sessions",
     "should revoke session",

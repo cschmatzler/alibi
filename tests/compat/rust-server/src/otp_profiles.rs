@@ -191,6 +191,20 @@ impl alibi::plugins::email_otp::EmailOtpGenerator for Sender {
         Ok(None)
     }
 }
+struct FixedPinnedOtp;
+
+#[async_trait]
+impl alibi::plugins::email_otp::EmailOtpGenerator for FixedPinnedOtp {
+    async fn generate(
+        &self,
+        _: &str,
+        _: EmailOtpType,
+        _: &alibi::CallbackContext,
+    ) -> AuthResult<Option<String>> {
+        Ok(Some("123456".to_owned()))
+    }
+}
+
 #[derive(Clone)]
 struct Runtime {
     auth: Arc<Alibi<TestSchema>>,
@@ -280,6 +294,8 @@ pub(super) async fn router(
         "otp-change-disabled-false",
         "passwordless-rate-policy",
         "otp-signup-verification",
+        "otp-pinned",
+        "otp-pinned-consumption",
         "passwordless-hashed",
         "passwordless-custom-hash",
         "passwordless-custom-cipher",
@@ -327,7 +343,11 @@ pub(super) async fn router(
             } else {
                 EmailOtpConfig::default().rate_limit
             },
-            generate_otp: Some(Arc::new(Sender(outbox.clone()))),
+            generate_otp: if name.starts_with("otp-pinned") {
+                Some(Arc::new(FixedPinnedOtp))
+            } else {
+                Some(Arc::new(Sender(outbox.clone())))
+            },
             send_verification_otp: (name != "passwordless-no-sender")
                 .then(|| Arc::new(Sender(outbox.clone())) as Arc<dyn SendEmailOtp>),
             change_email_enabled: !name.starts_with("otp-change-disabled-"),
@@ -352,7 +372,7 @@ pub(super) async fn router(
                 OtpResendStrategy::Rotate
             },
             override_default_email_verification: proof,
-            send_verification_on_sign_up: name == "otp-signup-verification",
+            send_verification_on_sign_up: matches!(name, "otp-signup-verification" | "otp-pinned"),
             verify_current_email: proof,
             disable_sign_up: name == "passwordless-disabled",
             otp_length: numeric_setting(name, "length", 6.0),
@@ -362,7 +382,7 @@ pub(super) async fn router(
         });
         let verification = EmailVerificationPlugin::new()
             .send_on_sign_up(false)
-            .auto_sign_in_after_verification(proof);
+            .auto_sign_in_after_verification(proof || name == "otp-pinned");
         let verification = if name == "passwordless-proof" {
             verification
         } else {

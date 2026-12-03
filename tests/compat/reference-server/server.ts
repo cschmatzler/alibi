@@ -1263,6 +1263,7 @@ async function emailChangeHook(
   }
 }
 function createOtpProfile(name: string) {
+  const fixedCode = name.startsWith("otp-pinned");
   const proof = name.startsWith("passwordless-proof");
   return betterAuth({
     ...authOptions,
@@ -1284,7 +1285,7 @@ function createOtpProfile(name: string) {
           : {
               ...authOptions.emailVerification,
               sendOnSignUp: false,
-              autoSignInAfterVerification: proof,
+              autoSignInAfterVerification: proof || name === "otp-pinned",
             },
     plugins: [
       emailOTP({
@@ -1328,7 +1329,7 @@ function createOtpProfile(name: string) {
             : "rotate",
         disableSignUp: name === "passwordless-disabled",
         overrideDefaultEmailVerification: proof,
-        sendVerificationOnSignUp: name === "otp-signup-verification",
+        sendVerificationOnSignUp: name === "otp-signup-verification" || name === "otp-pinned",
         ...(name === "otp-change-disabled-omitted"
           ? {}
           : {
@@ -1337,7 +1338,7 @@ function createOtpProfile(name: string) {
                 verifyCurrentEmail: proof,
               },
             }),
-        generateOTP: captureOtpGenerator,
+        generateOTP: fixedCode ? () => "123456" : captureOtpGenerator,
         sendVerificationOTP: name === "passwordless-no-sender" ? undefined! : captureOtpSender,
       }),
     ],
@@ -1351,6 +1352,8 @@ for (const name of [
   "otp-change-disabled-false",
   "passwordless-rate-policy",
   "otp-signup-verification",
+  "otp-pinned",
+  "otp-pinned-consumption",
   "passwordless-hashed",
   "passwordless-custom-hash",
   "passwordless-custom-cipher",
