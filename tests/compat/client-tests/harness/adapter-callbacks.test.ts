@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+
+import { parse } from "@babel/parser";
 import { expect, test } from "vitest";
 
 import {
@@ -7,10 +10,87 @@ import {
   adapterCallbackScenarioFile,
   verifyAdapterCallbackRows,
 } from "../../reference-server/fixtures/adapter-callbacks";
+import {
+  adapterCallbackProofs,
+  matchAdapterCallbackProof,
+} from "../support/assurance/adapter-callback-manifest";
 import { upstreamPin } from "../support/assurance/common";
 import type { Inventory } from "../support/assurance/inventory";
 import type { SuiteResult } from "../support/assurance/processes";
 import { assuranceReport } from "../support/assurance/report";
+
+const require = createRequire(import.meta.url);
+const { default: traverse } = require("@babel/traverse") as typeof import("@babel/traverse");
+
+function proofFor(body: string, assertionModule = "vitest") {
+  const tree = parse(
+    `import { expect } from ${JSON.stringify(assertionModule)};
+    const factory = ({ check, helper, __proto__ }) => ({ case: () => { ${body} } });`,
+    { sourceType: "module", plugins: ["typescript"] },
+  );
+  let proof: ReturnType<typeof adapterCallbackProofs> | undefined;
+  traverse(tree, {
+    ArrowFunctionExpression(path) {
+      if (!path.parentPath.isObjectProperty()) return;
+      const factory = path.getFunctionParent();
+      if (!factory) throw new Error("Missing test factory");
+      proof = adapterCallbackProofs(path, factory);
+      path.stop();
+    },
+  });
+  if (!proof) throw new Error("Missing test callback");
+  return proof;
+}
+
+test("adapter proof normalizes erased types and binding-preserving syntax", () => {
+  const source = proofFor(`
+    type Alias = number;
+    interface Entry { value: Alias }
+    if (check()) { helper(); }
+    for (const entry of check()) { helper(entry); }
+    expect({ helper }).toBe(undefined);
+  `);
+  const published = proofFor(`
+    if (check()) helper();
+    for (const entry of check()) helper(entry);
+    expect({ helper: helper }).toBe(void 0);
+  `);
+  expect(source.exact).not.toBe(published.exact);
+  expect(matchAdapterCallbackProof(source, published)).toBe(source.normalized);
+  expect(source.normalized).not.toBeNull();
+  expect(matchAdapterCallbackProof(source, source)).toBe(source.exact);
+});
+
+test.each([
+  [
+    "runtime declarations",
+    "if (check()) { const scoped = helper(); expect(scoped); }",
+    "if (check()) expect(helper());",
+  ],
+  [
+    "shadowed undefined",
+    "const undefined = 42; expect(undefined);",
+    "const undefined = 42; expect(void 0);",
+  ],
+  ["the prototype setter", "expect({ __proto__ });", "expect({ __proto__: __proto__ });"],
+  [
+    "evaluation order",
+    "if (check()) { expect(check() + helper()); }",
+    "if (check()) expect(helper() + check());",
+  ],
+  ["direct eval", "if (check()) { eval('helper()'); }", "if (check()) eval('helper()');"],
+])("adapter proof rejects differences in %s", (_reason, source, published) => {
+  expect(matchAdapterCallbackProof(proofFor(source), proofFor(published))).toBeNull();
+});
+
+test("adapter proof requires the original assertion binding", () => {
+  expect(
+    matchAdapterCallbackProof(
+      proofFor("if (check()) { expect(helper()); }"),
+      proofFor("if (check()) expect(helper());", "another-assertion-library"),
+    ),
+  ).toBeNull();
+});
 
 function passingRows() {
   const identities = JSON.parse(adapterCallbackReceipt) as [string, string][];
@@ -30,7 +110,7 @@ test("adapter proof requires every expected callback row and a distinct passing 
   const rows = passingRows();
   expect(rows).toHaveLength(448);
   expect(adapterCallbackCases).toHaveLength(124);
-  expect(adapterCallbackCases.filter(({ bindingHash }) => bindingHash)).toHaveLength(79);
+  expect(adapterCallbackCases.filter(({ bindingHash }) => bindingHash)).toHaveLength(105);
   expect(verifyAdapterCallbackRows([...rows].reverse())).toBe(adapterCallbackReceipt);
 
   const first = rows[0]!;
@@ -123,7 +203,7 @@ test("the grouped report credits only matched source callbacks from an exact man
       controls,
       candidateBuiltByRun,
     });
-  expect(report(true).pinnedTestMappings).toHaveLength(79);
+  expect(report(true).pinnedTestMappings).toHaveLength(105);
   expect(report(true).unmapped).toEqual(
     adapterCallbackCases.filter(({ bindingHash }) => !bindingHash).map(({ id }) => id),
   );
