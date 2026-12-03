@@ -16,6 +16,23 @@
   ],
   "contracts": [
     {
+      "id": "secondary-storage-diagnostic-arguments",
+      "claim": "Secondary storage errors retain their diagnostic text after redacting command arguments. Exact and URL-encoded keys, escaped values, and quoted short values are redacted. Unrelated short substrings remain visible.",
+      "upstream": [
+        { "source": "git:packages/core/src/db/secondary-storage-errors.ts", "kind": "export", "name": "redactSecondaryStorageErrors" },
+        { "source": "npm:@better-auth/core/dist/db/secondary-storage-errors.mjs", "kind": "export", "name": "redactSecondaryStorageErrors" },
+        { "source": "npm:@better-auth/core/dist/db/secondary-storage-errors.mjs", "kind": "function", "name": "secretsOf" },
+        { "source": "npm:@better-auth/core/dist/db/secondary-storage-errors.mjs", "kind": "function", "name": "redactString" }
+      ],
+      "scenarios": ["secondary storage keeps diagnostics after redacting command arguments"],
+      "mutations": [
+        "npm:@better-auth/core/dist/db/secondary-storage-errors.mjs#boundary:1603:1637",
+        "npm:@better-auth/core/dist/db/secondary-storage-errors.mjs#negate-condition:1512:1519",
+        "npm:@better-auth/core/dist/db/secondary-storage-errors.mjs#negate-condition:1603:1637",
+        "npm:@better-auth/core/dist/db/secondary-storage-errors.mjs#negate-condition:1916:1940"
+      ]
+    },
+    {
       "id": "username-update-validation-order",
       "claim": "Profile updates validate a username's format before resolving the session. A valid username requires authentication before the adapter checks whether another user owns it.",
       "upstream": [

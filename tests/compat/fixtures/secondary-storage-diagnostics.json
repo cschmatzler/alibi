@@ -8,6 +8,14 @@
     "expected": "READONLY could not read cache:[redacted]"
   },
   {
+    "name": "eight-unit key",
+    "operation": "get",
+    "key": "key-1234",
+    "value": null,
+    "diagnostic": "Redis key cache:key-1234 does not exist",
+    "expected": "Redis key cache:[redacted] does not exist"
+  },
+  {
     "name": "encoded key",
     "operation": "getAndDelete",
     "key": "verification:fixture@example.test",
