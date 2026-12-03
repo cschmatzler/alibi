@@ -34,6 +34,26 @@ pub(super) fn observe(input: &Value) -> AuthResult<Value> {
                 .map(|_| Value::Null)
                 .map_err(Into::into),
         ),
+        "normalize-document" => {
+            let document = JsValue::from(&input["document"]);
+            let document = document
+                .as_object()
+                .ok_or_else(|| AuthError::bad_request("Missing discovery fixture document"))?;
+            let denied = input["denied"]
+                .as_array()
+                .ok_or_else(|| AuthError::bad_request("Missing discovery fixture trust rules"))?;
+            observed(
+                discovery::normalize_discovery_urls(document, text("issuer")?, |url| {
+                    !denied.iter().any(|entry| entry.as_str() == Some(url))
+                })
+                .and_then(|document| {
+                    let document = JsValue::Object(document)
+                        .to_json_value()
+                        .map_err(AuthError::from)?;
+                    Ok(json!({"document": document}))
+                }),
+            )
+        }
         "validate" => observed(
             discovery::validate_discovery_document(
                 &JsValue::from(&input["document"]),

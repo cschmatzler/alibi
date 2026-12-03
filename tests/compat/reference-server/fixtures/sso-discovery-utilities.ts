@@ -5,6 +5,7 @@ import {
   type DiscoverOIDCConfigParams,
   fetchDiscoveryDocument,
   needsRuntimeDiscovery,
+  normalizeDiscoveryUrls,
   normalizeUrl,
   type OIDCDiscoveryDocument,
   selectTokenEndpointAuthMethod,
@@ -24,12 +25,19 @@ export type DiscoveryProbe =
       existing?: Parameters<typeof selectTokenEndpointAuthMethod>[1];
     }
   | { operation: "validate-url"; endpoint: string; trusted: boolean }
+  | {
+      operation: "normalize-document";
+      document: OIDCDiscoveryDocument;
+      issuer: string;
+      denied: string[];
+    }
   | { operation: "validate"; document: OIDCDiscoveryDocument; issuer: string };
 
 export type DiscoveryObservation =
   | string
   | boolean
   | null
+  | { document: OIDCDiscoveryDocument }
   | { error: Pick<DiscoveryError, "code" | "message" | "details"> };
 
 export function observeDiscoveryUtility(probe: DiscoveryProbe): DiscoveryObservation {
@@ -46,6 +54,14 @@ export function observeDiscoveryUtility(probe: DiscoveryProbe): DiscoveryObserva
       case "validate-url":
         validateDiscoveryUrl(probe.endpoint, () => probe.trusted);
         return null;
+      case "normalize-document":
+        return {
+          document: normalizeDiscoveryUrls(
+            probe.document,
+            probe.issuer,
+            (url) => !probe.denied.includes(url),
+          ),
+        };
       case "validate":
         validateDiscoveryDocument(probe.document, probe.issuer);
         return null;

@@ -26,6 +26,13 @@ const groups = {
     "should reject invalid endpoint urls",
     "should reject urls with unsupported protocols",
   ],
+  normalizeDiscoveryUrls: [
+    "should return the document unchanged if all urls are already absolute",
+    "should resolve all required discovery urls relative to the issuer",
+    "should resolve all discovery urls relative to the issuer",
+    "should reject on invalid discovery urls",
+    "should reject with discovery_untrusted_origin code on untrusted discovery urls",
+  ],
   validateDiscoveryUrl: [
     "should accept valid HTTPS URL",
     "should accept valid HTTP URL",
@@ -85,13 +92,25 @@ const issuer = "https://idp.example.com";
 type Document = Extract<DiscoveryProbe, { operation: "select" }>["document"];
 type Method = Extract<DiscoveryProbe, { operation: "select" }>["existing"];
 type Config = Extract<DiscoveryProbe, { operation: "needs" }>["config"];
+const discoveryEndpoints = [
+  "authorization_endpoint",
+  "token_endpoint",
+  "jwks_uri",
+  "userinfo_endpoint",
+  "revocation_endpoint",
+  "end_session_endpoint",
+  "introspection_endpoint",
+] as const;
 
 function bindings(read: typeof observeDiscoveryUtility) {
   const observe = (probe: DiscoveryProbe) => {
     const result = read(probe);
     if (result !== null && typeof result === "object") {
-      const { code, message, details } = result.error;
-      throw new DiscoveryError(code, message, details);
+      if ("error" in result) {
+        const { code, message, details } = result.error;
+        throw new DiscoveryError(code, message, details);
+      }
+      return result.document;
     }
     return result;
   };
@@ -118,6 +137,24 @@ function bindings(read: typeof observeDiscoveryUtility) {
     computeDiscoveryUrl: (issuer: string) => observe({ operation: "compute", issuer }),
     normalizeUrl: (field: string, endpoint: string, issuer: string) =>
       observe({ operation: "normalize", field, endpoint, issuer }),
+    normalizeDiscoveryUrls: (
+      document: Document,
+      issuer: string,
+      isTrusted: (url: string) => boolean,
+    ) => {
+      const denied = discoveryEndpoints.flatMap((field) => {
+        const endpoint = document[field];
+        if (!endpoint) return [];
+        let url: string;
+        try {
+          url = new URL(endpoint, issuer).href;
+        } catch {
+          return [];
+        }
+        return isTrusted(url) ? [] : [url];
+      });
+      return observe({ operation: "normalize-document", document, issuer, denied });
+    },
     needsRuntimeDiscovery: (config?: Config) => observe({ operation: "needs", config }),
     selectTokenEndpointAuthMethod: (document: Document, existing?: Method) =>
       observe({ operation: "select", document, existing }),
