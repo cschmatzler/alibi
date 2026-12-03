@@ -29,6 +29,45 @@ export const cliConfigCases = await selectedPinnedTests(source, sha256, "getConf
   "should let child paths override parent paths from extends",
 ]);
 
+export const tmpdirConfigCases = (
+  await Promise.all([
+    selectedPinnedTests(
+      source,
+      sha256,
+      "tsconfig paths resolution (user-reported scenarios)",
+      [
+        "resolves $lib imports in an extends setup with default and namespace forms",
+        "resolves $lib imports when SvelteKit lives in a monorepo subdirectory",
+        "resolves mid-path wildcard substitutions across multiple sibling packages",
+        "captures multi-segment star when the import specifier spans `/`",
+        "picks the first substitution candidate in declaration order when multiple exist",
+        "falls through to the next substitution when the first does not exist on disk",
+        "rewrites aliased specifiers across import, re-export, and dynamic import AST nodes",
+        "resolves aliased files ending in $ext",
+      ],
+      { tmpdirFixture: true },
+    ),
+    selectedPinnedTests(
+      source,
+      sha256,
+      "SvelteKit virtual modules and Vite asset imports (user-reported scenarios)",
+      [
+        "resolves $app/environment imports in a SvelteKit project",
+        "resolves the $app/env alias surface",
+        "resolves the full $app/paths and $app/server export surface",
+        "resolves $app/stores with store-shaped exports",
+        "resolves Vite ?inline query imports reached through a custom kit.alias",
+        "resolves Vite ?raw query imports of a relative asset",
+        "resolves plain asset and side-effect stylesheet imports",
+        "filters $env/dynamic by public/private prefix",
+        "resolves arbitrary $app/env/private and $app/env/public imports",
+        "resolves Vite ?worker and .wasm?init imports",
+      ],
+      { tmpdirFixture: true },
+    ),
+  ])
+).flat();
+
 export const cliConfigDiagnosticCases = await selectedPinnedTests(source, sha256, "getConfig", [
   "names a --config file that does not exist",
   "shows where the config threw without the CLI stack",
@@ -45,6 +84,7 @@ export type CliConfigProbe = {
   directory?: string;
   directories?: string[];
   command?: "generate";
+  environment?: [string, string][];
 };
 
 export function cliConfigBindings(
@@ -53,10 +93,12 @@ export function cliConfigBindings(
     console: { error: (message: string) => void };
     exists: (file: string, when: "before" | "after") => boolean;
   },
+  resetBetweenRows = false,
 ) {
   const tmpDir = "/pinned-project";
   const files = new Map<string, string>();
   const directories = new Set<string>();
+  const environment = new Map<string, string>();
   let observed = false;
   function workspacePath(file: string) {
     if (file === tmpDir) return "";
@@ -68,6 +110,11 @@ export function cliConfigBindings(
   return {
     tmpDir,
     path,
+    vi: {
+      stubEnv(name: string, value: string) {
+        environment.set(name, value);
+      },
+    },
     ...(diagnostic && {
       console: diagnostic.console,
       existsSync: (file: string) =>
@@ -94,8 +141,9 @@ export function cliConfigBindings(
       const argv = diagnostic ? ["--yes"] : ["--json"];
       if (options.configPath !== undefined) argv.push("--config", options.configPath);
       if (options.outputPath !== undefined) {
-        if (!diagnostic)
+        if (!diagnostic) {
           throw new Error("The info command does not accept a generator output path");
+        }
         argv.push("--output", workspacePath(options.outputPath));
       }
       const result = await observe({
@@ -105,7 +153,13 @@ export function cliConfigBindings(
         ...(directory && { directory }),
         ...(directories.size && { directories: [...directories].sort() }),
         ...(diagnostic && { command: "generate" }),
+        ...(environment.size && { environment: [...environment].sort() }),
       });
+      if (resetBetweenRows) {
+        files.clear();
+        directories.clear();
+        environment.clear();
+      }
       observed = true;
       if (diagnostic && result.error !== undefined) {
         const message = result.error

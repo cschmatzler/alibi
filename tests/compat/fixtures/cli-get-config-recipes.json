@@ -757,5 +757,806 @@
         ]
       }
     ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves $lib imports in an extends setup with default and namespace forms": {
+    "files": [
+      [
+        "my-app/.svelte-kit/tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"$lib\": [\"../src/lib\"],\n\t\t\t\t\t\t\t\"$lib/*\": [\"../src/lib/*\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ],
+      [
+        "my-app/src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { db } from \"$lib/server/db\";\n\t\t\t\t\timport * as schema from \"$lib/server/db/schema\";\n\t\t\t\t\tconst [version] = Object.values(schema);\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: db + \":\" + version,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "my-app/src/lib/server/db.ts",
+        "export const db = \"my-app-db\";"
+      ],
+      [
+        "my-app/src/lib/server/db/schema.ts",
+        "export const usersTable = \"my-app-users\";"
+      ],
+      [
+        "my-app/tsconfig.json",
+        "{\n\t\t\t\t\t\"extends\": \"./.svelte-kit/tsconfig.json\"\n\t\t\t\t}"
+      ],
+      [
+        "src/lib/server/db.ts",
+        "throw new Error(\"wrong path: $lib resolved to tmpdir parent\");"
+      ],
+      [
+        "src/lib/server/db/schema.ts",
+        "throw new Error(\"wrong path: $lib/server/db/schema resolved to tmpdir parent\");"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directory": "my-app",
+        "directories": [
+          "my-app",
+          "my-app/.svelte-kit",
+          "my-app/src",
+          "my-app/src/lib/server",
+          "my-app/src/lib/server/db",
+          "src/lib/server",
+          "src/lib/server/db"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves $lib imports when SvelteKit lives in a monorepo subdirectory": {
+    "files": [
+      [
+        "mc-id/src/lib/server/email-service.ts",
+        "throw new Error(\"wrong path: $lib resolved to monorepo root\");"
+      ],
+      [
+        "mc-id/website/.svelte-kit/tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"$lib\": [\"../src/lib\"],\n\t\t\t\t\t\t\t\"$lib/*\": [\"../src/lib/*\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ],
+      [
+        "mc-id/website/src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { service } from \"$lib/server/email-service\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: service,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "mc-id/website/src/lib/server/email-service.ts",
+        "export const service = \"website-email-service\";"
+      ],
+      [
+        "mc-id/website/tsconfig.json",
+        "{\n\t\t\t\t\t\"extends\": \"./.svelte-kit/tsconfig.json\"\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directory": "mc-id/website",
+        "directories": [
+          "mc-id/src/lib/server",
+          "mc-id/website",
+          "mc-id/website/.svelte-kit",
+          "mc-id/website/src/lib/server"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves mid-path wildcard substitutions across multiple sibling packages": {
+    "files": [
+      [
+        "apps/web/src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { name as uiKit } from \"@web/ui-kit\";\n\t\t\t\t\timport { name as dataSdk } from \"@web/data-sdk\";\n\t\t\t\t\timport { name as authSdk } from \"@web/auth-sdk\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: [uiKit, dataSdk, authSdk].join(\",\"),\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "libs/web/auth-sdk/src/index.ts",
+        "export const name = \"auth-sdk\";"
+      ],
+      [
+        "libs/web/data-sdk/src/index.ts",
+        "export const name = \"data-sdk\";"
+      ],
+      [
+        "libs/web/legacy/README.md",
+        "not a package"
+      ],
+      [
+        "libs/web/ui-kit/src/index.ts",
+        "export const name = \"ui-kit\";"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@web/*\": [\"./libs/web/*/src/index.ts\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "apps/web/src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "apps/web/src",
+          "libs/web/auth-sdk/src",
+          "libs/web/data-sdk/src",
+          "libs/web/legacy",
+          "libs/web/ui-kit/src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > captures multi-segment star when the import specifier spans `/`": {
+    "files": [
+      [
+        "packages/feature/nested/src/index.ts",
+        "export const name = \"nested-feature\";"
+      ],
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { name } from \"@scope/feature/nested\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: name,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@scope/*\": [\"./packages/*/src/index.ts\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "packages/feature/nested/src",
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > picks the first substitution candidate in declaration order when multiple exist": {
+    "files": [
+      [
+        "primary/db.ts",
+        "export const db = \"primary\";"
+      ],
+      [
+        "secondary/db.ts",
+        "export const db = \"secondary\";"
+      ],
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { db } from \"@db\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: db,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@db\": [\n\t\t\t\t\t\t\t\t\"./primary/db.ts\",\n\t\t\t\t\t\t\t\t\"./secondary/db.ts\"\n\t\t\t\t\t\t\t]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "primary",
+          "secondary",
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > falls through to the next substitution when the first does not exist on disk": {
+    "files": [
+      [
+        "fallback/secondary/db.ts",
+        "export const db = \"secondary-fallback\";"
+      ],
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { db } from \"@db\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: db,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@db\": [\n\t\t\t\t\t\t\t\t\"./missing/primary/db.ts\",\n\t\t\t\t\t\t\t\t\"./fallback/secondary/db.ts\"\n\t\t\t\t\t\t\t]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "fallback/secondary",
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > rewrites aliased specifiers across import, re-export, and dynamic import AST nodes": {
+    "files": [
+      [
+        "packages/barrel/src/index.ts",
+        "export * from \"@pkg/primary\";"
+      ],
+      [
+        "packages/primary/src/index.ts",
+        "export const primary = \"primary-value\";"
+      ],
+      [
+        "packages/secondary/src/index.ts",
+        "export const secondary = \"secondary-value\";"
+      ],
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { primary } from \"@pkg/barrel\";\n\t\t\t\t\tconst mod = await import(\"@pkg/secondary\");\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: primary + \"/\" + mod.secondary,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@pkg/*\": [\"./packages/*/src/index.ts\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "packages/barrel/src",
+          "packages/primary/src",
+          "packages/secondary/src",
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves aliased files ending in $ext [row 1]": {
+    "files": [
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { value } from \"@lib\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: value,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib.ts",
+        "export const value = \"ts\";"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@lib\": [\"./src/lib\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves aliased files ending in $ext [row 2]": {
+    "files": [
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { value } from \"@lib\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: value,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib.tsx",
+        "export const value = \"tsx\";"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@lib\": [\"./src/lib\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves aliased files ending in $ext [row 3]": {
+    "files": [
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { value } from \"@lib\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: value,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib.mts",
+        "export const value = \"mts\";"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@lib\": [\"./src/lib\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves aliased files ending in $ext [row 4]": {
+    "files": [
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { value } from \"@lib\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: value,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib.cts",
+        "export const value = \"cts\";"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@lib\": [\"./src/lib\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves aliased files ending in $ext [row 5]": {
+    "files": [
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { value } from \"@lib\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: value,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib.js",
+        "export const value = \"js\";"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@lib\": [\"./src/lib\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves aliased files ending in $ext [row 6]": {
+    "files": [
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { value } from \"@lib\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: value,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib.jsx",
+        "export const value = \"jsx\";"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@lib\": [\"./src/lib\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves aliased files ending in $ext [row 7]": {
+    "files": [
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { value } from \"@lib\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: value,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib.mjs",
+        "export const value = \"mjs\";"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@lib\": [\"./src/lib\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src"
+        ]
+      }
+    ]
+  },
+  "tsconfig paths resolution (user-reported scenarios) > resolves aliased files ending in $ext [row 8]": {
+    "files": [
+      [
+        "src/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { value } from \"@lib\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: value,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib.cjs",
+        "module.exports = { value: \"cjs\" };"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\t\"@lib\": [\"./src/lib\"]\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src"
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > resolves $app/environment imports in a SvelteKit project": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { building, dev } from \"$app/environment\";\n\t\t\t\t\timport { getRequestEvent } from \"$app/server\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: building || dev ? \"build-or-dev\" : \"runtime\",\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/lib/server"
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > resolves the $app/env alias surface": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { browser, building, dev, version } from \"$app/env\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName:\n\t\t\t\t\t\t\tbrowser === false &&\n\t\t\t\t\t\t\tbuilding === false &&\n\t\t\t\t\t\t\tdev === false &&\n\t\t\t\t\t\t\ttypeof version === \"string\"\n\t\t\t\t\t\t\t\t? \"ok\"\n\t\t\t\t\t\t\t\t: \"bad\",\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/lib/server"
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > resolves the full $app/paths and $app/server export surface": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { resolve, asset, match } from \"$app/paths\";\n\t\t\t\t\timport { read, getRequestEvent } from \"$app/server\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: [resolve, asset, match, read, getRequestEvent].every(\n\t\t\t\t\t\t\t(value) => typeof value === \"function\",\n\t\t\t\t\t\t)\n\t\t\t\t\t\t\t? \"ok\"\n\t\t\t\t\t\t\t: \"bad\",\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/lib/server"
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > resolves $app/stores with store-shaped exports": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { getStores, page, updated } from \"$app/stores\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName:\n\t\t\t\t\t\t\ttypeof page.subscribe === \"function\" &&\n\t\t\t\t\t\t\ttypeof updated.check === \"function\" &&\n\t\t\t\t\t\t\ttypeof getStores === \"function\"\n\t\t\t\t\t\t\t\t? \"ok\"\n\t\t\t\t\t\t\t\t: \"bad\",\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/lib/server"
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > resolves Vite ?inline query imports reached through a custom kit.alias": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/app.css",
+        "body { color: red; }"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport styles from \"$src/app.css?inline\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: typeof styles,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "svelte.config.js",
+        "export default { kit: { alias: { $src: \"src\" } } };"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src",
+          "src/lib/server"
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > resolves Vite ?raw query imports of a relative asset": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport template from \"./email.html?raw\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: typeof template,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib/server/email.html",
+        "<p>hello</p>"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/lib/server"
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > resolves plain asset and side-effect stylesheet imports": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/app.css",
+        "body { color: red; }"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport logoUrl from \"../../logo.svg\";\n\t\t\t\t\timport \"../../app.css\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName: typeof logoUrl,\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/logo.svg",
+        "<svg></svg>"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src",
+          "src/lib/server"
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > filters $env/dynamic by public/private prefix": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { env as pub } from \"$env/dynamic/public\";\n\t\t\t\t\timport { env as priv } from \"$env/dynamic/private\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName:\n\t\t\t\t\t\t\tpub.PUBLIC_BA_ENV_TEST === \"pub\" &&\n\t\t\t\t\t\t\tpub.BA_ENV_TEST_SECRET === undefined &&\n\t\t\t\t\t\t\tpriv.BA_ENV_TEST_SECRET === \"secret\" &&\n\t\t\t\t\t\t\tpriv.PUBLIC_BA_ENV_TEST === undefined\n\t\t\t\t\t\t\t\t? \"ok\"\n\t\t\t\t\t\t\t\t: \"bad\",\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/lib/server"
+        ],
+        "environment": [
+          [
+            "BA_ENV_TEST_SECRET",
+            "secret"
+          ],
+          [
+            "PUBLIC_BA_ENV_TEST",
+            "pub"
+          ]
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > resolves arbitrary $app/env/private and $app/env/public imports": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport { MY_SECRET_KEY } from \"$app/env/private\";\n\t\t\t\t\timport { MY_PUBLIC_KEY } from \"$app/env/public\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName:\n\t\t\t\t\t\t\tMY_SECRET_KEY === \"secret\" && MY_PUBLIC_KEY === \"public\"\n\t\t\t\t\t\t\t\t? \"ok\"\n\t\t\t\t\t\t\t\t: \"bad\",\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/lib/server"
+        ],
+        "environment": [
+          [
+            "MY_PUBLIC_KEY",
+            "public"
+          ],
+          [
+            "MY_SECRET_KEY",
+            "secret"
+          ]
+        ]
+      }
+    ]
+  },
+  "SvelteKit virtual modules and Vite asset imports (user-reported scenarios) > resolves Vite ?worker and .wasm?init imports": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-sveltekit\",\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\"}}"
+      ],
+      [
+        "src/lib/server/auth.ts",
+        "\n\t\t\t\t\timport { betterAuth } from \"better-auth\";\n\t\t\t\t\timport MyWorker from \"./worker.ts?worker\";\n\t\t\t\t\timport initWasm from \"./module.wasm?init\";\n\t\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\t\tappName:\n\t\t\t\t\t\t\ttypeof MyWorker === \"function\" && typeof initWasm === \"function\"\n\t\t\t\t\t\t\t\t? \"ok\"\n\t\t\t\t\t\t\t\t: \"bad\",\n\t\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t\t\t});\n\t\t\t\t"
+      ],
+      [
+        "src/lib/server/worker.ts",
+        "export {};"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "src/lib/server/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "src/lib/server"
+        ]
+      }
+    ]
   }
 }

@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 
 import { parse } from "@babel/parser";
+import type { ArrowFunctionExpression, CallExpression } from "@babel/types";
 import type { createAuthClient } from "better-auth/client";
 import { transform } from "esbuild";
 import type { expect } from "vitest";
@@ -184,6 +185,7 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
   sha256: string,
   suiteName: string | readonly string[],
   titles?: readonly string[],
+  options?: { tmpdirFixture: true },
 ) {
   const { text, statements } = await pinnedModule(path, sha256);
   const segments = typeof suiteName === "string" ? [suiteName] : suiteName;
@@ -215,6 +217,29 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
     }
     suite = match;
   }
+  const tmpdirFixture = options?.tmpdirFixture === true;
+  const helper = tmpdirFixture
+    ? suite.find(
+        (statement) =>
+          statement.type === "FunctionDeclaration" && statement.id?.name === "writeTree",
+      )
+    : undefined;
+  if (tmpdirFixture && (helper?.start == null || helper.end == null)) {
+    throw new Error(`Missing pinned writeTree helper: ${path} > ${qualifiedName}`);
+  }
+  const packageJson = tmpdirFixture
+    ? suite.find(
+        (statement) =>
+          statement.type === "VariableDeclaration" &&
+          statement.kind === "const" &&
+          statement.declarations.length === 1 &&
+          statement.declarations[0]?.id.type === "Identifier" &&
+          statement.declarations[0].id.name === "sveltekitPackageJson",
+      )
+    : undefined;
+  const setup = [helper, packageJson]
+    .map((statement) => (statement ? text.slice(statement.start!, statement.end!) : ""))
+    .join("\n");
   const byTitle = Map.groupBy(
     suite.flatMap((statement) => {
       if (
@@ -225,12 +250,16 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
       }
       const { callee, arguments: args } = statement.expression;
       const [title, body] = args;
-      return callee.type === "Identifier" &&
-        callee.name === "it" &&
+      const matrix = tmpdirFixture ? tmpdirFixtureMatrix(callee) : undefined;
+      const caseCallee =
+        callee.type === "Identifier" && callee.name === (tmpdirFixture ? "tmpdirTest" : "it");
+      return (caseCallee || matrix) &&
         args.length === 2 &&
         title?.type === "StringLiteral" &&
         body?.type === "ArrowFunctionExpression" &&
-        body.params.length === 0 &&
+        (tmpdirFixture
+          ? hasTmpdirParameter(matrix ? body.params.slice(1) : body.params)
+          : body.params.length === 0) &&
         body.start != null &&
         body.end != null
         ? [
@@ -238,6 +267,7 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
               title: title.value,
               caseNode: statement.expression,
               callback: text.slice(body.start, body.end),
+              matrix,
             },
           ]
         : [];
@@ -257,14 +287,21 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
       if (!match || matches?.length !== 1) {
         throw new Error(`Expected one pinned test: ${path} > ${name}`);
       }
-      const { caseNode, callback } = match;
-      const { code } = await transform(`const runPinned = (${callback});`, {
+      const { caseNode, callback, matrix } = match;
+      const rows = matrix ? `const pinnedRows = ${text.slice(matrix.start!, matrix.end!)};\n` : "";
+      const invocation = matrix
+        ? "for (const row of pinnedRows) await runPinned(row, { tmpdir: tmpDir, expect });"
+        : `await runPinned(${tmpdirFixture ? "{ tmpdir: tmpDir, expect }" : ""});`;
+      const { code } = await transform(`${setup}\n${rows}const runPinned = (${callback});`, {
         loader: "ts",
         sourcefile: path,
       });
       const proof = proofFor(path, sha256, text, name, caseNode);
       return {
         name,
+        probeNames: matrix
+          ? matrix.elements.map((_, index) => `${name} [row ${index + 1}]`)
+          : [name],
         async run(
           bindings: Bindings,
           options: { record?: boolean; sharedBindings?: readonly (keyof Bindings & string)[] } = {},
@@ -272,13 +309,16 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
           const values = Object.entries(bindings);
           const names = values.map(([key]) => key);
           const shared = options.sharedBindings ?? [];
+          if (tmpdirFixture && (typeof bindings.tmpDir !== "string" || !names.includes("expect"))) {
+            throw new Error("Missing tmpdir fixture bindings");
+          }
           for (const key of shared) {
             if (!names.includes(key)) throw new Error(`Missing shared upstream binding: ${key}`);
           }
           const invoke = new Function(
             ...names,
             `"use strict"; ${code}\nreturn (async () => {
-              await runPinned();
+              ${invocation}
               return [${shared.join(",")}];
             })();`,
           ) as (...values: unknown[]) => Promise<unknown[]>;
@@ -286,16 +326,48 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
           for (const [index, key] of shared.entries()) {
             bindings[key] = updated[index] as Bindings[typeof key];
           }
-          if (options.record !== false) recordPinnedTest(proof);
+          if (options.record !== false) {
+            recordPinnedTest(matrix ? { ...proof, rows: matrix.elements.length } : proof);
+          }
         },
       };
     }),
   );
 }
 
+function hasTmpdirParameter(params: ArrowFunctionExpression["params"]) {
+  const [param] = params;
+  if (params.length !== 1 || param?.type !== "ObjectPattern") return false;
+  const keys = param.properties.map((prop) =>
+    prop.type === "ObjectProperty" && prop.shorthand && prop.key.type === "Identifier"
+      ? prop.key.name
+      : "",
+  );
+  return keys.sort().join(",") === "expect,tmpdir";
+}
+
+function tmpdirFixtureMatrix(callee: CallExpression["callee"]) {
+  if (
+    callee.type !== "CallExpression" ||
+    callee.callee.type !== "MemberExpression" ||
+    callee.callee.computed ||
+    callee.callee.object.type !== "Identifier" ||
+    callee.callee.object.name !== "tmpdirTest" ||
+    callee.callee.property.type !== "Identifier" ||
+    callee.callee.property.name !== "for" ||
+    callee.arguments.length !== 1
+  ) {
+    return;
+  }
+  const [matrix] = callee.arguments;
+  if (matrix?.type === "ArrayExpression" && matrix.elements.length && pureData(matrix, new Set())) {
+    return matrix;
+  }
+}
+
 /** Replay cases in source order while carrying the named suite variables between them. */
 export async function replayPinnedTests<Bindings extends Record<string, unknown>>(
-  cases: Awaited<ReturnType<typeof selectedPinnedTests>>,
+  cases: readonly Pick<Awaited<ReturnType<typeof selectedPinnedTests>>[number], "name" | "run">[],
   bindings: Bindings & { expect: typeof expect },
   sharedBindings: readonly (keyof Bindings & string)[] = [],
 ) {
@@ -442,8 +514,9 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
               (specifier.type === "ImportNamespaceSpecifier" &&
                 allowed.includes(`* as ${specifier.local.name}`)),
           )
-        )
+        ) {
           continue;
+        }
         throw new Error(`Unsupported pure-suite import in ${path}`);
       }
       if (

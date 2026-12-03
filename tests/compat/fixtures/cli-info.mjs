@@ -41,6 +41,7 @@ export async function observeCliInfo(name, run) {
       directories,
       command,
       observeFiles,
+      environment,
     } of invocations) {
       for (const name of directories ?? []) {
         await mkdir(join(project, name), { recursive: true });
@@ -59,6 +60,7 @@ export async function observeCliInfo(name, run) {
         directory ? join(project, directory) : project,
         [command ?? "info", ...argv],
         path,
+        Object.fromEntries(environment ?? []),
       );
       const probeSha256 = createHash("sha256")
         .update(
@@ -69,6 +71,7 @@ export async function observeCliInfo(name, run) {
             ...(directory && { directory }),
             ...(directories && { directories }),
             ...(command && { command }),
+            ...(environment && { environment }),
           }),
         )
         .digest("hex");
@@ -98,14 +101,14 @@ export async function observeCliInfo(name, run) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const [, , executable, name] = process.argv;
   if (!executable) throw new Error("Missing candidate CLI");
-  const receipt = await observeCliInfo(name, async (cwd, args, PATH) => {
+  const receipt = await observeCliInfo(name, async (cwd, args, PATH, environment) => {
     try {
       return {
         code: 0,
         ...(await execute(executable, ["better-auth", ...args], {
           cwd,
           timeout: 10_000,
-          env: { PATH, NO_COLOR: "1", BETTER_AUTH_TELEMETRY: "false" },
+          env: { ...environment, PATH, NO_COLOR: "1", BETTER_AUTH_TELEMETRY: "false" },
         })),
       };
     } catch (error) {
