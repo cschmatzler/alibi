@@ -6,13 +6,15 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-import recipes from "./cli-info-recipes.json" with { type: "json" };
+import configRecipes from "./cli-get-config-recipes.json" with { type: "json" };
+import infoRecipes from "./cli-info-recipes.json" with { type: "json" };
 
 const execute = promisify(execFile);
 const published = new URL("../reference-server/node_modules/", import.meta.url);
+const recipes = { ...infoRecipes, ...configRecipes };
 
 export async function observeCliInfo(name, run) {
-  // Captured at the subprocess boundary of the pinned info.test.ts callbacks.
+  // Captured at the subprocess or config-loader boundary of the pinned callbacks.
   if (!Object.hasOwn(recipes, name)) return null;
   const { files, invocations } = recipes[name];
   const root = await mkdtemp(join(tmpdir(), "alibi-cli-info-"));
@@ -31,7 +33,10 @@ export async function observeCliInfo(name, run) {
     }
 
     const runs = [];
-    for (const { argv, withoutClipboard } of invocations) {
+    for (const { argv, withoutClipboard, directory, directories } of invocations) {
+      for (const name of directories ?? []) {
+        await mkdir(join(project, name), { recursive: true });
+      }
       let path = [dirname(process.execPath), process.env.PATH].join(delimiter);
       if (withoutClipboard) {
         // The wrapper needs Node on PATH. Expose that one executable without any clipboard tool.
@@ -39,9 +44,21 @@ export async function observeCliInfo(name, run) {
         await mkdir(path);
         await symlink(process.execPath, join(path, "node"));
       }
-      const result = await run(project, ["info", ...argv], path);
+      const result = await run(
+        directory ? join(project, directory) : project,
+        ["info", ...argv],
+        path,
+      );
       const probeSha256 = createHash("sha256")
-        .update(JSON.stringify({ argv, files, withoutClipboard }))
+        .update(
+          JSON.stringify({
+            argv,
+            files,
+            withoutClipboard,
+            ...(directory && { directory }),
+            ...(directories && { directories }),
+          }),
+        )
         .digest("hex");
       runs.push({
         probeSha256,
