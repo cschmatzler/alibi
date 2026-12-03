@@ -88,14 +88,14 @@ export function assertExactJsonModelPayload(
   }
 }
 
-/** Assert the complete JSON document from two independently mutated responses. */
+/** Assert the complete JSON document without consuming the tested response. */
 export async function assertExactJsonResponses(
   response: Response,
   reference: Response,
   referenceKind: "json" | "openapi-html" = "json",
 ) {
   const [actual, expected]: [unknown, unknown] = await Promise.all([
-    response.json(),
+    response.clone().json(),
     referenceKind === "json"
       ? reference.json()
       : reference.text().then((page) => JSON.parse(openApiReferenceScript(page))),

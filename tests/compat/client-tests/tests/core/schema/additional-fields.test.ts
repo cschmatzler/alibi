@@ -8,6 +8,7 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import { writeArtifact } from "../../../../support/files.ts";
+import { assertExactJsonResponses } from "../../../support/assurance/exact-json";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
@@ -1241,7 +1242,16 @@ compatScenario(
       });
       expect(before.status).toBe(200);
 
-      const response = await actor.client.$fetch("/open-api/generate-schema", { method: "GET" });
+      const response = await actor.client.$fetch("/open-api/generate-schema", {
+        method: "GET",
+        hookOptions: { cloneResponse: false },
+        onResponse: async ({ response }) => {
+          expect(response.status).toBe(200);
+          const reference = await actor.fetch("/api/auth/reference");
+          expect(reference.status).toBe(200);
+          await assertExactJsonResponses(response, reference, "openapi-html");
+        },
+      });
       expect(response.error).toBeNull();
 
       const document = z
@@ -1344,17 +1354,15 @@ compatScenario(
       );
       expect(actual.events.filter((event) => event.phase === "completed")).toEqual(
         mode === "cached"
-          ? [
-              {
-                phase: "completed",
-                path: "/open-api/generate-schema",
-                record: null,
-                userOmittedPresent: null,
-                userOmittedUndefined: null,
-                sessionOmittedPresent: null,
-                sessionOmittedUndefined: null,
-              },
-            ]
+          ? ["/open-api/generate-schema", "/reference"].map((path) => ({
+              phase: "completed",
+              path,
+              record: null,
+              userOmittedPresent: null,
+              userOmittedUndefined: null,
+              sessionOmittedPresent: null,
+              sessionOmittedUndefined: null,
+            }))
           : [],
       );
 
@@ -1367,7 +1375,7 @@ compatScenario(
     }
     return observations;
   },
-  ["GET /open-api/generate-schema"],
+  ["GET /open-api/generate-schema", "GET /reference"],
 );
 
 compatScenario(

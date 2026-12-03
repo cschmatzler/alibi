@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 
+import { assertExactJsonResponses } from "../../../support/assurance/exact-json";
 import { compatScenario } from "../../../support/scenario";
 compatScenario(
   "configured snake casing retains public field names and physical owner writes",
@@ -33,7 +34,16 @@ compatScenario(
       ],
       sessions: [{ owner: signup.data!.user.id }],
     });
-    const schema = await owner.client.$fetch<any>("/open-api/generate-schema", { method: "GET" });
+    const schema = await owner.client.$fetch<any>("/open-api/generate-schema", {
+      method: "GET",
+      hookOptions: { cloneResponse: false },
+      onResponse: async ({ response }) => {
+        expect(response.status).toBe(200);
+        const reference = await owner.fetch("/api/auth/reference");
+        expect(reference.status).toBe(200);
+        await assertExactJsonResponses(response, reference, "openapi-html");
+      },
+    });
     expect(schema.error).toBeNull();
     const properties =
       schema.data.paths["/sign-up/email"].post.requestBody.content["application/json"].schema
@@ -56,5 +66,11 @@ compatScenario(
       schemaFields: Object.keys(properties).sort(),
     });
   },
-  ["POST /sign-up/email", "POST /update-user", "GET /get-session", "GET /open-api/generate-schema"],
+  [
+    "POST /sign-up/email",
+    "POST /update-user",
+    "GET /get-session",
+    "GET /open-api/generate-schema",
+    "GET /reference",
+  ],
 );
