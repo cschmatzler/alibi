@@ -50,7 +50,14 @@ function schemaDigest(text) {
   return createHash("sha256").update(text).digest("hex");
 }
 
-export async function observeCliMatrices(root, run, observeDirectSchemaMatrix) {
+export async function observeCliGenerationMatrix(
+  root,
+  run,
+  generator,
+  provider,
+  observeDirectSchemaMatrix,
+) {
+  const select = (row) => row.generator === generator && row.provider === provider;
   const commands = new Map();
   const entrypoint = await observeCliSchemaMatrix(
     join(root, "entrypoint"),
@@ -64,10 +71,10 @@ export async function observeCliMatrices(root, run, observeDirectSchemaMatrix) {
       }
       return result;
     },
-    observeDirectSchemaMatrix ? selectedCase : undefined,
+    observeDirectSchemaMatrix ? (row) => select(row) && selectedCase(row) : select,
   );
   const schemaMatrix = observeDirectSchemaMatrix
-    ? await observeDirectSchemaMatrix(root)
+    ? await observeDirectSchemaMatrix(root, generator, provider)
     : entrypoint;
   const generation = entrypoint.filter(selectedCase).map((row) => {
     const name = schemaMatrixCaseName(row);
@@ -79,18 +86,37 @@ export async function observeCliMatrices(root, run, observeDirectSchemaMatrix) {
     };
   });
 
+  return { schemaMatrix, generation };
+}
+
+const checkCategories = {
+  "offline-prisma": ["prisma"],
+  "offline-drizzle": ["drizzle"],
+  "offline-schema-commands": ["generate", "migrate"],
+  "offline-project-info": ["info", "init"],
+};
+
+export const cliCheckAreas = Object.keys(checkCategories);
+
+export async function observeCliChecks(root, run, area) {
+  const categories = checkCategories[area];
+  const selected = cases.filter(({ name }) =>
+    categories.some((category) => name.startsWith(`${category}/`)),
+  );
   const modules = join(root, "offline-cli", "node_modules");
   await mkdir(modules, { recursive: true });
   const auth = new URL("../reference-server/node_modules/auth", import.meta.url);
   await symlink(fileURLToPath(auth), join(modules, "auth"), "dir");
 
   const checks = [];
-  for (let index = 0; index < cases.length; index += 4) {
+  for (let index = 0; index < selected.length; index += 4) {
     checks.push(
-      ...(await Promise.all(cases.slice(index, index + 4).map((row) => observe(root, row, run)))),
+      ...(await Promise.all(
+        selected.slice(index, index + 4).map((row) => observe(root, row, run)),
+      )),
     );
   }
-  return { schemaMatrix, cliMatrix: { generation, checks } };
+  return checks;
 }
 
 const sqliteOptions = `import { DatabaseSync } from "node:sqlite";

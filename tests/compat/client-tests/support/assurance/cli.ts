@@ -26,7 +26,9 @@ import {
   compactMutationSuite,
   matchingSuites,
   mutationCampaign,
+  mutationPlanSchema,
   validSuite,
+  validateMutationPlanInventory,
 } from "./mutations";
 import {
   buildRustExecutable,
@@ -39,6 +41,7 @@ import {
   startFixture,
   suiteShardDirectory,
 } from "./processes";
+import { captureReferenceScope, referenceScopeDigest } from "./reference-scope";
 import {
   assuranceReport,
   assuranceReportForRuns,
@@ -67,10 +70,11 @@ const { positionals, values } = parseArgs({
     tests: { type: "string", multiple: true },
     scenario: { type: "string", multiple: true },
     "fixture-env": { type: "string" },
-    budget: { type: "string", default: "12" },
+    budget: { type: "string" },
     jobs: { type: "string" },
     "suite-jobs": { type: "string", default: "1" },
     mutation: { type: "string", multiple: true },
+    "mutation-plan": { type: "string" },
     "reference-only": { type: "boolean", default: false },
     "report-only": { type: "boolean", default: false },
     "skip-mutations": { type: "boolean", default: false },
@@ -82,6 +86,8 @@ const { positionals, values } = parseArgs({
     profile: { type: "string" },
     directory: { type: "string" },
     "include-run": { type: "string", multiple: true },
+    "record-reference-scope": { type: "boolean", default: false },
+    "reference-run": { type: "string" },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -97,6 +103,9 @@ if (values.help) {
   --jobs N                Independent mutation workers (default: 1)
   --suite-jobs N          Independent fixture pairs for parity and pristine mutation suites (default: 1)
   --mutation ID           Repeat to select exact mutation IDs from inventory/baseline
+  --mutation-plan FILE    Focus source mutations on named scenarios. Defaults budget to plan size.
+                          JSON: {schemaVersion: 1, inventoryDigest, mutations: [{id, scenarios}]}
+                          For run or mutate, without --mutation. Contract scenarios take precedence.
   --reference-only        Two upstream fixtures for harness validation; never Rust evidence
   --report-only           Allow coverage gaps; execution errors still fail
   --skip-mutations        Produce a gap report with mutation evidence missing
@@ -106,6 +115,8 @@ if (values.help) {
   --replay FILE           Exact generated case for replay/reduction
   --directory DIRECTORY   Existing assurance run for report (other commands own a new directory)
   --include-run DIRECTORY Include evidence from another run with the same build inputs and backend
+  --record-reference-scope  Record a reusable scope for mutate or managed run --skip-mutations
+  --reference-run DIRECTORY Attach an exact-scope reference campaign when reporting managed parity
 
 Every run writes its inventory, scenario journal, logs, reproduction files and report.
 The default strict exit is nonzero until all in-scope obligations have evidence.`);
@@ -126,7 +137,19 @@ if (values.scenario?.some((name) => !name.trim())) {
   throw new Error("Scenario names must be nonempty");
 }
 
-const budget = Number(values.budget);
+if (
+  values["mutation-plan"] !== undefined &&
+  (!["run", "mutate"].includes(verb) || values["skip-mutations"] || values.mutation)
+) {
+  throw new Error(
+    "--mutation-plan requires a mutation campaign and cannot be combined with --mutation",
+  );
+}
+const mutationPlan =
+  values["mutation-plan"] === undefined
+    ? undefined
+    : mutationPlanSchema.parse(await readJSON(resolve(values["mutation-plan"])));
+const budget = Number(values.budget ?? mutationPlan?.mutations.length ?? 12);
 const jobs = Number(values.jobs ?? "1");
 const suiteJobs = Number(values["suite-jobs"]);
 if (!Number.isInteger(suiteJobs) || suiteJobs < 1 || suiteJobs > 32) {
@@ -146,9 +169,9 @@ if (!Number.isInteger(budget) || budget < 1 || budget > 100_000) {
   throw new Error("Budget must be an integer from 1 to 100000");
 }
 
-if ((values.directory || values["include-run"]) && verb !== "report") {
+if ((values.directory || values["include-run"] || values["reference-run"]) && verb !== "report") {
   throw new Error(
-    "Only report accepts --directory or --include-run; execution always owns a fresh run",
+    "Only report accepts --directory, --include-run, or --reference-run; execution always owns a fresh run",
   );
 }
 
@@ -165,13 +188,29 @@ if (
   throw new Error("--focused-mutations-only requires a mutation campaign");
 }
 
-async function readCampaignReceipt(directory: string): Promise<Campaign> {
-  const { pristineShards, confirmation, results, ...metadata } = campaignReceiptSchema.parse(
-    await readJSON(join(directory, "mutations.json")),
-  );
-  const baseline = await readSuiteShards(join(directory, "baseline"), pristineShards);
+if (
+  values["record-reference-scope"] &&
+  !(
+    (verb === "mutate" && !values["skip-mutations"]) ||
+    (verb === "run" &&
+      values["skip-mutations"] &&
+      !values["reference-only"] &&
+      !process.env.COMPAT_RUST_EXECUTABLE)
+  )
+) {
+  throw new Error("--record-reference-scope requires mutate or managed run --skip-mutations");
+}
+
+type ReceiptRecorder = Parameters<typeof readSuiteReceipt>[1];
+
+async function readCampaignReceipt(directory: string, record?: ReceiptRecorder): Promise<Campaign> {
+  const path = join(directory, "mutations.json");
+  const raw = await readJSON(path);
+  const { pristineShards, confirmation, results, ...metadata } = campaignReceiptSchema.parse(raw);
+  record?.(path, raw);
+  const baseline = await readSuiteShards(join(directory, "baseline"), pristineShards, record);
   const pristine = confirmation
-    ? await readSuiteShards(join(directory, "confirmation"), pristineShards)
+    ? await readSuiteShards(join(directory, "confirmation"), pristineShards, record)
     : undefined;
   const outcomes: Campaign["results"] = [];
   for (const [index, { execution, ...result }] of results.entries()) {
@@ -180,7 +219,7 @@ async function readCampaignReceipt(directory: string): Promise<Campaign> {
         ? {
             ...result,
             execution: compactMutationSuite(
-              await readSuiteReceipt(join(directory, `mutation-${index}`)),
+              await readSuiteReceipt(join(directory, `mutation-${index}`), record),
             ),
           }
         : result,
@@ -189,15 +228,21 @@ async function readCampaignReceipt(directory: string): Promise<Campaign> {
   return { ...metadata, baseline, confirmation: pristine, results: outcomes };
 }
 
-async function readExecution(directory: string): Promise<z.infer<typeof executionSchema>> {
-  const artifact = await readJSON(join(directory, "execution.json"));
+async function readExecution(
+  directory: string,
+  record?: ReceiptRecorder,
+): Promise<z.infer<typeof executionSchema>> {
+  const path = join(directory, "execution.json");
+  const artifact = await readJSON(path);
   if (!artifact || typeof artifact !== "object" || !("baselineShards" in artifact)) {
+    if (record) throw new Error("Shared reference evidence requires sharded execution metadata");
     return executionSchema.parse(artifact);
   }
   const { baselineShards, campaignReceipt, ...metadata } = shardedExecutionSchema.parse(artifact);
-  const suite = await readSuiteShards(join(directory, "parity"), baselineShards);
+  record?.(path, artifact);
+  const suite = await readSuiteShards(join(directory, "parity"), baselineShards, record);
   const campaign = campaignReceipt
-    ? await readCampaignReceipt(join(directory, "campaign"))
+    ? await readCampaignReceipt(join(directory, "campaign"), record)
     : undefined;
   return { ...metadata, suite, campaign };
 }
@@ -232,6 +277,7 @@ if (verb === "generate") {
 } else {
   console.log("Inventorying the pinned upstream source and published runtime...");
   const inventory = await writeInventory(inventoryPath);
+  if (mutationPlan) validateMutationPlanInventory(mutationPlan, inventory);
   if (verb === "inventory") {
     console.log(
       JSON.stringify(
@@ -251,7 +297,31 @@ if (verb === "generate") {
     }
 
     const directories = [directory, ...(values["include-run"] ?? []).map((path) => resolve(path))];
-    const [primary, ...included] = await Promise.all(directories.map(readExecution));
+    const referenceDirectory = values["reference-run"] && resolve(values["reference-run"]);
+    const record = new Map<string, string>();
+    const [primary, ...included] = await Promise.all(
+      directories.map((path, index) =>
+        readExecution(path, index === 0 && referenceDirectory ? () => {} : undefined),
+      ),
+    );
+    const referenceRun = referenceDirectory
+      ? await readExecution(referenceDirectory, (path, value) =>
+          record.set(relative(referenceDirectory, path), digest(JSON.stringify(value))),
+        )
+      : undefined;
+    if (
+      referenceRun &&
+      (referenceRun.mode !== "reference-only" ||
+        referenceRun.candidate ||
+        !referenceRun.referenceScope ||
+        !referenceRun.campaign ||
+        !cleanSuite(referenceRun.suite) ||
+        !matchingSuites(referenceRun.suite, referenceRun.campaign.baseline) ||
+        referenceRun.suite.referenceScopeDigest !==
+          referenceScopeDigest(referenceRun.referenceScope))
+    ) {
+      throw new Error("--reference-run requires a completed scoped reference-only campaign");
+    }
     const executions = [primary!, ...included] as const;
     const [harness, source] = await Promise.all([
       harnessDigest(),
@@ -267,6 +337,7 @@ if (verb === "generate") {
           run.mode === "parity" &&
           (!run.candidate ||
             run.candidate.sourceDigest !== source ||
+            (run.referenceScope && run.referenceScope.sourceDigest !== source) ||
             (await fileDigest(run.candidate.executable)) !== run.candidate.sha256)
         ) {
           throw new Error(
@@ -284,12 +355,35 @@ if (verb === "generate") {
             `Combined reports require managed parity runs using the same Rust backend: ${path}`,
           );
         }
-        return { ...run, candidateBuiltByRun: run.candidate?.builtByRun ?? false };
+        return {
+          ...run,
+          candidateBuiltByRun: run.candidate?.builtByRun ?? false,
+          candidateBackend: run.candidate?.backend,
+        };
       }),
     );
     const [first, ...rest] = evidence;
-    const report = assuranceReportForRuns(inventory, policy, [first!, ...rest], routeGaps);
-    await writeJSON(join(directory, included.length ? "combined-report.json" : "report.json"), {
+    const report = assuranceReportForRuns(
+      inventory,
+      policy,
+      [first!, ...rest],
+      routeGaps,
+      referenceRun && {
+        scope: referenceRun.referenceScope!,
+        controls: referenceRun.controls,
+        campaign: referenceRun.campaign!,
+        receiptDigest: digest(JSON.stringify([...record.entries()].sort())),
+      },
+    );
+    if (referenceRun && !report.reference) {
+      throw new Error(report.errors.join("\n"));
+    }
+    const reportName = referenceRun
+      ? "shared-reference-report.json"
+      : included.length
+        ? "combined-report.json"
+        : "report.json";
+    await writeJSON(join(directory, reportName), {
       ...report,
       candidate: primary?.candidate,
       ...(included.length ? { candidates: executions.map((run) => run.candidate) } : {}),
@@ -333,6 +427,7 @@ if (verb === "generate") {
     await writeRuntimeInventory(runtimeInventoryPath, inventory);
     const owned: ManagedFixture[] = [];
     const mode = values["reference-only"] || verb === "mutate" ? "reference-only" : "parity";
+    const reusePristineBaseline = !!mutationPlan && mode === "reference-only";
     const env: Record<string, string | undefined> = {
       COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT: fixtureEnvironment,
     };
@@ -361,6 +456,28 @@ if (verb === "generate") {
     if ((verb === "replay" || verb === "shrink") && !env.COMPAT_ASSURANCE_REPLAY) {
       throw new Error(`${verb} requires --replay FILE`);
     }
+
+    const selection = {
+      paths,
+      shards: suiteJobs,
+      environment: env,
+    };
+    const captureScope = async () =>
+      captureReferenceScope(inventory.digest, {
+        ...selection,
+        replayDigest: env.COMPAT_ASSURANCE_REPLAY
+          ? await fileDigest(env.COMPAT_ASSURANCE_REPLAY)
+          : undefined,
+      });
+    const referenceScope = values["record-reference-scope"] ? await captureScope() : undefined;
+    const requireScopeUnchanged = async () => {
+      if (
+        referenceScope &&
+        referenceScopeDigest(referenceScope) !== referenceScopeDigest(await captureScope())
+      ) {
+        throw new Error("Shared reference scope changed during execution");
+      }
+    };
 
     try {
       const controlDigest = await harnessDigest();
@@ -395,6 +512,7 @@ if (verb === "generate") {
           role: "oracle",
           instrument: true,
           fixtureEnvironment,
+          referenceScope,
         });
         owned.push(fixture);
         return fixture;
@@ -454,6 +572,7 @@ ${cliBuild.stderr}`);
           cliTargetDirectory,
           salesforceControl: candidate ? left.url : undefined,
           fixtureEnvironment,
+          referenceScope,
         });
         owned.push(right);
         try {
@@ -464,12 +583,19 @@ ${cliBuild.stderr}`);
             left,
             right,
             paths,
-            env,
+            env: reusePristineBaseline
+              ? {
+                  ...env,
+                  COMPAT_ASSURANCE_DISCOVER_WIRE: "1",
+                  COMPAT_ASSURANCE_EXACT_JSON: values["verify-exact-json"] ? "1" : undefined,
+                }
+              : env,
+            referenceScope,
             ...(suiteJobs > 1 ? { shard: `${index + 1}/${suiteJobs}` } : {}),
           });
           return { left, right, suite };
         } finally {
-          if (suiteJobs > 1) {
+          if (suiteJobs > 1 || reusePristineBaseline) {
             await Promise.all([left.stop(), right.stop()]);
           }
         }
@@ -550,7 +676,7 @@ ${cliBuild.stderr}`);
         );
       } else {
         const executionPath = join(directory, "execution.json");
-        const metadata = { mode, candidate, controls };
+        const metadata = { mode, candidate, controls, referenceScope };
         const execution = { ...metadata, baselineShards: suiteJobs };
         const requireCandidateUnchanged = async () => {
           if (
@@ -562,6 +688,7 @@ ${cliBuild.stderr}`);
           }
         };
         await requireCandidateUnchanged();
+        await requireScopeUnchanged();
         await writeJSON(executionPath, execution);
 
         let campaign: Campaign | undefined;
@@ -598,13 +725,19 @@ ${cliBuild.stderr}`);
             priority: policy.contracts.flatMap((contract) => contract.mutations),
             owners,
             only: values.mutation,
+            mutationPlan,
+            pristineBaseline: reusePristineBaseline
+              ? { directory: parityDirectory, suite }
+              : undefined,
             fixtureEnvironment,
+            referenceScope,
             env: {
               ...env,
               COMPAT_ASSURANCE_EXACT_JSON: values["verify-exact-json"] ? "1" : undefined,
             },
           });
           await requireCandidateUnchanged();
+          await requireScopeUnchanged();
           await writeJSON(executionPath, { ...execution, campaignReceipt: true });
         }
 

@@ -25,6 +25,7 @@ import {
 } from "./common";
 import { coverageSchema, pinnedTestSchema, type ScenarioOutcome } from "./evidence";
 import type { Inventory, RuntimeMutation } from "./inventory";
+import { type ReferenceScope, referenceScopeDigest } from "./reference-scope";
 import { sdkExportReceiptSchema } from "./sdk-export";
 
 export const fixtureEnvironmentSchema = z.enum([
@@ -98,6 +99,7 @@ export async function startFixture(options: {
   cliTargetDirectory?: string;
   salesforceControl?: string;
   fixtureEnvironment?: FixtureEnvironment;
+  referenceScope?: ReferenceScope;
 }): Promise<ManagedFixture> {
   await mkdir(options.directory, { recursive: true });
   const sourceMutationPath = options.sourceMutation
@@ -144,6 +146,10 @@ export async function startFixture(options: {
       cwd: options.rustExecutable ? REPO_ROOT : REFERENCE_ROOT,
       env: {
         ...process.env,
+        ...(options.referenceScope && {
+          BETTER_AUTH_COMPAT_BACKEND: undefined,
+          COMPAT_ASSURANCE_NODE_RUNTIME: options.referenceScope.node.runtime,
+        }),
         ...(options.cliTargetDirectory && { CARGO_TARGET_DIR: options.cliTargetDirectory }),
         PORT: String(port),
         NODE_ENV: nodeEnvironment,
@@ -331,6 +337,7 @@ export type SuiteResult = {
   harnessDigest: string;
   paths: string[];
   shard?: string;
+  referenceScopeDigest?: string;
   code: number;
   timedOut: boolean;
   complete: boolean;
@@ -351,6 +358,10 @@ export const suiteSchema = z
     shard: z
       .string()
       .regex(/^\d+\/\d+$/)
+      .optional(),
+    referenceScopeDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
       .optional(),
     code: z.number().int(),
     timedOut: z.boolean(),
@@ -462,9 +473,13 @@ async function readSuiteJournal(path: string, runId: string) {
   };
 }
 
-export async function readSuiteReceipt(directory: string): Promise<SuiteResult> {
+export async function readSuiteReceipt(
+  directory: string,
+  record?: (path: string, value: unknown) => void,
+): Promise<SuiteResult> {
   const raw = await readJSON(join(directory, "suite.json"));
   if (!raw || typeof raw !== "object" || !("journalDigest" in raw)) {
+    if (record) throw new Error(`Shared reference evidence requires a journal in ${directory}`);
     return suiteSchema.parse(raw) as SuiteResult;
   }
   const { journalDigest, ...metadata } = suiteReceiptSchema.parse(raw);
@@ -475,6 +490,7 @@ export async function readSuiteReceipt(directory: string): Promise<SuiteResult> 
   if (journal.foreign && metadata.complete) {
     throw new Error(`Complete suite receipt points to foreign events in ${directory}`);
   }
+  record?.(join(directory, "suite.json"), raw);
   return suiteSchema.parse({ ...metadata, ...journal.entries }) as SuiteResult;
 }
 
@@ -482,12 +498,16 @@ export function suiteShardDirectory(directory: string, index: number, count: num
   return count === 1 ? directory : join(directory, `shard-${index + 1}`);
 }
 
-export async function readSuiteShards(directory: string, count: number): Promise<SuiteResult> {
-  const first = await readSuiteReceipt(suiteShardDirectory(directory, 0, count));
+export async function readSuiteShards(
+  directory: string,
+  count: number,
+  record?: Parameters<typeof readSuiteReceipt>[1],
+): Promise<SuiteResult> {
+  const first = await readSuiteReceipt(suiteShardDirectory(directory, 0, count), record);
   if (count === 1) return first;
   const rest: SuiteResult[] = [];
   for (let index = 1; index < count; index++) {
-    rest.push(await readSuiteReceipt(suiteShardDirectory(directory, index, count)));
+    rest.push(await readSuiteReceipt(suiteShardDirectory(directory, index, count), record));
   }
   return mergeBaselineShards(first, rest);
 }
@@ -506,6 +526,7 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
         suite.runId !== first.runId ||
         suite.inventoryDigest !== first.inventoryDigest ||
         suite.harnessDigest !== first.harnessDigest ||
+        suite.referenceScopeDigest !== first.referenceScopeDigest ||
         JSON.stringify(suite.paths) !== paths,
     )
   ) {
@@ -518,6 +539,7 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
     runId: first.runId,
     inventoryDigest: first.inventoryDigest,
     harnessDigest: first.harnessDigest,
+    ...(first.referenceScopeDigest && { referenceScopeDigest: first.referenceScopeDigest }),
     paths: first.paths,
     code: shards.find(({ code }) => code !== 0)?.code ?? 0,
     timedOut: shards.some(({ timedOut }) => timedOut),
@@ -541,6 +563,7 @@ export async function runSuite(options: {
   shard?: string;
   timeoutMs?: number;
   mutationCountersOnly?: boolean;
+  referenceScope?: ReferenceScope;
   env?: Record<string, string | undefined>;
 }): Promise<SuiteResult> {
   await mkdir(options.directory, { recursive: true });
@@ -572,6 +595,10 @@ export async function runSuite(options: {
     {
       timeoutMs: options.timeoutMs ?? 1_800_000,
       env: {
+        ...(options.referenceScope && {
+          BETTER_AUTH_COMPAT_BACKEND: undefined,
+          COMPAT_ASSURANCE_NODE_RUNTIME: options.referenceScope.node.runtime,
+        }),
         COMPAT_ASSURANCE_WIRE_MUTATION: undefined,
         COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
         COMPAT_ASSURANCE_REPLAY: undefined,
@@ -599,6 +626,9 @@ export async function runSuite(options: {
   const { entries, journalDigest, foreign } = await readSuiteJournal(eventsPath, options.runId);
   const errors: string[] = [];
 
+  if (options.referenceScope && before !== options.referenceScope.harnessDigest) {
+    errors.push("Harness does not match the recorded shared reference scope");
+  }
   if ((await harnessDigest()) !== before) {
     errors.push("Harness changed during execution");
   }
@@ -694,6 +724,9 @@ export async function runSuite(options: {
     harnessDigest: before,
     paths: options.paths,
     ...(options.shard ? { shard: options.shard } : {}),
+    ...(options.referenceScope && {
+      referenceScopeDigest: referenceScopeDigest(options.referenceScope),
+    }),
     code: output.code,
     timedOut: output.timedOut,
     complete: errors.length === 0,

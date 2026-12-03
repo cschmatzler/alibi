@@ -45,7 +45,7 @@ export function setCliRunner(runner: CliRunner) {
 type ProjectEnvironment = Partial<
   Pick<
     NodeJS.ProcessEnv,
-    "CI" | "NODE_ENV" | "npm_config_user_agent" | "BETTER_AUTH_TELEMETRY_DISABLED"
+    "PATH" | "CI" | "NODE_ENV" | "npm_config_user_agent" | "BETTER_AUTH_TELEMETRY_DISABLED"
   >
 >;
 

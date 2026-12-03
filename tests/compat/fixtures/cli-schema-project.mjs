@@ -21,13 +21,68 @@ const create = () => betterAuth({ ${standardOptions} database: new DatabaseSync(
 ${body}
 `;
 
-export const configLocations = ["", "src", "app"].flatMap((base) =>
-  ["", "lib/server", "server/auth", "server", "auth", "lib", "utils"].map((folder) =>
-    join(base, folder, "auth.ts"),
-  ),
+const discoveryBases = ["", "src", "app"];
+const discoveryFolders = ["", "lib/server", "server/auth", "server", "auth", "lib", "utils"];
+export const configLocations = discoveryBases.flatMap((base) =>
+  discoveryFolders.map((folder) => join(base, folder, "auth.ts")),
 );
 
-export async function makeSchemaProjects(root) {
+const configCheckAreas = new Map([
+  ...discoveryBases.map((base, baseIndex) => [
+    `discovery-${base || "root"}`,
+    discoveryFolders.map((_, index) => `discovery-${baseIndex * discoveryFolders.length + index}`),
+  ]),
+  [
+    "explicit-paths",
+    [
+      "missing-explicit",
+      "extensionless",
+      "caller-relative-config",
+      "caller-relative-conflict",
+      "extension-order",
+      "directory-index",
+      "hidden-explicit",
+      "empty-explicit",
+    ],
+  ],
+  [
+    "c12-paths",
+    [
+      "caller-relative-conflict-c12",
+      "extension-order-c12",
+      "directory-index-c12",
+      "hidden-explicit-c12",
+    ],
+  ],
+  [
+    "discovery-fallbacks",
+    ["no-config", "empty-discovery", "invalid-first", "load-error", "hidden-config"],
+  ],
+  ["dotenv", ["dotenv", "dotenv-expansion"]],
+  ["project-modules", ["referenced-alias", "jsx", "sveltekit", "workers", "vite-assets"]],
+  [
+    "adapter-checks",
+    [
+      "json-context",
+      "drizzle",
+      "drizzle-drift",
+      "prisma",
+      "prisma-drift",
+      "unchecked",
+      "driver-error",
+    ],
+  ],
+]);
+
+export function isConfigCheckArea(area) {
+  return configCheckAreas.has(area);
+}
+
+export async function makeSchemaProjects(root, area) {
+  if (area !== undefined && !isConfigCheckArea(area)) {
+    throw new Error("Unknown CLI config check area");
+  }
+  const selected = area === undefined ? null : new Set(configCheckAreas.get(area));
   const file = join(root, "schema.sqlite");
   const database = new DatabaseSync(file);
   let tables;
@@ -48,6 +103,7 @@ export async function makeSchemaProjects(root) {
 
   const receipts = [];
   async function create(project, files, { config, cwd, schema, dependencies } = {}) {
+    if (selected && !selected.has(project)) return;
     const directory = join(root, project);
     await mkdir(directory, { recursive: true });
     if (dependencies) {
@@ -303,5 +359,10 @@ export const auth = {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  process.stdout.write(JSON.stringify(await makeSchemaProjects(process.argv[2])));
+  const [root, area] = process.argv.slice(2);
+  if (area !== undefined && !isConfigCheckArea(area)) {
+    console.error("Unknown CLI config check area");
+    process.exit(2);
+  }
+  process.stdout.write(JSON.stringify(await makeSchemaProjects(root, area)));
 }

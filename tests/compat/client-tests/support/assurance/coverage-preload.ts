@@ -23,6 +23,12 @@ import { instrumentControlFlow } from "./control-flow.ts";
 import { CoverageScope } from "./coverage-scope.ts";
 import { coverageSchema, type ScenarioCoverage } from "./evidence.ts";
 import type { RuntimeInventory, RuntimeMutation } from "./inventory";
+import { nodeRuntimeDigest } from "./reference-scope.ts";
+
+const expectedNode = process.env.COMPAT_ASSURANCE_NODE_RUNTIME;
+if (expectedNode && nodeRuntimeDigest() !== expectedNode) {
+  throw new Error("Node runtime does not match the recorded shared reference scope");
+}
 
 const runId = process.env.COMPAT_ASSURANCE_RUN_ID;
 const readyPath = process.env.COMPAT_ASSURANCE_BRIDGE_FILE;

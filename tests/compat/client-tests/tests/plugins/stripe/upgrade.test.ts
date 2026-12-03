@@ -5,6 +5,7 @@ import type { BetterAuthClientPlugin } from "@better-auth/core";
 import { createAuthClient } from "better-auth/client";
 import { expect } from "vitest";
 
+import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
@@ -14,17 +15,25 @@ const requireReference = createRequire(
   new URL("../../../../reference-server/package.json", import.meta.url),
 );
 
-async function upgrade(
+function requestUpgrade(
   fetch: typeof globalThis.fetch,
   baseURL: string,
   payload: Record<string, unknown>,
 ) {
-  const response = await fetch(`${baseURL}${subscriptionPath}/upgrade`, {
+  return fetch(`${baseURL}${subscriptionPath}/upgrade`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
     redirect: "manual",
   });
+}
+
+async function upgrade(
+  fetch: typeof globalThis.fetch,
+  baseURL: string,
+  payload: Record<string, unknown>,
+) {
+  const response = await requestUpgrade(fetch, baseURL, payload);
   return { status: response.status, data: await response.json() };
 }
 
@@ -101,7 +110,7 @@ compatScenario(
       password: "password123",
     });
     expect(signup.error).toBeNull();
-    const expected = {
+    const expected: Record<string, Parameters<typeof assertExactJsonModel>[0]> = {
       id: "cs_checkout_options",
       customer: "cus_upgrade_new",
       customerEmail: null,
@@ -124,25 +133,34 @@ compatScenario(
       timeout: 1250,
       redirect: true,
     };
-    const override = await upgrade(owner.fetch, ctx.baseURL, {
-      plan: "standard",
-      seats: 3,
-      locale: "fr",
-      metadata: { matrix: "callback", variant: "override", label: "request" },
-    });
-    expect(override).toEqual({
-      status: 200,
-      data: { ...expected, locale: "fr", customerUpdate: { name: "never" } },
-    });
-    const defaults = await upgrade(owner.fetch, ctx.baseURL, {
-      plan: "standard",
-      seats: 3,
-      metadata: { matrix: "callback", variant: "defaults" },
-    });
-    expect(defaults).toEqual({
-      status: 200,
-      data: { ...expected, locale: "de", customerUpdate: { address: "auto", name: "auto" } },
-    });
+    const checkout = async (
+      input: Record<string, unknown>,
+      model: Parameters<typeof assertExactJsonModel>[0],
+    ) => {
+      const data = await assertExactJsonModel(model, async () => {
+        const response = await requestUpgrade(owner.fetch, ctx.baseURL, input);
+        expect(response.status).toBe(200);
+        return response;
+      });
+      return { status: 200, data };
+    };
+    const override = await checkout(
+      {
+        plan: "standard",
+        seats: 3,
+        locale: "fr",
+        metadata: { matrix: "callback", variant: "override", label: "request" },
+      },
+      { ...expected, locale: "fr", customerUpdate: { name: "never" } },
+    );
+    const defaults = await checkout(
+      {
+        plan: "standard",
+        seats: 3,
+        metadata: { matrix: "callback", variant: "defaults" },
+      },
+      { ...expected, locale: "de", customerUpdate: { address: "auto", name: "auto" } },
+    );
     return { override, defaults };
   },
 );

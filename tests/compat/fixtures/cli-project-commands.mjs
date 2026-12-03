@@ -6,8 +6,12 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-import { observeCliMatrices } from "./cli-offline-matrix.mjs";
-import { normalizeGeneratedSchema } from "./cli-schema-matrix.mjs";
+import {
+  cliCheckAreas,
+  observeCliChecks,
+  observeCliGenerationMatrix,
+} from "./cli-offline-matrix.mjs";
+import { normalizeGeneratedSchema, schemaMatrixProviders } from "./cli-schema-matrix.mjs";
 
 const published = new URL("../reference-server/node_modules/", import.meta.url);
 const execute = promisify(execFile);
@@ -111,9 +115,8 @@ export const auth = betterAuth({
   }
 }
 
-async function observeProjectDiagnostics(root, project, run, normalize) {
+async function observeProjectDiagnostics({ root, project, run, normalize }) {
   const projectManifest = join(project, "package.json");
-  const originalManifest = await readFile(projectManifest, "utf8");
   await symlink(
     fileURLToPath(new URL("better-auth", published)),
     join(project, "node_modules/better-auth"),
@@ -164,8 +167,14 @@ export const auth = betterAuth({
   await writeFile(projectManifest, "{ malformed");
   const malformed = normalize(await run(project, ["info", "--config", "info-auth.js", "--json"]));
   const diagnostic = malformed.stderr.split("\n").find((line) => line.startsWith("SyntaxError:"));
-  await writeFile(projectManifest, originalManifest);
+  return {
+    configured,
+    missing,
+    malformed: { ...malformed, stderr: diagnostic ?? malformed.stderr },
+  };
+}
 
+async function observeMcpConfiguration({ project, run, normalize }) {
   const mcp = async (...flags) => normalize(await run(project, ["mcp", ...flags]));
   const options = await mcp();
   const configurations = {};
@@ -185,16 +194,106 @@ export const auth = betterAuth({
     const retained = (await readFile(path, "utf8")) === invalid;
     configurations[filename] = { created, initial, merged, afterMerge, refused, retained };
   }
-  return {
-    configured,
-    missing,
-    malformed: { ...malformed, stderr: diagnostic ?? malformed.stderr },
-    options,
-    configurations,
-  };
+  return { options, configurations };
 }
 
-export async function observeProjectCommands(run, observeDirectSchemaMatrix) {
+async function observeHelp({ project, run, normalize }) {
+  const version = normalize(await run(project, ["--version"]));
+  const commands = [
+    "ai",
+    "create-admin",
+    "generate",
+    "info",
+    "init",
+    "login",
+    "logout",
+    "mcp",
+    "migrate",
+    "upgrade",
+  ];
+  const help = Object.fromEntries(
+    await Promise.all(
+      commands.map(async (name) => [name, normalize(await run(project, [name, "--help"]))]),
+    ),
+  );
+  return { version, help };
+}
+
+async function observeSqliteGeneration({ root, project, run, normalize }) {
+  const generation = {};
+  for (const [adapter, extension] of [
+    ["drizzle", "ts"],
+    ["prisma", "prisma"],
+    ["kysely", "sql"],
+  ]) {
+    const options = ["--config", "auth.js", "--adapter", adapter, "--dialect", "sqlite"];
+    generation[adapter] = await Promise.all(
+      [
+        { cwd: ["-ycproject"], output: `attached.${extension}` },
+        { cwd: ["-yc", project], output: `separate.${extension}` },
+        { cwd: ["--cwd=missing", "-yycproject"], output: `-c-output.${extension}` },
+      ].map(async ({ cwd, output }) => {
+        const result = normalize(
+          await run(root, ["generate", ...cwd, ...options, "--output", output]),
+        );
+        let schema = result.code === 0 ? await readFile(join(project, output), "utf8") : null;
+        if (adapter === "drizzle" && schema !== null) {
+          // Drizzle serializes update callbacks into the schema, including the oracle's counters.
+          schema = normalizeGeneratedSchema(schema);
+        }
+        return { ...result, schema };
+      }),
+    );
+  }
+  return generation;
+}
+
+async function observeSqliteSetup({ root, project, database, run, normalize }) {
+  const migration = normalize(await run(root, ["migrate", "--cwd", project, "--yes"]));
+  const repeated = normalize(await run(root, ["migrate", `-c${project}`, "--yes"]));
+  const connection = new DatabaseSync(database, { readOnly: true });
+  let tables;
+  try {
+    tables = connection
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all()
+      .map(({ name }) => name);
+  } finally {
+    connection.close();
+  }
+  const admin = await observeAdmin(project, database, async (args) =>
+    normalize(await run(project, args)),
+  );
+  return { migration, repeated, tables, admin };
+}
+
+const areas = new Map([
+  ["help", observeHelp],
+  ["diagnostics", observeProjectDiagnostics],
+  ["mcp-configuration", observeMcpConfiguration],
+  ["sqlite-generation", observeSqliteGeneration],
+  ["sqlite-setup", observeSqliteSetup],
+]);
+for (const area of cliCheckAreas) {
+  areas.set(area, ({ root, run }) => observeCliChecks(root, run, area));
+}
+for (const [generator, providers] of Object.entries(schemaMatrixProviders)) {
+  for (const provider of providers) {
+    areas.set(`schema-${generator}-${provider}`, ({ root, run, observeDirectSchemaMatrix }) =>
+      observeCliGenerationMatrix(root, run, generator, provider, observeDirectSchemaMatrix),
+    );
+  }
+}
+
+export function isProjectCommandArea(area) {
+  return areas.has(area);
+}
+
+export async function observeProjectCommands(area, run, observeDirectSchemaMatrix) {
+  const observe = areas.get(area);
+  if (!observe) throw new Error("Unknown CLI project command area");
   const root = await mkdtemp(join(tmpdir(), "alibi-cli-project-"));
   const project = join(root, "project");
   const database = join(project, "storage.sqlite");
@@ -220,91 +319,14 @@ export const auth = betterAuth({
       stdout: stdout.replaceAll(root, "<workspace>"),
       stderr: stderr.replaceAll(root, "<workspace>"),
     });
-    const version = normalize(await run(project, ["--version"]));
-    const commands = [
-      "ai",
-      "create-admin",
-      "generate",
-      "info",
-      "init",
-      "login",
-      "logout",
-      "mcp",
-      "migrate",
-      "upgrade",
-    ];
-    const help = Object.fromEntries(
-      await Promise.all(
-        commands.map(async (name) => [name, normalize(await run(project, [name, "--help"]))]),
-      ),
-    );
-    const generation = {};
-    for (const [adapter, extension] of [
-      ["drizzle", "ts"],
-      ["prisma", "prisma"],
-      ["kysely", "sql"],
-    ]) {
-      const options = ["--config", "auth.js", "--adapter", adapter, "--dialect", "sqlite"];
-      generation[adapter] = await Promise.all(
-        [
-          { cwd: ["-ycproject"], output: `attached.${extension}` },
-          { cwd: ["-yc", project], output: `separate.${extension}` },
-          { cwd: ["--cwd=missing", "-yycproject"], output: `-c-output.${extension}` },
-        ].map(async ({ cwd, output }) => {
-          const result = normalize(
-            await run(root, ["generate", ...cwd, ...options, "--output", output]),
-          );
-          let schema = result.code === 0 ? await readFile(join(project, output), "utf8") : null;
-          if (adapter === "drizzle" && schema !== null) {
-            // Drizzle serializes update callbacks into the schema, including the oracle's counters.
-            schema = normalizeGeneratedSchema(schema);
-          }
-          return { ...result, schema };
-        }),
-      );
-    }
-    const migration = normalize(await run(root, ["migrate", "--cwd", project, "--yes"]));
-    const repeated = normalize(await run(root, ["migrate", `-c${project}`, "--yes"]));
-    const connection = new DatabaseSync(database, { readOnly: true });
-    let tables;
-    try {
-      tables = connection
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-        )
-        .all()
-        .map(({ name }) => name);
-    } finally {
-      connection.close();
-    }
-    const admin = await observeAdmin(project, database, async (args) =>
-      normalize(await run(project, args)),
-    );
-    const diagnostics = await observeProjectDiagnostics(root, project, run, normalize);
-    const { schemaMatrix, cliMatrix } = await observeCliMatrices(
-      root,
-      run,
-      observeDirectSchemaMatrix,
-    );
-    return {
-      version,
-      help,
-      generation,
-      migration,
-      repeated,
-      tables,
-      admin,
-      diagnostics,
-      schemaMatrix,
-      cliMatrix,
-    };
+    return await observe({ root, project, database, run, normalize, observeDirectSchemaMatrix });
   } finally {
     await rm(root, { force: true, recursive: true });
   }
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const executable = process.argv[2];
+  const [executable, area] = process.argv.slice(2);
   if (!executable) throw new Error("Missing candidate CLI");
   const run = async (cwd, args, environment) => {
     try {
@@ -327,6 +349,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       return { code: error.code, stdout: error.stdout, stderr: error.stderr };
     }
   };
-  const result = await observeProjectCommands(run);
+  if (!isProjectCommandArea(area)) {
+    console.error("Unknown CLI project command area");
+    process.exit(2);
+  }
+  const result = await observeProjectCommands(area, run);
   process.stdout.write(JSON.stringify(result));
 }
