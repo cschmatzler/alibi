@@ -2,9 +2,9 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { setAssurancePhase } from "../support/assurance/evidence";
 import {
-  confirmedExactStatusDetections,
+  confirmedExactTransportDetections,
   pairedTracedStatus,
-} from "../support/assurance/exact-status";
+} from "../support/assurance/exact-transport";
 import type { SuiteResult } from "../support/assurance/processes";
 import { wireMutationId, withWireOccurrence, type WireMutation } from "../support/assurance/wire";
 import { compareValues } from "../support/compare";
@@ -150,7 +150,7 @@ test("named status proof shares wire discovery identity and stays within the sce
     exactStatusPairs: pairs,
   });
   const clean = suite(scenario, [{ ...pair, runId: "run" }]);
-  expect(confirmedExactStatusDetections(candidates, clean, clean, clean)).toEqual(
+  expect(confirmedExactTransportDetections(candidates, clean, clean, clean).status).toEqual(
     new Map([[expected.id, new Set([scenario])]]),
   );
   for (const [name, step] of [
@@ -170,6 +170,8 @@ test("named status proof shares wire discovery identity and stays within the sce
         candidate: recorded(pair!.candidate),
       },
     ]);
-    expect(confirmedExactStatusDetections(candidates, clean, mismatched)).toEqual(new Map());
+    expect(confirmedExactTransportDetections(candidates, clean, mismatched).status).toEqual(
+      new Map(),
+    );
   }
 });

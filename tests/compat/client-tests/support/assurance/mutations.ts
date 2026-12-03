@@ -582,6 +582,8 @@ export async function mutationCampaign(options: {
                   COMPAT_ASSURANCE_WIRE_MUTATION: mutation.kind === "wire" ? wirePath : undefined,
                   COMPAT_ASSURANCE_EXACT_JSON: undefined,
                   COMPAT_ASSURANCE_EXACT_STATUS: undefined,
+                  COMPAT_ASSURANCE_EXACT_HEADERS: undefined,
+                  COMPAT_ASSURANCE_EXACT_COOKIES: undefined,
                 },
               });
             } finally {

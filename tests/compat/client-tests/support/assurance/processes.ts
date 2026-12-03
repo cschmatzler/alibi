@@ -356,9 +356,12 @@ export type SuiteResult = {
   registered: string[];
   outcomes: ScenarioOutcome[];
   wireCandidates: unknown[];
+  pendingWireCookies?: unknown[];
   wireReceipts: unknown[];
   exactJsonPairs?: unknown[];
   exactStatusPairs?: unknown[];
+  exactHeaderPairs?: unknown[];
+  exactCookiePairs?: unknown[];
   errors: string[];
 };
 
@@ -423,9 +426,12 @@ export const suiteSchema = z
         .passthrough(),
     ),
     wireCandidates: z.array(z.unknown()),
+    pendingWireCookies: z.array(z.unknown()).optional(),
     wireReceipts: z.array(z.unknown()),
     exactJsonPairs: z.array(z.unknown()).optional(),
     exactStatusPairs: z.array(z.unknown()).optional(),
+    exactHeaderPairs: z.array(z.unknown()).optional(),
+    exactCookiePairs: z.array(z.unknown()).optional(),
     errors: z.array(z.string()),
   })
   .strict();
@@ -434,9 +440,12 @@ const suiteJournalFields = {
   registered: true,
   outcomes: true,
   wireCandidates: true,
+  pendingWireCookies: true,
   wireReceipts: true,
   exactJsonPairs: true,
   exactStatusPairs: true,
+  exactHeaderPairs: true,
+  exactCookiePairs: true,
 } as const;
 const suiteReceiptSchema = suiteSchema.omit(suiteJournalFields).extend({
   journalDigest: z.string().regex(/^[0-9a-f]{64}$/),
@@ -497,9 +506,12 @@ async function readSuiteJournal(path: string, runId: string) {
   const registered: string[] = [];
   const outcomes: ScenarioOutcome[] = [];
   const wireCandidates: unknown[] = [];
+  const pendingWireCookies: unknown[] = [];
   const wireReceipts: unknown[] = [];
   const exactJsonPairs: unknown[] = [];
   const exactStatusPairs: unknown[] = [];
+  const exactHeaderPairs: unknown[] = [];
+  const exactCookiePairs: unknown[] = [];
   let foreign = false;
   function readEvent(line: Buffer) {
     if (!line.length || (line.length === 1 && line[0] === 0x0d)) return;
@@ -515,6 +527,9 @@ async function readSuiteJournal(path: string, runId: string) {
       case "wire-candidate":
         wireCandidates.push(event.candidate);
         break;
+      case "wire-pending-cookie":
+        pendingWireCookies.push(event.target);
+        break;
       case "wire-receipt":
         wireReceipts.push(event);
         break;
@@ -523,6 +538,12 @@ async function readSuiteJournal(path: string, runId: string) {
         break;
       case "wire-exact-status":
         exactStatusPairs.push(event);
+        break;
+      case "wire-exact-header":
+        exactHeaderPairs.push(event);
+        break;
+      case "wire-exact-cookie":
+        exactCookiePairs.push(event);
         break;
     }
   }
@@ -551,9 +572,12 @@ async function readSuiteJournal(path: string, runId: string) {
       registered,
       outcomes,
       wireCandidates,
+      ...(pendingWireCookies.length > 0 && { pendingWireCookies }),
       wireReceipts,
       exactJsonPairs,
       ...(exactStatusPairs.length > 0 && { exactStatusPairs }),
+      ...(exactHeaderPairs.length > 0 && { exactHeaderPairs }),
+      ...(exactCookiePairs.length > 0 && { exactCookiePairs }),
     },
     journalDigest: hash.digest("hex"),
     foreign,
@@ -620,7 +644,10 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
   ) {
     errors.push("Baseline shards have different execution fingerprints, test filters or positions");
   }
+  const pendingWireCookies = shards.flatMap((suite) => suite.pendingWireCookies ?? []);
   const exactStatusPairs = shards.flatMap((suite) => suite.exactStatusPairs ?? []);
+  const exactHeaderPairs = shards.flatMap((suite) => suite.exactHeaderPairs ?? []);
+  const exactCookiePairs = shards.flatMap((suite) => suite.exactCookiePairs ?? []);
   if (shards.some((suite) => JSON.stringify(suite.selectedScenarios) !== selection)) {
     errors.push("Baseline shards have different exact scenario selections");
   }
@@ -643,9 +670,12 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
     registered,
     outcomes: shards.flatMap(({ outcomes }) => outcomes),
     wireCandidates: shards.flatMap(({ wireCandidates }) => wireCandidates),
+    ...(pendingWireCookies.length > 0 && { pendingWireCookies }),
     wireReceipts: shards.flatMap(({ wireReceipts }) => wireReceipts),
     exactJsonPairs: shards.flatMap(({ exactJsonPairs }) => exactJsonPairs ?? []),
     ...(exactStatusPairs.length > 0 && { exactStatusPairs }),
+    ...(exactHeaderPairs.length > 0 && { exactHeaderPairs }),
+    ...(exactCookiePairs.length > 0 && { exactCookiePairs }),
     errors,
   };
 }
@@ -707,6 +737,8 @@ export async function runSuite(options: {
         COMPAT_ASSURANCE_WIRE_MUTATION: undefined,
         COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
         COMPAT_ASSURANCE_EXACT_STATUS: undefined,
+        COMPAT_ASSURANCE_EXACT_HEADERS: undefined,
+        COMPAT_ASSURANCE_EXACT_COOKIES: undefined,
         COMPAT_ASSURANCE_REPLAY: undefined,
         ...options.env,
         COMPAT_ASSURANCE_SCENARIOS: selectedScenarios && JSON.stringify(selectedScenarios),

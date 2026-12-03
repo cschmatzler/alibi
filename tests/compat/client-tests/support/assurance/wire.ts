@@ -35,6 +35,20 @@ export function wireMutationId({
 }
 
 export const wireOccurrenceSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
+export const cookieRemovalOperators = ["drop-cookie", "drop-http-only"] as const;
+type CookieRemovalOperator = (typeof cookieRemovalOperators)[number];
+
+export const pendingWireCookieSchema = z
+  .object({
+    method: z.string().regex(/^[A-Z]+$/),
+    route: z.string().regex(/^\/(?:__test\/profiles\/[a-z0-9-]+\/)?api\/auth\/[^?#]+$/),
+    scenario: z.string().min(1),
+    occurrence: wireOccurrenceSchema.optional(),
+    operator: z.enum(cookieRemovalOperators),
+    ordinal: z.int().positive(),
+  })
+  .strict();
+export type PendingWireCookie = z.infer<typeof pendingWireCookieSchema>;
 
 export const wireMutationSchema = z
   .object({
@@ -58,6 +72,12 @@ export const wireMutationSchema = z
   .refine(
     (value) => value.id === wireMutationId(value),
     "Wire mutation identity does not match its target",
+  )
+  .refine(
+    ({ operator, pointer }) =>
+      (operator !== "drop-cookie" && operator !== "drop-http-only") ||
+      (pointer.length === 1 && isNamedWireCookie(pointer[0]!)),
+    "Cookie replay requires a stable cookie name",
   );
 
 export type WireMutation = z.infer<typeof wireMutationSchema>;
@@ -69,6 +89,24 @@ const configured = configuredPath
   : undefined;
 
 const discovered = new Set<string>();
+const redactedCookieFingerprints = new Map<string, Set<string>>();
+
+function discoverPendingCookie(target: Omit<PendingWireCookie, "ordinal">, name: string) {
+  const key = JSON.stringify([
+    target.method,
+    target.route,
+    target.scenario,
+    target.occurrence,
+    target.operator,
+  ]);
+  const fingerprint = digest(name);
+  const names = redactedCookieFingerprints.get(key) ?? new Set<string>();
+  if (names.has(fingerprint)) return;
+  names.add(fingerprint);
+  redactedCookieFingerprints.set(key, names);
+  // Ordinals preserve the count without recording an identifier derived from the name.
+  assuranceEvent({ event: "wire-pending-cookie", target: { ...target, ordinal: names.size } });
+}
 
 const boundRequests = new AsyncLocalStorage<{
   actual: string;
@@ -144,6 +182,10 @@ const transportHeaders = new Set([
   "transfer-encoding",
   "set-cookie",
 ]);
+
+export function isApplicationWireHeader(name: string): boolean {
+  return /^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(name) && !transportHeaders.has(name);
+}
 
 function resolveWireRequest(request: Request): WireRequestTarget | undefined {
   const phase = assurancePhase();
@@ -236,16 +278,22 @@ export async function mutateTransport(
     discover("change-status", []);
 
     for (const name of response.headers.keys()) {
-      if (!transportHeaders.has(name)) {
+      if (isApplicationWireHeader(name)) {
         discover("drop-header", [name]);
       }
     }
 
     for (const raw of response.headers.getSetCookie()) {
       const name = raw.split("=", 1)[0]!;
-      discover("drop-cookie", [name]);
-      if (/;\s*httponly(?:;|$)/i.test(raw)) {
-        discover("drop-http-only", [name]);
+      const operators = /;\s*httponly(?:;|$)/i.test(raw)
+        ? cookieRemovalOperators
+        : (["drop-cookie"] as const);
+      for (const operator of operators) {
+        if (isNamedWireCookie(name)) {
+          discover(operator, [name]);
+        } else {
+          discoverPendingCookie({ ...target, scenario: phase.name, operator }, name);
+        }
       }
     }
 
@@ -283,22 +331,7 @@ export async function mutateTransport(
     changed = headers.has(configured.pointer[0]!);
     headers.delete(configured.pointer[0]!);
   } else if (configured.operator === "drop-cookie" || configured.operator === "drop-http-only") {
-    const cookies = headers.getSetCookie();
-    headers.delete("set-cookie");
-    for (const cookie of cookies) {
-      if (cookie.startsWith(`${configured.pointer[0]}=`)) {
-        if (configured.operator === "drop-cookie") {
-          changed = true;
-          continue;
-        }
-
-        const next = cookie.replace(/;\s*httponly(?=;|$)/gi, "");
-        changed ||= next !== cookie;
-        headers.append("set-cookie", next);
-      } else {
-        headers.append("set-cookie", cookie);
-      }
-    }
+    changed = mutateCookies(headers, configured.operator, configured.pointer[0]!);
   } else if (!json && configured.operator === "change-value" && configured.pointer.length === 0) {
     output = `${text}__assurance_mutation`;
     changed = true;
@@ -330,6 +363,60 @@ export async function mutateTransport(
     return response;
   }
 
+  return reconstructResponse(response, headers, status, output);
+}
+
+export function isNamedWireCookie(name: string): boolean {
+  // Multi-session names embed the issued credential after the marker.
+  return /^[a-z0-9!#$%&'*+.^_`|~-]+$/i.test(name) && !name.includes("_multi-");
+}
+
+function mutateCookies(headers: Headers, operator: CookieRemovalOperator, name: string) {
+  let changed = false;
+  const cookies = headers.getSetCookie();
+  headers.delete("set-cookie");
+  for (const cookie of cookies) {
+    if (cookie.startsWith(`${name}=`)) {
+      if (operator === "drop-cookie") {
+        changed = true;
+        continue;
+      }
+
+      const next = cookie.replace(/;\s*httponly(?=;|$)/gi, "");
+      changed ||= next !== cookie;
+      headers.append("set-cookie", next);
+    } else {
+      headers.append("set-cookie", cookie);
+    }
+  }
+  return changed;
+}
+
+/** Apply exactly the replayed removal to one pristine response without logging it. */
+export function cookiesAfterRemoval(
+  response: Response,
+  body: string,
+  operator: CookieRemovalOperator,
+  name: string,
+): string[] | undefined {
+  const headers = new Headers(response.headers);
+  if (!mutateCookies(headers, operator, name)) return;
+  return reconstructResponse(response, headers, response.status, body).headers.getSetCookie();
+}
+
+/** Check the header after the same body and header reconstruction used by replay. */
+export function contentTypeAfterRemoval(response: Response, body: string): string | null {
+  const headers = new Headers(response.headers);
+  headers.delete("content-type");
+  return reconstructResponse(response, headers, response.status, body).headers.get("content-type");
+}
+
+function reconstructResponse(
+  response: Response,
+  headers: Headers,
+  status: number,
+  output: string,
+): Response {
   headers.delete("content-length");
   headers.delete("transfer-encoding");
   const replacement = new Response([204, 205, 304].includes(status) ? null : output, {
