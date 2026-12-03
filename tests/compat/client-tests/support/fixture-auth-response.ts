@@ -167,8 +167,7 @@ export function exactFixtureSignup(ctx: Context, email: string, shape: Shape) {
   };
 }
 
-export async function exactFixtureEmailSignIn(ctx: Context, email: string, shape: Shape) {
-  const identity = { email: email.toLowerCase() };
+async function exactFixtureSignIn(ctx: Context, identity: Identity, shape: Shape) {
   const previous = new Set(
     (await stateByEmail(ctx, identity.email)).sessions.map(({ token }) => token),
   );
@@ -187,6 +186,14 @@ export async function exactFixtureEmailSignIn(ctx: Context, email: string, shape
       });
     },
   };
+}
+
+export function exactFixtureEmailSignIn(ctx: Context, email: string, shape: Shape) {
+  return exactFixtureSignIn(ctx, { email: email.toLowerCase() }, shape);
+}
+
+export function exactFixtureUsernameSignIn(ctx: Context, email: string, username: string) {
+  return exactFixtureSignIn(ctx, { email: email.toLowerCase(), username }, "full");
 }
 
 async function sessionModel(

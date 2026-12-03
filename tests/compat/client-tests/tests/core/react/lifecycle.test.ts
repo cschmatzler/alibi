@@ -8,7 +8,9 @@ import { Authenticator } from "../../../support/authenticator";
 import {
   committedFixtureSession,
   committedFixtureUserByEmail,
+  committedFixtureUserSessions,
   exactFixtureSignup,
+  exactFixtureUsernameSignIn,
   fixtureAuthResponseFetch,
 } from "../../../support/fixture-auth-response";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
@@ -154,7 +156,18 @@ compatScenario(
   "Official React hooks observe auth and organization lifecycle mutations",
   async (ctx) => {
     const actor = ctx.actor("react");
-    const { browser, page } = await openProbe(ctx, actor, {
+    let usernameSignIn: Awaited<ReturnType<typeof exactFixtureUsernameSignIn>> | undefined;
+    const modeledActor: typeof actor = {
+      ...actor,
+      async fetch(input, init) {
+        const path = new URL(input instanceof Request ? input.url : input, ctx.baseURL).pathname;
+        const expected = path === "/api/auth/sign-in/username" ? usernameSignIn : undefined;
+        const response = await actor.fetch(input, init);
+        if (expected) await expected.onResponse({ response });
+        return response;
+      },
+    };
+    const { browser, page } = await openProbe(ctx, modeledActor, {
       exactOrganizationResponses: true,
       fixtureAuth: { shape: "full", sessions: true },
     });
@@ -336,6 +349,7 @@ compatScenario(
       );
       expect(wrongPassword.error?.status).toBe(401);
       expect((await session()).data).toBeNull();
+      usernameSignIn = await exactFixtureUsernameSignIn(ctx, email, username);
       const signedIn = await page.evaluate(
         (username) => window.reactClient.signIn.username({ username, password: "password123" }),
         username,
@@ -470,15 +484,20 @@ compatScenario(
     const actor = ctx.actor("react-multi", "multi-session");
     let ordinaryReads = true;
     let activeResponse: Awaited<ReturnType<typeof committedFixtureSession>> | undefined;
+    let deviceResponse: Awaited<ReturnType<typeof committedFixtureSession>>[] | undefined;
     const modeledActor: typeof actor = {
       ...actor,
       async fetch(input, init) {
         const url = new URL(input instanceof Request ? input.url : input, ctx.baseURL);
-        const expected = url.pathname.endsWith("/multi-session/set-active")
-          ? activeResponse
-          : url.pathname.endsWith("/multi-session/revoke")
-            ? { status: true }
-            : undefined;
+        const path = /\/multi-session\/([^/]+)$/.exec(url.pathname)?.[1];
+        const expected =
+          path === "list-device-sessions"
+            ? deviceResponse
+            : path === "set-active"
+              ? activeResponse
+              : path === "revoke"
+                ? { status: true }
+                : undefined;
         const response = await actor.fetch(input, init);
         if (expected) {
           expect(response.status).toBe(200);
@@ -515,6 +534,12 @@ compatScenario(
       const bobBefore = await ctx.readUserState({ userId: bob.data!.user.id });
       expect(aliceBefore).toMatchObject({ sessions: [{ token: alice.data!.token }] });
       expect(bobBefore).toMatchObject({ sessions: [{ token: bob.data!.token }] });
+      // The fixture's equal-path device cookies arrive in signup order.
+      deviceResponse = await Promise.all(
+        [alice.data!, bob.data!].map(({ user, token }) =>
+          committedFixtureSession(ctx, user.email, token!, "core"),
+        ),
+      );
       const listed = await page.evaluate(() =>
         window.reactClient.multiSession.listDeviceSessions(),
       );
@@ -596,13 +621,41 @@ compatScenario(
   "React admin impersonation publishes target identity and restores the original mounted session",
   async (ctx) => {
     const actor = ctx.actor("react-admin");
+    const targetEmail = ctx.uniqueEmail("react-target");
     const target = await ctx.actor("react-target").client.signUp.email({
-      email: ctx.uniqueEmail("react-target"),
+      email: targetEmail,
       name: "React Target",
       password: "password123",
     });
     expect(target.error).toBeNull();
-    const { browser, page } = await openProbe(ctx, actor, { organizations: false });
+    const targetId = target.data!.user.id;
+    let previousTargetTokens: Set<string> | undefined;
+    let originalResponse: Awaited<ReturnType<typeof committedFixtureSession>> | undefined;
+    const modeledActor: typeof actor = {
+      ...actor,
+      async fetch(input, init) {
+        const path = new URL(input instanceof Request ? input.url : input, ctx.baseURL).pathname;
+        const response = await actor.fetch(input, init);
+        if (path.endsWith("/admin/impersonate-user") && previousTargetTokens) {
+          expect(response.status).toBe(200);
+          const previous = previousTargetTokens;
+          const issued = (await committedFixtureUserSessions(ctx, targetId)).filter(
+            ({ token }) => !previous.has(token),
+          );
+          expect(issued, "the newly committed impersonation session").toHaveLength(1);
+          assertExactJsonModelPayload(response, await response.clone().json(), {
+            session: issued[0]!,
+            user: await committedFixtureUserByEmail(ctx, targetEmail),
+          });
+        } else if (path.endsWith("/admin/stop-impersonating")) {
+          expect(response.status).toBe(200);
+          expect(originalResponse, "the committed session before impersonating").toBeDefined();
+          assertExactJsonModelPayload(response, await response.clone().json(), originalResponse!);
+        }
+        return response;
+      },
+    };
+    const { browser, page } = await openProbe(ctx, modeledActor, { organizations: false });
     try {
       await settledSession(page, { userId: null });
       const denied = await page.evaluate(
@@ -627,6 +680,10 @@ compatScenario(
         role: "admin",
       });
       const targetBefore = await ctx.readUserState({ userId: target.data!.user.id });
+      previousTargetTokens = new Set(
+        (await committedFixtureUserSessions(ctx, targetId)).map(({ token }) => token),
+      );
+      originalResponse = await committedFixtureSession(ctx, email, owner.data!.token!, "full");
       const impersonated = await page.evaluate(
         (userId) => window.reactClient.admin.impersonateUser({ userId }),
         target.data!.user.id,
