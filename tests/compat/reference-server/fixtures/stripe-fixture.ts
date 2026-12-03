@@ -30,8 +30,8 @@ export function stripeFixture(options: BetterAuthOptions) {
   const active = server(path, "whsec_compat_fixture");
   const noSecret = server(noSecretPath, "");
   const data = {
-    user: [] as { id: string; stripeCustomerId?: string }[],
-    session: [],
+    user: [] as { id: string; email: string; stripeCustomerId?: string }[],
+    session: [] as { userId: string; token: string }[],
     account: [],
     verification: [],
     subscription: [] as {
@@ -579,6 +579,12 @@ export function stripeFixture(options: BetterAuthOptions) {
     ],
   });
   const handle = (request: Request, pathname: string) => {
+    if (pathname === "/__test/stripe-subscription-signup-state" && request.method === "GET") {
+      const email = new URL(request.url).searchParams.get("email");
+      const user = data.user.find((row) => row.email === email);
+      const sessions = user ? data.session.filter((row) => row.userId === user.id) : [];
+      return Response.json({ user: user ?? null, tokens: sessions.map(({ token }) => token) });
+    }
     if (pathname === "/api/auth/__test/stripe-startup-pricing" && request.method === "GET") {
       return stripeStartupPricingFixture(options, new URL(request.url).origin);
     }

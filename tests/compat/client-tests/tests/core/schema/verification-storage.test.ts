@@ -1557,6 +1557,45 @@ async function callback(
   };
 }
 
+function googleAuthorizationBody(
+  ctx: ScenarioContext,
+  mode: string,
+  callbackURL: string,
+  committed: State,
+) {
+  const rows =
+    mode === "cache" ? committed.cache.map(({ value }) => value) : committed.verifications;
+  const payload = z.object({
+    callbackURL: z.literal(callbackURL),
+    oauthState: z.string(),
+    codeVerifier: z.string(),
+  });
+  const matches = rows.flatMap((row) => {
+    if (typeof row?.value !== "string" || !row.value.startsWith("{")) return [];
+    const parsed = payload.safeParse(JSON.parse(row.value));
+    if (
+      !parsed.success ||
+      row.identifier !== transformed(mode, `auth-state:${parsed.data.oauthState}`)
+    ) {
+      return [];
+    }
+    return [parsed.data];
+  });
+  expect(matches, "one committed state for this OAuth callback").toHaveLength(1);
+  const { oauthState, codeVerifier } = matches[0]!;
+  const query = new URLSearchParams({
+    response_type: "code",
+    client_id: "google-client-id",
+    state: oauthState,
+    scope: "email profile openid",
+    redirect_uri: `${ctx.baseURL}${authProfilePath(profile(mode))}/callback/google`,
+    code_challenge_method: "S256",
+    code_challenge: sha(codeVerifier),
+    include_granted_scopes: "true",
+  });
+  return { url: `${ctx.oauthBaseURL}/oauth/authorize?${query}`, redirect: false };
+}
+
 for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
   compatScenario(
     `verification global ${mode} real OAuth state preserves signed correlation and identifier-wide retirement before expiry and replay`,
@@ -1574,11 +1613,26 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         emailVerified: true,
         idTokenValid: true,
       });
-      const initiated = await owner.signIn.social({
-        provider: "google",
-        callbackURL: "/verification-complete",
-        disableRedirect: true,
-      });
+      const initiate = async (callbackURL: string) => {
+        let committed: State | undefined;
+        const result = await owner.signIn.social({
+          provider: "google",
+          callbackURL,
+          disableRedirect: true,
+          fetchOptions: {
+            hookOptions: { cloneResponse: false },
+            async onResponse({ response }) {
+              expect(response.status).toBe(200);
+              committed = await state(ctx);
+              const model = googleAuthorizationBody(ctx, mode, callbackURL, committed);
+              assertExactJsonModelPayload(response, await response.clone().json(), model);
+            },
+          },
+        });
+        expect(committed).toBeDefined();
+        return { result, committed: committed! };
+      };
+      const { result: initiated, committed: initial } = await initiate("/verification-complete");
       expect(initiated.error).toBeNull();
 
       const oauthState = new URL(initiated.data!.url!).searchParams.get("state")!;
@@ -1589,7 +1643,6 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         [stored, { algorithm: mode, logical: { state: oauthState } }],
         [`auth-state:${oauthState}`, { algorithm: "legacy-plain", logical: { state: oauthState } }],
       ]);
-      const initial = await state(ctx);
       const proof = issued(initial, mode, `auth-state:${oauthState}`);
       const payload = JSON.parse(proof.value);
       expect(payload.oauthState).toBe(oauthState);
@@ -1718,11 +1771,9 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
       ).toBe(oauthSession.userId);
 
       unchanged(other, authenticated);
-      const expiring = await owner.signIn.social({
-        provider: "google",
-        callbackURL: "/expired-verification-must-not-complete",
-        disableRedirect: true,
-      });
+      const { result: expiring, committed: expiryIssued } = await initiate(
+        "/expired-verification-must-not-complete",
+      );
       expect(expiring.error).toBeNull();
 
       const expiredState = new URL(expiring.data!.url!).searchParams.get("state")!;
@@ -1732,7 +1783,6 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         algorithm: "legacy-plain",
         logical: { state: expiredState },
       });
-      const expiryIssued = await state(ctx);
       const live = issued(expiryIssued, mode, `auth-state:${expiredState}`);
       const expiredPayload = {
         ...JSON.parse(live.value),

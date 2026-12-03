@@ -3,6 +3,7 @@ import { expect } from "vitest";
 import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
+import { exactStripeSignup } from "./signup-response";
 
 compatScenario(
   "Stripe creates portals, restores cancellation, and reconciles completed checkout",
@@ -28,10 +29,12 @@ compatScenario(
       if (model !== undefined) assertExactJsonModelPayload(response, data, model);
       return { status: response.status, location: response.headers.get("location"), data };
     };
+    const email = ctx.uniqueEmail("stripe-lifecycle");
     const signup = await owner.client.signUp.email({
       name: "Stripe Lifecycle",
-      email: ctx.uniqueEmail("stripe-lifecycle"),
+      email,
       password: "password123",
+      fetchOptions: exactStripeSignup(ctx.baseURL, email),
     });
     expect(signup.error).toBeNull();
     expect(signup.data).not.toBeNull();
@@ -61,9 +64,11 @@ compatScenario(
       status: 200,
       data: { url: "https://billing.fixture.test/cancel", redirect: true },
     });
-    const denied = await request("billing-portal", {
-      returnUrl: "https://untrusted.fixture.test/",
-    });
+    const denied = await request(
+      "billing-portal",
+      { returnUrl: "https://untrusted.fixture.test/" },
+      { code: "INVALID_CALLBACK_URL", message: "Invalid callbackURL" },
+    );
     expect(denied).toMatchObject({ status: 403, data: { code: "INVALID_CALLBACK_URL" } });
     const invalidLocales = [];
     for (const locale of [false, 7, null, ["en"], { language: "en" }]) {

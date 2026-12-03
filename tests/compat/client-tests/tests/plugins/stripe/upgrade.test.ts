@@ -5,9 +5,14 @@ import type { BetterAuthClientPlugin } from "@better-auth/core";
 import { createAuthClient } from "better-auth/client";
 import { expect } from "vitest";
 
-import { assertExactJsonModel } from "../../../support/assurance/exact-json";
+import {
+  assertExactJsonModel,
+  assertExactJsonModelPayload,
+  exactJsonResponseOptions,
+} from "../../../support/assurance/exact-json";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
+import { exactStripeSignup } from "./signup-response";
 
 const profile = "stripe-subscriptions";
 const subscriptionPath = `${authProfilePath(profile)}/subscription`;
@@ -32,9 +37,12 @@ async function upgrade(
   fetch: typeof globalThis.fetch,
   baseURL: string,
   payload: Record<string, unknown>,
+  model?: Parameters<typeof assertExactJsonModel>[0],
 ) {
   const response = await requestUpgrade(fetch, baseURL, payload);
-  return { status: response.status, data: await response.json() };
+  const data = await response.json();
+  if (model !== undefined) assertExactJsonModelPayload(response, data, model);
+  return { status: response.status, data };
 }
 
 compatScenario(
@@ -50,10 +58,12 @@ compatScenario(
       ["Stripe Trial History", "stripe-upgrade-trial", null],
     ] as const) {
       const owner = ctx.actor(actorName, profile);
+      const email = ctx.uniqueEmail(actorName);
       const signup = await owner.client.signUp.email({
         name,
-        email: ctx.uniqueEmail(actorName),
+        email,
         password: "password123",
+        fetchOptions: exactStripeSignup(ctx.baseURL, email),
       });
       expect(signup.error).toBeNull();
 
@@ -73,17 +83,37 @@ compatScenario(
         cancelUrl: "/billing",
         disableRedirect: true,
         metadata: { userId: "spoof", subscriptionId: "spoof", label: "request" },
+        fetchOptions: exactJsonResponseOptions(200, {
+          id: "cs_upgrade",
+          url: "https://billing.fixture.test/checkout",
+          price: "price_monthly",
+          quantity: 2,
+          trial,
+          redirect: false,
+        }),
       });
       expect(checkout).toMatchObject({
         error: null,
         data: { id: "cs_upgrade", price: "price_monthly", quantity: 2, trial, redirect: false },
       });
-      const retry = await upgrade(owner.fetch, ctx.baseURL, {
-        plan: "Metered",
-        seats: 3,
-        successUrl: "/confirmation?x=1",
-        cancelUrl: "/billing",
-      });
+      const retry = await upgrade(
+        owner.fetch,
+        ctx.baseURL,
+        {
+          plan: "Metered",
+          seats: 3,
+          successUrl: "/confirmation?x=1",
+          cancelUrl: "/billing",
+        },
+        {
+          id: "cs_upgrade",
+          url: "https://billing.fixture.test/checkout",
+          price: "price_metered",
+          quantity: null,
+          trial: null,
+          redirect: true,
+        },
+      );
       expect(retry).toMatchObject({
         status: 200,
         data: {
@@ -175,20 +205,52 @@ compatScenario(
       password: "password123",
     });
     expect(signup.error).toBeNull();
-    const send = (body: Record<string, unknown>) =>
-      upgrade(owner.fetch, ctx.baseURL, {
-        subscriptionId: "sub_upgrade_active",
-        returnUrl: "/billing",
-        ...body,
-      });
+    const send = (
+      body: Record<string, unknown>,
+      model?: Parameters<typeof assertExactJsonModel>[0],
+    ) =>
+      upgrade(
+        owner.fetch,
+        ctx.baseURL,
+        {
+          subscriptionId: "sub_upgrade_active",
+          returnUrl: "/billing",
+          ...body,
+        },
+        model,
+      );
 
-    const same = await send({ plan: "standard" });
+    const same = await send(
+      { plan: "standard" },
+      {
+        code: "ALREADY_SUBSCRIBED_PLAN",
+        message: "You're already subscribed to this plan",
+      },
+    );
     expect(same).toMatchObject({ status: 400, data: { code: "ALREADY_SUBSCRIBED_PLAN" } });
-    const unknown = await send({ plan: "unknown" });
+    const unknown = await send(
+      { plan: "unknown" },
+      {
+        code: "SUBSCRIPTION_PLAN_NOT_FOUND",
+        message: "Subscription plan not found",
+      },
+    );
     expect(unknown).toMatchObject({ status: 400, data: { code: "SUBSCRIPTION_PLAN_NOT_FOUND" } });
-    const missing = await send({ plan: "Standard", subscriptionId: "sub_missing" });
+    const missing = await send(
+      { plan: "Standard", subscriptionId: "sub_missing" },
+      {
+        code: "SUBSCRIPTION_NOT_FOUND",
+        message: "Subscription not found",
+      },
+    );
     expect(missing).toMatchObject({ status: 400, data: { code: "SUBSCRIPTION_NOT_FOUND" } });
-    const external = await send({ plan: "Standard", returnUrl: "https://untrusted.example/" });
+    const external = await send(
+      { plan: "Standard", returnUrl: "https://untrusted.example/" },
+      {
+        code: "INVALID_CALLBACK_URL",
+        message: "Invalid callbackURL",
+      },
+    );
     expect(external).toMatchObject({ status: 403, data: { code: "INVALID_CALLBACK_URL" } });
 
     const portal = await send({ plan: "Standard", annual: true });

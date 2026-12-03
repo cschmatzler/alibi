@@ -86,6 +86,7 @@ import { createTracingFetch, requestWindow, type TraceEntry } from "./trace";
 
 type ScenarioServerContext = {
   baseURL: string;
+  oauthBaseURL: string;
   implementation: "typescript" | "rust";
   actor(
     name?: string,
@@ -244,9 +245,11 @@ async function runScenario(
     }
   >();
   const shortSeed = seed.replace(/-/g, "").slice(0, 12);
+  const oauthBaseURL = health.oauthBaseURL ?? baseURL.replace("localhost", "127.0.0.1");
 
   const context: ScenarioServerContext = {
     baseURL,
+    oauthBaseURL,
     implementation: health.backend === undefined ? "typescript" : "rust",
     actor(name = "primary", profile) {
       const actorKey = `${profile ?? "default"}:${name}`;
@@ -400,7 +403,7 @@ async function runScenario(
       candidateSdkWorkflow,
     );
     return {
-      oauthURL: health.oauthBaseURL ?? baseURL.replace("localhost", "127.0.0.1"),
+      oauthURL: oauthBaseURL,
       startedAt,
       observation: normalizeClientValue(execution.result),
       finishedAt: Date.now(),

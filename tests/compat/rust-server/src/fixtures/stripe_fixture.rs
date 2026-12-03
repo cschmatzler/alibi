@@ -13,10 +13,10 @@ use alibi::seaorm::DatabaseConnection;
 use alibi::store::{AdapterAfterHook, AdapterEvent, StatelessSchema};
 use alibi::utils::json::JsValue;
 use alibi::{
-    Alibi, AuthBuilder, AuthConfig, AuthContext, AuthError, AuthPlugin, AuthResult, AuthUser,
-    HttpMethod, ListUsersParams,
+    Alibi, AuthBuilder, AuthConfig, AuthContext, AuthError, AuthPlugin, AuthResult, AuthSession,
+    AuthUser, HttpMethod, ListUsersParams,
 };
-use axum::Router;
+use axum::{Json, Router, extract::Query, http::StatusCode};
 use serde_json::{Map, Value, json};
 use std::sync::{
     Arc, Mutex,
@@ -813,6 +813,21 @@ impl StripeFixtureReset {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct SignupStateQuery {
+    email: String,
+}
+
+async fn signup_state(auth: &Alibi<StatelessSchema>, email: &str) -> AuthResult<Value> {
+    let database = &auth.context().database;
+    let Some(user) = database.get_user_by_email(&email.into()).await? else {
+        return Ok(json!({ "user": null, "tokens": [] }));
+    };
+    let sessions = database.get_user_sessions(&user.id()).await?;
+    let tokens = sessions.iter().map(AuthSession::token).collect::<Vec<_>>();
+    Ok(json!({ "user": user, "tokens": tokens }))
+}
+
 pub(crate) async fn router(
     config: &AuthConfig,
     database: DatabaseConnection,
@@ -936,6 +951,19 @@ pub(crate) async fn router(
             )
             .build()
             .await?,
+    );
+    let signup_auth = auth.clone();
+    router = router.route(
+        "/__test/stripe-subscription-signup-state",
+        axum::routing::get(move |Query(query): Query<SignupStateQuery>| {
+            let auth = signup_auth.clone();
+            async move {
+                signup_state(&auth, &query.email)
+                    .await
+                    .map(Json)
+                    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+            }
+        }),
     );
     let diagnostics = events.diagnostics.clone();
     let plan_loads = events.plan_loads.clone();
