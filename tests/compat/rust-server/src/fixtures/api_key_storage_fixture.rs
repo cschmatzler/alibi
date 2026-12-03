@@ -46,6 +46,7 @@ struct State {
     hold_operation: String,
     hold_key: Option<String>,
     entered: usize,
+    held_keys: Vec<String>,
     blocked: Vec<oneshot::Sender<()>>,
     active: usize,
 }
@@ -239,6 +240,7 @@ impl Store {
             {
                 let (sender, receiver) = oneshot::channel();
                 state.blocked.push(sender);
+                state.held_keys.push(key.to_owned());
                 state.entered += 1;
                 Some(receiver)
             } else {
@@ -702,6 +704,7 @@ pub(crate) async fn router(
                         state.hold_key = input["holdKey"].as_str().map(str::to_owned);
                         state.hash_reads = 0;
                         state.entered = 0;
+                        state.held_keys.clear();
                     }
                     "wait" => {
                         let wait =
@@ -715,6 +718,10 @@ pub(crate) async fn router(
                         } else {
                             wait.await;
                         }
+                    }
+                    "held-key-order" => {
+                        let state = app.state.lock().unwrap();
+                        return Json(json!({"keys":state.held_keys}));
                     }
                     "wait-for-key-index" => {
                         let mut changed = app.changed.subscribe();

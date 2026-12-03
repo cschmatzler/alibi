@@ -413,16 +413,19 @@ impl ApiKeyPlugin {
                 };
                 let sort_by = sort_by.map(str::to_owned);
                 let sort_direction = sort_direction.map(str::to_owned);
-                operations.push(start_storage_task(async move {
-                    config
-                        .list_stored_keys(
-                            &context,
-                            &reference,
-                            sort_by.as_deref(),
-                            sort_direction.as_deref(),
-                        )
-                        .await
-                }));
+                operations.push(
+                    start_storage_task(async move {
+                        config
+                            .list_stored_keys(
+                                &context,
+                                &reference,
+                                sort_by.as_deref(),
+                                sort_direction.as_deref(),
+                            )
+                            .await
+                    })
+                    .await,
+                );
             }
         }
         let groups = storage_results(operations).await?;
@@ -561,14 +564,11 @@ pub(super) async fn write_storage(
     let hash = hash_index(&key.key_hash);
     let id = id_index(&key.id);
     let mut operations = vec![
-        spawn_set(Arc::clone(&storage), hash, data.clone(), ttl),
-        spawn_set(Arc::clone(&storage), id, data, ttl),
+        spawn_set(Arc::clone(&storage), hash, data.clone(), ttl).await,
+        spawn_set(Arc::clone(&storage), id, data, ttl).await,
     ];
     if fallback {
-        operations.push(spawn_delete(
-            Arc::clone(&storage),
-            ref_index(&key.reference_id),
-        ));
+        operations.push(spawn_delete(Arc::clone(&storage), ref_index(&key.reference_id)).await);
     }
     _ = storage_results(operations).await?;
     if fallback {
@@ -578,11 +578,9 @@ pub(super) async fn write_storage(
     }
 }
 
-type StorageTask<T> = (
-    tokio::sync::oneshot::Receiver<()>,
-    tokio::task::JoinHandle<AuthResult<T>>,
-);
-fn start_storage_task<T: Send + 'static>(
+type StorageTask<T> = tokio::task::JoinHandle<AuthResult<T>>;
+
+async fn start_storage_task<T: Send + 'static>(
     operation: impl std::future::Future<Output = AuthResult<T>> + Send + 'static,
 ) -> StorageTask<T> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -598,32 +596,32 @@ fn start_storage_task<T: Send + 'static>(
         })
         .await
     });
-    (receiver, handle)
+    // Calling a JavaScript async storage operation enters it before the next
+    // operation starts. A first-poll acknowledgement preserves that order
+    // without waiting for any pending I/O to finish.
+    _ = receiver.await;
+    handle
 }
-fn spawn_set(
+async fn spawn_set(
     storage: Arc<dyn ApiKeyStorage>,
     index: String,
     value: String,
     ttl: Option<Duration>,
 ) -> StorageTask<()> {
-    start_storage_task(async move { storage.set(&index, &value, ttl).await })
+    start_storage_task(async move { storage.set(&index, &value, ttl).await }).await
 }
-fn spawn_delete(storage: Arc<dyn ApiKeyStorage>, index: String) -> StorageTask<()> {
-    start_storage_task(async move { storage.delete(&index).await })
+async fn spawn_delete(storage: Arc<dyn ApiKeyStorage>, index: String) -> StorageTask<()> {
+    start_storage_task(async move { storage.delete(&index).await }).await
 }
 async fn storage_results<T: Send + 'static>(operations: Vec<StorageTask<T>>) -> AuthResult<Vec<T>> {
     use futures_util::StreamExt as _;
-    // Source Promise.all starts every IO, then rejects on the first failure;
-    // the other initiated operations continue. First-poll acknowledgements
-    // preserve initiation, and dropped JoinHandles detach instead of cancel.
+    // Reject on the first failure while other initiated operations continue.
+    // Dropping their JoinHandles detaches them from the aggregate.
     let mut results: Vec<Option<T>> = std::iter::repeat_with(|| None)
         .take(operations.len())
         .collect();
     let pending = futures_util::stream::FuturesUnordered::new();
-    for (index, (started, handle)) in operations.into_iter().enumerate() {
-        started
-            .await
-            .map_err(|error| AuthError::internal(error.to_string()))?;
+    for (index, handle) in operations.into_iter().enumerate() {
         pending.push(async move {
             handle
                 .await
@@ -668,15 +666,10 @@ where
         })
     };
     let mut pending = futures_util::stream::FuturesUnordered::new();
-    let initial: Vec<_> = items.by_ref().take(10).map(&launch).collect();
-    let mut results: Vec<Option<R>> = std::iter::repeat_with(|| None)
-        .take(initial.len())
-        .collect();
-    for (started, handle) in initial {
-        started
-            .await
-            .map_err(|error| AuthError::internal(error.to_string()))?;
-        pending.push(handle);
+    let mut results = Vec::new();
+    for item in items.by_ref().take(10) {
+        pending.push(launch(item).await);
+        results.push(None);
     }
     while let Some(result) = pending.next().await {
         let (index, value) = result.map_err(|error| AuthError::internal(error.to_string()))??;
@@ -686,12 +679,8 @@ where
         if !failed.load(std::sync::atomic::Ordering::SeqCst)
             && let Some(item) = items.next()
         {
-            let (started, handle) = launch(item);
+            pending.push(launch(item).await);
             results.push(None);
-            started
-                .await
-                .map_err(|error| AuthError::internal(error.to_string()))?;
-            pending.push(handle);
         }
     }
     Ok(results.into_iter().flatten().collect())
@@ -848,17 +837,20 @@ pub(super) async fn remove_storage(
     let id = id_index(&key.id);
     let reference = ref_index(&key.reference_id);
     let mut operations = vec![
-        spawn_delete(Arc::clone(&storage), hash),
-        spawn_delete(Arc::clone(&storage), id),
+        spawn_delete(Arc::clone(&storage), hash).await,
+        spawn_delete(Arc::clone(&storage), id).await,
     ];
     if fallback {
-        operations.push(spawn_delete(storage, reference));
+        operations.push(spawn_delete(storage, reference).await);
     } else {
         let reference = key.reference_id.clone();
         let id = key.id.clone();
-        operations.push(start_storage_task(async move {
-            modify_reference(storage.as_ref(), &reference, &id, false).await
-        }));
+        operations.push(
+            start_storage_task(async move {
+                modify_reference(storage.as_ref(), &reference, &id, false).await
+            })
+            .await,
+        );
     }
     storage_results(operations).await.map(|_| ())
 }

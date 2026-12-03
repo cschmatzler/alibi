@@ -76,7 +76,7 @@ pub(super) fn validate(config: &JsValue, registration: bool) -> AuthResult<JsVal
         }
     }
     if issues.is_empty() {
-        normalized
+        _ = normalized
             .entry("pkce".into())
             .or_insert(JsValue::Bool(true));
         Ok(JsValue::Object(normalized))

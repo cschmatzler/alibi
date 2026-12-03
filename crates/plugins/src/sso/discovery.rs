@@ -21,7 +21,7 @@ pub(super) fn validate_endpoints(input: &Value, trusted: &impl Fn(&str) -> bool)
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
         {
-            validate_endpoint(field, value, trusted)?;
+            _ = validate_endpoint(field, value, trusted)?;
         }
     }
     Ok(())
@@ -553,7 +553,7 @@ pub(super) async fn ensure<S: AuthSchema>(
             .filter(|endpoint| !endpoint.is_empty())
         {
             // A DNS error alone is deferred until the fetch, which must pin a vetted answer.
-            server_endpoint(
+            _ = server_endpoint(
                 field,
                 endpoint,
                 &|url| ctx.config.is_redirect_target_trusted(url),

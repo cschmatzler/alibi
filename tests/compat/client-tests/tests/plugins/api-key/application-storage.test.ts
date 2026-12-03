@@ -1165,12 +1165,14 @@ compatScenario(
     const profile = "api-key-storage-custom";
     const s = await setup(ctx, profile);
     const issued = [];
+    const issuedIds: string[] = [];
     for (let index = 0; index < 12; index++) {
       const created = await s.owner.apiKey.create({
         name: `bounded-${String(index).padStart(2, "0")}`,
       });
       expect(created.error).toBeNull();
       issued.push(ctx.snapshot(created));
+      issuedIds.push(created.data!.id);
     }
     const before = await snapshot(ctx);
     await control(ctx, { action: "configure", store: "custom", holdOperation: "get-id" });
@@ -1194,6 +1196,9 @@ compatScenario(
       barrier = await response.json();
       expect(barrier).toEqual({ entered: 10, pending: 10 });
       expect(finished).toBe(false);
+      expect(await control(ctx, { action: "held-key-order" })).toEqual({
+        keys: issuedIds.slice(0, 10).map((id) => "api-key:by-id:" + id),
+      });
       paused = await snapshot(ctx);
       expect(paused).toEqual(before);
     } finally {

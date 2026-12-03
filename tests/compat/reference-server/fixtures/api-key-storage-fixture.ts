@@ -29,6 +29,7 @@ export async function apiKeyStorageFixture(
   let holdKey: string | undefined;
   let activeStorage = 0;
   let entered = 0;
+  const heldKeys: string[] = [];
   const blocked = new Set<() => void>();
   const listeners = new Set<() => void>();
   const completions = new Set<Promise<unknown>>();
@@ -48,6 +49,7 @@ export async function apiKeyStorageFixture(
       (holdKey === undefined || holdKey === key)
     ) {
       const wait = new Promise<void>((resolve) => blocked.add(resolve));
+      heldKeys.push(key);
       entered++;
       notify();
       await wait;
@@ -309,6 +311,7 @@ export async function apiKeyStorageFixture(
     failStore = "";
     hashReads = 0;
     entered = 0;
+    heldKeys.length = 0;
     captureBeforeWait = false;
   }
   return {
@@ -357,6 +360,7 @@ export async function apiKeyStorageFixture(
           captureBeforeWait = !!input.captureBeforeWait;
           hashReads = 0;
           entered = 0;
+          heldKeys.length = 0;
           break;
         case "wait":
           await new Promise<void>((resolve) => {
@@ -374,6 +378,8 @@ export async function apiKeyStorageFixture(
             listener();
           });
           break;
+        case "held-key-order":
+          return Response.json({ keys: heldKeys });
         case "wait-for-key-index":
           await new Promise<void>((resolve) => {
             const listener = () => {
