@@ -12,6 +12,7 @@ import { replayPinnedTests, selectedPinnedTests } from "../../../support/assuran
 import { authProfilePath, type FixtureProfile } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { joinedMember, wireTimestamp } from "./helpers";
+import { organizationResponseFetch } from "./response-models";
 
 const path = "packages/better-auth/src/plugins/organization/organization.test.ts";
 const digest = "7c1d173e360fe618cc25600640deece73b4a85a8e0ba3b8f35e7e29b05967f0a";
@@ -128,11 +129,14 @@ const memberReads = await selectedPinnedTests(
 
 async function setup(ctx: ScenarioContext, profile?: FixtureProfile, teamsEnabled = true) {
   const actor = ctx.actor("pinned-organization", profile);
+  const fetch = organizationResponseFetch(ctx, actor.fetch, {
+    teams: profile !== undefined && profile !== "server-dispatch",
+  });
   const client = createAuthClient({
     baseURL: `${ctx.baseURL}${profile ? authProfilePath(profile) : "/api/auth"}`,
     plugins: [organizationClient({ teams: { enabled: teamsEnabled } })],
     fetchOptions: {
-      customFetchImpl: (input, init) => actor.fetch(input, { ...init, credentials: "omit" }),
+      customFetchImpl: (input, init) => fetch(input, { ...init, credentials: "omit" }),
     },
   });
   const testUser = { email: "test@test.com", password: "test123456", name: "test user" };

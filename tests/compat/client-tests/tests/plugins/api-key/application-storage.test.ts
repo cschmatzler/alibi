@@ -8,6 +8,7 @@ import { expect } from "vitest";
 import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { createTracingFetch, type TraceEntry } from "../../../support/trace";
+import { exactOrganizationCreate } from "../organization/response-models";
 
 type Data = Record<string, any>;
 const profiles = [
@@ -1143,6 +1144,7 @@ for (const profile of profiles) {
       const organization = await s.owner.organization.create({
         name: "Storage Organization",
         slug: "storage-organization",
+        fetchOptions: exactOrganizationCreate(ctx, "storage-organization"),
       });
       expect(organization.error).toBeNull();
       const created = await s.owner.apiKey.create({
