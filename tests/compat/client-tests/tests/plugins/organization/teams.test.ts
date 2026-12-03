@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import {
   assertExactJsonModel,
+  assertExactJsonModelPayload,
   exactJsonResponseOptions,
 } from "../../../support/assurance/exact-json";
 import { compatScenario } from "../../../support/scenario";
@@ -375,8 +376,14 @@ compatScenario(
     expect(data(invitation).teamId).toBe(`${first.id},${second.id}`);
 
     const invitationId = data(invitation).id;
+    const wrongRecipient = {
+      code: "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION",
+      message: "You are not the recipient of the invitation",
+    };
+    const invitationNotFound = { code: "INVITATION_NOT_FOUND", message: "Invitation not found" };
     const nonRecipient = await owner.client.organization.getInvitation({
       query: { id: invitationId },
+      fetchOptions: exactJsonResponseOptions(403, wrongRecipient),
     });
     expect(nonRecipient.error).toMatchObject({
       status: 403,
@@ -385,11 +392,13 @@ compatScenario(
 
     const unauthenticated = await orgActor(ctx, "invitation-guest").organization.getInvitation({
       query: { id: invitationId },
+      fetchOptions: exactJsonResponseOptions(401, { message: "Not authenticated" }),
     });
     expect(unauthenticated.error).toMatchObject({ status: 401, message: "Not authenticated" });
 
     const wrongUser = await wrong.client.organization.acceptInvitation({
       invitationId,
+      fetchOptions: exactJsonResponseOptions(403, wrongRecipient),
     });
     expect(wrongUser.error).toMatchObject({
       status: 403,
@@ -420,11 +429,13 @@ compatScenario(
 
     const repeated = await invitee.client.organization.acceptInvitation({
       invitationId,
+      fetchOptions: exactJsonResponseOptions(400, invitationNotFound),
     });
     expect(repeated.error).toMatchObject({ status: 400, code: "INVITATION_NOT_FOUND" });
 
     const processedLookup = await invitee.client.organization.getInvitation({
       query: { id: invitationId },
+      fetchOptions: exactJsonResponseOptions(400, invitationNotFound),
     });
     expect(processedLookup.error).toMatchObject({
       status: 400,
@@ -529,7 +540,13 @@ compatScenario(
     const other = await owner.client.organization.createTeam({ name: "Joined First" });
     const otherData = data(other);
 
-    const notMember = await owner.client.organization.setActiveTeam({ teamId: teamData.id });
+    const notMember = await owner.client.organization.setActiveTeam({
+      teamId: teamData.id,
+      fetchOptions: exactJsonResponseOptions(403, {
+        code: "USER_IS_NOT_A_MEMBER_OF_THE_TEAM",
+        message: "User is not a member of the team",
+      }),
+    });
     expect(notMember.error).toMatchObject({
       status: 403,
       code: "USER_IS_NOT_A_MEMBER_OF_THE_TEAM",
@@ -631,20 +648,37 @@ compatScenario(
     data(accepted);
 
     const request = { organizationId: organization.id, teamId: team.id, userId: 42 };
-    const raw = async (actor: string, path: string, body: unknown) => {
+    const raw = async (
+      actor: string,
+      path: string,
+      body: unknown,
+      expected?: { code: string; message: string },
+    ) => {
       const response = await ctx.actor(actor, "org-teams").fetch(`/api/auth/organization/${path}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
       const value: unknown = await response.json();
+      if (expected) {
+        assertExactJsonModelPayload(response, value, expected);
+      }
       return { status: response.status, body: value };
     };
 
-    const unauthorized = await raw("server-team-guest", "add-team-member", request);
+    const unauthorizedBody = { code: "UNAUTHORIZED", message: "Unauthorized" };
+    const unauthorized = await raw(
+      "server-team-guest",
+      "add-team-member",
+      request,
+      unauthorizedBody,
+    );
     expect(unauthorized.status).toBe(401);
 
-    const forbidden = await raw("server-team-member", "add-team-member", request);
+    const forbidden = await raw("server-team-member", "add-team-member", request, {
+      code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_TEAM_MEMBER",
+      message: "You are not allowed to create a new member",
+    });
     expect(forbidden).toMatchObject({
       status: 403,
       body: { code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_TEAM_MEMBER" },
@@ -662,10 +696,18 @@ compatScenario(
       membership,
     );
 
-    const unauthorizedRemoval = await raw("server-team-guest", "remove-team-member", request);
+    const unauthorizedRemoval = await raw(
+      "server-team-guest",
+      "remove-team-member",
+      request,
+      unauthorizedBody,
+    );
     expect(unauthorizedRemoval.status).toBe(401);
 
-    const forbiddenRemoval = await raw("server-team-member", "remove-team-member", request);
+    const forbiddenRemoval = await raw("server-team-member", "remove-team-member", request, {
+      code: "YOU_ARE_NOT_ALLOWED_TO_REMOVE_A_TEAM_MEMBER",
+      message: "You are not allowed to remove a team member",
+    });
     expect(forbiddenRemoval).toMatchObject({
       status: 403,
       body: { code: "YOU_ARE_NOT_ALLOWED_TO_REMOVE_A_TEAM_MEMBER" },
@@ -693,10 +735,12 @@ compatScenario(
       throw new Error("Wrong-tenant control requires a persisted foreign team");
     }
 
-    const wrongTenant = await raw("server-team-owner", "add-team-member", {
-      ...request,
-      teamId: foreignTeam.id,
-    });
+    const wrongTenant = await raw(
+      "server-team-owner",
+      "add-team-member",
+      { ...request, teamId: foreignTeam.id },
+      { code: "TEAM_NOT_FOUND", message: "Team not found" },
+    );
     expect(wrongTenant).toMatchObject({ status: 400, body: { code: "TEAM_NOT_FOUND" } });
 
     const wrongServerTenant = await serverOperation(ctx, {
@@ -823,7 +867,14 @@ compatScenario(
     const initial = await state(ctx, organization.id, profile);
     expect(initial.parsed.teams).toHaveLength(1);
 
-    const denied = await owner.client.organization.createTeam({ name: "Default Policy" });
+    const maximumTeams = exactJsonResponseOptions(400, {
+      code: "YOU_HAVE_REACHED_THE_MAXIMUM_NUMBER_OF_TEAMS",
+      message: "You have reached the maximum number of teams",
+    });
+    const denied = await owner.client.organization.createTeam(
+      { name: "Default Policy" },
+      maximumTeams,
+    );
     expect(denied.error).toMatchObject({
       status: 400,
       code: "YOU_HAVE_REACHED_THE_MAXIMUM_NUMBER_OF_TEAMS",
@@ -837,7 +888,10 @@ compatScenario(
       expanded,
     );
     data(allowedSecond);
-    const full = await owner.client.organization.createTeam({ name: "Full" }, expanded);
+    const full = await owner.client.organization.createTeam(
+      { name: "Full" },
+      { ...expanded, ...maximumTeams },
+    );
     expect(full.error).toMatchObject({
       status: 400,
       code: "YOU_HAVE_REACHED_THE_MAXIMUM_NUMBER_OF_TEAMS",
@@ -881,6 +935,10 @@ compatScenario(
     const memberLimit = await owner.client.organization.addTeamMember({
       teamId: team.id,
       userId: second.user.id,
+      fetchOptions: exactJsonResponseOptions(403, {
+        code: "TEAM_MEMBER_LIMIT_REACHED",
+        message: "Team member limit reached",
+      }),
     });
     expect(memberLimit.error).toMatchObject({ status: 403, code: "TEAM_MEMBER_LIMIT_REACHED" });
 
@@ -955,7 +1013,13 @@ compatScenario(
       token: data(before).session.token,
     });
 
-    const protectedSelection = await owner.client.organization.removeTeam({ teamId: selected.id });
+    const protectedSelection = await owner.client.organization.removeTeam({
+      teamId: selected.id,
+      fetchOptions: exactJsonResponseOptions(403, {
+        code: "YOU_ARE_NOT_ALLOWED_TO_DELETE_THIS_TEAM",
+        message: "You are not allowed to delete this team",
+      }),
+    });
     expect(protectedSelection.error).toMatchObject({
       status: 403,
       code: "YOU_ARE_NOT_ALLOWED_TO_DELETE_THIS_TEAM",
