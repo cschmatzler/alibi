@@ -23,6 +23,15 @@ compatScenario(
         schema: string;
         regenerated: string;
       }[];
+      cliMatrix: {
+        generation: {
+          name: string;
+          commands: Command[];
+          schema: string;
+          regenerated: string;
+        }[];
+        checks: ({ name: string; files: Record<string, string> } & Command)[];
+      };
       migration: Command;
       repeated: Command;
       tables: string[];
@@ -103,6 +112,17 @@ compatScenario(
         ),
       ),
     );
+    expect(output.cliMatrix.generation).toHaveLength(6);
+    for (const entry of output.cliMatrix.generation) {
+      expect(entry.commands.map(({ code }) => code)).toEqual([0, 0]);
+      expect(entry.schema).toMatch(/^[a-f0-9]{64}$/);
+      expect(entry.regenerated).toMatch(/^[a-f0-9]{64}$/);
+    }
+    expect(new Set(output.cliMatrix.checks.map(({ name }) => name)).size).toBe(33);
+    const migrationDraft = output.cliMatrix.checks.find(
+      ({ name }) => name === "generate/explain-populated-column",
+    );
+    expect(migrationDraft?.files["migration.sql"]).toContain("DO NOT RUN THIS SCRIPT AS IT IS.");
     expect(output.migration.code).toBe(0);
     expect(output.migration.stdout).toContain("The migration will affect the following:");
     expect(output.repeated.code).toBe(0);

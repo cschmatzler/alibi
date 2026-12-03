@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-import { normalizeGeneratedSchema, observeCliSchemaMatrix } from "./cli-schema-matrix.mjs";
+import { observeCliMatrices } from "./cli-offline-matrix.mjs";
+import { normalizeGeneratedSchema } from "./cli-schema-matrix.mjs";
 
 const published = new URL("../reference-server/node_modules/", import.meta.url);
 const execute = promisify(execFile);
@@ -193,7 +194,7 @@ export const auth = betterAuth({
   };
 }
 
-export async function observeProjectCommands(run, observeSchemaMatrix) {
+export async function observeProjectCommands(run, observeDirectSchemaMatrix) {
   const root = await mkdtemp(join(tmpdir(), "alibi-cli-project-"));
   const project = join(root, "project");
   const database = join(project, "storage.sqlite");
@@ -280,7 +281,11 @@ export const auth = betterAuth({
       normalize(await run(project, args)),
     );
     const diagnostics = await observeProjectDiagnostics(root, project, run, normalize);
-    const schemaMatrix = await observeSchemaMatrix(root);
+    const { schemaMatrix, cliMatrix } = await observeCliMatrices(
+      root,
+      run,
+      observeDirectSchemaMatrix,
+    );
     return {
       version,
       help,
@@ -291,6 +296,7 @@ export const auth = betterAuth({
       admin,
       diagnostics,
       schemaMatrix,
+      cliMatrix,
     };
   } finally {
     await rm(root, { force: true, recursive: true });
@@ -300,14 +306,19 @@ export const auth = betterAuth({
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const executable = process.argv[2];
   if (!executable) throw new Error("Missing candidate CLI");
-  const run = async (cwd, args) => {
+  const run = async (cwd, args, environment) => {
     try {
       return {
         code: 0,
         ...(await execute(executable, ["better-auth", ...args], {
           cwd,
           timeout: 10_000,
-          env: { PATH: process.env.PATH, NO_COLOR: "1", BETTER_AUTH_TELEMETRY: "false" },
+          env: {
+            PATH: process.env.PATH,
+            NO_COLOR: "1",
+            BETTER_AUTH_TELEMETRY: "false",
+            ...environment,
+          },
         })),
       };
     } catch (error) {
@@ -315,6 +326,6 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       return { code: error.code, stdout: error.stdout, stderr: error.stderr };
     }
   };
-  const result = await observeProjectCommands(run, (root) => observeCliSchemaMatrix(root, run));
+  const result = await observeProjectCommands(run);
   process.stdout.write(JSON.stringify(result));
 }

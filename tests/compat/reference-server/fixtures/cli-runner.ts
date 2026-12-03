@@ -42,14 +42,26 @@ export function setCliRunner(runner: CliRunner) {
   executeCli = runner;
 }
 
-export function runPinnedCli(cwd: string, args: string[]) {
-  return runProgram(cli, cwd, args);
+type ProjectEnvironment = Partial<
+  Pick<
+    NodeJS.ProcessEnv,
+    "CI" | "NODE_ENV" | "npm_config_user_agent" | "BETTER_AUTH_TELEMETRY_DISABLED"
+  >
+>;
+
+export function runPinnedCli(cwd: string, args: string[], environment?: ProjectEnvironment) {
+  return runProgram(cli, cwd, args, environment);
 }
 
-export function runProgram(program: string, cwd: string, args: string[]) {
+export function runProgram(
+  program: string,
+  cwd: string,
+  args: string[],
+  environment?: ProjectEnvironment,
+) {
   return executeCli([program, ...args], {
     cwd,
-    env: { PATH: process.env.PATH, NO_COLOR: "1", BETTER_AUTH_TELEMETRY: "false" },
+    env: { PATH: process.env.PATH, NO_COLOR: "1", BETTER_AUTH_TELEMETRY: "false", ...environment },
     timeout: 10_000,
   });
 }

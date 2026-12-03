@@ -63,7 +63,11 @@ export default { options };
 `;
 }
 
-export async function observeCliSchemaMatrix(root, run) {
+export function schemaMatrixCaseName({ generator, provider, id, extended }) {
+  return `${generator}-${provider}-${id}-${extended ? "custom" : "core"}`;
+}
+
+export async function observeCliSchemaMatrix(root, run, select = () => true) {
   const project = join(root, "schema-matrix");
   const nodeModules = join(project, "node_modules");
   await mkdir(nodeModules, { recursive: true });
@@ -73,11 +77,8 @@ export async function observeCliSchemaMatrix(root, run) {
     : (await import(new URL("auth/dist/api.mjs", published).href)).generateSchema;
 
   async function observe(input) {
-    const { generator, provider, id, extended } = input;
-    const directory = join(
-      project,
-      `${generator}-${provider}-${id}-${extended ? "custom" : "core"}`,
-    );
+    const { generator, provider, id } = input;
+    const directory = join(project, schemaMatrixCaseName(input));
     const config = join(directory, "auth.mjs");
     const file = join(directory, generator === "drizzle" ? "schema.ts" : "schema.prisma");
     await mkdir(directory);
@@ -112,8 +113,9 @@ export async function observeCliSchemaMatrix(root, run) {
   }
 
   const results = [];
-  for (let index = 0; index < cases.length; index += 4) {
-    results.push(...(await Promise.all(cases.slice(index, index + 4).map(observe))));
+  const selected = cases.filter(select);
+  for (let index = 0; index < selected.length; index += 4) {
+    results.push(...(await Promise.all(selected.slice(index, index + 4).map(observe))));
   }
   return results;
 }
