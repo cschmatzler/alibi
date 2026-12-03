@@ -43,6 +43,8 @@ use std::sync::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "mssql_adapter/mapped_api_key.rs"]
+mod mapped_api_key;
 #[path = "mssql_adapter/mapped_verification.rs"]
 mod mapped_verification;
 
@@ -421,6 +423,7 @@ async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error
             JsValue::from(exercise_api_key_records(&store, &owner).await?),
             JsValue::from(reference("api-key").await?),
         );
+        Box::pin(mapped_api_key::exercise(&database, false)).await?;
         assert_eq!(
             Box::pin(exercise_mapped_sso(&store, &database, &owner)).await?,
             reference("sso-migration").await?,
@@ -474,7 +477,11 @@ async fn exercise_sql_server_core_and_plugins() -> Result<(), Box<dyn std::error
         .await?;
     }
     result?;
-    let serial = Box::pin(exercise_serial_plugin_schemas(&database)).await;
+    let serial = async {
+        Box::pin(exercise_serial_plugin_schemas(&database)).await?;
+        Box::pin(mapped_api_key::exercise(&database, true)).await
+    }
+    .await;
     for table in [
         "ssoMappedFixture",
         "twoFactorMappedFixture",

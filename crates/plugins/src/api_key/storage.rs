@@ -426,8 +426,9 @@ impl ApiKeyPlugin {
                 };
                 let sort_by = sort_by.map(str::to_owned);
                 let sort_direction = sort_direction.map(str::to_owned);
+                // Keep the list future off the stack as it crosses the task context wrappers.
                 operations.push(
-                    start_storage_task(async move {
+                    start_storage_task(Box::pin(async move {
                         config
                             .list_stored_keys(
                                 &context,
@@ -436,7 +437,7 @@ impl ApiKeyPlugin {
                                 sort_direction.as_deref(),
                             )
                             .await
-                    })
+                    }))
                     .await?,
                 );
             }

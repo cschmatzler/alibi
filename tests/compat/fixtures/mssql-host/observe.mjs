@@ -416,6 +416,83 @@ async function observeApiKey() {
   };
 }
 
+async function observeMappedApiKey(serial) {
+  const table = serial ? "mappedApiKeySerial]" : "mappedApiKey]";
+  const fields = {
+    name: "credential_label]", key: "credential_digest", configId: "credential_config",
+    referenceId: "credential_owner", metadata: "credential metadata", remaining: "uses_left",
+    lastRequest: "last_used_at", rateLimitMax: "limit_max", rateLimitTimeWindow: "limit_window",
+    rateLimitEnabled: "limit_enabled", requestCount: "requests_used",
+    refillAmount: "refill_size", refillInterval: "refill_interval", lastRefillAt: "refilled_at",
+    expiresAt: "expires_at", createdAt: "created_at", updatedAt: "updated_at",
+  };
+  const baseURL = "http://fixture.example.test";
+  const options = {
+    baseURL,
+    database: { type: "mssql", db, transaction: true },
+    secret: "local-sql-server-parity-secret-for-verification",
+    emailAndPassword: { enabled: true },
+    rateLimit: { enabled: false },
+    logger: { disabled: true },
+    advanced: { database: { generateId: serial ? "serial" : "uuid" } },
+    plugins: [apiKey({ enableMetadata: true }, { schema: { apikey: { modelName: table, fields } } })],
+  };
+  const schema = await getMssqlSchema(db);
+  try {
+    await (await getMigrations(options)).runMigrations();
+    const auth = betterAuth(options);
+    const signup = await auth.api.signUpEmail({ returnHeaders: true, body: {
+      name: "Fixture owner", email: `source-mapped-mssql-${serial}@example.test`,
+      password: "local-password-12345",
+    } });
+    const owner = signup.response.user.id;
+    const cookie = signup.headers.getSetCookie().find((entry) => entry.startsWith("better-auth.session_token="));
+    const headers = { origin: baseURL, cookie: cookie.split(";", 1)[0] };
+    const created = await auth.api.createApiKey({ body: {
+      userId: owner, name: "Mapped key", remaining: 3, metadata: { scope: "native" },
+    } });
+    await (await getMigrations(options)).runMigrations();
+    const second = await auth.api.createApiKey({ headers, body: { name: "Another key" } });
+    const admitted = await auth.api.verifyApiKey({ body: { key: created.key } });
+    await auth.api.updateApiKey({ headers, body: { keyId: created.id, name: "Renamed key" } });
+    const fetched = await auth.api.getApiKey({ headers, query: { id: created.id } });
+    const listed = await auth.api.listApiKeys({ headers, query: { sortBy: "name", sortDirection: "desc" } });
+    const stored = await db.selectFrom(table).selectAll().where("id", "=", created.id).executeTakeFirstOrThrow();
+    const { columns } = (await db.introspection.getTables()).find((row) => row.name === table && row.schema === schema);
+    const { rows: indexes } = await db.executeQuery({
+      sql: `SELECT i.name AS name, c.name AS field FROM sys.indexes AS i
+        JOIN sys.tables AS t ON i.object_id = t.object_id
+        JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+        JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+        JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+        WHERE s.name = @1 AND t.name = @2 AND i.is_primary_key = 0 AND ic.key_ordinal > 0`,
+      parameters: [schema, table],
+    });
+    const deleted = await auth.api.deleteApiKey({ headers, body: { keyId: created.id } });
+    await auth.api.deleteApiKey({ headers, body: { keyId: second.id } });
+    return {
+      columns: columns.map(({ name, dataType, isNullable, isAutoIncrementing }) =>
+        [name, dataType, isNullable, isAutoIncrementing]).sort(),
+      indexes: Object.fromEntries(indexes.map(({ name, field }) => [name, field])),
+      createdName: created.name,
+      admitted: admitted.valid && admitted.key?.referenceId === owner,
+      publicFields: Object.keys(fetched).sort(),
+      publicRemaining: fetched.remaining,
+      listedNames: listed.apiKeys.map(({ name }) => name),
+      storedName: stored[fields.name],
+      ownerMatches: stored[fields.referenceId] === owner,
+      digestStored: typeof stored[fields.key] === "string" && stored[fields.key] !== created.key,
+      metadata: JSON.parse(stored[fields.metadata]),
+      storedRemainingMatches: stored[fields.remaining] === 2,
+      lastUsedStored: stored[fields.lastRequest] instanceof Date,
+      deleted: deleted.success,
+      remaining: (await db.selectFrom(table).select("id").execute()).length,
+    };
+  } finally {
+    await db.withSchema(schema).schema.dropTable(table).ifExists().execute();
+  }
+}
+
 async function observeOAuthReferences() {
   const sqlite = new DatabaseSync(":memory:");
   try {
@@ -814,6 +891,8 @@ try {
     : mode === "organization" ? await observeOrganization()
     : mode === "organization-joins" ? await observeOrganizationJoins()
     : mode === "api-key" ? await observeApiKey()
+    : mode === "mapped-api-key" ? await observeMappedApiKey(false)
+    : mode === "mapped-api-key-serial" ? await observeMappedApiKey(true)
     : mode === "oauth-provider" ? await observeOAuthProvider()
     : mode === "oauth-references" ? await observeOAuthReferences()
     : mode === "http" ? await observeHttp()
