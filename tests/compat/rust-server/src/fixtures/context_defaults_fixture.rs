@@ -19,6 +19,7 @@ struct Options {
     app_name: Option<String>,
     secret_setup: Option<SecretSetup>,
     resolved_trusted_providers: Option<Vec<String>>,
+    resolved_trusted_origins: Option<FixtureTrustedOrigins>,
     request: Option<Request>,
     api_key_configuration_ids: Option<Vec<Option<String>>>,
     report_base_url_error: bool,
@@ -35,9 +36,28 @@ struct Request {
     url: String,
     #[serde(default)]
     headers: BTreeMap<String, String>,
+    #[serde(default, rename = "checkOrigins")]
+    check_origins: Vec<String>,
 }
 
-struct ContextOrigin;
+#[derive(Deserialize)]
+struct FixtureTrustedOrigins {
+    initial: Vec<String>,
+    request: Vec<String>,
+}
+
+#[async_trait::async_trait]
+impl alibi::config::TrustedOriginsResolver for FixtureTrustedOrigins {
+    async fn resolve_initial(&self) -> AuthResult<Vec<String>> {
+        Ok(self.initial.clone())
+    }
+
+    async fn resolve(&self, _: &AuthRequest) -> AuthResult<Vec<String>> {
+        Ok(self.request.clone())
+    }
+}
+
+struct ContextOrigin(Vec<String>);
 
 #[async_trait::async_trait]
 impl AuthPlugin<alibi::store::StatelessSchema> for ContextOrigin {
@@ -61,15 +81,21 @@ impl AuthPlugin<alibi::store::StatelessSchema> for ContextOrigin {
             .url()
             .expect("fixture transport has an absolute URL");
         let config = &ctx.config;
-        Ok(Some(AuthResponse::json(
-            200,
-            &json!({
-                "baseURL": format!("{}{}", config.base_url, config.base_path),
-                "cookieName": related_cookie_name(config, "session_token"),
-                "transportTrusted": config.is_origin_trusted(&transport.origin().ascii_serialization()),
-                "configuredTrusted": config.is_origin_trusted("https://app.example.test"),
-            }),
-        )?))
+        let mut observation = json!({
+            "baseURL": format!("{}{}", config.base_url, config.base_path),
+            "cookieName": related_cookie_name(config, "session_token"),
+            "transportTrusted": config.is_origin_trusted(&transport.origin().ascii_serialization()),
+            "configuredTrusted": config.is_origin_trusted("https://app.example.test"),
+        });
+        if !self.0.is_empty() {
+            observation["originVerdicts"] = json!(
+                self.0
+                    .iter()
+                    .map(|value| config.is_origin_trusted(value))
+                    .collect::<Vec<_>>()
+            );
+        }
+        Ok(Some(AuthResponse::json(200, &observation)?))
     }
 }
 
@@ -189,6 +215,9 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
         config = config.app_name(name);
     }
     config.trusted_origins = options.trusted_origins;
+    if let Some(resolver) = options.resolved_trusted_origins {
+        config = config.trusted_origins_resolver(resolver);
+    }
     config.advanced.trust_forwarded_host = options.advanced.trusted_proxy_headers;
     if let Some(disabled) = options.advanced.disable_origin_check {
         config = config.disable_origin_check(disabled);
@@ -262,11 +291,11 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     if let Some(store) = options.account.store_account_cookie {
         builder = builder.store_account_cookie(store);
     }
-    if options.request.is_some() {
-        builder = builder.plugin(ContextOrigin);
+    if let Some(request) = &options.request {
+        builder = builder.plugin(ContextOrigin(request.check_origins.clone()));
     }
     let auth = builder.build().await?;
-    let config = auth.config();
+    let config = auth.context().config.as_ref();
     let trusted_origins: Vec<_> = url::Url::parse(&config.base_url)
         .ok()
         .map(|url| url.origin().ascii_serialization())

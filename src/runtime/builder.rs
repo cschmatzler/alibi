@@ -187,10 +187,24 @@ impl<S: AuthSchema> AuthBuilder<S> {
         self.config
             .trusted_origins
             .retain(|origin| !origin.is_empty());
+        let startup_origins = if let Some(resolver) = &self.config.trusted_origins_resolver {
+            let mut origins = resolver.resolve_initial().await?;
+            origins.retain(|origin| !origin.is_empty());
+            origins
+        } else {
+            Vec::new()
+        };
         let origin_start = self.config.trusted_origins.len();
         super::append_environment_origins(&mut self.config);
         let startup_environment_origins = origin_start..self.config.trusted_origins.len();
-        let config = Arc::new(self.config);
+        let request_config = Arc::new(self.config);
+        let mut config = Arc::clone(&request_config);
+        if !startup_origins.is_empty() {
+            // HTTP and dynamic direct dispatch resolve from the unmodified request config.
+            Arc::make_mut(&mut config)
+                .trusted_origins
+                .splice(origin_start..origin_start, startup_origins);
+        }
         let store = self
             .store
             .ok_or_else(|| AuthError::config("Auth store not configured"))?;
@@ -282,7 +296,7 @@ impl<S: AuthSchema> AuthBuilder<S> {
 
         Ok(Alibi {
             telemetry: self.telemetry,
-            config,
+            config: request_config,
             startup_environment_origins,
             schema_tables: self
                 .plugins

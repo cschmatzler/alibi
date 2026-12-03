@@ -276,9 +276,9 @@ compatScenario(
       method: "POST",
       path: "/api/auth/__test/context-defaults",
       json: cases.map((apiKeyConfigurationIds) => ({ apiKeyConfigurationIds })),
+      expectedJson: expected,
     });
     expect(receipt.status).toBe(200);
-    expect(receipt.body).toEqual(expected);
 
     const actual = receipt.body as typeof expected;
     const byInput = new Map(cases.map((ids, index) => [JSON.stringify(ids), actual[index]!]));

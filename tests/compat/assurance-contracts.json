@@ -2336,6 +2336,16 @@
       "mutations": ["npm:better-auth/dist/context/secret-utils.mjs#negate-condition:436:445"]
     },
     {
+      "id": "trusted-origin-resolver-startup",
+      "claim": "Startup evaluates the application trusted-origin callback without a request. HTTP dispatch replaces the startup result with the origins returned for the received request.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/context/helpers.ts", "kind": "export", "name": "getTrustedOrigins" },
+        { "id": "npm:better-auth/dist/context/helpers.mjs#export:7385:7402:getTrustedOrigins" }
+      ],
+      "scenarios": ["request-specific trusted origins replace the startup callback result"],
+      "mutations": ["npm:better-auth/dist/context/helpers.mjs#negate-condition:3503:3525"]
+    },
+    {
       "id": "trusted-origin-environment",
       "claim": "Startup and HTTP callback validation include nonempty comma-separated environment origins. They preserve whitespace and combine environment entries with configured origins.",
       "upstream": [

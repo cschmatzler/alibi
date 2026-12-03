@@ -29,6 +29,11 @@ pub struct DynamicBaseUrl {
 /// base-origin policy. Errors abort dispatch before authentication side effects.
 #[async_trait]
 pub trait TrustedOriginsResolver: Send + Sync {
+    /// Resolve origins for the initial auth context before any request exists.
+    async fn resolve_initial(&self) -> AuthResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     async fn resolve(&self, request: &AuthRequest) -> AuthResult<Vec<String>>;
 }
 

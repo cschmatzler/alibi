@@ -18,7 +18,8 @@ type Probe = Options & {
   resolvedTrustedProviders?: string[];
   apiKeyConfigurationIds?: (string | null)[];
   reportBaseUrlError?: boolean;
-  request?: { url: string; headers?: Record<string, string> };
+  resolvedTrustedOrigins?: { initial: string[]; request: string[] };
+  request?: { url: string; headers?: Record<string, string>; checkOrigins?: string[] };
 };
 
 function keyName(key: string | undefined) {
@@ -26,7 +27,15 @@ function keyName(key: string | undefined) {
 }
 
 async function observe(
-  { database, secondaryStorage, secretSetup, request, resolvedTrustedProviders, ...options }: Probe,
+  {
+    database,
+    secondaryStorage,
+    secretSetup,
+    request,
+    resolvedTrustedOrigins,
+    resolvedTrustedProviders,
+    ...options
+  }: Probe,
   fixtureSecret: string,
 ) {
   const secret =
@@ -47,6 +56,12 @@ async function observe(
       }),
       baseURL: "http://localhost:3000",
       ...options,
+      ...(resolvedTrustedOrigins && {
+        trustedOrigins: async (request?: Request) => [
+          ...(Array.isArray(options.trustedOrigins) ? options.trustedOrigins : []),
+          ...(request ? resolvedTrustedOrigins.request : resolvedTrustedOrigins.initial),
+        ],
+      }),
       ...(resolvedTrustedProviders && {
         account: {
           ...options.account,
@@ -95,6 +110,11 @@ async function observe(
                     cookieName: ctx.context.authCookies.sessionToken.name,
                     transportTrusted: ctx.context.isTrustedOrigin(transportOrigin),
                     configuredTrusted: ctx.context.isTrustedOrigin("https://app.example.test"),
+                    ...(request.checkOrigins?.length && {
+                      originVerdicts: request.checkOrigins.map((value) =>
+                        ctx.context.isTrustedOrigin(value),
+                      ),
+                    }),
                   });
                 },
               ),

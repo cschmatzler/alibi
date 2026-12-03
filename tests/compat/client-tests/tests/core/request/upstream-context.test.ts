@@ -82,11 +82,16 @@ const groups = [
   },
 ] as const;
 
-async function initialize(ctx: ScenarioContext, probes: readonly unknown[]) {
+async function initialize(
+  ctx: ScenarioContext,
+  probes: readonly unknown[],
+  expectedJson?: Parameters<ScenarioContext["rawRequest"]>[0]["expectedJson"],
+) {
   const result = await ctx.rawRequest({
     method: "POST",
     path: "/api/auth/__test/context-defaults",
     json: probes,
+    expectedJson,
   });
   expect(result.status).toBe(200);
   expect(result.body).toBeInstanceOf(Array);
@@ -141,13 +146,36 @@ compatScenario(
         }
       }
     }
-    const results = await initialize(ctx, probes);
-    for (const [index, probe] of probes.entries()) {
-      expect(results[index]).toMatchObject({
-        appName: probe.appName || "Better Auth",
-        sessionConfig: { expiresIn: probe.session.expiresIn || 604_800 },
-      });
-    }
+    const expected = probes.map(({ database, secondaryStorage, appName, session }) => {
+      const stateful = database || secondaryStorage;
+      const expiresIn = session.expiresIn || 604_800;
+      const maxAge = (session.cookieCache.maxAge ?? (stateful ? 300 : expiresIn)) || 300;
+      const refresh = session.cookieCache.refreshCache ?? !stateful;
+      const cookieRefreshCache =
+        stateful || refresh === false
+          ? false
+          : {
+              enabled: true,
+              updateAge: typeof refresh === "object" ? refresh.updateAge : Math.floor(maxAge * 0.2),
+            };
+      return {
+        appName: appName || "Better Auth",
+        baseURL: "http://localhost:3000/api/auth",
+        trustedOrigins: ["http://localhost:3000"],
+        trustedProviders: [],
+        cookieSecure: false,
+        cookieName: "better-auth.session_token",
+        sessionConfig: { expiresIn, freshAge: 86400, updateAge: 86400, cookieRefreshCache },
+        skipOriginCheck: false,
+        skipCSRFCheck: false,
+        oauthConfig: {
+          storeStateStrategy: stateful ? "database" : "cookie",
+          skipStateCookieCheck: false,
+        },
+        options: { baseURL: "http://localhost:3000", account: { storeAccountCookie: !database } },
+      };
+    });
+    await initialize(ctx, probes, expected);
   },
   [],
   60_000,
@@ -288,15 +316,45 @@ compatScenario(
         const url = new URL(value);
         return { error: null, baseOrigin: url.origin, cookieSecure: url.protocol === "https:" };
       }
-      expect(value).toEqual({ error: expect.any(String) });
-      return value;
+      if (value && typeof value === "object" && "error" in value) return value;
+      throw new Error("Missing static base URL validation result");
     });
-    const results = await initialize(
+    await initialize(
       ctx,
       inputs.map((baseURL) => ({ baseURL, reportBaseUrlError: true })),
+      expected,
     );
-    expect(results).toEqual(expected);
   },
   [],
   60_000,
+);
+
+compatScenario(
+  "request-specific trusted origins replace the startup callback result",
+  async (ctx) => {
+    const shared = "https://shared.example.test";
+    const initial = "https://startup.example.test";
+    const expectedForRequest = "https://request.example.test";
+    const disallowed = "https://elsewhere.example.test";
+    const results = await initialize(ctx, [
+      {
+        baseURL: "http://localhost:3000",
+        trustedOrigins: [shared],
+        resolvedTrustedOrigins: {
+          initial: ["", initial],
+          request: [expectedForRequest, ""],
+        },
+        request: {
+          url: "http://localhost:3000/api/auth/observed-origin",
+          checkOrigins: [shared, initial, expectedForRequest, disallowed],
+        },
+      },
+    ]);
+    expect(results).toMatchObject([
+      {
+        trustedOrigins: ["http://localhost:3000", shared, initial],
+        resolvedRequest: { originVerdicts: [true, false, true, false] },
+      },
+    ]);
+  },
 );
