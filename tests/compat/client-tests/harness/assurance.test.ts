@@ -224,6 +224,32 @@ test("only unchanged emitted option declarations in the matching module share an
   ]);
 });
 
+test("optional chains contribute one decision per optional operator", () => {
+  const text = `
+    const read = (input) => input?.owner.read();
+    const nested = (input) => input?.owner?.read?.();
+    const call = (input) => input?.().result;
+  `;
+  const source: Source = {
+    id: "npm:probe/dist/index.mjs",
+    package: "probe",
+    path: "dist/index.mjs",
+    origin: "published",
+    sha256: digest(text),
+  };
+  const { surfaces } = runtimeEvidence(source, text);
+  const decisions = surfaces
+    .filter(({ kind }) => kind === "unmeasured-control-flow")
+    .map(({ start, end }) => text.slice(start, end));
+  expect(decisions.sort()).toEqual([
+    "input?.()",
+    "input?.owner",
+    "input?.owner",
+    "input?.owner?.read",
+    "input?.owner?.read?.()",
+  ]);
+});
+
 test("control-flow probes preserve short circuits, receivers, loop bodies and catch behavior", () => {
   const text = `
     let evaluated = 0;

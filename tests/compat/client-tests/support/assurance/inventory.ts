@@ -717,10 +717,14 @@ export function runtimeEvidence(source: Source, text: string) {
   }
 
   function visit(value: Node, inCallee = false) {
+    // Babel uses the optional node types for the whole chain. Only a node
+    // with an explicit optional operator makes a separate nullish check.
+    const optionalCheck =
+      (value.type === "OptionalMemberExpression" || value.type === "OptionalCallExpression") &&
+      value.optional === true;
     if (
+      optionalCheck ||
       [
-        "OptionalMemberExpression",
-        "OptionalCallExpression",
         "ForStatement",
         "ForOfStatement",
         "ForInStatement",

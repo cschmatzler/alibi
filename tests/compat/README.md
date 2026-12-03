@@ -307,7 +307,8 @@ Each command owns a fresh directory under `artifacts/assurance/`, containing:
   bytes must match the committed Nub lockfile's npm integrity. Unloaded modules
   remain in the branch denominator. Parameterized tests are counted as templates,
   not guessed expanded cases. Optional chains, loops and catches not measured by
-  Istanbul are explicit unmeasured obligations.
+  Istanbul are explicit unmeasured obligations. Each explicit `?.` operator
+  contributes one decision to the inventory.
 - `execution.json` identifies the baseline receipts and any mutation campaign.
   Each `suite.json` records the execution fingerprints and SHA-256 digest of
   its `events.jsonl` journal. The runner streams registered and completed
