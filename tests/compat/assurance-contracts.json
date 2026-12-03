@@ -2300,6 +2300,16 @@
       ]
     },
     {
+      "id": "blank-static-base-url-cookie-prefix",
+      "claim": "In production a blank static base URL selects secure cookie names at startup. Request-derived HTTP and HTTPS origins retain those names.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/cookies/index.ts#export:1516:3898:createCookieGetter" },
+        { "id": "npm:better-auth/dist/cookies/index.mjs#export:17526:17544:createCookieGetter" }
+      ],
+      "scenarios": ["blank static base URL follows the original HTTP request and trusted proxy setting"],
+      "mutations": ["npm:better-auth/dist/cookies/index.mjs#negate-condition:1669:1895"]
+    },
+    {
       "id": "blank-static-base-url",
       "claim": "An empty static auth URL is resolved from the environment or the original HTTP request. Explicit URLs take precedence and forwarded authority requires explicit proxy trust.",
       "upstream": [
