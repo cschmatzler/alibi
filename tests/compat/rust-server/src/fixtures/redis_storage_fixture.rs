@@ -1,7 +1,7 @@
 use crate::TestSchema;
 use alibi::{
     Alibi, AuthError, AuthResult,
-    store::{CacheAdapter, RedisAdapter},
+    store::{CacheAdapter, RedisAdapter, redact_storage_result},
 };
 use axum::{Json, Router, extract::Query, routing::get};
 use chrono::Duration;
@@ -22,6 +22,70 @@ pub(crate) fn router() -> Router<Arc<Alibi<TestSchema>>> {
     Router::new()
         .route("/api/auth/__test/redis-storage", get(probe))
         .route("/api/auth/__test/redis-storage/scan", get(scan_probe))
+        .route(
+            "/api/auth/__test/redis-storage/diagnostics",
+            get(diagnostics_probe),
+        )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum DiagnosticOperation {
+    Get,
+    GetAndDelete,
+    Increment,
+    Set,
+    Delete,
+}
+
+#[derive(Deserialize)]
+struct DiagnosticCase {
+    name: String,
+    operation: DiagnosticOperation,
+    key: String,
+    value: Option<String>,
+    diagnostic: String,
+}
+
+async fn diagnostics_probe() -> AuthResult<Json<Value>> {
+    let cases: Vec<DiagnosticCase> = serde_json::from_str(include_str!(
+        "../../../fixtures/secondary-storage-diagnostics.json"
+    ))?;
+    let mut observations = serde_json::Map::new();
+    for case in cases {
+        let operation = match case.operation {
+            DiagnosticOperation::Get => "get",
+            DiagnosticOperation::GetAndDelete => "get_and_delete",
+            DiagnosticOperation::Increment => "increment",
+            DiagnosticOperation::Set => "set",
+            DiagnosticOperation::Delete => "delete",
+        };
+        let mut arguments = vec![case.key.as_str()];
+        if let Some(value) = case.value.as_deref() {
+            arguments.push(value);
+        }
+        let error = redact_storage_result::<()>(
+            Err(AuthError::internal(case.diagnostic)),
+            operation,
+            &arguments,
+        );
+        let error = match error {
+            Err(AuthError::CallbackFailure(cause)) => *cause,
+            Err(error) => error,
+            Ok(()) => {
+                return Err(AuthError::internal(
+                    "Secondary storage fixture unexpectedly succeeded",
+                ));
+            }
+        };
+        let AuthError::Internal(diagnostic) = error else {
+            return Err(AuthError::internal(
+                "Unexpected secondary storage fixture error",
+            ));
+        };
+        _ = observations.insert(case.name, Value::String(diagnostic));
+    }
+    Ok(Json(Value::Object(observations)))
 }
 
 #[derive(Deserialize)]

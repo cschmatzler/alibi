@@ -1,5 +1,38 @@
+import { redactSecondaryStorageErrors } from "@better-auth/core/db/internal";
 import { redisStorage } from "@better-auth/redis-storage";
 import { Redis } from "ioredis";
+
+import diagnostics from "../../fixtures/secondary-storage-diagnostics.json" with { type: "json" };
+
+export async function secondaryStorageDiagnosticsFixture() {
+  const observations: Record<string, string> = {};
+  for (const { name, operation, key, value, diagnostic } of diagnostics) {
+    const reject = async (..._args: unknown[]) => {
+      throw new Error(diagnostic);
+    };
+    const storage = redactSecondaryStorageErrors({
+      get: reject,
+      getAndDelete: reject,
+      increment: reject,
+      set: reject,
+      delete: reject,
+    });
+    const calls: Record<string, () => Promise<never>> = {
+      get: () => storage.get(key),
+      getAndDelete: () => storage.getAndDelete(key),
+      increment: () => storage.increment(key, 60),
+      set: () => storage.set(key, value, 60),
+      delete: () => storage.delete(key),
+    };
+    const call = calls[operation];
+    if (!call) throw new Error(`Unknown secondary storage fixture operation: ${operation}`);
+    const error: unknown = await call().catch((error: unknown) => error);
+    if (!(error instanceof Error))
+      throw new Error("Secondary storage fixture did not reject with an Error");
+    observations[name] = error.message;
+  }
+  return Response.json(observations);
+}
 
 function counter(info: string, label: string) {
   const field = info.split("\r\n").find((line) => line.startsWith(label));

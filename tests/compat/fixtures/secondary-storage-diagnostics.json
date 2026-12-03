@@ -1,0 +1,74 @@
+[
+  {
+    "name": "plain key",
+    "operation": "get",
+    "key": "fixture-session-credential",
+    "value": null,
+    "diagnostic": "READONLY could not read cache:fixture-session-credential",
+    "expected": "READONLY could not read cache:[redacted]"
+  },
+  {
+    "name": "encoded key",
+    "operation": "getAndDelete",
+    "key": "verification:fixture@example.test",
+    "value": null,
+    "diagnostic": "GET /verify/verification%3Afixture%40example.test failed",
+    "expected": "GET /verify/[redacted] failed"
+  },
+  {
+    "name": "complete key",
+    "operation": "increment",
+    "key": "rate-counter-fixture",
+    "value": null,
+    "diagnostic": "rate-counter-fixture",
+    "expected": "[redacted]"
+  },
+  {
+    "name": "overlapping key and value",
+    "operation": "set",
+    "key": "fixture-session-key",
+    "value": "{\"token\":\"fixture-session-key\",\"revision\":1}",
+    "diagnostic": "SET input was [\"set\",\"fixture-session-key\",\"{\\\"token\\\":\\\"fixture-session-key\\\",\\\"revision\\\":1}\"]",
+    "expected": "SET input was [\"set\",\"[redacted]\",\"[redacted]\"]"
+  },
+  {
+    "name": "quoted short value",
+    "operation": "set",
+    "key": "otp:fixture@example.test",
+    "value": "123456",
+    "diagnostic": "ERR limit, command was: [\"set\",\"otp:fixture@example.test\",\"123456\"]",
+    "expected": "ERR limit, command was: [\"set\",\"[redacted]\",[redacted]]"
+  },
+  {
+    "name": "unrelated short substrings",
+    "operation": "set",
+    "key": "k",
+    "value": "1",
+    "diagnostic": "connect ECONNREFUSED 127.0.0.1:6379",
+    "expected": "connect ECONNREFUSED 127.0.0.1:6379"
+  },
+  {
+    "name": "complete encoded short key",
+    "operation": "get",
+    "key": "a b/c",
+    "value": null,
+    "diagnostic": "a%20b%2Fc",
+    "expected": "[redacted]"
+  },
+  {
+    "name": "escaped key",
+    "operation": "delete",
+    "key": "fixture-key\n\"quoted\"",
+    "value": null,
+    "diagnostic": "Could not delete fixture-key\\n\\\"quoted\\\"",
+    "expected": "Could not delete [redacted]"
+  },
+  {
+    "name": "Unicode key",
+    "operation": "delete",
+    "key": "キャッシュセッション",
+    "value": null,
+    "diagnostic": "Redis key キャッシュセッション was not deleted",
+    "expected": "Redis key [redacted] was not deleted"
+  }
+]

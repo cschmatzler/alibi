@@ -136,7 +136,11 @@ import { providerBatchFixture } from "./fixtures/provider-batch-fixture";
 import { railwayProviderFixture } from "./fixtures/railway-provider-fixture";
 import { createRateLimitFixture } from "./fixtures/rate-limit-fixture";
 import { redditProviderFixture } from "./fixtures/reddit-provider-fixture";
-import { redisScanFixture, redisStorageFixture } from "./fixtures/redis-storage-fixture.ts";
+import {
+  redisScanFixture,
+  redisStorageFixture,
+  secondaryStorageDiagnosticsFixture,
+} from "./fixtures/redis-storage-fixture.ts";
 import {
   releaseClassificationFixture,
   releaseConventionalHeaderFixture,
@@ -3539,6 +3543,12 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/redis-storage" && request.method === "GET") {
         return redisStorageFixture(url);
+      }
+      if (
+        url.pathname === "/api/auth/__test/redis-storage/diagnostics" &&
+        request.method === "GET"
+      ) {
+        return await secondaryStorageDiagnosticsFixture();
       }
       if (url.pathname === "/api/auth/__test/redis-storage/scan" && request.method === "GET") {
         return redisScanFixture(url, request.headers);

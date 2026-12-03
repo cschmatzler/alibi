@@ -3,6 +3,7 @@ mod memory;
 mod redis_adapter;
 
 use crate::error::{AuthError, AuthResult};
+use crate::utils::javascript::encode_uri_component;
 use async_trait::async_trait;
 use chrono::Duration;
 pub use memory::MemoryCacheAdapter;
@@ -70,17 +71,51 @@ pub fn redact_storage_result<T>(
 ) -> AuthResult<T> {
     result.map_err(|error| {
         tracing::error!(operation, "Secondary storage operation failed");
-        if let AuthError::Internal(message) = &error
-            && !arguments
+        let mut diagnostic = None;
+        if let AuthError::Internal(message) = &error {
+            let redacted = redact_storage_message(message, arguments);
+            if !arguments
                 .iter()
-                .any(|arg| storage_argument_in(message, arg))
-        {
-            return error;
+                .any(|arg| storage_argument_in(&redacted, arg))
+            {
+                if redacted == *message {
+                    return error;
+                }
+                diagnostic = Some(redacted);
+            }
         }
         AuthError::CallbackFailure(Box::new(AuthError::internal(
-            "Secondary storage operation failed",
+            diagnostic.unwrap_or_else(|| "Secondary storage operation failed".to_owned()),
         )))
     })
+}
+
+fn redact_storage_message(message: &str, arguments: &[&str]) -> String {
+    const REDACTED: &str = "[redacted]";
+    let mut patterns = Vec::new();
+    for &argument in arguments.iter().filter(|argument| !argument.is_empty()) {
+        let encoded = encode_uri_component(argument);
+        for form in [argument, encoded.as_str()] {
+            if message == form {
+                return REDACTED.to_owned();
+            }
+            // JSON string escaping is infallible for valid Rust strings.
+            let quoted = serde_json::Value::String(form.to_owned()).to_string();
+            if form.encode_utf16().count() < 8 {
+                patterns.push(quoted);
+            } else {
+                patterns.push(form.to_owned());
+                patterns.push(quoted[1..quoted.len() - 1].to_owned());
+            }
+        }
+    }
+    // Replace a complete stored value before replacing a key inside that value.
+    patterns.sort_by_cached_key(|pattern| std::cmp::Reverse(pattern.encode_utf16().count()));
+    let mut message = message.to_owned();
+    for pattern in patterns {
+        message = message.replace(&pattern, REDACTED);
+    }
+    message
 }
 
 fn storage_argument_in(message: &str, argument: &str) -> bool {
@@ -145,6 +180,27 @@ mod tests {
     use std::sync::Arc;
     use tokio::sync::Barrier;
     use tokio::task::JoinSet;
+
+    #[test]
+    fn redact_storage_result_falls_back_when_the_diagnostic_cannot_be_safely_rewritten() {
+        let errors = [
+            AuthError::internal("GET /cache/verification%3afixture%40example.test failed"),
+            AuthError::bad_request("Store failed for verification:fixture@example.test"),
+        ];
+        for error in errors {
+            let result = redact_storage_result::<()>(
+                Err(error),
+                "get",
+                &["verification:fixture@example.test"],
+            );
+            assert!(matches!(
+                result,
+                Err(AuthError::CallbackFailure(cause))
+                    if matches!(*cause, AuthError::Internal(ref message)
+                        if message == "Secondary storage operation failed")
+            ));
+        }
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[expect(
