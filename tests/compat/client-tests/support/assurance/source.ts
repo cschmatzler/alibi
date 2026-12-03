@@ -16,6 +16,16 @@ import {
   upstreamPin,
 } from "./common";
 
+async function cacheArchive(path: string, bytes: Uint8Array) {
+  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, bytes);
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
 async function extractPublished(name: string, integrity: string) {
   await mkdir(CACHE_ROOT, { recursive: true });
   const cache = join(CACHE_ROOT, `${digest(integrity)}.tgz`);
@@ -41,9 +51,7 @@ async function extractPublished(name: string, integrity: string) {
     throw new Error(`Published oracle integrity mismatch: ${name}`);
   }
   if (!cached) {
-    const temporary = `${cache}.${crypto.randomUUID()}.tmp`;
-    await writeFile(temporary, bytes);
-    await rename(temporary, cache);
+    await cacheArchive(cache, bytes);
   }
   const root = await mkdtemp(join(CACHE_ROOT, "published-"));
   try {
@@ -167,7 +175,7 @@ async function verifiedUpstreamArchive(): Promise<string> {
       throw new Error("Upstream archive checksum mismatch");
     }
 
-    await writeFile(archive, bytes);
+    await cacheArchive(archive, bytes);
   }
 
   if (digest(bytes) !== upstreamPin.archiveSha256) {
