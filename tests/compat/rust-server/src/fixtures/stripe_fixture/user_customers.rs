@@ -16,7 +16,17 @@ use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 
 const CUSTOMER: &str = "stripeCustomerId";
-const CASES: [&str; 4] = ["fresh", "existing", "blocked", "refused"];
+const CASES: [&str; 9] = [
+    "fresh",
+    "existing",
+    "blocked",
+    "refused",
+    "unverified",
+    "foreign",
+    "malformed",
+    "null",
+    "parameter-error",
+];
 
 fn email(name: &str) -> String {
     format!("{name}@stripe-fixture.test")
@@ -45,7 +55,10 @@ impl AuthPlugin<StatelessSchema> for StripeUsers {
 
     async fn on_init(&self, init: &mut alibi::AuthInitContext<StatelessSchema>) -> AuthResult<()> {
         init.register_user_create_transform(|mut user| {
-            if user.email == Some(email("existing")) {
+            if ["existing", "foreign", "malformed"]
+                .iter()
+                .any(|name| user.email.as_deref() == Some(email(name).as_str()))
+            {
                 user.email_verified = Some(true);
             }
             Ok(user)
@@ -134,12 +147,36 @@ impl StripeApi for StripeUsers {
                     .find(|name| query.contains(&email(name)))
                     .ok_or_else(remote_error)?;
                 self.log("search", name);
-                let customers = if name == "existing" {
-                    vec![json!({"id":"cus_existing", "email":email(name)})]
-                } else {
-                    Vec::new()
-                };
-                Ok(json!({"data":customers}))
+                Ok(match name {
+                    "existing" => json!({"data":[{"id":"cus_existing", "email":email(name)}]}),
+                    "unverified" => json!({"data":[{"id":"cus_previous", "email":email(name)}]}),
+                    "foreign" => {
+                        json!({"data":[{"id":"cus_other_owner", "email":email(name), "metadata":{"userId":"another-user"}}]})
+                    }
+                    "malformed" => json!({}),
+                    "null" => json!({"data":[null]}),
+                    _ => json!({"data":[]}),
+                })
+            }
+            (HttpMethod::Get, ["customers"]) => {
+                if param("email") != Some(email("malformed").as_str())
+                    || param("limit") != Some("100")
+                {
+                    return Err(remote_error());
+                }
+                let cursor = param("starting_after");
+                self.log("list:malformed", cursor.unwrap_or("first"));
+                match cursor {
+                    None => Ok(json!({
+                        "data":[{"id":"cus_organization","metadata":{"customerType":"organization"}}],
+                        "has_more":true,
+                    })),
+                    Some("cus_organization") => Ok(json!({
+                        "data":[{"id":"cus_malformed","email":email("malformed")}],
+                        "has_more":false,
+                    })),
+                    _ => Err(remote_error()),
+                }
             }
             (HttpMethod::Post, ["customers"]) => {
                 let name = param("name").ok_or_else(remote_error)?;
@@ -172,6 +209,9 @@ impl StripeUserCustomerHooks for StripeUsers {
         _: &EndpointCall,
     ) -> AuthResult<Map<String, Value>> {
         self.log("parameters", user.name.as_deref().unwrap_or_default());
+        if user.name.as_deref() == Some("parameter-error") {
+            return Err(AuthError::internal("Fixture rejects creation parameters"));
+        }
         Ok(Map::from_iter([
             ("name".into(), json!("ignored")),
             ("email".into(), json!("ignored")),

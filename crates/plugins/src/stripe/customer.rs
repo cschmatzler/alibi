@@ -271,10 +271,12 @@ async fn customers(
             &[("query", query), ("limit", "1")],
         )
         .await
+        && !response["data"].is_null()
     {
         return Ok(response["data"]
             .as_array()
             .and_then(|rows| rows.first())
+            .filter(|customer| !customer.is_null())
             .cloned());
     }
 

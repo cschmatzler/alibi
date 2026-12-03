@@ -3,7 +3,17 @@ import { stripe } from "@better-auth/stripe";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import type Stripe from "stripe";
 
-const cases = ["fresh", "existing", "blocked", "refused"] as const;
+const cases = [
+  "fresh",
+  "existing",
+  "blocked",
+  "refused",
+  "unverified",
+  "foreign",
+  "malformed",
+  "null",
+  "parameter-error",
+] as const;
 const email = (name: string) => `${name}@stripe-fixture.test`;
 
 export async function stripeUserCustomerFixture(options: BetterAuthOptions, baseURL: string) {
@@ -20,7 +30,32 @@ export async function stripeUserCustomerFixture(options: BetterAuthOptions, base
         const name = cases.find((name) => input.query.includes(email(name)));
         if (!name) throw new Error("Unexpected Stripe customer search");
         calls.push(`search:${name}`);
-        return { data: name === "existing" ? [{ id: "cus_existing", email: email(name) }] : [] };
+        if (name === "malformed") return {};
+        if (name === "null") return { data: [null] };
+        if (name === "foreign") {
+          return {
+            data: [
+              { id: "cus_other_owner", email: email(name), metadata: { userId: "another-user" } },
+            ],
+          };
+        }
+        if (name === "existing" || name === "unverified") {
+          return {
+            data: [
+              { id: name === "existing" ? "cus_existing" : "cus_previous", email: email(name) },
+            ],
+          };
+        }
+        return { data: [] };
+      },
+      async *list(input: Stripe.CustomerListParams) {
+        if (input.email !== email("malformed") || input.limit !== 100) {
+          throw new Error("Unexpected Stripe customer list");
+        }
+        calls.push("list:malformed:first");
+        yield { id: "cus_organization", metadata: { customerType: "organization" } };
+        calls.push("list:malformed:cus_organization");
+        yield { id: "cus_malformed", email: email("malformed") };
       },
       async create(input: Stripe.CustomerCreateParams) {
         const name = input.name;
@@ -55,7 +90,9 @@ export async function stripeUserCustomerFixture(options: BetterAuthOptions, base
       user: {
         create: {
           before: async (user) => {
-            if (user.email === email("existing")) return { data: { emailVerified: true } };
+            if (["existing", "foreign", "malformed"].some((name) => user.email === email(name))) {
+              return { data: { emailVerified: true } };
+            }
           },
         },
         update: {
@@ -78,6 +115,8 @@ export async function stripeUserCustomerFixture(options: BetterAuthOptions, base
         createCustomerOnSignUp: true,
         getCustomerCreateParams: async (user) => {
           calls.push(`parameters:${user.name}`);
+          if (user.name === "parameter-error")
+            throw new Error("Fixture rejects creation parameters");
           return {
             name: "ignored",
             email: "ignored",

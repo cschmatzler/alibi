@@ -145,7 +145,7 @@
     },
     {
       "id": "stripe-user-customer-signup",
-      "claim": "Signup protects customer metadata, reuses an eligible customer, and runs before and after user update hooks before the ready callback. A rejected update skips linking and notification, and a rejected ready callback leaves the link durable.",
+      "claim": "Signup protects customer metadata, reuses a customer only for a verified email with matching ownership, and checks later list pages when search returns no data field. It runs user update hooks before the ready callback. A rejected update prevents linking and notification, and a rejected ready callback leaves the link durable.",
       "upstream": [
         { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "StripeOptions.createCustomerOnSignUp" },
         { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "StripeOptions.getCustomerCreateParams" },
@@ -154,6 +154,7 @@
       "scenarios": ["Stripe signup runs user update hooks before notifying the customer callback"],
       "mutations": [
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:74333:74397",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:74920:74994",
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:75181:75236",
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:75747:75778"
       ]
