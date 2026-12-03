@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -314,7 +314,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
           cwd,
           timeout: 10_000,
           env: {
-            PATH: process.env.PATH,
+            // The reference runner uses process.execPath directly.
+            PATH: [dirname(process.execPath), process.env.PATH].join(delimiter),
             NO_COLOR: "1",
             BETTER_AUTH_TELEMETRY: "false",
             ...environment,
