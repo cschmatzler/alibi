@@ -3427,22 +3427,44 @@ const server = await serveFixture({
         }));
       }
       if (url.pathname === "/api/auth/__test/cookie-utilities" && request.method === "POST") {
-        const { getChunkedCookie, getSessionCookie, parseCookies, setRequestCookie, stripSecureCookiePrefix } =
-          await import("better-auth/cookies");
+        const {
+          applySetCookies,
+          getChunkedCookie,
+          getSessionCookie,
+          parseCookies,
+          parseSetCookieHeader,
+          setRequestCookie,
+          stripSecureCookiePrefix,
+          toCookieOptions,
+        } = await import("better-auth/cookies");
         const { parseCookies: parseEndpointCookies } = await import("better-call");
         type Probe =
           | { operation: "parse"; header: string }
           | { operation: "chunked"; header: string | null; name: string }
           | { operation: "set"; header: string | null; name: string; value: string }
           | { operation: "stripPrefix"; name: string }
-          | { operation: "session"; header: string | null; prefix?: string; name?: string };
+          | { operation: "session"; header: string | null; prefix?: string; name?: string }
+          | { operation: "setCookieDetails"; header: string }
+          | { operation: "mergeSetCookies"; header: string | null; values: string[] };
         const probes = (await request.json()) as Probe[];
         return Response.json(probes.map((probe) => {
           if (probe.operation === "parse") return [...parseCookies(probe.header)];
           if (probe.operation === "stripPrefix") return stripSecureCookiePrefix(probe.name);
+          if (probe.operation === "setCookieDetails") {
+            const normalize = (attributes: object) => Object.fromEntries(
+              Object.entries(attributes).map(([name, value]) => [name, value instanceof Date ? value.valueOf() : value]),
+            );
+            return [...parseSetCookieHeader(probe.header)].map(([name, attributes]) => [
+              name, normalize(attributes), normalize(toCookieOptions(attributes)),
+            ]);
+          }
           const headers = new Headers(probe.header === null ? {} : { cookie: probe.header });
           if (probe.operation === "session") {
             return getSessionCookie(headers, { cookiePrefix: probe.prefix, cookieName: probe.name });
+          }
+          if (probe.operation === "mergeSetCookies") {
+            applySetCookies(headers, probe.values);
+            return headers.get("cookie");
           }
           if (probe.operation === "set") {
             setRequestCookie(headers, probe.name, probe.value);

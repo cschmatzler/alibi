@@ -3,7 +3,8 @@ use alibi::plugins::access::{self, ActionRequest, AuthorizeResponse, Connector};
 use alibi::session::cookie_cache::runtime::chunked_cookie_value;
 use alibi::utils::{
     cookie_utils::{
-        get_session_cookie, parse_cookie_header, set_request_cookie, strip_secure_cookie_prefix,
+        SetCookieAttribute, apply_set_cookies, get_session_cookie, parse_cookie_header,
+        parse_set_cookie_header, set_request_cookie, strip_secure_cookie_prefix,
     },
     email::create_placeholder_email,
     fetch_metadata::is_browser_fetch_request,
@@ -24,6 +25,7 @@ use alibi::utils::{
 use axum::{Json, Router, routing::post};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 #[serde(
@@ -218,11 +220,28 @@ enum CookieProbe {
     StripPrefix {
         name: String,
     },
+    SetCookieDetails {
+        header: String,
+    },
+    MergeSetCookies {
+        header: Option<String>,
+        values: Vec<String>,
+    },
     Session {
         header: Option<String>,
         prefix: Option<String>,
         name: Option<String>,
     },
+}
+
+fn set_cookie_attribute(attribute: &SetCookieAttribute) -> Option<Value> {
+    match attribute {
+        SetCookieAttribute::Text(text) => Some(json!(text)),
+        SetCookieAttribute::Flag => Some(json!(true)),
+        SetCookieAttribute::MaxAge(age) => Some(json!(age)),
+        SetCookieAttribute::Expires(milliseconds) => Some(json!(milliseconds)),
+        SetCookieAttribute::Missing => None,
+    }
 }
 
 async fn observe_cookie(Json(probes): Json<Vec<CookieProbe>>) -> Json<Vec<Value>> {
@@ -245,6 +264,34 @@ async fn observe_cookie(Json(probes): Json<Vec<CookieProbe>>) -> Json<Vec<Value>
                     ))
                 }
                 CookieProbe::StripPrefix { name } => json!(strip_secure_cookie_prefix(&name)),
+                CookieProbe::SetCookieDetails { header } => {
+                    let parsed = parse_set_cookie_header(&header)
+                        .into_iter()
+                        .map(|(name, cookie)| {
+                            let options = cookie
+                                .cookie_options()
+                                .filter_map(|(name, attribute)| {
+                                    set_cookie_attribute(attribute).map(|value| (name, value))
+                                })
+                                .collect::<BTreeMap<_, _>>();
+                            let mut attributes = cookie
+                                .attributes
+                                .iter()
+                                .filter_map(|(name, attribute)| {
+                                    set_cookie_attribute(attribute)
+                                        .map(|value| (name.as_str(), value))
+                                })
+                                .collect::<BTreeMap<_, _>>();
+                            _ = attributes.insert("value", json!(cookie.value));
+                            json!([name, attributes, options])
+                        })
+                        .collect::<Vec<_>>();
+                    json!(parsed)
+                }
+                CookieProbe::MergeSetCookies { header, values } => json!(apply_set_cookies(
+                    header.as_deref().unwrap_or_default(),
+                    values.iter().map(String::as_str),
+                )),
                 CookieProbe::Session {
                     header,
                     prefix,

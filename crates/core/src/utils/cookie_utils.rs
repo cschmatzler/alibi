@@ -9,6 +9,12 @@ use sha2::Sha256;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
+mod response;
+pub use response::{
+    ParsedSetCookie, SetCookieAttribute, apply_set_cookies, parse_set_cookie_header,
+    split_set_cookie_header,
+};
+
 /// Prefix reserved for cookies with the Secure attribute.
 pub const SECURE_COOKIE_PREFIX: &str = "__Secure-";
 
@@ -98,9 +104,13 @@ pub fn set_request_cookie(header: &str, name: &str, value: &str) -> String {
     if valid_cookie_name(name) {
         _ = cookies.insert(name.to_owned(), value.to_owned());
     }
+    serialize_request_cookies(&cookies)
+}
+
+fn serialize_request_cookies(cookies: &indexmap::IndexMap<String, String>) -> String {
     cookies
-        .into_iter()
-        .map(|(name, value)| format!("{name}={}", encode_uri_component(&value)))
+        .iter()
+        .map(|(name, value)| format!("{name}={}", encode_uri_component(value)))
         .collect::<Vec<_>>()
         .join("; ")
 }

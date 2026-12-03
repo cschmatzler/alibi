@@ -3,7 +3,9 @@
 use alibi_core::endpoint::{
     BeforeEndpointAction, EndpointCall, EndpointContextPatch, EndpointHook, EndpointResponse,
 };
-use alibi_core::utils::cookie_utils::{set_request_cookie, sign_cookie_value};
+use alibi_core::utils::cookie_utils::{
+    parse_set_cookie_header, set_request_cookie, sign_cookie_value,
+};
 use alibi_core::{
     AuthContext, AuthPlugin, AuthRequest, AuthResponse, AuthResult, AuthRoute, AuthSchema,
     BeforeRequestAction,
@@ -183,13 +185,12 @@ impl<S: AuthSchema> AuthPlugin<S> for BearerPlugin {
 fn issuance_headers(headers: &alibi_core::Headers, cookie_name: &str) -> Option<(String, String)> {
     let token = headers
         .get_all("set-cookie")
-        .filter_map(|header| cookie::Cookie::parse(header.as_str()).ok())
-        .filter(|cookie| cookie.name() == cookie_name)
+        .filter_map(|header| parse_set_cookie_header(header).shift_remove(cookie_name))
         .last();
-    if let Some(cookie) = token.filter(|cookie| {
-        !cookie.value().is_empty() && cookie.max_age().is_none_or(|age| age.whole_seconds() != 0)
-    }) {
-        let token = try_decode(cookie.value());
+    if let Some(cookie) =
+        token.filter(|cookie| !cookie.value.is_empty() && cookie.max_age() != Some(0.0))
+    {
+        let token = cookie.value;
         let mut exposed = Vec::new();
         for name in headers
             .get("access-control-expose-headers")
@@ -273,5 +274,26 @@ impl<S: AuthSchema> EndpointHook<S> for BearerPlugin {
                 response
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::issuance_headers;
+    use alibi_core::Headers;
+
+    #[test]
+    fn issuance_reads_the_last_session_cookie_from_a_joined_response() {
+        let mut headers = Headers::new();
+        headers.append(
+            "set-cookie",
+            "theme=dark; Expires=Wed, 21 Oct 2015 07:28:00 GMT, session=old, session=next%2Fvalue",
+        );
+        assert_eq!(
+            issuance_headers(&headers, "session"),
+            Some(("next/value".to_owned(), "set-auth-token".to_owned()))
+        );
+        headers.append("set-cookie", "theme=light, session=next%2Fvalue; Max-Age=0");
+        assert_eq!(issuance_headers(&headers, "session"), None);
     }
 }

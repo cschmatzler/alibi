@@ -129,6 +129,31 @@
       ]
     },
     {
+      "id": "set-cookie-interpretation-and-merge",
+      "claim": "Joined Set-Cookie lines preserve expiry-date commas, decoded values, standard attributes, and duplicate-name handling. Merging outbound cookies into a request keeps semantic values and RFC cookie-name handling.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/cookies/cookie-utils.ts", "kind": "export", "name": "parseSetCookieHeader" },
+        { "source": "git:packages/better-auth/src/cookies/cookie-utils.ts", "kind": "export", "name": "splitSetCookieHeader" },
+        { "source": "git:packages/better-auth/src/cookies/cookie-utils.ts", "kind": "export", "name": "toCookieOptions" },
+        { "source": "git:packages/better-auth/src/cookies/cookie-utils.ts", "kind": "export", "name": "applySetCookies" }
+      ],
+      "scenarios": [
+        "pinned Set-Cookie interpretation and request merges match both runtimes",
+        "Set-Cookie parsing covers 1024 value and attribute combinations"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:756:776",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:975:1019",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:1704:1709",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:2054:2063",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:2162:2171",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:2352:2361",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:2570:2579",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:2747:2756",
+        "npm:better-auth/dist/cookies/cookie-utils.mjs#negate-condition:6448:6474"
+      ]
+    },
+    {
       "id": "cookie-prefix-and-session-selection",
       "claim": "Raw session cookie selection accepts dot and legacy hyphen separators and honors configured names and prefixes. A present secure cookie takes precedence at each separator. Prefix stripping removes one leading reserved prefix.",
       "upstream": [
