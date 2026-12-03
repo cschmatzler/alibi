@@ -2,6 +2,7 @@ import { expect } from "vitest";
 
 import { pinnedPureTests, replayPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
+import { assertScimItemResponse } from "./item-response";
 
 const imports = {
   "better-auth": ["betterAuth"],
@@ -40,7 +41,7 @@ type Dispatch = {
   query?: Record<string, string>;
 };
 
-function scimBoundary(ctx: ScenarioContext, sourceToken: string) {
+function scimBoundary(ctx: ScenarioContext, sourceToken: string, proofMethod?: "GET" | "PATCH") {
   const { fetch } = ctx.actor("pinned-scim-contract");
   const headers = { authorization: `Bearer ${sourceToken}` };
   let legacyGroupSchema = false;
@@ -102,13 +103,19 @@ function scimBoundary(ctx: ScenarioContext, sourceToken: string) {
           requestHeaders.set("authorization", "Bearer group-reader");
         }
         await configure();
-        return fetch(`/__test/profiles/scim${url.pathname}${url.search}`, {
-          method: request.method,
-          headers: requestHeaders,
-          body: request.body ? await request.arrayBuffer() : undefined,
-          credentials: "omit",
-          redirect: "manual",
-        });
+        const path = `/__test/profiles/scim${url.pathname}${url.search}`;
+        const send = async () =>
+          fetch(path, {
+            method: request.method,
+            headers: requestHeaders,
+            body: request.body ? await request.arrayBuffer() : undefined,
+            credentials: "omit",
+            redirect: "manual",
+          });
+        if (request.method === proofMethod && /\/scim\/v2\/(Users|Groups)\//.test(url.pathname)) {
+          return assertScimItemResponse(ctx.baseURL, path, request.method, requestHeaders, send);
+        }
+        return send();
       },
     };
   }
@@ -116,16 +123,32 @@ function scimBoundary(ctx: ScenarioContext, sourceToken: string) {
   return { headers, createAuth };
 }
 
+const entraItemProofs = new Set([
+  "creates a filtered phone number and keeps the operations bundled with it",
+  "creates a filtered address sub-attribute",
+  "creates filtered roles and entitlements",
+  "creates a filtered email without moving the primary address",
+  "creates a single primary value for a quoted primary filter",
+  "updates a populated filtered phone number in place",
+]);
 for (const test of entra.cases) {
   compatScenario(`pinned ${test.name}`, async (ctx) => {
-    const { createAuth } = scimBoundary(ctx, "entra-token");
+    const proveItem = entraItemProofs.has(test.name.split(" > ").at(-1)!);
+    const { createAuth } = scimBoundary(ctx, "entra-token", proveItem ? "PATCH" : undefined);
     await replayPinnedTests([test], { expect, createEntraFixture: () => ({ auth: createAuth() }) });
   });
 }
 
 for (const test of projection.cases) {
   compatScenario(`pinned ${test.name}`, async (ctx) => {
-    const { headers, createAuth } = scimBoundary(ctx, "test-scim-token");
+    const proveItem = test.name.endsWith(
+      " > returns projected resources when PATCH requests response attributes",
+    );
+    const { headers, createAuth } = scimBoundary(
+      ctx,
+      "test-scim-token",
+      proveItem ? "PATCH" : undefined,
+    );
     await replayPinnedTests([test], {
       expect,
       createFixture: () => ({ auth: createAuth(), headers }),
@@ -135,7 +158,10 @@ for (const test of projection.cases) {
 
 for (const test of http.cases) {
   compatScenario(`pinned ${test.name}`, async (ctx) => {
-    const { createAuth } = scimBoundary(ctx, "active-scim-token");
+    const proveItem = test.name.endsWith(
+      " > accepts the exact classic Entra Group marker only on enabled POST ingress",
+    );
+    const { createAuth } = scimBoundary(ctx, "active-scim-token", proveItem ? "GET" : undefined);
     await replayPinnedTests([test], {
       expect,
       createSCIMAuth(credentials?: unknown, compatibility?: unknown) {
