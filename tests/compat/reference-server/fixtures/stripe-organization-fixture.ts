@@ -7,9 +7,10 @@ import type Stripe from "stripe";
 export async function stripeOrganizationFixture(
   options: BetterAuthOptions,
   baseURL: string,
-  checkoutScenario: boolean,
-  organizationOnly: boolean,
+  scenario: string | null,
 ) {
+  const checkoutScenario = scenario === "customer";
+  const organizationOnly = scenario === "organization-only";
   const data = {
     user: [],
     account: [],
@@ -29,7 +30,8 @@ export async function stripeOrganizationFixture(
     }[],
   };
   const calls: string[] = [];
-  let quantity = 1;
+  const nameSyncLogs: { level: string; message: string }[] = [];
+  let quantity = scenario === "existing-quantity" ? 2 : 1;
   let organizationId: string | undefined;
   let customerParameters: Record<string, unknown> | undefined;
   const stripeClient = {
@@ -60,6 +62,7 @@ export async function stripeOrganizationFixture(
       async retrieve(id: string) {
         if (id !== "cus_org") throw new Error("Unexpected organization customer");
         calls.push("customer:read");
+        if (scenario === "deleted-customer") return { id, deleted: true };
         return { id, name: "Original" };
       },
       async update(id: string, params: Stripe.CustomerUpdateParams) {
@@ -73,6 +76,7 @@ export async function stripeOrganizationFixture(
       async retrieve(id: string) {
         if (id !== "sub_org") throw new Error("Unexpected organization subscription");
         calls.push("subscription:read");
+        if (scenario === "missing-items") return { id, status: "active" };
         return {
           id,
           status: "active",
@@ -137,6 +141,18 @@ export async function stripeOrganizationFixture(
   const auth = betterAuth({
     baseURL,
     secret: options.secret,
+    logger: {
+      level: "info",
+      log(level, message) {
+        if (
+          typeof message === "string" &&
+          (message.startsWith("Stripe customer ") ||
+            message.startsWith("Synced organization name to Stripe:"))
+        ) {
+          nameSyncLogs.push({ level, message });
+        }
+      },
+    },
     database: memoryAdapter(data),
     emailAndPassword: { enabled: true },
     rateLimit: { enabled: false },
@@ -297,6 +313,7 @@ export async function stripeOrganizationFixture(
   const { result: blocked } = await post("organization/delete", { organizationId }, cookie, 400);
   return Response.json({
     name: renamed.name,
+    nameSyncLogs,
     seatsAfterAdd: seatsAfterAdd ?? null,
     seatsAfterRemove: seatsAfterRemove ?? null,
     blocked,

@@ -3716,6 +3716,24 @@
       ]
     },
     {
+      "id": "stripe-organization-customer-and-member-sync",
+      "claim": "Stripe organization renames report the previous and current names after synchronizing and report deleted customers without renaming them. Seat synchronization skips remote and local writes when the count already matches or the remote subscription omits its items.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/index.ts", "kind": "export", "name": "stripe" }
+      ],
+      "scenarios": [
+        "Stripe syncs organization names and seats and blocks deletion with an active subscription",
+        "Stripe records a deleted customer during an organization rename",
+        "Stripe skips a seat update when the quantity already matches",
+        "Stripe skips seat updates when subscription items are missing"
+      ],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:69866:69888",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:70013:70054",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:72426:72460"
+      ]
+    },
+    {
       "id": "stripe-webhook-diagnostics",
       "claim": "Ignored or unmatched subscription events preserve the local list and emit the context-specific Stripe diagnostic. Empty item lists never load the plan source.",
       "upstream": [

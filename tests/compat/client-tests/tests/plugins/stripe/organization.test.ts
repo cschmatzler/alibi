@@ -3,6 +3,11 @@ import { expect } from "vitest";
 import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { compatScenario } from "../../../support/scenario";
 
+const renamedCustomer = {
+  level: "info",
+  message: 'Synced organization name to Stripe: "Original" → "Renamed"',
+};
+
 for (const [title, query] of [
   ["Stripe syncs organization names and seats and blocks deletion with an active subscription", ""],
   [
@@ -14,6 +19,7 @@ for (const [title, query] of [
     return assertExactJsonModel(
       {
         name: "Renamed",
+        nameSyncLogs: [renamedCustomer],
         seatsAfterAdd: 2,
         seatsAfterRemove: 1,
         blocked: {
@@ -50,6 +56,7 @@ compatScenario(
       path: "/api/auth/__test/stripe-organization?scenario=organization-only",
       expectedJson: {
         name: "Renamed",
+        nameSyncLogs: [renamedCustomer],
         seatsAfterAdd: null,
         seatsAfterRemove: null,
         blocked: {
@@ -133,3 +140,68 @@ compatScenario(
     );
   },
 );
+
+for (const [title, scenario, seatUpdates] of [
+  [
+    "Stripe skips a seat update when the quantity already matches",
+    "existing-quantity",
+    ["subscription:seats:1"],
+  ],
+  ["Stripe skips seat updates when subscription items are missing", "missing-items", []],
+] as const) {
+  compatScenario(title, async (ctx) => {
+    const response = await ctx.rawRequest({
+      path: `/api/auth/__test/stripe-organization?scenario=${scenario}`,
+      expectedJson: {
+        name: "Renamed",
+        nameSyncLogs: [renamedCustomer],
+        seatsAfterAdd: 1,
+        seatsAfterRemove: 1,
+        blocked: {
+          code: "ORGANIZATION_HAS_ACTIVE_SUBSCRIPTION",
+          message: "Cannot delete organization with active subscription",
+        },
+        organizationStillExists: true,
+        calls: [
+          "customer:read",
+          "customer:rename",
+          "subscription:read",
+          "subscription:read",
+          ...seatUpdates,
+          "subscription:list:first",
+          "subscription:list:next",
+        ],
+      },
+    });
+    expect(response.status).toBe(200);
+    return response.body;
+  });
+}
+
+compatScenario("Stripe records a deleted customer during an organization rename", async (ctx) => {
+  const response = await ctx.rawRequest({
+    path: "/api/auth/__test/stripe-organization?scenario=deleted-customer",
+    expectedJson: {
+      name: "Renamed",
+      nameSyncLogs: [{ level: "warn", message: "Stripe customer cus_org was deleted" }],
+      seatsAfterAdd: 2,
+      seatsAfterRemove: 1,
+      blocked: {
+        code: "ORGANIZATION_HAS_ACTIVE_SUBSCRIPTION",
+        message: "Cannot delete organization with active subscription",
+      },
+      organizationStillExists: true,
+      calls: [
+        "customer:read",
+        "subscription:read",
+        "subscription:seats:2",
+        "subscription:read",
+        "subscription:seats:1",
+        "subscription:list:first",
+        "subscription:list:next",
+      ],
+    },
+  });
+  expect(response.status).toBe(200);
+  return response.body;
+});

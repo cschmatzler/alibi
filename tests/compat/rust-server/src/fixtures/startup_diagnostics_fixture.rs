@@ -249,6 +249,8 @@ impl<S: tracing::Subscriber> Layer<S> for DiagnosticLog {
                 .starts_with("Failed to resolve plans for seat pricing validation:")
             || message.0.starts_with("Stripe webhook ")
             || message.0.starts_with("Stripe webhook:")
+            || message.0.starts_with("Stripe customer ")
+            || message.0.starts_with("Synced organization name to Stripe:")
         {
             self.0.lock().unwrap().push(json!({
                 "level": event.metadata().level().as_str().to_ascii_lowercase(),

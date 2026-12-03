@@ -587,12 +587,7 @@ export function stripeFixture(options: BetterAuthOptions) {
     }
     if (pathname === "/api/auth/__test/stripe-organization" && request.method === "GET") {
       const url = new URL(request.url);
-      return stripeOrganizationFixture(
-        options,
-        url.origin,
-        url.searchParams.get("scenario") === "customer",
-        url.searchParams.get("scenario") === "organization-only",
-      );
+      return stripeOrganizationFixture(options, url.origin, url.searchParams.get("scenario"));
     }
     if (pathname.startsWith(`${path}/`)) return active.handler(request);
     if (pathname.startsWith(`${noSecretPath}/`)) return noSecret.handler(request);

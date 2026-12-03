@@ -55,20 +55,39 @@ function withDates(attributes: Fields) {
 compatScenario(
   "pinned Set-Cookie interpretation and request merges match both runtimes",
   async (ctx) => {
-    const probes = new Map<string, Probe>();
-    const record = (probe: Probe) => probes.set(JSON.stringify(probe), probe);
+    const probes = new Map<string, { probe: Probe; result: Details | string | null }>();
+    function record(probe: Probe, result: Details | string | null) {
+      probes.set(JSON.stringify(probe), { probe, result });
+    }
+    function serializedFields(fields: object): Fields {
+      const entries = Object.entries(fields).map(([name, value]) => {
+        if (!(value instanceof Date)) return [name, value] as const;
+        const timestamp = value.getTime();
+        return [name, Number.isNaN(timestamp) ? null : timestamp] as const;
+      });
+      return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+    }
     for (const test of pinnedTests) {
       await test.run(
         {
           expect,
           toCookieOptions,
           parseSetCookieHeader(header: string) {
-            record(detailProbe(header));
-            return parseSetCookieHeader(header);
+            const parsed = parseSetCookieHeader(header);
+            record(
+              detailProbe(header),
+              [...parsed].map(([name, attrs]) => [
+                name,
+                serializedFields(attrs),
+                serializedFields(toCookieOptions(attrs)),
+              ]),
+            );
+            return parsed;
           },
           applySetCookies(headers: Headers, values: string[]) {
-            record(mergeProbe(headers, values));
+            const probe = mergeProbe(headers, values);
             applySetCookies(headers, values);
+            record(probe, headers.get("cookie"));
           },
         },
         { record: false },
@@ -77,7 +96,8 @@ compatScenario(
     const response = await ctx.rawRequest({
       path: "/api/auth/__test/cookie-utilities",
       method: "POST",
-      json: [...probes.values()],
+      json: [...probes.values()].map(({ probe }) => probe),
+      expectedJson: [...probes.values()].map(({ result }) => result),
     });
     const result = response.body as (Details | string)[];
     expect(response.status).toBe(200);

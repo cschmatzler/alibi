@@ -42,11 +42,11 @@ type Probe =
   | { operation: "chunked"; header: string | null; name: string }
   | { operation: "set"; header: string | null; name: string; value: string };
 type Result = [string, string][] | string | null;
-const probes = new Map<string, Probe>();
+const probes = new Map<string, { probe: Probe; result: Result }>();
 
 const name = "better-auth.session_data";
 const chunked = (header: string): Probe => ({ operation: "chunked", header, name });
-const extraCases = [
+const extraCases: { probe: Probe; result: Result }[] = [
   {
     probe: { operation: "set", header: "existing=a", name: "bad name", value: "b" } as const,
     result: "existing=a",
@@ -85,30 +85,33 @@ function setProbe(headers: Headers, name: string, value: string): Probe {
 }
 
 beforeAll(async () => {
-  function record(probe: Probe) {
-    probes.set(JSON.stringify(probe), probe);
+  function record(probe: Probe, result: Result) {
+    probes.set(JSON.stringify(probe), { probe, result });
   }
   for (const test of cases) {
     await test.run(
       {
         expect,
         parseCookies(header: string) {
-          record({ operation: "parse", header });
-          return parseCookies(header);
+          const result = parseCookies(header);
+          record({ operation: "parse", header }, [...result]);
+          return result;
         },
         getChunkedCookie(context: ChunkContext, cookieName: string) {
-          record(chunkProbe(context, cookieName));
-          return getChunkedCookie(context, cookieName);
+          const result = getChunkedCookie(context, cookieName);
+          record(chunkProbe(context, cookieName), result);
+          return result;
         },
         setRequestCookie(headers: Headers, name: string, value: string) {
-          record(setProbe(headers, name, value));
+          const probe = setProbe(headers, name, value);
           setRequestCookie(headers, name, value);
+          record(probe, headers.get("cookie"));
         },
       },
       { record: false },
     );
   }
-  for (const { probe } of extraCases) record(probe);
+  for (const { probe, result } of extraCases) record(probe, result);
 });
 
 compatScenario(
@@ -117,7 +120,8 @@ compatScenario(
     const result = await ctx.rawRequest({
       path: "/api/auth/__test/cookie-utilities",
       method: "POST",
-      json: [...probes.values()],
+      json: [...probes.values()].map(({ probe }) => probe),
+      expectedJson: [...probes.values()].map(({ result }) => result),
     });
     expect(result.status).toBe(200);
     const results = result.body as Result[];

@@ -1,4 +1,4 @@
-use crate::TestSchema;
+use crate::{TestSchema, fixtures::startup_diagnostics_fixture::DiagnosticLog};
 use alibi::endpoint::EndpointCall;
 use alibi::middleware::RateLimitConfig;
 use alibi::plugins::{
@@ -14,9 +14,13 @@ use alibi::{
 use axum::Json;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::layer::SubscriberExt;
 
 struct RemoteState {
     quantity: u32,
+    missing_items: bool,
+    deleted_customer: bool,
     calls: Vec<String>,
     organization_id: Option<String>,
     customer_parameters: Option<Value>,
@@ -102,6 +106,10 @@ impl StripeApi for OrganizationStripe {
                     }),
                 )
             }
+            (HttpMethod::Get, ["customers", "cus_org"]) if state.deleted_customer => (
+                "customer:read".into(),
+                json!({"id": "cus_org", "deleted": true}),
+            ),
             (HttpMethod::Get, ["customers", "cus_org"]) => (
                 "customer:read".into(),
                 json!({"id": "cus_org", "name": "Original"}),
@@ -111,6 +119,10 @@ impl StripeApi for OrganizationStripe {
             {
                 ("customer:rename".into(), json!({}))
             }
+            (HttpMethod::Get, ["subscriptions", "sub_org"]) if state.missing_items => (
+                "subscription:read".into(),
+                json!({"id": "sub_org", "status": "active"}),
+            ),
             (HttpMethod::Get, ["subscriptions", "sub_org"]) => (
                 "subscription:read".into(),
                 json!({
@@ -118,7 +130,7 @@ impl StripeApi for OrganizationStripe {
                     "items": {"data": [{
                         "id": "si_org_seats",
                         "price": {"id": "price_seat"},
-                        "quantity": state.quantity,
+                        "quantity": f64::from(state.quantity),
                     }]}
                 }),
             ),
@@ -236,6 +248,9 @@ pub(super) enum Mode {
     Checkout,
     Organization,
     Subscription,
+    ExistingQuantity,
+    MissingItems,
+    DeletedCustomer,
 }
 
 pub(super) async fn probe(config: AuthConfig, memory: bool, mode: Mode) -> AuthResult<Json<Value>> {
@@ -266,7 +281,9 @@ async fn probe_store<S: AuthSchema>(
     mode: Mode,
 ) -> AuthResult<Json<Value>> {
     let remote = OrganizationStripe(Arc::new(Mutex::new(RemoteState {
-        quantity: 1,
+        quantity: if mode == Mode::ExistingQuantity { 2 } else { 1 },
+        missing_items: mode == Mode::MissingItems,
+        deleted_customer: mode == Mode::DeletedCustomer,
         calls: Vec::new(),
         organization_id: None,
         customer_parameters: None,
@@ -349,6 +366,8 @@ async fn probe_store<S: AuthSchema>(
             .await?;
         Some(subscription)
     };
+    let logger = DiagnosticLog::default();
+    let subscriber = tracing_subscriber::registry().with(logger.clone());
     let (_, renamed) = post(
         &auth,
         "organization/update",
@@ -356,6 +375,7 @@ async fn probe_store<S: AuthSchema>(
         &cookie,
         200,
     )
+    .with_subscriber(subscriber)
     .await?;
     let added = Box::pin(auth.dispatch_endpoint(
         OrganizationPlugin::add_member_endpoint(&serde_json::from_value(json!({
@@ -408,6 +428,7 @@ async fn probe_store<S: AuthSchema>(
         .map_err(|_| AuthError::internal("Fixture lock failed"))?;
     let mut observation = json!({
         "name": renamed["name"],
+        "nameSyncLogs": logger.entries(),
         "seatsAfterAdd": seats_after_add,
         "seatsAfterRemove": seats_after_remove,
         "blocked": blocked,

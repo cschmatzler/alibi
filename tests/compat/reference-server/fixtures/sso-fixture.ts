@@ -861,13 +861,14 @@ export async function ssoFixture(base: BetterAuthOptions) {
         headers: { "content-type": "application/json" },
       });
     }
-    if (["org-create", "org-invite", "org-role"].includes(input.action)) {
-      const operation =
-        input.action === "org-create"
-          ? "createOrganization"
-          : input.action === "org-invite"
-            ? "createInvitation"
-            : "updateMemberRole";
+    const organizationOperation = {
+      "org-create": "createOrganization",
+      "org-invite": "createInvitation",
+      "org-role": "updateMemberRole",
+      "org-add-member": "addMember",
+    } as const;
+    if (Object.hasOwn(organizationOperation, input.action)) {
+      const operation = organizationOperation[input.action as keyof typeof organizationOperation];
       return (auth.api as any)[operation]({
         body: input.body,
         headers: new Headers(input.headers ?? {}),

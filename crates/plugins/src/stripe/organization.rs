@@ -86,7 +86,11 @@ impl OrganizationBilling {
             .request(HttpMethod::Get, &["customers", &id], &[])
             .await
             .map_err(stripe_request_error)?;
-        if customer["deleted"] != true && customer["name"] != organization.name {
+        if customer["deleted"] == true {
+            tracing::warn!("Stripe customer {id} was deleted");
+            return Ok(());
+        }
+        if customer["name"] != organization.name {
             let _ = post(
                 self.api.as_ref(),
                 &["customers", &id],
@@ -94,6 +98,13 @@ impl OrganizationBilling {
             )
             .await
             .map_err(stripe_request_error)?;
+            let previous_name = customer
+                .get("name")
+                .map_or("undefined", |name| name.as_str().unwrap_or("null"));
+            tracing::info!(
+                r#"Synced organization name to Stripe: "{previous_name}" → "{}""#,
+                organization.name
+            );
         }
         Ok(())
     }
@@ -199,10 +210,17 @@ impl OrganizationBilling {
         if !active(&remote) {
             return Ok(());
         }
-        let seat_item = remote["items"]["data"]
+        let items = remote["items"]["data"]
             .as_array()
-            .and_then(|items| items.iter().find(|item| item["price"]["id"] == seat_price));
-        if seat_item.and_then(|item| item["quantity"].as_i64()) == Some(count) {
+            .ok_or_else(|| AuthError::internal("Stripe subscription items are missing"))?;
+        let seat_item = items.iter().find(|item| item["price"]["id"] == seat_price);
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_precision_loss,
+            reason = "Stripe compares quantities with a JavaScript number"
+        )]
+        let member_count = count as f64;
+        if seat_item.and_then(|item| item["quantity"].as_f64()) == Some(member_count) {
             return Ok(());
         }
         let item = match seat_item {

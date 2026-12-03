@@ -833,6 +833,9 @@ pub(crate) async fn router(
                     let mode = match query.get("scenario").map(String::as_str) {
                         Some("customer") => organization::Mode::Checkout,
                         Some("organization-only") => organization::Mode::Organization,
+                        Some("existing-quantity") => organization::Mode::ExistingQuantity,
+                        Some("missing-items") => organization::Mode::MissingItems,
+                        Some("deleted-customer") => organization::Mode::DeletedCustomer,
                         _ => organization::Mode::Subscription,
                     };
                     organization::probe(organization_config.clone(), memory, mode)

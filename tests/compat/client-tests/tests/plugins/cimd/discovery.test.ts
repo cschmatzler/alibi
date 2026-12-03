@@ -1,6 +1,7 @@
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 
-import { compatScenario } from "../../../support/scenario";
+import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
+import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 
 const provider = "/__test/profiles/cimd/api/auth";
 const redirect = "https://cimd-client.example/callback";
@@ -33,6 +34,114 @@ function freshnessClient(baseURL: string, origin: string, replies: CacheReply[],
       }),
     state: `${baseURL}/__test/cimd/discovery-state?clientId=${encodeURIComponent(id)}`,
   };
+}
+
+const pinnedCacheCases = await selectedPinnedTests(
+  "packages/cimd/src/cache.test.ts",
+  "e16620868f06e56b979877f20e883a6044b7541090c6d1d200555af9bee7c62d",
+  "CIMD HTTP metadata cache",
+  [
+    "honors Expires freshness",
+    "does not cache a no-store response",
+    "evicts the least-recently-used entry at the configured bound",
+    "rejects a 304 without a validated cache entry",
+  ],
+);
+
+async function replayPinnedCacheCases(ctx: ScenarioContext, origin: string, mount: string) {
+  type Responder = (clientId: string, init?: RequestInit) => Promise<Response>;
+  type ObservedState = {
+    stored: boolean;
+    requests: { etag: string | null; lastModified: string | null }[];
+  };
+  const fetchState = async (probe: ReturnType<typeof freshnessClient>) => {
+    const response = await fetch(probe.state);
+    expect(response.status).toBe(200);
+    return (await response.json()) as ObservedState;
+  };
+  for (const test of pinnedCacheCases) {
+    const responders = new Map<string, Responder>();
+    const registered = new Map<
+      string,
+      {
+        probe: ReturnType<typeof freshnessClient>;
+        reply: CacheReply;
+        seen: number;
+      }
+    >();
+    const metadataFetch = vi.fn();
+    const plannedReply = async (clientId: string, headers?: Headers) => {
+      const responder = responders.get(clientId);
+      if (!responder) throw new Error(`The pinned case has no metadata responder for ${clientId}`);
+      const reply = await responder(clientId, { headers });
+      return {
+        status: reply.status === 200 ? undefined : reply.status,
+        headers: Object.fromEntries(reply.headers),
+      };
+    };
+    await replayPinnedTests([test], {
+      expect,
+      responders,
+      metadataFetch,
+      jsonMetadataResponse: (_clientId: string, headers: Record<string, string>) =>
+        new Response(null, { headers }),
+      async authorize(clientId: string) {
+        let registration = registered.get(clientId);
+        if (!registration) {
+          const reply = await plannedReply(clientId);
+          const probe = freshnessClient(
+            ctx.baseURL,
+            origin,
+            [
+              {
+                ...reply,
+                headers: { ...reply.headers, "x-fixture-client": clientId },
+              },
+            ],
+            mount,
+          );
+          registration = { probe, reply, seen: 0 };
+          registered.set(clientId, registration);
+        }
+        const response = await registration.probe.authorize();
+        if (registration.reply.status === undefined) {
+          expect(response.status, test.name).toBe(200);
+        }
+        const { requests } = await fetchState(registration.probe);
+        for (const request of requests.slice(registration.seen)) {
+          const headers = new Headers();
+          if (request.etag !== null) headers.set("if-none-match", request.etag);
+          if (request.lastModified !== null) headers.set("if-modified-since", request.lastModified);
+          expect(await plannedReply(clientId, headers)).toEqual(registration.reply);
+          metadataFetch();
+        }
+        registration.seen = requests.length;
+        return response;
+      },
+      instance: {
+        auth: {
+          $context: {
+            adapter: {
+              async findOne({
+                model,
+                where,
+              }: {
+                model: string;
+                where: { field: string; value: string }[];
+              }) {
+                expect(model).toBe("oauthClient");
+                expect(where[0]?.field).toBe("clientId");
+                const clientId = where[0]!.value;
+                const registration = registered.get(clientId);
+                if (!registration) throw new Error(`No fixture client for ${clientId}`);
+                return (await fetchState(registration.probe)).stored ? { clientId } : null;
+              },
+            },
+          },
+        },
+      },
+    });
+  }
 }
 
 const sentValidators = (etag: string | null, modified: string | null = null) => ({
@@ -92,6 +201,7 @@ compatScenario(
       events: ["created", "refreshed"],
     });
     expect(await state(refused)).toEqual({ stored: false, requests: [], events: [] });
+    await replayPinnedCacheCases(ctx, origin, mount);
   },
 );
 
