@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import type { FixtureProfile } from "../../../support/profiles";
 import type { compatScenario } from "../../../support/scenario";
+import { organizationResponseFetch } from "./response-models";
 
 export type CompatContext = Parameters<Parameters<typeof compatScenario>[1]>[0];
 
@@ -88,13 +89,23 @@ export async function signUpUser(
   };
 }
 
-export function orgActor(ctx: CompatContext, name: string, profile: FixtureProfile = "org-teams") {
+export function orgActor(
+  ctx: CompatContext,
+  name: string,
+  profile: FixtureProfile = "org-teams",
+  exactUserId?: () => string | undefined,
+) {
+  const fetch = ctx.actor(name, profile).fetch;
   return createAuthClient({
     baseURL: ctx.baseURL,
     plugins: [
       organizationClient({ teams: { enabled: true }, dynamicAccessControl: { enabled: true } }),
     ],
-    fetchOptions: { customFetchImpl: ctx.actor(name, profile).fetch },
+    fetchOptions: {
+      customFetchImpl: exactUserId
+        ? organizationResponseFetch(ctx, fetch, { teams: true, userId: exactUserId })
+        : fetch,
+    },
   });
 }
 
@@ -174,11 +185,14 @@ export async function signUp(
   ctx: CompatContext,
   name: string,
   profile: FixtureProfile = "org-teams",
+  exactResponses = false,
 ) {
-  const client = orgActor(ctx, name, profile);
+  let userId: string | undefined;
+  const client = orgActor(ctx, name, profile, exactResponses ? () => userId : undefined);
   const email = ctx.uniqueEmail(`org-extension-${name}`);
   const signup = await client.signUp.email({ email, password: "password123", name });
   const user = data(signup).user;
+  userId = user.id;
 
   return { client, email, signup, user };
 }

@@ -13,11 +13,17 @@ import {
   wireTimestamp,
 } from "./helpers";
 
+const signUpWithModels = (
+  ctx: Parameters<typeof signUp>[0],
+  name: string,
+  profile?: Parameters<typeof signUp>[2],
+) => signUp(ctx, name, profile, true);
+
 compatScenario(
   "organization teams persist membership identity and active-team session changes",
   async (ctx) => {
-    const owner = await signUp(ctx, "owner");
-    const invitee = await signUp(ctx, "invitee");
+    const owner = await signUpWithModels(ctx, "owner");
+    const invitee = await signUpWithModels(ctx, "invitee");
     const guest = orgActor(ctx, "guest");
     const unauthenticated = await guest.organization.listTeams({
       query: { organizationId: "missing" },
@@ -305,9 +311,9 @@ compatScenario(
 compatScenario(
   "organization multi-team invitations reject another user and prune deleted-team pending links",
   async (ctx) => {
-    const owner = await signUp(ctx, "invitation-owner");
-    const invitee = await signUp(ctx, "invitation-target");
-    const wrong = await signUp(ctx, "wrong-target");
+    const owner = await signUpWithModels(ctx, "invitation-owner");
+    const invitee = await signUpWithModels(ctx, "invitation-target");
+    const wrong = await signUpWithModels(ctx, "wrong-target");
 
     const created = await owner.client.organization.create({
       name: "Compound Org",
@@ -458,7 +464,7 @@ compatScenario(
   "organization disabled default team leaves nullable session state until membership is selected",
   async (ctx) => {
     const profile = "org-teams-no-default";
-    const owner = await signUp(ctx, "no-default-owner", profile);
+    const owner = await signUpWithModels(ctx, "no-default-owner", profile);
 
     const created = await owner.client.organization.create({
       name: "No Default",
@@ -533,8 +539,8 @@ compatScenario(
 compatScenario(
   "organization server-only teams persist numeric-ID membership and enforce tenant and final-team policies",
   async (ctx) => {
-    const owner = await signUp(ctx, "server-team-owner");
-    const member = await signUp(ctx, "server-team-member");
+    const owner = await signUpWithModels(ctx, "server-team-owner");
+    const member = await signUpWithModels(ctx, "server-team-member");
 
     const created = await owner.client.organization.create({
       name: "Server Teams",
@@ -760,9 +766,9 @@ compatScenario(
   "organization asynchronous team limits use the request header and authenticated caller",
   async (ctx) => {
     const profile = "org-teams-limited";
-    const owner = await signUp(ctx, "limit-owner", profile);
-    const first = await signUp(ctx, "limit-first", profile);
-    const second = await signUp(ctx, "limit-second", profile);
+    const owner = await signUpWithModels(ctx, "limit-owner", profile);
+    const first = await signUpWithModels(ctx, "limit-first", profile);
+    const second = await signUpWithModels(ctx, "limit-second", profile);
 
     const created = await owner.client.organization.create({
       name: "Configured Limits",
@@ -867,7 +873,7 @@ compatScenario(
   "organization keeps the selected team during creation and can remove its final team when configured",
   async (ctx) => {
     const profile = "org-teams-removable";
-    const owner = await signUp(ctx, "removable-owner", profile);
+    const owner = await signUpWithModels(ctx, "removable-owner", profile);
 
     const created = await owner.client.organization.create({
       name: "Original Selection",
@@ -968,9 +974,9 @@ compatScenario(
 compatScenario(
   "team-member listing denies a persisted stray member without organization membership",
   async (ctx) => {
-    const owner = await signUp(ctx, "stray-team-owner");
-    const member = await signUp(ctx, "actual-team-member");
-    const outsider = await signUp(ctx, "stray-team-outsider");
+    const owner = await signUpWithModels(ctx, "stray-team-owner");
+    const member = await signUpWithModels(ctx, "actual-team-member");
+    const outsider = await signUpWithModels(ctx, "stray-team-outsider");
     const tenant = data(
       await owner.client.organization.create({
         name: "Team Tenant",

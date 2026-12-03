@@ -5,6 +5,7 @@ import { expect } from "vitest";
 import { Authenticator } from "../../../support/authenticator";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { generateCurrentTotp, redactTwoFactorPayload } from "../../../support/totp";
+import { organizationResponseFetch } from "../../plugins/organization/response-models";
 import type { FetchInput } from "./browser-client";
 
 const bundle = await build({
@@ -16,7 +17,12 @@ const bundle = await build({
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
 });
 const script = bundle.outputFiles[0]!.text;
-type ProbeOptions = { organizations?: boolean; jsonContentType?: boolean; passkeys?: boolean };
+type ProbeOptions = {
+  organizations?: boolean;
+  jsonContentType?: boolean;
+  passkeys?: boolean;
+  exactOrganizationResponses?: boolean;
+};
 async function openProbe(
   ctx: ScenarioContext,
   actor: ReturnType<ScenarioContext["actor"]>,
@@ -26,11 +32,14 @@ async function openProbe(
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   });
   const methods: string[] = [];
+  const fetch = options.exactOrganizationResponses
+    ? organizationResponseFetch(ctx, actor.fetch, { teams: false })
+    : actor.fetch;
   try {
     const page = await browser.newPage();
     await page.exposeFunction("reactFetch", async (input: FetchInput) => {
       if (new URL(input.url).pathname.endsWith("/get-session")) methods.push(input.method);
-      const response = await actor.fetch(input.url, {
+      const response = await fetch(input.url, {
         method: input.method,
         headers: input.headers,
         ...(input.body === undefined ? {} : { body: input.body }),
@@ -93,7 +102,7 @@ compatScenario(
   "Official React hooks observe auth and organization lifecycle mutations",
   async (ctx) => {
     const actor = ctx.actor("react");
-    const { browser, page } = await openProbe(ctx, actor);
+    const { browser, page } = await openProbe(ctx, actor, { exactOrganizationResponses: true });
     try {
       const session = async () => JSON.parse((await page.locator("#session").textContent())!);
       const organizations = async () =>
