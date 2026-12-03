@@ -1,6 +1,8 @@
 import { constants } from "node:fs";
-import { copyFile } from "node:fs/promises";
+import { copyFile, mkdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+
+import { z } from "zod";
 
 import { CLIENT_ROOT, writeJSON } from "./common";
 import { exactJsonDetections, exactJsonPairSchema } from "./exact-json";
@@ -18,6 +20,77 @@ import type { ReferenceScope } from "./reference-scope";
 import { type WireMutation, wireMutationSchema } from "./wire";
 
 export type Mutation = (SourceMutation & { kind: "source" }) | WireMutation;
+
+const planName = z.string().refine((value) => value.trim().length > 0, "Expected a nonempty name");
+
+export const mutationPlanSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    inventoryDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    mutations: z
+      .array(z.strictObject({ id: planName, scenarios: z.array(planName).min(1) }))
+      .min(1),
+  })
+  .strict()
+  .superRefine(({ mutations }, ctx) => {
+    const ids = new Set<string>();
+    for (const [index, { id, scenarios }] of mutations.entries()) {
+      if (ids.has(id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["mutations", index, "id"],
+          message: `Duplicate mutation: ${id}`,
+        });
+      }
+      ids.add(id);
+      if (new Set(scenarios).size !== scenarios.length) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["mutations", index, "scenarios"],
+          message: `Duplicate scenario for mutation: ${id}`,
+        });
+      }
+    }
+  });
+
+type MutationPlan = z.infer<typeof mutationPlanSchema>;
+
+export function validateMutationPlanInventory(plan: MutationPlan, inventory: Inventory) {
+  if (plan.inventoryDigest !== inventory.digest) {
+    throw new Error("Mutation plan inventory digest is stale");
+  }
+  const known = new Set(inventory.mutations.map(({ id }) => id));
+  const unknown = plan.mutations.filter(({ id }) => !known.has(id)).map(({ id }) => id);
+  if (unknown.length) {
+    throw new Error(`Mutation plan names unknown source mutations: ${unknown.join(", ")}`);
+  }
+}
+
+export function mutationPlanOwners(
+  plan: MutationPlan,
+  registered: readonly string[],
+  policyOwners: ReadonlyMap<string, readonly string[]>,
+) {
+  const names = new Set(registered);
+  return new Map(
+    plan.mutations.map(({ id, scenarios }) => {
+      const unknown = scenarios.filter((name) => !names.has(name));
+      if (unknown.length) {
+        throw new Error(
+          `Mutation plan scenarios are not registered for ${id}: ${unknown.join(", ")}`,
+        );
+      }
+      const required = policyOwners.get(id);
+      const selected = required
+        ? [...new Set(required.filter((name) => names.has(name)))]
+        : scenarios;
+      if (!selected.length) {
+        throw new Error(`Mutation plan has no registered policy owner for ${id}`);
+      }
+      return [id, selected];
+    }),
+  );
+}
 
 export type Verdict = {
   id: string;
@@ -285,6 +358,15 @@ export function classifyMutation(
   };
 }
 
+async function copySuiteReceipt(from: string, to: string) {
+  await mkdir(to, { recursive: true });
+  await Promise.all(
+    ["suite.json", "events.jsonl"].map((file) =>
+      copyFile(join(from, file), join(to, file), constants.COPYFILE_FICLONE),
+    ),
+  );
+}
+
 export async function mutationCampaign(options: {
   directory: string;
   runId: string;
@@ -298,10 +380,14 @@ export async function mutationCampaign(options: {
   priority: string[];
   owners: ReadonlyMap<string, readonly string[]>;
   only?: string[];
+  mutationPlan?: MutationPlan;
+  pristineBaseline?: { directory: string; suite: SuiteResult };
   fixtureEnvironment?: FixtureEnvironment;
   referenceScope?: ReferenceScope;
   env?: Record<string, string | undefined>;
 }): Promise<Campaign> {
+  const focusedOnly = Boolean(options.focusedOnly || options.mutationPlan);
+  const explicitIds = options.mutationPlan?.mutations.map(({ id }) => id) ?? options.only;
   const owned: ManagedFixture[] = [];
   const start = async (directory: string, role: string) => {
     const fixture = await startFixture({
@@ -353,7 +439,21 @@ export async function mutationCampaign(options: {
     return rest.length ? mergeBaselineShards(first!, rest) : first!;
   };
   try {
-    const baseline = await runPristine("baseline");
+    const baseline = options.pristineBaseline?.suite ?? (await runPristine("baseline"));
+    const explicitOwners = options.mutationPlan
+      ? mutationPlanOwners(options.mutationPlan, baseline.registered, options.owners)
+      : options.owners;
+    if (options.pristineBaseline) {
+      const { directory } = options.pristineBaseline;
+      await Promise.all(
+        Array.from({ length: options.suiteJobs }, (_, index) =>
+          copySuiteReceipt(
+            suiteShardDirectory(directory, index, options.suiteJobs),
+            suiteShardDirectory(join(options.directory, "baseline"), index, options.suiteJobs),
+          ),
+        ),
+      );
+    }
     const candidates: Mutation[] = [
       ...options.inventory.mutations.map((mutation) => ({
         ...mutation,
@@ -365,7 +465,7 @@ export async function mutationCampaign(options: {
     // Reserve process replays for mutations without a complete baseline assertion.
     // The report still requires independent confirmation before crediting these.
     const assertedWire =
-      !options.only && cleanSuite(baseline) && baseline.exactJsonPairs?.length
+      !explicitIds && cleanSuite(baseline) && baseline.exactJsonPairs?.length
         ? exactJsonDetections(
             candidates.filter((candidate) => candidate.kind === "wire"),
             baseline.exactJsonPairs.map((pair) => exactJsonPairSchema.parse(pair)),
@@ -373,7 +473,7 @@ export async function mutationCampaign(options: {
             new Set(baseline.registered),
           )
         : new Map();
-    const wanted = options.only ?? [
+    const wanted = explicitIds ?? [
       ...options.priority.filter((id) => byId.has(id)),
       ...candidates
         .filter((candidate) => candidate.kind === "wire")
@@ -389,11 +489,12 @@ export async function mutationCampaign(options: {
     }
 
     const pending = [...new Set(wanted)].filter((id) => !assertedWire.has(id));
-    const planned = options.focusedOnly ? pending : pending.slice(0, options.budget);
+    const planned =
+      focusedOnly && !options.mutationPlan ? pending : pending.slice(0, options.budget);
     const registered = new Set(baseline.registered);
     const owners = new Map(
       planned.flatMap((id) => {
-        const names = [...new Set(options.owners.get(id)?.filter((name) => registered.has(name)))];
+        const names = [...new Set(explicitOwners.get(id)?.filter((name) => registered.has(name)))];
         return names.length ? [[id, names] as const] : [];
       }),
     );
@@ -406,9 +507,12 @@ export async function mutationCampaign(options: {
           owners,
         )
       : new Map<string, string[]>();
-    const selected = options.focusedOnly
-      ? planned.filter((id) => replayPlan.has(id)).slice(0, options.budget)
-      : planned;
+    // A plan can explicitly require all registered scenarios. Run that exact
+    // set once, even though the shortlist planner has nothing to narrow.
+    const selected =
+      focusedOnly && !options.mutationPlan
+        ? planned.filter((id) => replayPlan.has(id)).slice(0, options.budget)
+        : planned;
     const selectedIds = new Set(selected);
     const campaign: Campaign = {
       schemaVersion: 1,
@@ -487,21 +591,13 @@ export async function mutationCampaign(options: {
             }
           };
           const focusedScenarios = replayPlan.get(id);
-          const focusDirectory = options.focusedOnly ? directory : join(directory, "focused");
+          const focusDirectory = focusedOnly ? directory : join(directory, "focused");
           if (focusedScenarios) {
             const suite = await execute(focusDirectory, focusedScenarios);
             const verdict = classifyMutation(mutation, baseline, suite, focusedScenarios);
-            if (options.focusedOnly || verdict.status === "killed") {
-              if (!options.focusedOnly) {
-                await Promise.all(
-                  ["suite.json", "events.jsonl"].map((file) =>
-                    copyFile(
-                      join(focusDirectory, file),
-                      join(directory, file),
-                      constants.COPYFILE_FICLONE,
-                    ),
-                  ),
-                );
+            if (focusedOnly || verdict.status === "killed") {
+              if (!focusedOnly) {
+                await copySuiteReceipt(focusDirectory, directory);
               }
               return { ...verdict, execution: compactMutationSuite(suite) };
             }

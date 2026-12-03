@@ -26,7 +26,9 @@ import {
   compactMutationSuite,
   matchingSuites,
   mutationCampaign,
+  mutationPlanSchema,
   validSuite,
+  validateMutationPlanInventory,
 } from "./mutations";
 import {
   buildRustExecutable,
@@ -68,10 +70,11 @@ const { positionals, values } = parseArgs({
     tests: { type: "string", multiple: true },
     scenario: { type: "string", multiple: true },
     "fixture-env": { type: "string" },
-    budget: { type: "string", default: "12" },
+    budget: { type: "string" },
     jobs: { type: "string" },
     "suite-jobs": { type: "string", default: "1" },
     mutation: { type: "string", multiple: true },
+    "mutation-plan": { type: "string" },
     "reference-only": { type: "boolean", default: false },
     "report-only": { type: "boolean", default: false },
     "skip-mutations": { type: "boolean", default: false },
@@ -100,6 +103,9 @@ if (values.help) {
   --jobs N                Independent mutation workers (default: 1)
   --suite-jobs N          Independent fixture pairs for parity and pristine mutation suites (default: 1)
   --mutation ID           Repeat to select exact mutation IDs from inventory/baseline
+  --mutation-plan FILE    Focus source mutations on named scenarios. Defaults budget to plan size.
+                          JSON: {schemaVersion: 1, inventoryDigest, mutations: [{id, scenarios}]}
+                          For run or mutate, without --mutation. Contract scenarios take precedence.
   --reference-only        Two upstream fixtures for harness validation; never Rust evidence
   --report-only           Allow coverage gaps; execution errors still fail
   --skip-mutations        Produce a gap report with mutation evidence missing
@@ -131,7 +137,19 @@ if (values.scenario?.some((name) => !name.trim())) {
   throw new Error("Scenario names must be nonempty");
 }
 
-const budget = Number(values.budget);
+if (
+  values["mutation-plan"] !== undefined &&
+  (!["run", "mutate"].includes(verb) || values["skip-mutations"] || values.mutation)
+) {
+  throw new Error(
+    "--mutation-plan requires a mutation campaign and cannot be combined with --mutation",
+  );
+}
+const mutationPlan =
+  values["mutation-plan"] === undefined
+    ? undefined
+    : mutationPlanSchema.parse(await readJSON(resolve(values["mutation-plan"])));
+const budget = Number(values.budget ?? mutationPlan?.mutations.length ?? 12);
 const jobs = Number(values.jobs ?? "1");
 const suiteJobs = Number(values["suite-jobs"]);
 if (!Number.isInteger(suiteJobs) || suiteJobs < 1 || suiteJobs > 32) {
@@ -259,6 +277,7 @@ if (verb === "generate") {
 } else {
   console.log("Inventorying the pinned upstream source and published runtime...");
   const inventory = await writeInventory(inventoryPath);
+  if (mutationPlan) validateMutationPlanInventory(mutationPlan, inventory);
   if (verb === "inventory") {
     console.log(
       JSON.stringify(
@@ -408,6 +427,7 @@ if (verb === "generate") {
     await writeRuntimeInventory(runtimeInventoryPath, inventory);
     const owned: ManagedFixture[] = [];
     const mode = values["reference-only"] || verb === "mutate" ? "reference-only" : "parity";
+    const reusePristineBaseline = !!mutationPlan && mode === "reference-only";
     const env: Record<string, string | undefined> = {
       COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT: fixtureEnvironment,
     };
@@ -563,13 +583,19 @@ ${cliBuild.stderr}`);
             left,
             right,
             paths,
-            env,
+            env: reusePristineBaseline
+              ? {
+                  ...env,
+                  COMPAT_ASSURANCE_DISCOVER_WIRE: "1",
+                  COMPAT_ASSURANCE_EXACT_JSON: values["verify-exact-json"] ? "1" : undefined,
+                }
+              : env,
             referenceScope,
             ...(suiteJobs > 1 ? { shard: `${index + 1}/${suiteJobs}` } : {}),
           });
           return { left, right, suite };
         } finally {
-          if (suiteJobs > 1) {
+          if (suiteJobs > 1 || reusePristineBaseline) {
             await Promise.all([left.stop(), right.stop()]);
           }
         }
@@ -699,6 +725,10 @@ ${cliBuild.stderr}`);
             priority: policy.contracts.flatMap((contract) => contract.mutations),
             owners,
             only: values.mutation,
+            mutationPlan,
+            pristineBaseline: reusePristineBaseline
+              ? { directory: parityDirectory, suite }
+              : undefined,
             fixtureEnvironment,
             referenceScope,
             env: {
