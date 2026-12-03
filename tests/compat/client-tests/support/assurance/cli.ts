@@ -155,8 +155,8 @@ const suiteJobs = Number(values["suite-jobs"]);
 if (!Number.isInteger(suiteJobs) || suiteJobs < 1 || suiteJobs > 32) {
   throw new Error("Suite jobs must be an integer from 1 to 32");
 }
-if (suiteJobs > 1 && (!["run", "mutate"].includes(verb) || values.scenario)) {
-  throw new Error("--suite-jobs requires run or mutate with no scenario filter");
+if (suiteJobs > 1 && !["run", "mutate"].includes(verb)) {
+  throw new Error("--suite-jobs requires run or mutate");
 }
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 32) {
   throw new Error("Jobs must be an integer from 1 to 32");
@@ -435,7 +435,7 @@ if (verb === "generate") {
       COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT: fixtureEnvironment,
     };
     if (values.scenario) {
-      env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)]);
+      env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)].sort());
     }
 
     if (values.seed) {

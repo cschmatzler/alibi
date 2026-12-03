@@ -348,6 +348,7 @@ export type SuiteResult = {
   harnessDigest: string;
   paths: string[];
   shard?: string;
+  selectedScenarios?: string[];
   referenceScopeDigest?: string;
   code: number;
   timedOut: boolean;
@@ -360,12 +361,19 @@ export type SuiteResult = {
   errors: string[];
 };
 
+const scenarioNamesSchema = z.array(z.string().refine((name) => name.trim().length > 0)).min(1);
+const scenarioSelectionSchema = scenarioNamesSchema.refine(
+  (names) => names.every((name, index) => index === 0 || names[index - 1]! < name),
+  "Scenario selection must be sorted and unique",
+);
+
 export const suiteSchema = z
   .object({
     runId: z.string().min(1),
     inventoryDigest: z.string().min(1),
     harnessDigest: z.string().min(1),
     paths: z.array(z.string()).min(1),
+    selectedScenarios: scenarioSelectionSchema.optional(),
     shard: z
       .string()
       .regex(/^\d+\/\d+$/)
@@ -431,6 +439,56 @@ const suiteReceiptSchema = suiteSchema.omit(suiteJournalFields).extend({
   journalDigest: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
+function scenarioSelectionErrors(
+  registered: ReadonlySet<string>,
+  selectedScenarios: string[],
+  allowSubset: boolean,
+) {
+  const requested = new Set(selectedScenarios);
+  const extra = [...registered].filter((name) => !requested.has(name));
+  const missing = allowSubset ? [] : selectedScenarios.filter((name) => !registered.has(name));
+  return [
+    ...(extra.length ? [`Unrequested compatibility scenarios: ${extra.join(", ")}`] : []),
+    ...(missing.length ? [`Missing requested compatibility scenarios: ${missing.join(", ")}`] : []),
+  ];
+}
+
+function scenarioJournalErrors(
+  registered: string[],
+  outcomes: ScenarioOutcome[],
+  selectedScenarios: string[] | undefined,
+  shard: string | undefined,
+) {
+  const names = new Set(registered);
+  const completed = new Set(outcomes.map(({ name }) => name));
+  const errors: string[] = [];
+  if (!registered.length && !(selectedScenarios && shard)) {
+    errors.push("No compatibility scenarios were registered");
+  }
+  if (selectedScenarios) errors.push(...scenarioSelectionErrors(names, selectedScenarios, !!shard));
+  if (names.size !== registered.length) errors.push("Duplicate compatibility scenario names");
+  if (
+    completed.size !== outcomes.length ||
+    registered.some((name) => !completed.has(name)) ||
+    outcomes.some(({ name }) => !names.has(name))
+  ) {
+    errors.push("Scenario execution did not match the registered suite");
+  }
+  return errors;
+}
+
+function validateSelectedReceipt(suite: SuiteResult): SuiteResult {
+  const { selectedScenarios, registered, outcomes, shard, code, timedOut } = suite;
+  if (!selectedScenarios || !suite.complete) return suite;
+  const errors = scenarioJournalErrors(registered, outcomes, selectedScenarios, shard);
+  if (timedOut || (code !== 0 && outcomes.every(({ status }) => status === "passed"))) {
+    errors.push("Runner failed outside recorded compatibility scenarios");
+  }
+  return errors.length
+    ? { ...suite, complete: false, errors: [...suite.errors, ...errors] }
+    : suite;
+}
+
 async function readSuiteJournal(path: string, runId: string) {
   const hash = createHash("sha256");
   const registered: string[] = [];
@@ -495,7 +553,7 @@ export async function readSuiteReceipt(
   const raw = await readJSON(join(directory, "suite.json"));
   if (!raw || typeof raw !== "object" || !("journalDigest" in raw)) {
     if (record) throw new Error(`Shared reference evidence requires a journal in ${directory}`);
-    return suiteSchema.parse(raw) as SuiteResult;
+    return validateSelectedReceipt(suiteSchema.parse(raw));
   }
   const { journalDigest, ...metadata } = suiteReceiptSchema.parse(raw);
   const journal = await readSuiteJournal(join(directory, "events.jsonl"), metadata.runId);
@@ -506,7 +564,7 @@ export async function readSuiteReceipt(
     throw new Error(`Complete suite receipt points to foreign events in ${directory}`);
   }
   record?.(join(directory, "suite.json"), raw);
-  return suiteSchema.parse({ ...metadata, ...journal.entries }) as SuiteResult;
+  return validateSelectedReceipt(suiteSchema.parse({ ...metadata, ...journal.entries }));
 }
 
 export function suiteShardDirectory(directory: string, index: number, count: number) {
@@ -528,11 +586,12 @@ export async function readSuiteShards(
 }
 
 export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): SuiteResult {
-  const shards = [first, ...rest];
+  const shards = [first, ...rest].map(validateSelectedReceipt);
   const errors = shards.flatMap(({ errors }, index) =>
     errors.map((error) => `Shard ${index + 1}: ${error}`),
   );
   const paths = JSON.stringify(first.paths);
+  const selection = JSON.stringify(first.selectedScenarios);
   const registered = shards.flatMap((suite) => suite.registered);
   if (
     shards.some(
@@ -547,8 +606,14 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
   ) {
     errors.push("Baseline shards have different execution fingerprints, test filters or positions");
   }
+  if (shards.some((suite) => JSON.stringify(suite.selectedScenarios) !== selection)) {
+    errors.push("Baseline shards have different exact scenario selections");
+  }
   if (new Set(registered).size !== registered.length) {
     errors.push("A compatibility scenario was registered in multiple baseline shards");
+  }
+  if (first.selectedScenarios) {
+    errors.push(...scenarioSelectionErrors(new Set(registered), first.selectedScenarios, false));
   }
   return {
     runId: first.runId,
@@ -556,6 +621,7 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
     harnessDigest: first.harnessDigest,
     ...(first.referenceScopeDigest && { referenceScopeDigest: first.referenceScopeDigest }),
     paths: first.paths,
+    ...(first.selectedScenarios && { selectedScenarios: first.selectedScenarios }),
     code: shards.find(({ code }) => code !== 0)?.code ?? 0,
     timedOut: shards.some(({ timedOut }) => timedOut),
     complete: !errors.length && shards.every(({ complete }) => complete),
@@ -581,6 +647,11 @@ export async function runSuite(options: {
   referenceScope?: ReferenceScope;
   env?: Record<string, string | undefined>;
 }): Promise<SuiteResult> {
+  const rawSelection = options.env?.COMPAT_ASSURANCE_SCENARIOS;
+  const selectedScenarios =
+    rawSelection === undefined
+      ? undefined
+      : scenarioSelectionSchema.parse(scenarioNamesSchema.parse(JSON.parse(rawSelection)).sort());
   await mkdir(options.directory, { recursive: true });
   const eventsPath = join(options.directory, "events.jsonl");
   const before = await harnessDigest();
@@ -602,6 +673,9 @@ export async function runSuite(options: {
       "run",
       "--no-file-parallelism",
       ...(options.shard ? ["--shard", options.shard] : []),
+      // Vitest can assign no files to a shard. Only an exact global selection
+      // can distinguish a clean empty shard from missing scenario evidence.
+      ...(options.shard && selectedScenarios ? ["--passWithNoTests"] : []),
       ...(instrumentedClient
         ? [`--execArgv=--import=${join(CLIENT_ROOT, "support/assurance/coverage-preload.ts")}`]
         : []),
@@ -617,8 +691,8 @@ export async function runSuite(options: {
         COMPAT_ASSURANCE_WIRE_MUTATION: undefined,
         COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
         COMPAT_ASSURANCE_REPLAY: undefined,
-        COMPAT_ASSURANCE_SCENARIOS: undefined,
         ...options.env,
+        COMPAT_ASSURANCE_SCENARIOS: selectedScenarios && JSON.stringify(selectedScenarios),
         COMPAT_ASSURANCE_WEIGHTED_SHARDS: options.shard ? "1" : undefined,
         AUTH_BASE_URL_TS: localURL(options.left.url).origin,
         AUTH_BASE_URL_RUST: localURL(options.right.url).origin,
@@ -653,34 +727,10 @@ export async function runSuite(options: {
   }
 
   const { registered, outcomes } = entries;
-  const registeredNames = new Set(registered);
-  if (!registered.length) {
-    errors.push("No compatibility scenarios were registered");
-  }
-  if (options.env?.COMPAT_ASSURANCE_SCENARIOS) {
-    const requested = z.array(z.string()).parse(JSON.parse(options.env.COMPAT_ASSURANCE_SCENARIOS));
-    const missing = requested.filter((name) => !registeredNames.has(name));
-    if (missing.length || registeredNames.size !== requested.length) {
-      errors.push(`Scenario selection did not match the registered suite: ${missing.join(", ")}`);
-    }
-  }
-
-  if (registeredNames.size !== registered.length) {
-    errors.push("Duplicate compatibility scenario names");
-  }
+  errors.push(...scenarioJournalErrors(registered, outcomes, selectedScenarios, options.shard));
 
   if (foreign) {
     errors.push("Stale or foreign run evidence");
-  }
-
-  const completed = new Set(outcomes.map((outcome) => outcome.name));
-
-  if (
-    completed.size !== outcomes.length ||
-    registered.some((name) => !completed.has(name)) ||
-    outcomes.some((outcome) => !registeredNames.has(outcome.name))
-  ) {
-    errors.push("Scenario execution did not match the registered suite");
   }
 
   const surfaceIds = new Set(options.inventory.surfaces.map((surface) => surface.id));
@@ -742,6 +792,7 @@ export async function runSuite(options: {
     inventoryDigest: options.inventory.digest,
     harnessDigest: before,
     paths: options.paths,
+    ...(selectedScenarios && { selectedScenarios }),
     ...(options.shard ? { shard: options.shard } : {}),
     ...(options.referenceScope && {
       referenceScopeDigest: referenceScopeDigest(options.referenceScope),
