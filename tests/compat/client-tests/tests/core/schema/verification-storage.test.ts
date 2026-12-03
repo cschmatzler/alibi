@@ -6,7 +6,10 @@ import { verifyPassword } from "better-auth/crypto";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
+import {
+  assertExactJsonModelPayload,
+  exactJsonResponseOptions,
+} from "../../../support/assurance/exact-json";
 import type { FixtureProfile } from "../../../support/profiles";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
@@ -1048,16 +1051,29 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
         expect(initial.verifications).toEqual([]);
       }
 
+      const invalidOtp = exactJsonResponseOptions(400, {
+        code: "INVALID_OTP",
+        message: "Invalid OTP",
+      });
       const wrongMailbox = await client.signIn.emailOtp({
         email: ctx.uniqueEmail("wrong-mailbox"),
         otp: delivery.otp,
+        fetchOptions: invalidOtp,
       });
-      const wrongOperation = await client.emailOtp.verifyEmail({ email, otp: delivery.otp });
+      const wrongOperation = await client.emailOtp.verifyEmail({
+        email,
+        otp: delivery.otp,
+        fetchOptions: invalidOtp,
+      });
       expect(wrongMailbox.error?.code).toBe("INVALID_OTP");
       expect(wrongOperation.error?.code).toBe("INVALID_OTP");
       expect(issued(await state(ctx), mode, identifier)).toEqual(issued(initial, mode, identifier));
 
-      const wrong = await client.signIn.emailOtp({ email, otp: "wrong" });
+      const wrong = await client.signIn.emailOtp({
+        email,
+        otp: "wrong",
+        fetchOptions: invalidOtp,
+      });
       expect(wrong.error?.code).toBe("INVALID_OTP");
 
       const retry = await state(ctx);
@@ -1078,7 +1094,11 @@ for (const mode of ["hashed", "custom", "cache", "mixed"] as const) {
       const current = await client.getSession();
       expect(current.data?.user.id).toBe(completed.data?.user.id);
 
-      const replay = await client.signIn.emailOtp({ email, otp: delivery.otp });
+      const replay = await client.signIn.emailOtp({
+        email,
+        otp: delivery.otp,
+        fetchOptions: invalidOtp,
+      });
       expect(replay.error?.code).toBe("INVALID_OTP");
 
       const after = await state(ctx);
