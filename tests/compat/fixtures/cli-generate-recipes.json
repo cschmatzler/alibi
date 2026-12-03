@@ -1,0 +1,352 @@
+{
+  "--adapter flag support (mock adapter) > should generate prisma schema with mock adapter": {
+    "generator": "prisma",
+    "file": "test.prisma",
+    "adapter": {
+      "id": "prisma",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "prisma"
+        },
+        "provider": "postgresql"
+      }
+    },
+    "plugins": [
+      {
+        "factory": "twoFactor"
+      },
+      {
+        "factory": "username"
+      }
+    ]
+  },
+  "--adapter flag support (mock adapter) > should generate drizzle schema with mock adapter and provider": {
+    "generator": "drizzle",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "drizzle"
+        },
+        "provider": "pg"
+      }
+    },
+    "plugins": [
+      {
+        "factory": "twoFactor"
+      },
+      {
+        "factory": "username"
+      }
+    ]
+  },
+  "--adapter flag support (mock adapter) > should throw error when generating drizzle schema without provider": {
+    "generator": "drizzle",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "drizzle"
+        }
+      }
+    },
+    "plugins": []
+  },
+  "--adapter flag support (mock adapter) > should route to correct generator using generateSchema with mock prisma adapter": {
+    "generator": "dispatch",
+    "file": "test.prisma",
+    "adapter": {
+      "id": "prisma",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "prisma"
+        },
+        "provider": "postgresql"
+      }
+    },
+    "plugins": []
+  },
+  "--adapter flag support (mock adapter) > should route to correct generator using generateSchema with mock drizzle adapter": {
+    "generator": "dispatch",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "drizzle"
+        },
+        "provider": "pg"
+      }
+    },
+    "plugins": []
+  },
+  "--adapter flag support (mock adapter) > should throw error for unsupported adapter id": {
+    "generator": "dispatch",
+    "file": "test.txt",
+    "adapter": {
+      "id": "unsupported-adapter",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "unsupported-adapter"
+        }
+      }
+    },
+    "plugins": []
+  },
+  "--adapter flag support (mock adapter) > should generate prisma schema with mock adapter and usePlural option": {
+    "generator": "prisma",
+    "file": "test.prisma",
+    "adapter": {
+      "id": "prisma",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "prisma",
+          "usePlural": true
+        },
+        "provider": "postgresql"
+      }
+    },
+    "plugins": []
+  },
+  "--adapter flag support (mock adapter) > should generate drizzle schema with mock adapter and usePlural option": {
+    "generator": "drizzle",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "drizzle",
+          "usePlural": true
+        },
+        "provider": "pg"
+      }
+    },
+    "plugins": []
+  },
+  "--dialect flag support > should map postgresql dialect to pg provider for drizzle": {
+    "generator": "drizzle",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "drizzle"
+        },
+        "provider": "pg"
+      }
+    },
+    "plugins": [],
+    "dialect": "postgresql"
+  },
+  "--dialect flag support > should map mysql dialect to mysql provider for drizzle": {
+    "generator": "drizzle",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "drizzle"
+        },
+        "provider": "mysql"
+      }
+    },
+    "plugins": [],
+    "dialect": "mysql"
+  },
+  "--dialect flag support > should map sqlite dialect to sqlite provider for drizzle": {
+    "generator": "drizzle",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "drizzle"
+        },
+        "provider": "sqlite"
+      }
+    },
+    "plugins": [],
+    "dialect": "sqlite"
+  },
+  "--dialect flag support > should use postgresql dialect directly for prisma": {
+    "generator": "prisma",
+    "file": "test.prisma",
+    "adapter": {
+      "id": "prisma",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "prisma"
+        },
+        "provider": "postgresql"
+      }
+    },
+    "plugins": [],
+    "dialect": "postgresql"
+  },
+  "--dialect flag support > should use mysql dialect directly for prisma": {
+    "generator": "prisma",
+    "file": "test.prisma",
+    "adapter": {
+      "id": "prisma",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "prisma"
+        },
+        "provider": "mysql"
+      }
+    },
+    "plugins": [],
+    "dialect": "mysql"
+  },
+  "--dialect flag support > should use sqlite dialect directly for prisma": {
+    "generator": "prisma",
+    "file": "test.prisma",
+    "adapter": {
+      "id": "prisma",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "prisma"
+        },
+        "provider": "sqlite"
+      }
+    },
+    "plugins": [],
+    "dialect": "sqlite"
+  },
+  "--dialect flag support > should use mongodb dialect directly for prisma": {
+    "generator": "prisma",
+    "file": "test.prisma",
+    "adapter": {
+      "id": "prisma",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "prisma"
+        },
+        "provider": "mongodb"
+      }
+    },
+    "plugins": [],
+    "dialect": "mongodb"
+  },
+  "--dialect flag support > should work with generateSchema routing for drizzle with dialect": {
+    "generator": "dispatch",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "drizzle"
+        },
+        "provider": "pg"
+      }
+    },
+    "plugins": [],
+    "dialect": "postgresql"
+  },
+  "--dialect flag support > should work with generateSchema routing for prisma with dialect": {
+    "generator": "dispatch",
+    "file": "test.prisma",
+    "adapter": {
+      "id": "prisma",
+      "options": {
+        "adapterConfig": {
+          "adapterId": "prisma"
+        },
+        "provider": "mysql"
+      }
+    },
+    "plugins": [],
+    "dialect": "mysql"
+  },
+  "--dialect flag support > should not emit drizzle tables with disableMigration": {
+    "generator": "drizzle",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "provider": "pg",
+        "schema": {}
+      }
+    },
+    "plugins": [
+      {
+        "definition": {
+          "id": "disabled-migration-test",
+          "schema": {
+            "emittedTable": {
+              "fields": {
+                "name": {
+                  "type": "string",
+                  "required": true
+                },
+                "skippedTableId": {
+                  "type": "string",
+                  "required": false,
+                  "references": {
+                    "model": "skippedTable",
+                    "field": "id"
+                  }
+                }
+              }
+            },
+            "skippedTable": {
+              "fields": {
+                "name": {
+                  "type": "string",
+                  "required": true
+                }
+              },
+              "disableMigration": true
+            }
+          }
+        }
+      }
+    ]
+  },
+  "--dialect flag support > should not emit drizzle relations when a rendered model name references disabled migrations": {
+    "generator": "drizzle",
+    "file": "test.drizzle",
+    "adapter": {
+      "id": "drizzle",
+      "options": {
+        "provider": "pg",
+        "adapterConfig": {
+          "usePlural": true
+        },
+        "schema": {}
+      }
+    },
+    "plugins": [
+      {
+        "definition": {
+          "id": "disabled-rendered-reference-test",
+          "schema": {
+            "emittedTable": {
+              "fields": {
+                "skippedTableId": {
+                  "type": "string",
+                  "required": false,
+                  "references": {
+                    "model": "skippedTables",
+                    "field": "id"
+                  }
+                }
+              }
+            },
+            "skippedTable": {
+              "fields": {
+                "name": {
+                  "type": "string",
+                  "required": true
+                }
+              },
+              "disableMigration": true
+            }
+          }
+        }
+      }
+    ]
+  }
+}
