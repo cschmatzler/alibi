@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -33,7 +34,14 @@ export async function observeCliInfo(name, run) {
     }
 
     const runs = [];
-    for (const { argv, withoutClipboard, directory, directories } of invocations) {
+    for (const {
+      argv,
+      withoutClipboard,
+      directory,
+      directories,
+      command,
+      observeFiles,
+    } of invocations) {
       for (const name of directories ?? []) {
         await mkdir(join(project, name), { recursive: true });
       }
@@ -44,9 +52,12 @@ export async function observeCliInfo(name, run) {
         await mkdir(path);
         await symlink(process.execPath, join(path, "node"));
       }
+      const fileState = () =>
+        Object.fromEntries(observeFiles.map((name) => [name, existsSync(join(project, name))]));
+      const before = observeFiles && fileState();
       const result = await run(
         directory ? join(project, directory) : project,
-        ["info", ...argv],
+        [command ?? "info", ...argv],
         path,
       );
       const probeSha256 = createHash("sha256")
@@ -57,12 +68,14 @@ export async function observeCliInfo(name, run) {
             withoutClipboard,
             ...(directory && { directory }),
             ...(directories && { directories }),
+            ...(command && { command }),
           }),
         )
         .digest("hex");
       runs.push({
         probeSha256,
         code: result.code,
+        ...(observeFiles && { files: { before, after: fileState() } }),
         stdout: result.stdout
           .replaceAll(root, "<workspace>")
           .replaceAll(/^([ \t]*"freeMemory": ")\d+(?:\.\d+)? GB(")/gm, "$1<available memory>$2")

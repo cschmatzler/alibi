@@ -611,5 +611,151 @@
         ]
       }
     ]
+  },
+  "getConfig > names a --config file that does not exist": {
+    "files": [],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "auht.ts"
+        ],
+        "withoutClipboard": false,
+        "command": "generate"
+      }
+    ]
+  },
+  "getConfig > shows where the config threw without the CLI stack": {
+    "files": [
+      [
+        "auth.ts",
+        "throw new Error(\"DATABASE_URL is not set\");\n"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "auth.ts"
+        ],
+        "withoutClipboard": false,
+        "command": "generate"
+      }
+    ]
+  },
+  "getConfig > should error with invalid alias": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\t\t\t\n\t\t\t import {db} from \"@server/db/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "server/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\t\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "tsconfig.json",
+        "{\n              \"compilerOptions\": {\n                /* Path Aliases */\n                \"paths\": {\n                  \"@server/*\": [\"./PathIsInvalid/*\"]\n                }\n              }\n\t\t\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth",
+          "server/db"
+        ],
+        "command": "generate"
+      }
+    ]
+  },
+  "getConfig > should not silently stub an unrelated missing relative import": {
+    "files": [
+      [
+        "convex/betterAuth/auth.ts",
+        "import unrelated from \"./does-not-exist\";\n\n\t\t\t export const options = {\n\t\t\t\t\tappName: \"ok\",\n\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t };\n\n\t\t\t export const __unrelated = unrelated;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "convex/betterAuth/auth.ts",
+          "--output",
+          "convex/betterAuth/schema.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "convex/betterAuth"
+        ],
+        "command": "generate",
+        "observeFiles": [
+          "convex/betterAuth/does-not-exist.ts",
+          "convex/betterAuth/schema.ts"
+        ]
+      }
+    ]
+  },
+  "getConfig > should not stub a missing bare package import even if its specifier matches the output basename": {
+    "files": [
+      [
+        "convex/betterAuth/auth.ts",
+        "import schema from \"schema\";\n\n\t\t\t export const options = {\n\t\t\t\t\tappName: \"ok\",\n\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t };\n\n\t\t\t export const __schema = schema;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "convex/betterAuth/auth.ts",
+          "--output",
+          "convex/betterAuth/schema.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "convex/betterAuth"
+        ],
+        "command": "generate",
+        "observeFiles": [
+          "convex/betterAuth/schema.ts"
+        ]
+      }
+    ]
+  },
+  "getConfig > should remove the placeholder file it created if the retry fails for an unrelated reason": {
+    "files": [
+      [
+        "convex/betterAuth/auth.ts",
+        "import schema from \"./schema\";\n\t\t\t import other from \"./does-not-exist-either\";\n\n\t\t\t export const options = {\n\t\t\t\t\tappName: \"ok\",\n\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t };\n\n\t\t\t export const __schema = schema;\n\t\t\t export const __other = other;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--config",
+          "convex/betterAuth/auth.ts",
+          "--output",
+          "convex/betterAuth/schema.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "convex/betterAuth"
+        ],
+        "command": "generate",
+        "observeFiles": [
+          "convex/betterAuth/schema.ts"
+        ]
+      }
+    ]
   }
 }
