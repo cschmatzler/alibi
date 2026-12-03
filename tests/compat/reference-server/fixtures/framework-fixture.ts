@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { registerHooks } from "node:module";
 
+import { runWithRequestState } from "@better-auth/core/context";
 import { memoryAdapter } from "@better-auth/memory-adapter";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { getShouldSkipSessionRefresh, setShouldSkipSessionRefresh } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 
 type NextScope = {
@@ -87,6 +89,32 @@ export function createFrameworkFixture(base: BetterAuthOptions) {
         const { internalAdapter } = await auth.$context;
         const found = await internalAdapter.findSession(token);
         return Response.json(found?.session.expiresAt.getTime() ?? null);
+      }
+      if (url.pathname === "/__test/framework-next/refresh-state") {
+        const { cookie } = (await request.json()) as { cookie: string };
+        const needsRefresh = async () => {
+          const result = await auth.api.getSession({ headers: new Headers({ cookie }) });
+          return result && "needsRefresh" in result ? result.needsRefresh : null;
+        };
+        const result = await nextScope.run(scope("unavailable"), async () => {
+          const inside = await runWithRequestState(new WeakMap(), async () => {
+            const initial = await getShouldSkipSessionRefresh();
+            await setShouldSkipSessionRefresh(true);
+            const suppressed = await needsRefresh();
+            const nested = await runWithRequestState(new WeakMap(), async () => {
+              await setShouldSkipSessionRefresh(null);
+              return {
+                override: await getShouldSkipSessionRefresh(),
+                needsRefresh: await needsRefresh(),
+              };
+            });
+            const restored = await getShouldSkipSessionRefresh();
+            await setShouldSkipSessionRefresh(false);
+            return { initial, suppressed, nested, restored, resumed: await needsRefresh() };
+          });
+          return { ...inside, outside: await needsRefresh() };
+        });
+        return Response.json(result);
       }
       if (url.pathname !== "/__test/framework-next/call") return null;
       const { cookie, mode } = (await request.json()) as { cookie: string; mode: string };

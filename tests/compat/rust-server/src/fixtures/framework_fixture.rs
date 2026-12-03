@@ -3,8 +3,13 @@ use alibi::endpoint::{EndpointOptions, ServerEndpoint};
 use alibi::integrations::axum::AxumIntegration;
 use alibi::middleware::RateLimitConfig;
 use alibi::plugins::{EmailPasswordPlugin, SessionManagementPlugin};
+use alibi::request_state::{RequestStateStore, run_with_request_state};
+use alibi::store::StatelessSchema;
 use alibi::utils::json::JsValue;
-use alibi::{AuthBuilder, AuthConfig, AuthResult, AuthSession};
+use alibi::{
+    Alibi, AuthBuilder, AuthConfig, AuthError, AuthResult, AuthSession,
+    get_should_skip_session_refresh, set_should_skip_session_refresh,
+};
 use axum::{Json, Router, routing::post};
 use chrono::Duration;
 use serde::Deserialize;
@@ -26,6 +31,55 @@ struct Lookup {
     token: String,
 }
 
+#[derive(Deserialize)]
+struct RefreshState {
+    cookie: String,
+}
+
+async fn needs_refresh(auth: &Alibi<StatelessSchema>, cookie: &str) -> AuthResult<Value> {
+    let response = auth
+        .dispatch_endpoint(
+            ServerEndpoint::<Value>::new("session-management", "getSession"),
+            EndpointOptions {
+                headers: Some(HashMap::from([("cookie".into(), cookie.into())])),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|error| error.error)?;
+    Ok(response.decode()?["needsRefresh"].clone())
+}
+
+async fn refresh_state_probe(auth: &Alibi<StatelessSchema>, cookie: &str) -> AuthResult<Value> {
+    let (initial, suppressed, nested, restored, resumed) =
+        run_with_request_state(RequestStateStore::default(), async {
+            let initial = get_should_skip_session_refresh().await?;
+            set_should_skip_session_refresh(Some(true))?;
+            let suppressed = needs_refresh(auth, cookie).await?;
+            let nested = run_with_request_state(RequestStateStore::default(), async {
+                set_should_skip_session_refresh(None)?;
+                Ok::<_, AuthError>(json!({
+                    "override": get_should_skip_session_refresh().await?,
+                    "needsRefresh": needs_refresh(auth, cookie).await?,
+                }))
+            })
+            .await?;
+            let restored = get_should_skip_session_refresh().await?;
+            set_should_skip_session_refresh(Some(false))?;
+            let resumed = needs_refresh(auth, cookie).await?;
+            Ok::<_, AuthError>((initial, suppressed, nested, restored, resumed))
+        })
+        .await?;
+    Ok(json!({
+        "initial": initial,
+        "suppressed": suppressed,
+        "nested": nested,
+        "restored": restored,
+        "resumed": resumed,
+        "outside": needs_refresh(auth, cookie).await?,
+    }))
+}
+
 pub(crate) async fn router(base: &AuthConfig) -> AuthResult<Router> {
     let mut config = base
         .clone()
@@ -44,6 +98,7 @@ pub(crate) async fn router(base: &AuthConfig) -> AuthResult<Router> {
     );
     let calls = auth.clone();
     let state = auth.clone();
+    let refresh = auth.clone();
     Ok(Router::new()
         .nest(PATH, auth.clone().axum_router().with_state(auth))
         .route(
@@ -72,6 +127,13 @@ pub(crate) async fn router(base: &AuthConfig) -> AuthResult<Router> {
                         "cookies": cookies,
                     })))
                 }
+            }),
+        )
+        .route(
+            "/__test/framework-next/refresh-state",
+            post(move |Json(input): Json<RefreshState>| {
+                let auth = refresh.clone();
+                async move { refresh_state_probe(&auth, &input.cookie).await.map(Json) }
             }),
         )
         .route(

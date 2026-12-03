@@ -625,6 +625,21 @@
       ]
     },
     {
+      "id": "session-refresh-request-state",
+      "claim": "The session refresh override starts false. A nested session call inherits a true override. A separate nested request can store null without changing the enclosing override. Resetting the override restores the deferred refresh decision.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/api/state/should-session-refresh.ts#source-file" },
+        { "source": "git:packages/better-auth/src/api/state/should-session-refresh.ts", "kind": "export", "name": "getShouldSkipSessionRefresh" },
+        { "source": "git:packages/better-auth/src/api/state/should-session-refresh.ts", "kind": "export", "name": "setShouldSkipSessionRefresh" },
+        { "source": "npm:better-auth/dist/api/state/should-session-refresh.d.mts", "kind": "export", "name": "getShouldSkipSessionRefresh" },
+        { "source": "npm:better-auth/dist/api/state/should-session-refresh.d.mts", "kind": "export", "name": "setShouldSkipSessionRefresh" },
+        { "source": "npm:better-auth/dist/api/state/should-session-refresh.mjs", "kind": "export", "name": "getShouldSkipSessionRefresh" },
+        { "source": "npm:better-auth/dist/api/state/should-session-refresh.mjs", "kind": "export", "name": "setShouldSkipSessionRefresh" }
+      ],
+      "scenarios": ["Next.js session dispatch honors server component, action, and HTTP context"],
+      "mutations": ["npm:@better-auth/core/dist/context/request-state.mjs#negate-condition:1278:1293"]
+    },
+    {
       "id": "framework-handler-transport",
       "claim": "The Node, SolidStart and SvelteKit adapters preserve method, query, body, response cookies and redirect location. The SvelteKit hook resolves requests during builds and outside the configured auth path.",
       "upstream": [

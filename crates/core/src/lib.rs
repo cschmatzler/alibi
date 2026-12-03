@@ -1630,9 +1630,11 @@ pub use plugin::{
     VerificationEmailOverrideHandle,
 };
 pub use schema::AuthSchema;
-pub use session::SessionManager;
 pub use session::cookie_cache::{
     CacheVersionContext, CacheVersionSource, CookieCacheVersion, CookieCacheVersionResolver,
+};
+pub use session::{
+    SessionManager, get_should_skip_session_refresh, set_should_skip_session_refresh,
 };
 pub use store::{
     AuthStore, AuthTransaction, CacheAdapter, ConsumeApiKeyResult, MemoryCacheAdapter,

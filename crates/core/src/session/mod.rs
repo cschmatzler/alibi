@@ -9,13 +9,46 @@ use crate::store::AuthStore;
 use crate::types::CreateSession;
 use chrono::Utc;
 pub use request::SessionRequest;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// Insert into request extensions to suppress automatic renewal for a server
 /// render or an application-controlled request, like Source request-local
 /// `setShouldSkipSessionRefresh`. It is never accepted from client input.
 #[derive(Clone, Copy, Debug)]
 pub struct SessionRefreshSuppressed;
+
+static SHOULD_SKIP_SESSION_REFRESH: LazyLock<crate::request_state::RequestState<Option<bool>>> =
+    LazyLock::new(|| {
+        crate::request_state::define_request_state(|| std::future::ready(Ok(Some(false))))
+    });
+
+/// Read the logical request's session refresh override. The initial value is `Some(false)`.
+/// # Errors
+/// Returns an error outside a request state scope.
+pub async fn get_should_skip_session_refresh() -> AuthResult<Option<bool>> {
+    SHOULD_SKIP_SESSION_REFRESH.get().await.map(|value| *value)
+}
+
+/// Set the logical request's session refresh override. `None` represents an explicit null.
+/// # Errors
+/// Returns an error outside a request state scope.
+pub fn set_should_skip_session_refresh(value: Option<bool>) -> AuthResult<()> {
+    SHOULD_SKIP_SESSION_REFRESH.set(value)
+}
+
+pub(crate) async fn refresh_suppressed(request: &impl SessionRequest) -> AuthResult<bool> {
+    if request
+        .extensions()
+        .get::<SessionRefreshSuppressed>()
+        .is_some()
+    {
+        return Ok(true);
+    }
+    if !crate::request_state::has_request_state() {
+        return Ok(false);
+    }
+    Ok(get_should_skip_session_refresh().await? == Some(true))
+}
 
 /// Session creation storage policy. Deferral is honored only when the database
 /// can serve secondary-storage misses.

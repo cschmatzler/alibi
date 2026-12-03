@@ -98,6 +98,17 @@ compatScenario(
     const originalExpiry = await expiry();
     expect(originalExpiry).toBeGreaterThan(Date.now());
 
+    const refreshState = await (await control(ctx, "refresh-state", { cookie })).json();
+    expect(refreshState).toEqual({
+      initial: false,
+      suppressed: false,
+      nested: { override: null, needsRefresh: true },
+      restored: true,
+      resumed: true,
+      outside: true,
+    });
+    expect(await expiry()).toBe(originalExpiry);
+
     const hostKey = "alibi.compat.framework-candidate.next-headers";
     const scopeSymbol = Symbol.for(hostKey);
     let mode = "";

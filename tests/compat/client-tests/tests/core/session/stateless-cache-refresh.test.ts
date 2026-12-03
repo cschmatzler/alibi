@@ -26,7 +26,7 @@ for (const mode of ["compact", "jwt", "deferred"] as const) {
       const cache = (cookies: string[]) =>
         cookies.find((c) => c.startsWith("better-auth.session_data="));
       expect(cache(issued)).toBeDefined();
-      expect(cache(issued)).toContain("Max-Age=5");
+      expect(cache(issued)).toContain("Max-Age=8");
       let immediateCookies: string[] = [];
       const immediate = await actor.client.getSession(
         {},
@@ -38,7 +38,9 @@ for (const mode of ["compact", "jwt", "deferred"] as const) {
       );
       expect(immediate.error).toBeNull();
       expect(cache(immediateCookies)).toBeUndefined();
-      await setTimeout(1800);
+      // JWT expiry is rounded to whole seconds. Allow room on both sides of
+      // the four-second renewal threshold for clock rounding and HTTP latency.
+      await setTimeout(4500);
       let renewedCookies: string[] = [];
       const renewed = await actor.client.getSession(
         { query: { disableRefresh: true } },
@@ -51,7 +53,7 @@ for (const mode of ["compact", "jwt", "deferred"] as const) {
       expect(renewed.error).toBeNull();
       expect(renewed.data).toEqual(immediate.data);
       expect(cache(renewedCookies)).toBeDefined();
-      expect(cache(renewedCookies)).toContain("Max-Age=5");
+      expect(cache(renewedCookies)).toContain("Max-Age=8");
       expect(cache(renewedCookies)!.split(";")[0]).not.toBe(cache(issued)!.split(";")[0]);
       let stableCookies: string[] = [];
       const stable = await actor.client.getSession(

@@ -1114,7 +1114,7 @@ for (const name of [
               cookieCache: {
                 enabled: true,
                 strategy: name.includes("jwt") ? "jwt" : "compact",
-                maxAge: 5,
+                maxAge: 8,
                 refreshCache: { updateAge: 4 },
                 version: name.endsWith("v2") ? "2" : "1",
               },

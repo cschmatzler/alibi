@@ -163,7 +163,7 @@ pub(super) async fn router(
         if name.starts_with("stateless-refresh-") {
             config.session.cookie_cache = Some(alibi::CookieCacheConfig {
                 enabled: true,
-                max_age: 5.0,
+                max_age: 8.0,
                 strategy: if name.contains("jwt") {
                     alibi::CookieCacheStrategy::Jwt
                 } else {

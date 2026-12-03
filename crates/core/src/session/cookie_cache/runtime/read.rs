@@ -124,12 +124,7 @@ pub(crate) async fn renew_cache<S: AuthSchema>(
     request: &impl SessionRequest,
     cache: &cache::CompactCache,
 ) -> AuthResult<()> {
-    if ctx.config.session.stateless
-        && request
-            .extensions()
-            .get::<crate::session::SessionRefreshSuppressed>()
-            .is_none()
-    {
+    if ctx.config.session.stateless && !crate::session::refresh_suppressed(request).await? {
         let config = ctx
             .config
             .session
@@ -284,10 +279,7 @@ pub(in crate::session::cookie_cache::runtime) async fn authenticated_inner<S: Au
     };
     request.set_session_hook_snapshot(ctx.user_view(&user)?, ctx.session_view(&original)?);
     let suppressed = manager.request_disables_refresh(request);
-    let skip = request
-        .extensions()
-        .get::<crate::session::SessionRefreshSuppressed>()
-        .is_some();
+    let skip = crate::session::refresh_suppressed(request).await?;
     let deferred = ctx.config.session.defer_session_refresh
         && !(direct && request.session_method() == &crate::HttpMethod::Post);
     let read = manager

@@ -915,10 +915,7 @@ impl<S: AuthSchema> AuthContext<S> {
         let session_manager = self.session_manager();
 
         let suppressed = session_manager.request_disables_refresh(req);
-        let skip = req
-            .extensions()
-            .get::<crate::session::SessionRefreshSuppressed>()
-            .is_some();
+        let skip = crate::session::refresh_suppressed(req).await?;
         let options = crate::session::SessionReadOptions {
             allow_refresh: !suppressed && !self.config.session.defer_session_refresh && !skip,
             cleanup_expired: !self.config.session.defer_session_refresh,
