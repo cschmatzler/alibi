@@ -50,6 +50,15 @@ const groups = [
     titles: ["should include baseURL in trusted origins", "should include custom trusted origins"],
   },
   {
+    name: "startup account-linking providers",
+    suite: ["base context creation", "trusted providers"],
+    titles: [
+      "should include static trusted providers",
+      "should resolve dynamic trusted providers from function",
+      "should return empty array when no trusted providers configured",
+    ],
+  },
+  {
     name: "OAuth state and account cookies",
     suite: ["base context creation", "oauth configuration"],
     titles: [
@@ -84,9 +93,13 @@ for (const { name, suite, titles } of groups) {
   compatScenario(`pinned context assertions cover ${name}`, async (ctx) => {
     async function initBase({ database, secondaryStorage, ...options }: BetterAuthOptions = {}) {
       try {
+        const trustedProviders = options.account?.accountLinking?.trustedProviders;
+        const resolvedTrustedProviders =
+          typeof trustedProviders === "function" ? await trustedProviders(undefined) : undefined;
         const [result] = await initialize(ctx, [
           {
             ...options,
+            resolvedTrustedProviders,
             database: database !== undefined,
             secondaryStorage: secondaryStorage !== undefined,
           },
@@ -172,4 +185,28 @@ compatScenario(
       },
     ]);
   },
+);
+
+compatScenario(
+  "startup preserves trusted provider labels and removes only empty entries",
+  async (ctx) => {
+    const values = ["", "google", "github", "apple", " GOOGLE ", "🙂", "", "github", "例"];
+    const lists = Array.from({ length: 1 << values.length }, (_, mask) =>
+      values.filter((_, index) => (mask & (1 << index)) !== 0),
+    );
+    const probes = lists.flatMap((trustedProviders) => [
+      { account: { accountLinking: { trustedProviders } } },
+      { resolvedTrustedProviders: trustedProviders },
+    ]);
+    const expected = lists.flatMap((values) => {
+      const providers = values.filter((provider) => provider !== "");
+      return [providers, providers];
+    });
+    const results = await initialize(ctx, probes);
+    expect(
+      results.map((result) => (result as { trustedProviders: string[] }).trustedProviders),
+    ).toEqual(expected);
+  },
+  [],
+  60_000,
 );

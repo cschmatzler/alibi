@@ -14,6 +14,7 @@ type Probe = Options & {
   database?: boolean;
   secondaryStorage?: boolean;
   secretSetup?: SecretSetup;
+  resolvedTrustedProviders?: string[];
   request?: { url: string; headers?: Record<string, string> };
 };
 
@@ -22,7 +23,7 @@ function keyName(key: string | undefined) {
 }
 
 async function observe(
-  { database, secondaryStorage, secretSetup, request, ...options }: Probe,
+  { database, secondaryStorage, secretSetup, request, resolvedTrustedProviders, ...options }: Probe,
   fixtureSecret: string,
 ) {
   const secret =
@@ -43,6 +44,15 @@ async function observe(
       }),
       baseURL: "http://localhost:3000",
       ...options,
+      ...(resolvedTrustedProviders && {
+        account: {
+          ...options.account,
+          accountLinking: {
+            ...options.account?.accountLinking,
+            trustedProviders: async () => resolvedTrustedProviders,
+          },
+        },
+      }),
       ...(sqlite && { database: sqlite }),
       ...(secondaryStorage && {
         secondaryStorage: {
@@ -109,6 +119,7 @@ async function observe(
       appName: context.appName,
       baseURL: context.baseURL,
       trustedOrigins: context.trustedOrigins,
+      trustedProviders: context.trustedProviders,
       sessionConfig: context.sessionConfig,
       skipOriginCheck: context.skipOriginCheck,
       skipCSRFCheck: context.skipCSRFCheck,

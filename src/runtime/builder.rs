@@ -325,6 +325,10 @@ impl<S: AuthSchema> AuthBuilder<S> {
                 .into_iter()
                 .filter(|provider| !provider.is_empty())
                 .collect();
+        } else {
+            linking
+                .trusted_providers
+                .retain(|provider| !provider.is_empty());
         }
         Ok(())
     }

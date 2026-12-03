@@ -17,6 +17,7 @@ struct Options {
     base_path: Option<String>,
     app_name: Option<String>,
     secret_setup: Option<SecretSetup>,
+    resolved_trusted_providers: Option<Vec<String>>,
     request: Option<Request>,
     trusted_origins: Vec<String>,
     database: bool,
@@ -109,6 +110,22 @@ struct Account {
     store_state_strategy: Option<Strategy>,
     skip_state_cookie_check: bool,
     store_account_cookie: Option<bool>,
+    account_linking: AccountLinking,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct AccountLinking {
+    trusted_providers: Vec<String>,
+}
+
+struct FixtureTrustedProviders(Vec<String>);
+
+#[async_trait::async_trait]
+impl alibi::config::TrustedProvidersResolver for FixtureTrustedProviders {
+    async fn resolve(&self, _: Option<&AuthRequest>) -> AuthResult<Vec<String>> {
+        Ok(self.0.clone())
+    }
 }
 
 #[derive(Deserialize)]
@@ -214,6 +231,11 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
         };
     }
     config.account.skip_state_cookie_check = options.account.skip_state_cookie_check;
+    config.account.account_linking.trusted_providers =
+        options.account.account_linking.trusted_providers;
+    if let Some(providers) = options.resolved_trusted_providers {
+        config = config.trusted_providers_resolver(FixtureTrustedProviders(providers));
+    }
     let mut builder = if options.database {
         AuthBuilder::in_memory(config)
     } else {
@@ -248,6 +270,7 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
             format!("{}{}", config.base_url.trim_end_matches('/'), config.base_path.trim_end_matches('/'))
         },
         "trustedOrigins": trusted_origins,
+        "trustedProviders": config.account.account_linking.trusted_providers,
         "sessionConfig": {
             "expiresIn": session.expires_in.num_seconds(),
             "updateAge": session.update_age.map_or(0, |age| age.num_seconds()),
