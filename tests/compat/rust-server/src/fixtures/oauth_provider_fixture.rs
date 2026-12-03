@@ -577,17 +577,24 @@ pub(crate) async fn router(
     let admin_path = format!("{}/admin/oauth2/create-client", config.base_path);
     let response_fields_auth=client_instances.get("response-fields").unwrap().clone();
     let response_fields_routes=response_fields_auth.clone().axum_router().with_state(response_fields_auth);
-    let seeded_auth = Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::<
-        String,
-        (Arc<alibi::Alibi<TestSchema>>, OAuthProviderPlugin),
-    >::new()));
+    #[derive(Clone)]
+    struct SeededAuth {
+        auth: Arc<alibi::Alibi<TestSchema>>,
+        installed_provider: OAuthProviderPlugin,
+        trusted_provider: OAuthProviderPlugin,
+    }
+    let seeded_auth = Arc::new(tokio::sync::Mutex::new(
+        std::collections::HashMap::<String, SeededAuth>::new(),
+    ));
     let seed_identifiers=Arc::new(resource_identifiers::Identifiers::default());
+    let seed_gates = Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::<String, Arc<resource_identifiers::SeedGate>>::new()));
     let registration_resource_client_ids=Arc::new(OperatorClientIds{calls:std::sync::atomic::AtomicUsize::new(0),empty:false});
     Ok(public_routes.nest("/__test/profiles/oauth-response-fields/api/auth",response_fields_routes).route("/__test/server-api/oauth-provider-clients",axum::routing::post(move |axum::Json(input):axum::Json<serde_json::Value>| {
         let logout_database=logout_database.clone();
         let logout_context=logout_context.clone();
         let seeded_auth=seeded_auth.clone();
         let seed_identifiers=seed_identifiers.clone();
+        let seed_gates = seed_gates.clone();
         let resource_privileges=resource_privileges.clone();
         let registration_resource_client_ids=registration_resource_client_ids.clone();
         let live_claims=live_claims.clone();
@@ -683,20 +690,54 @@ pub(crate) async fn router(
                 }
                 return axum::Json(calls).into_response();
             }
+            if matches!(input["action"].as_str(), Some("resource-seed-wait" | "resource-seed-release")) {
+                let context = input["context"].as_str().unwrap_or("default");
+                let gate = seed_gates.lock().await.get(context).cloned().unwrap();
+                if input["action"] == "resource-seed-wait" {
+                    gate.entered.notified().await;
+                } else {
+                    gate.release.notify_one();
+                }
+                return axum::Json(serde_json::json!({"ready":true})).into_response();
+            }
             if input["action"]=="resource-seed-init" {
-                let provider=OAuthProviderPlugin::with_config(OAuthProviderConfig{
+                let gate = if input["gateSeed"] == true {
+                    let gate = Arc::new(resource_identifiers::SeedGate::default());
+                    let context = input["context"].as_str().unwrap_or("default");
+                    _ = seed_gates.lock().await.insert(context.into(), Arc::clone(&gate));
+                    Some(gate)
+                } else {
+                    None
+                };
+                let provider_config=OAuthProviderConfig{
                     client_discoveries:if input["metadataDocuments"]==true {vec![Arc::new(metadata_document_owner::MetadataDocumentOwner)]}else{vec![]},
                     custom_access_token_claims: (input["metadataDocuments"]==true).then(||Arc::new(metadata_document_owner::MetadataDocumentClaims) as Arc<dyn alibi::plugins::OAuthTokenClaimsContributor>),
-                    resources:serde_json::from_value(input["resources"].clone()).unwrap(),cached_resources:input.get("cachedResources").cloned().map(serde_json::from_value).transpose().unwrap().unwrap_or_default(),disable_jwt_plugin:input["disableJwtPlugin"]==true,resource_seed_mode:input.get("resourceSeedMode").cloned().map(serde_json::from_value).transpose().unwrap().unwrap_or_default(),identifier_validator:(input["customIdentifiers"]==true).then(||seed_identifiers.clone() as Arc<dyn alibi::plugins::OAuthResourceIdentifierValidator>),client_id_generator:(input["registrationResources"]==true).then(||registration_resource_client_ids as Arc<dyn alibi::plugins::OAuthClientIdGenerator>),enforce_per_client_resources:input["registrationResources"]==true || input["enforcePerClientResources"].as_bool().unwrap_or(false),allow_dynamic_client_registration:input["registrationResources"]==true,allow_unauthenticated_client_registration:input["registrationResources"]==true,client_registration_default_scopes:input["options"].get("clientRegistrationDefaultScopes").map(|v|serde_json::from_value(v.clone()).unwrap()),client_registration_allowed_scopes:input["options"].get("clientRegistrationAllowedScopes").map(|v|serde_json::from_value(v.clone()).unwrap()),client_registration_default_resources:input["options"].get("clientRegistrationDefaultResources").map(|v|serde_json::from_value(v.clone()).unwrap()),client_registration_allowed_resources:input["options"].get("clientRegistrationAllowedResources").map(|v|serde_json::from_value(v.clone()).unwrap()),..Default::default()});
+                    resources:serde_json::from_value(input["resources"].clone()).unwrap(),cached_resources:input.get("cachedResources").cloned().map(serde_json::from_value).transpose().unwrap().unwrap_or_default(),disable_jwt_plugin:input["disableJwtPlugin"]==true,resource_seed_mode:input.get("resourceSeedMode").cloned().map(serde_json::from_value).transpose().unwrap().unwrap_or_default(),
+                    resource_seed_scope:input.get("resourceSeedScope").cloned().map(serde_json::from_value).transpose().unwrap().unwrap_or_default(),identifier_validator:if let Some(gate) = gate {
+                        Some(gate)
+                    } else if let Some(failed) = input["failedSeedIdentifier"].as_str() {
+                        Some(Arc::new(resource_identifiers::FailingSeed(failed.into())))
+                    } else {
+                        (input["customIdentifiers"]==true).then(||seed_identifiers.clone() as Arc<dyn alibi::plugins::OAuthResourceIdentifierValidator>)
+                    },client_id_generator:(input["registrationResources"]==true).then(||registration_resource_client_ids as Arc<dyn alibi::plugins::OAuthClientIdGenerator>),enforce_per_client_resources:input["registrationResources"]==true || input["enforcePerClientResources"].as_bool().unwrap_or(false),allow_dynamic_client_registration:input["registrationResources"]==true,allow_unauthenticated_client_registration:input["registrationResources"]==true,client_registration_default_scopes:input["options"].get("clientRegistrationDefaultScopes").map(|v|serde_json::from_value(v.clone()).unwrap()),client_registration_allowed_scopes:input["options"].get("clientRegistrationAllowedScopes").map(|v|serde_json::from_value(v.clone()).unwrap()),client_registration_default_resources:input["options"].get("clientRegistrationDefaultResources").map(|v|serde_json::from_value(v.clone()).unwrap()),client_registration_allowed_resources:input["options"].get("clientRegistrationAllowedResources").map(|v|serde_json::from_value(v.clone()).unwrap()),..Default::default()};
+                let provider=OAuthProviderPlugin::with_config(provider_config.clone());
+                let trusted_provider=OAuthProviderPlugin::with_config(provider_config);
                 let database=if input["isolated"]==true {let database=alibi::seaorm::sea_orm::Database::connect(crate::sqlite_fixture::options()).await.unwrap();crate::backend::migrate(&database).await.unwrap();database}else{logout_database.clone()};
                 let builder=AuthBuilder::<TestSchema>::new(validation_config.clone()).store(crate::backend::store::<TestSchema>(validation_config,database)).plugin(alibi::plugins::EmailPasswordPlugin::new()).plugin(alibi::plugins::SessionManagementPlugin::new()).plugin(JwtPlugin::new()).plugin(provider.clone());
                 let builder=if input["registrationResources"]==true {builder.rate_limit(alibi::middleware::RateLimitConfig::new().enabled(false))}else{builder};
                 let initialized=builder.build().await.unwrap();
-                seeded_auth.lock().await.insert(input["context"].as_str().unwrap_or("default").into(),(Arc::new(initialized),provider));
+                _ = seeded_auth.lock().await.insert(
+                    input["context"].as_str().unwrap_or("default").into(),
+                    SeededAuth {
+                        auth: Arc::new(initialized),
+                        installed_provider: provider,
+                        trusted_provider,
+                    },
+                );
                 return axum::Json(serde_json::json!({"initialized":true})).into_response();
             }
             let seeded=if input["mode"]=="resource-seed"{seeded_auth.lock().await.get(input["context"].as_str().unwrap_or("default")).cloned()}else{None};
-            let auth=seeded.as_ref().map(|(auth,_)|auth.clone()).unwrap_or(auth);
+            let auth=seeded.as_ref().map(|seeded|seeded.auth.clone()).unwrap_or(auth);
             if input["action"]=="registration-storage-fault" {
                 use alibi::seaorm::sea_orm::ConnectionTrait as _;
                 let sql=if input["enabled"]==true {"CREATE TRIGGER registration_managed_fault BEFORE INSERT ON \"oauthClientResource\" WHEN NEW.\"resourceId\"='https://api.fixture.test/registration/b' BEGIN SELECT CASE WHEN EXISTS(SELECT 1 FROM \"oauthClient\" WHERE \"clientId\"=NEW.\"clientId\") AND EXISTS(SELECT 1 FROM \"oauthClientResource\" WHERE \"clientId\"=NEW.\"clientId\" AND \"resourceId\"='https://api.fixture.test/registration/a') THEN RAISE(ABORT,'real second registration relation failure') ELSE RAISE(ABORT,'registration write order changed') END; END"}else{"DROP TRIGGER registration_managed_fault"};
@@ -705,7 +746,7 @@ pub(crate) async fn router(
             }
             if input["action"]=="cimd-register" {
                 use alibi::plugins::oauth_provider::RegisterClientMetadataDocumentInput;
-                let provider=&seeded.as_ref().unwrap().1;
+                let provider=&seeded.as_ref().unwrap().installed_provider;
                 let existing_client=if input["existing"]==true {auth.store().get_oauth_client(input["clientId"].as_str().unwrap()).await.unwrap()}else{None};
                 let result=provider.register_client_metadata_document(RegisterClientMetadataDocumentInput{metadata:serde_json::from_value(input["metadata"].clone()).unwrap(),client_id:input["clientId"].as_str().unwrap().into(),client_discovery_id:input["clientDiscoveryId"].as_str().unwrap().into(),existing_client},auth.context()).await;
                 return match result {
@@ -903,7 +944,7 @@ pub(crate) async fn router(
                 if body["accessClaimsProfile"]==true {config.custom_access_token_claims=Some(extension_claims::access_operator::<TestSchema>(live_claims.clone()));config.extensions=extension_claims::extensions_with_live(Some(live_claims.clone()));}
                 if body["responseFieldsProfile"]==true {config.custom_token_response_fields=Some(response_fields.clone());}
                 config.disable_jwt_plugin=body["disableJwtPlugin"]==true;
-                config.dpop_proof_max_age_seconds=body["dpop"]["proofMaxAgeSeconds"].as_f64();config.dpop_signing_algorithms=body["dpop"].get("signingAlgorithms").map(|value|serde_json::from_value(value.clone()).unwrap());let provider=seeded.as_ref().map(|(_,provider)|provider.clone()).unwrap_or_else(||OAuthProviderPlugin::with_config(config));
+                config.dpop_proof_max_age_seconds=body["dpop"]["proofMaxAgeSeconds"].as_f64();config.dpop_signing_algorithms=body["dpop"].get("signingAlgorithms").map(|value|serde_json::from_value(value.clone()).unwrap());let provider=seeded.as_ref().map(|seeded|seeded.trusted_provider.clone()).unwrap_or_else(||OAuthProviderPlugin::with_config(config));
                 let client=provider.get_client(auth.context(),body["clientId"].as_str().unwrap()).await.unwrap().unwrap();
                 let mut params=alibi::plugins::OAuthTokenIssueParams::new(client,serde_json::from_value(values["scopes"].clone()).unwrap());
                 if let Some(id)=body["userId"].as_str(){let user=auth.store().get_user_by_id(id).await.unwrap().unwrap();params.user=Some(match auth.context().trusted_user_view(&user) { Ok(view) => view, Err(error) => return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response() });}
@@ -929,7 +970,7 @@ pub(crate) async fn router(
             }
             if input["action"]=="validate-access" {
                 let body=&input["body"];let provider=OAuthProviderPlugin::with_config(OAuthProviderConfig{custom_access_token_claims:(body["accessClaimsProfile"]==true).then(||extension_claims::access_operator::<TestSchema>(live_claims.clone())),extensions:if body["accessClaimsProfile"]==true{extension_claims::extensions_with_live(Some(live_claims.clone()))}else{Vec::new()},token_hasher:body["prefix"].is_object().then(||credential_generators.clone() as Arc<dyn alibi::plugins::OAuthTokenHasher>),opaque_access_token_prefix:body["prefix"]["opaqueAccessToken"].as_str().map(str::to_owned),refresh_token_prefix:body["prefix"]["refreshToken"].as_str().map(str::to_owned),..Default::default()});let token=body["token"].as_str().unwrap();let client=body["clientId"].as_str();
-                let provider=seeded.as_ref().map(|(_,provider)|provider.clone()).unwrap_or(provider);
+                let provider=seeded.as_ref().map(|seeded|seeded.trusted_provider.clone()).unwrap_or(provider);
                 let result=if body["requireActive"]==true{provider.require_active_access_token(auth.context(),token,client).await}else{provider.validate_access_token(auth.context(),token,client).await};
                 return match result {Ok(payload)=>axum::Json(payload).into_response(),Err(error)=>{if matches!(&error.error,alibi::AuthError::Internal(_)){return axum::Json(serde_json::json!({"ordinary_error":true})).into_response();}let mut response=alibi::endpoint::EndpointResponse::error(error.error);if let Some(body)=error.body{response=response.with_error_body(*body);}if let Some(headers)=error.headers{response.merge_headers(headers);}response.to_response().unwrap().into_response()}};
             }

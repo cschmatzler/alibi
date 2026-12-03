@@ -449,11 +449,12 @@ pub use oauth_provider::{
     OAuthProviderPlugin, OAuthProviderRateLimits, OAuthRedirectUriValidator,
     OAuthRefreshTokenEncryption, OAuthRefreshTokenFormatter, OAuthRequestUriInput,
     OAuthRequestUriResolver, OAuthResourceIdentifierValidator, OAuthResourcePrivilegeContext,
-    OAuthResourcePrivileges, OAuthResourceSeedMode, OAuthSelectAccountConfig,
-    OAuthSelectAccountContext, OAuthSelectAccountPolicy, OAuthSignupConfig, OAuthSignupContext,
-    OAuthSignupPolicy, OAuthSignupRedirect, OAuthTokenClaimsContributor, OAuthTokenClaimsInput,
-    OAuthTokenGenerator, OAuthTokenHasher, OAuthTokenIssueParams, OAuthUserInfoClaimsContributor,
-    OAuthUserInfoClaimsInput, OAuthVerifiedClientAssertion, consume_client_assertion,
+    OAuthResourcePrivileges, OAuthResourceSeedMode, OAuthResourceSeedScope,
+    OAuthSelectAccountConfig, OAuthSelectAccountContext, OAuthSelectAccountPolicy,
+    OAuthSignupConfig, OAuthSignupContext, OAuthSignupPolicy, OAuthSignupRedirect,
+    OAuthTokenClaimsContributor, OAuthTokenClaimsInput, OAuthTokenGenerator, OAuthTokenHasher,
+    OAuthTokenIssueParams, OAuthUserInfoClaimsContributor, OAuthUserInfoClaimsInput,
+    OAuthVerifiedClientAssertion, consume_client_assertion,
 };
 pub use oauth_proxy::{OAuthProxyConfig, OAuthProxyPlugin};
 pub use one_tap::{OAuthJwksSource, OneTapClientId, OneTapConfig, OneTapPlugin};

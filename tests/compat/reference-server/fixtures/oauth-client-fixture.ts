@@ -1220,6 +1220,11 @@ export async function oauthClientFixture(base: BetterAuthOptions) {
   let registrationResourceClientIds = 0;
   const seededAuths = new Map<string, ReturnType<typeof betterAuth>>();
   const seedIdentifiers = { calls: 0, failNext: false };
+  const seedGates = new Map<string, {
+    entered: PromiseWithResolvers<void>;
+    release: PromiseWithResolvers<void>;
+    calls: number;
+  }>();
   const resourcePrivileges = { calls: [] as unknown[] };
   const resourcePrivilegeDecision: NonNullable<OAuthOptions["resourcePrivileges"]> = async (
     input,
@@ -2273,12 +2278,24 @@ export async function oauthClientFixture(base: BetterAuthOptions) {
         input.caller === undefined ? calls : calls.filter(({ caller }) => caller === input.caller),
       );
     }
+    if (input.action === "resource-seed-wait" || input.action === "resource-seed-release") {
+      const gate = seedGates.get(input.context ?? "default");
+      if (!gate) throw new Error("Resource seed gate is unavailable");
+      if (input.action === "resource-seed-wait") await gate.entered.promise;
+      else gate.release.resolve();
+      return Response.json({ ready: true });
+    }
     if (input.action === "resource-seed-init") {
+      const gate = input.gateSeed === true
+        ? { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), calls: 0 }
+        : undefined;
+      if (gate) seedGates.set(input.context ?? "default", gate);
       const seedOptions: OAuthOptions = {
         loginPage: "/login",
         consentPage: "/consent",
         resources: input.resources,
         resourceSeedMode: input.resourceSeedMode,
+        resourceSeedScope: input.resourceSeedScope,
         cachedResources: new Set(input.cachedResources ?? []),
         enforcePerClientResources:
           input.registrationResources === true || (input.enforcePerClientResources ?? false),
@@ -2309,6 +2326,23 @@ export async function oauthClientFixture(base: BetterAuthOptions) {
               ...input.options,
             }
           : {}),
+        ...(gate && {
+          async identifierValidator() {
+            const call = gate.calls++;
+            if (call === 0) throw new Error("Fixture startup seed failed");
+            if (call === 1) {
+              gate.entered.resolve();
+              await gate.release.promise;
+            }
+            return true;
+          },
+        }),
+        ...(typeof input.failedSeedIdentifier === "string" && {
+          identifierValidator: (identifier: string) => {
+            if (identifier === input.failedSeedIdentifier) throw new Error("Fixture seed failed");
+            return true;
+          },
+        }),
         ...(input.customIdentifiers
           ? {
               identifierValidator: async (identifier: string) => {

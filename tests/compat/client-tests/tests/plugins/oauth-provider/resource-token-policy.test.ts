@@ -561,6 +561,9 @@ compatScenario("Configured resources seed at init and once again at first lookup
   const failed = await issue();
   expect(failed.status).toBe(403);
   expect(await failed.json()).toEqual({ message: "Resource validation denied" });
+  const retry = await issue();
+  expect(retry.status).toBe(200);
+  expect(((await retry.json()) as any).scope).toBe("email");
   const concurrent = await Promise.all([issue(), issue(), issue()]);
   for (const response of concurrent) {
     expect(response.status).toBe(200);

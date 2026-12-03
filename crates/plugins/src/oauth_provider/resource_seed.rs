@@ -1,11 +1,9 @@
 //! Configured resource persistence, separate from resource administration and caching.
 use super::OAuthProviderPlugin;
 use alibi_core::{AuthContext, AuthError, AuthResult, AuthSchema, AuthStore};
-use futures_util::{
-    FutureExt as _,
-    future::{BoxFuture, Shared},
-};
 use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 const FIELDS: &[&str] = &[
     "name",
@@ -20,78 +18,60 @@ const FIELDS: &[&str] = &[
     "metadata",
 ];
 
-/// Scoped to an initialized store/context, not a plugin clone shared across instances.
+/// Completed sets of resource options for this initialized adapter.
 #[derive(Default)]
-pub(super) struct SeedState(tokio::sync::Mutex<SeedLifecycle>);
+pub(super) struct SeedState(Mutex<Vec<Weak<()>>>);
 
-type SeedFuture = Shared<BoxFuture<'static, Result<(), SeedFailure>>>;
-#[derive(Default)]
-struct SeedLifecycle {
-    completed: bool,
-    attempt: u64,
-    pending: Option<SeedFuture>,
-}
+impl SeedState {
+    fn completed(&self, options: &Arc<()>) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|entry| entry.as_ptr() == Arc::as_ptr(options))
+    }
 
-// Shared attempts must return the same public callback failure to all waiters.
-// AuthError itself is not Clone (it can own database/serialization errors).
-#[derive(Clone)]
-enum SeedFailure {
-    Api {
-        status: u16,
-        code: Option<String>,
-        message: String,
-    },
-    RateLimited {
-        retry_after: Option<f64>,
-    },
-    Private {
-        message: String,
-        empty: bool,
-    },
-}
-impl SeedFailure {
-    fn capture(error: &AuthError) -> Self {
-        if let AuthError::RateLimited { retry_after } = error {
-            return Self::RateLimited {
-                retry_after: *retry_after,
-            };
-        }
-        if alibi_core::endpoint::is_endpoint_api_error(error) {
-            let (status, code, message) = error.error_payload();
-            return Self::Api {
-                status,
-                code,
-                message,
-            };
-        }
-        Self::Private {
-            empty: matches!(
-                &error,
-                AuthError::CallbackFailure(_) | AuthError::Encryption(_)
-            ),
-            message: error.to_string(),
+    fn record(&self, options: &Arc<()>) {
+        let mut completed = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        completed.retain(|entry| entry.strong_count() > 0);
+        if !completed
+            .iter()
+            .any(|entry| entry.as_ptr() == Arc::as_ptr(options))
+        {
+            completed.push(Arc::downgrade(options));
         }
     }
-    fn into_error(self) -> AuthError {
-        match self {
-            Self::Api {
-                status,
-                code,
-                message,
-            } => AuthError::Api {
-                status,
-                code,
-                message,
-            },
-            Self::RateLimited { retry_after } => AuthError::RateLimited { retry_after },
-            Self::Private { message, empty } => {
-                let error = AuthError::internal(message);
-                if empty {
-                    AuthError::CallbackFailure(Box::new(error))
-                } else {
-                    error
-                }
-            }
+}
+
+static SEEDED_ENTRIES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+struct SeedProgress<'a> {
+    adapter: Option<(&'a SeedState, &'a Arc<()>)>,
+    process_key: Option<String>,
+}
+
+impl SeedProgress<'_> {
+    fn complete(&self) -> bool {
+        match &self.process_key {
+            Some(key) => SEEDED_ENTRIES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(key),
+            None => self
+                .adapter
+                .is_some_and(|(state, options)| state.completed(options)),
+        }
+    }
+
+    fn record_entry(self) {
+        if let Some(key) = self.process_key {
+            _ = SEEDED_ENTRIES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key);
         }
     }
 }
@@ -148,7 +128,16 @@ impl OAuthProviderPlugin {
     pub(super) async fn seed_resources<S: AuthSchema>(
         &self,
         store: &dyn AuthStore<S>,
+        state: Option<&SeedState>,
     ) -> AuthResult<()> {
+        if self.config.resources.is_empty() {
+            return Ok(());
+        }
+        let mode = self.config.resource_seed_mode;
+        let process = self.config.resource_seed_scope == OAuthResourceSeedScope::Process;
+        if !process && state.is_some_and(|state| state.completed(&self.seed_options)) {
+            return Ok(());
+        }
         for raw in &self.config.resources {
             let mut input = if let Some(identifier) = raw.as_str() {
                 serde_json::Map::from_iter([("identifier".into(), json!(identifier))])
@@ -157,6 +146,15 @@ impl OAuthProviderPlugin {
                     AuthError::config("Resource seed must be an identifier or policy object")
                 })?
             };
+            let progress = SeedProgress {
+                adapter: state.map(|state| (state, &self.seed_options)),
+                process_key: process
+                    .then(|| alibi_core::utils::json::to_string(&("oauthResource", mode, &input)))
+                    .transpose()?,
+            };
+            if progress.complete() {
+                continue;
+            }
             let identifier = input
                 .get("identifier")
                 .and_then(Value::as_str)
@@ -190,7 +188,10 @@ impl OAuthProviderPlugin {
                     })
                     .await
                 {
-                    Ok(_) => continue,
+                    Ok(_) => {
+                        progress.record_entry();
+                        continue;
+                    }
                     // A concurrent boot inserted the row between the lookup and
                     // the insert. Re-read it so merge and overwrite still apply;
                     // without a row, the insert error is the one to report.
@@ -203,10 +204,14 @@ impl OAuthProviderPlugin {
                 }
             }
             if let Some(existing) = existing {
-                if self.config.resource_seed_mode == OAuthResourceSeedMode::InsertOnly {
+                if mode == OAuthResourceSeedMode::InsertOnly {
+                    progress.record_entry();
                     continue;
                 }
-                let row = if self.config.resource_seed_mode == OAuthResourceSeedMode::Overwrite {
+                if progress.complete() {
+                    continue;
+                }
+                let row = if mode == OAuthResourceSeedMode::Overwrite {
                     seed_row(&input, &identifier)
                 } else {
                     let mut row =
@@ -221,7 +226,11 @@ impl OAuthProviderPlugin {
                     Value::Object(row)
                 };
                 _ = store.update_oauth_resource(&identifier, row, now).await?;
+                progress.record_entry();
             }
+        }
+        if !process && let Some(state) = state {
+            state.record(&self.seed_options);
         }
         Ok(())
     }
@@ -231,43 +240,11 @@ impl OAuthProviderPlugin {
         ctx: &AuthContext<S>,
         identifier: &str,
     ) -> AuthResult<Option<alibi_core::store::OAuthResource>> {
-        // Init deliberately does not complete this state. A real first lookup
-        // re-applies merge/overwrite, including edits made since initialization.
-        if let Some(state) = ctx.extensions.get::<SeedState>() {
-            let work = {
-                let mut lifecycle = state.0.lock().await;
-                if lifecycle.completed {
-                    None
-                } else {
-                    let future = lifecycle
-                        .pending
-                        .get_or_insert_with(|| {
-                            let provider = self.clone();
-                            let store = ctx.database.clone();
-                            async move {
-                                provider
-                                    .seed_resources(store.as_ref())
-                                    .await
-                                    .map_err(|error| SeedFailure::capture(&error))
-                            }
-                            .boxed()
-                            .shared()
-                        })
-                        .clone();
-                    Some((lifecycle.attempt, future))
-                }
-            };
-            if let Some((attempt, future)) = work {
-                let result = future.await;
-                let mut lifecycle = state.0.lock().await;
-                if lifecycle.attempt == attempt {
-                    lifecycle.pending = None;
-                    lifecycle.completed = result.is_ok();
-                    lifecycle.attempt = lifecycle.attempt.wrapping_add(1);
-                }
-                result.map_err(SeedFailure::into_error)?;
-            }
-        }
+        // Each request can finish its own seed even if a different request's
+        // database operation is still pending.
+        let state = ctx.extensions.get::<SeedState>();
+        self.seed_resources(ctx.database.as_ref(), state.as_deref())
+            .await?;
         super::resource_cache::get(
             ctx,
             identifier,
@@ -285,6 +262,15 @@ pub enum OAuthResourceSeedMode {
     InsertOnly,
     Merge,
     Overwrite,
+}
+
+/// Decide whether completed resource seeds belong to the initialized adapter or the process.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OAuthResourceSeedScope {
+    #[default]
+    Adapter,
+    Process,
 }
 
 /// Application identifier validation replaces the default absolute-URI/fragment check.

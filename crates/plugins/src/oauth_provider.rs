@@ -63,7 +63,9 @@ mod resource_metadata;
 pub use resource_metadata::protected_resource_metadata;
 mod resource_policy;
 mod resource_seed;
-pub use resource_seed::{OAuthResourceIdentifierValidator, OAuthResourceSeedMode};
+pub use resource_seed::{
+    OAuthResourceIdentifierValidator, OAuthResourceSeedMode, OAuthResourceSeedScope,
+};
 mod resources;
 mod revocation;
 mod select_account;
@@ -265,6 +267,7 @@ pub struct OAuthProviderConfig {
     /// Configured resource identifiers or policy objects, using the provider's camelCase fields.
     pub resources: Vec<Value>,
     pub resource_seed_mode: OAuthResourceSeedMode,
+    pub resource_seed_scope: OAuthResourceSeedScope,
     pub identifier_validator: Option<std::sync::Arc<dyn OAuthResourceIdentifierValidator>>,
     /// Optional operator decision for resource CRUD and link/unlink actions.
     /// Without a hook, any authenticated session with headers may manage resources.
@@ -353,6 +356,7 @@ impl Default for OAuthProviderConfig {
             cached_resources: std::collections::HashSet::new(),
             resources: Vec::new(),
             resource_seed_mode: OAuthResourceSeedMode::default(),
+            resource_seed_scope: OAuthResourceSeedScope::default(),
             identifier_validator: None,
             resource_privileges: None,
             scopes: ["openid", "profile", "email", "offline_access"]
@@ -386,6 +390,7 @@ impl Default for OAuthProviderConfig {
 #[derive(Clone, Debug, Default)]
 pub struct OAuthProviderPlugin {
     config: OAuthProviderConfig,
+    seed_options: std::sync::Arc<()>,
     client_jwks: std::sync::Arc<client_jwks::Cache>,
     trusted_clients: std::sync::Arc<discovery::TrustedCache>,
     mcp_resource: Option<mcp::McpResource>,
@@ -1615,7 +1620,11 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         }
         // A failed startup seed must not reject initialization; the first
         // resource lookup retries it.
-        if let Err(error) = provider.seed_resources(ctx.database.as_ref()).await {
+        let seed_state = resource_seed::SeedState::default();
+        if let Err(error) = provider
+            .seed_resources(ctx.database.as_ref(), Some(&seed_state))
+            .await
+        {
             resource_seed::log_startup_seed_failure(&error);
         }
         if !provider.config.disable_jwt_plugin {
@@ -1627,7 +1636,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             }
             ctx.extensions.insert(ValidateOAuthJwtIssuer);
         }
-        ctx.extensions.insert(resource_seed::SeedState::default());
+        ctx.extensions.insert(seed_state);
         ctx.extensions.insert(discovery::TrustedClients {
             ids: provider.config.cached_trusted_clients.clone(),
             cache: provider.trusted_clients.clone(),
