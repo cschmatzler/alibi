@@ -1,6 +1,7 @@
 import { Cookie } from "tough-cookie";
 import { expect } from "vitest";
 
+import { readPinnedSourceFile } from "../../../support/assurance/source";
 import { selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario } from "../../../support/scenario";
 
@@ -18,6 +19,9 @@ const pinnedTests = (
         "should return empty list when no providers exist",
         "should return providers for org admin when org plugin enabled",
         "should return providers for org owner",
+        "should not return org providers to non-admin members",
+        "should return provider with organizationId when org plugin is disabled if user owns it",
+        "should require org admin access for user-owned provider with organizationId when org plugin enabled",
       ],
     ),
     selectedPinnedTests(
@@ -31,13 +35,21 @@ const pinnedTests = (
         "should return sanitized SAML provider details",
         "should return sanitized OIDC provider with masked clientId",
         "should not leak clientSecret in response",
+        "should allow access to provider with organizationId when org plugin is disabled if user owns it",
+        "should require org admin access for user-owned provider with organizationId when org plugin enabled",
       ],
     ),
     selectedPinnedTests(
       source,
       hash,
       [suite, "sanitization"],
-      ["should not expose raw certificate PEM", "should mask short clientId with just asterisks"],
+      [
+        "should not expose raw certificate PEM",
+        "should mask short clientId with just asterisks",
+        "should handle certificate parse errors gracefully",
+        "should report idpMetadata.cert array as multiple parsed certificates",
+        "should prefer idpMetadata.cert over top-level cert in the sanitized response",
+      ],
     ),
     selectedPinnedTests(
       source,
@@ -72,6 +84,16 @@ const pinnedTests = (
         "should return 403 when org member tries to delete org provider",
       ],
     ),
+    selectedPinnedTests(
+      source,
+      hash,
+      [suite, "POST /sso/register"],
+      [
+        "should reject registration from non-admin org members",
+        "should allow registration from org admins",
+        "should reject registration when user is not a member of the organization",
+      ],
+    ),
   ])
 ).flat();
 
@@ -79,6 +101,15 @@ const issuer = "https://idp.example.com";
 const domain = "example.com";
 const certificate = `MIIDXTCCAkWgAwIBAgIJAJC1HiIAZAiUMA0Gcm9markup
 temporary cert for testing`;
+
+const pinnedSource = await readPinnedSourceFile(source, hash);
+const certificateBindings = Object.fromEntries(
+  ["ROTATION_CERT_1", "ROTATION_CERT_2"].map((name) => {
+    const value = new RegExp(`const ${name} = \x60([^\x60]+)\x60;`).exec(pinnedSource)?.[1];
+    if (!value) throw new Error(`Missing pinned certificate ${name}`);
+    return [name, value];
+  }),
+);
 
 type TestUser = { email: string; password: string; name: string };
 type ApiCall = {
@@ -97,8 +128,8 @@ for (const test of pinnedTests) {
         : includeOrgPlugin
           ? "org-default"
           : "default";
-      const users: { id: string; email: string; headers: Headers }[] = [];
-      const pendingProviders: (() => Promise<void>)[] = [];
+      const users: { id: string; email: string }[] = [];
+      const pendingProviders: object[] = [];
       const call = (
         action: string,
         input: { headers?: Headers; body?: object; query?: object } = {},
@@ -113,8 +144,12 @@ for (const test of pinnedTests) {
             headers: Object.fromEntries(input.headers ?? []),
           }),
         });
-      const endpoint = async (action: "list" | "get" | "update" | "delete", options: ApiCall) => {
-        await Promise.all(pendingProviders.splice(0).map((register) => register()));
+      const endpoint = async (action: string, options: ApiCall) => {
+        for (const body of pendingProviders.splice(0)) {
+          const seeded = await call("seed-provider", { body });
+          expect(seeded.status).toBe(200);
+          expect(await seeded.json()).toBe(true);
+        }
         const response = await call(action, options);
         if (options.asResponse) return response;
         expect(response.status).toBe(200);
@@ -127,9 +162,10 @@ for (const test of pinnedTests) {
             getSSOProvider: (options: ApiCall) => endpoint("get", options),
             updateSSOProvider: (options: ApiCall) => endpoint("update", options),
             deleteSSOProvider: (options: ApiCall) => endpoint("delete", options),
+            registerSSOProvider: (options: ApiCall) => endpoint("register", options),
           },
         },
-        data: { user: users },
+        data: { user: users, ssoProvider: pendingProviders },
         async getAuthHeaders(user: TestUser) {
           const response = await call("signup", {
             body: { ...user, email: ctx.uniqueEmail(user.email.replace("@", "-")) },
@@ -144,7 +180,7 @@ for (const test of pinnedTests) {
             .map((raw) => raw.split(";")[0])
             .join("; ");
           const headers = new Headers({ cookie });
-          users.push({ id, email: user.email, headers });
+          users.push({ id, email: user.email });
           return headers;
         },
         async createOrganization(name: string, headers: Headers) {
@@ -187,30 +223,23 @@ for (const test of pinnedTests) {
           return response.json();
         },
         createOIDCProviderData(userId: string, providerId: string, clientId: string) {
-          const owner = users.find((user) => user.id === userId);
-          if (!owner) throw new Error(`No fixture headers for user ${userId}`);
-          pendingProviders.push(async () => {
-            const response = await call("register", {
-              headers: owner.headers,
-              body: {
-                providerId,
-                issuer,
-                domain,
-                oidcConfig: {
-                  clientId,
-                  clientSecret: "super-secret-value",
-                  discoveryEndpoint: `${issuer}/.well-known`,
-                  skipDiscovery: true,
-                  pkce: true,
-                },
-              },
-            });
-            expect(response.status).toBe(200);
+          pendingProviders.push({
+            id: `oidc-${providerId}`,
+            providerId,
+            issuer,
+            domain,
+            userId,
+            oidcConfig: JSON.stringify({
+              clientId,
+              clientSecret: "super-secret-value",
+              discoveryEndpoint: `${issuer}/.well-known`,
+              pkce: true,
+            }),
           });
         },
       };
     }
-    await test.run({ expect, createTestAuth, TEST_CERT: certificate });
+    await test.run({ expect, createTestAuth, TEST_CERT: certificate, ...certificateBindings });
     return test.name;
   });
 }

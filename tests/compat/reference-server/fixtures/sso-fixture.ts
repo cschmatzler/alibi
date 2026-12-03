@@ -1320,6 +1320,15 @@ export async function ssoFixture(base: BetterAuthOptions) {
       });
       return new Response(JSON.stringify(row), { headers: { "content-type": "application/json" } });
     }
+    if (input.action === "seed-provider") {
+      const { adapter } = await auth.$context;
+      const seeded = await adapter.create({
+        model: "ssoProvider",
+        data: input.body,
+        forceAllowId: true,
+      });
+      return Response.json(Boolean(seeded));
+    }
     if (input.action === "seed-oidc-config") {
       const { adapter } = await auth.$context;
       const row = await adapter.update({

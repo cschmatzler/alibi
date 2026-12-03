@@ -3,7 +3,7 @@ use crate::TestSchema;
 use alibi::{AuthBuilder,AuthConfig,AuthResult,Alibi};
 use alibi::plugins::{EmailPasswordPlugin,SessionManagementPlugin,SsoPlugin,SsoConfig};
 use alibi::seaorm::DatabaseConnection;
-use axum::{Router,Json,routing::post,response::IntoResponse};
+use axum::{Router,Json,http::StatusCode,routing::post,response::IntoResponse};
 use std::sync::Arc;
 #[path = "sso_discovery_utilities.rs"]
 mod discovery_utilities;
@@ -196,6 +196,16 @@ pub(crate) async fn router(config:&AuthConfig,database:DatabaseConnection)->Auth
  let row=auth.store().get_sso_provider(input["providerId"].as_str().unwrap()).await.unwrap();
  let mut row=serde_json::to_value(row).unwrap();if !matches!(mode,"domain"|"storage-schema"|"storage-swap"|"storage-domain-swap") {if let Some(object)=row.as_object_mut(){_=object.remove("domainVerified");}}
  return Json(row).into_response();
+ }
+ if input["action"] == "seed-provider" {
+     let provider = serde_json::from_value::<alibi::store::SsoProvider>(input["body"].clone());
+     let Ok(provider) = provider else {
+         return StatusCode::BAD_REQUEST.into_response();
+     };
+     return match auth.store().create_sso_provider(provider).await {
+         Ok(_) => Json(true).into_response(),
+         Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+     };
  }
  if input["action"] == "seed-oidc-config" {
      let provider_id = input["providerId"].as_str().unwrap();
