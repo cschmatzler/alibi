@@ -229,7 +229,7 @@ impl StripeSubscriptions {
         };
 
         let (price_id, metered) = resolve_price(client, &plan, body.annual).await?;
-        let member_count = if plan.seat_price_id.is_some() && reference.organization {
+        let member_count = if plan.seat_price().is_some() && reference.organization {
             Some(
                 ctx.database
                     .count_organization_members(&reference.id)
@@ -397,11 +397,11 @@ fn checkout_params(
     let checkout_metadata = metadata(params.get("metadata"));
 
     let mut line_items = Vec::new();
-    if selection.member_count.is_none() || selection.plan.seat_price_id != selection.plan.price_id {
+    let seat_price = selection.plan.seat_price();
+    if selection.member_count.is_none() || seat_price != selection.plan.price_id.as_deref() {
         line_items.push(price(&selection.price_id, selection.base_quantity(body)));
     }
-    if let (Some(count), Some(seat_price)) = (selection.member_count, &selection.plan.seat_price_id)
-    {
+    if let (Some(count), Some(seat_price)) = (selection.member_count, seat_price) {
         line_items.push(price(seat_price, Some(json!(count))));
     }
     line_items.extend(selection.plan.line_items.iter().cloned());

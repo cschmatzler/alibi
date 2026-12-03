@@ -40,6 +40,12 @@ pub struct StripePlan {
     pub proration_behavior: Option<String>,
 }
 
+impl StripePlan {
+    pub(super) fn seat_price(&self) -> Option<&str> {
+        self.seat_price_id.as_deref().filter(|id| !id.is_empty())
+    }
+}
+
 pub(super) fn subscription_items(subscription: &Value) -> &[Value] {
     subscription["items"]["data"]
         .as_array()
@@ -77,8 +83,7 @@ pub(super) fn resolve_plan_item<'item, 'plan>(
 
 pub(super) fn subscription_quantity(items: &[Value], item: &Value, plan: &StripePlan) -> Value {
     let seat_item = plan
-        .seat_price_id
-        .as_deref()
+        .seat_price()
         .and_then(|id| items.iter().find(|item| item["price"]["id"] == id));
     seat_item
         .unwrap_or(item)

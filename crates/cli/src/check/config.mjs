@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, statSync, writeSync } from "node:fs";
 import Module, { createRequire } from "node:module";
-import { dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 
 const [, cwd, configPath] = process.argv;
 const extensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+const configExtensions = ["", ".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".json"];
 const fileNames = [
   "auth.ts",
   "auth.tsx",
@@ -55,8 +56,16 @@ function localDependency(name) {
   return undefined;
 }
 
+function isFile(name) {
+  try {
+    return statSync(name, { throwIfNoEntry: false })?.isFile();
+  } catch (error) {
+    if (error?.code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+
 function findSource(path) {
-  const isFile = (name) => statSync(name, { throwIfNoEntry: false })?.isFile();
   if (isFile(path)) return path;
   if (extensions.includes(extname(path))) return undefined;
   for (const extension of extensions) {
@@ -65,6 +74,14 @@ function findSource(path) {
   for (const extension of extensions) {
     const index = join(path, `index${extension}`);
     if (isFile(index)) return index;
+  }
+  return undefined;
+}
+
+function findConfig(path) {
+  for (const stem of [path, join(path, "index")]) {
+    const file = configExtensions.map((extension) => stem + extension).find(isFile);
+    if (file) return file;
   }
   return undefined;
 }
@@ -281,8 +298,12 @@ async function loadAuth() {
     });
     load = async (configFile) => {
       const path =
-        findSource(resolve(cwd, configFile)) ?? findSource(resolve(cwd, ".config", configFile));
+        findConfig(resolve(cwd, configFile)) ??
+        findConfig(resolve(cwd, ".config", configFile.replace(/\.config$/, ""))) ??
+        findConfig(resolve(cwd, ".config", configFile)) ??
+        (isFile(configFile) ? resolve(configFile) : undefined);
       if (!path) return undefined;
+      if (extname(path) === ".json") return JSON.parse(readFileSync(path, "utf8"));
       const module = authExport(await import(pathToFileURL(path).href));
       return typeof module === "function" ? await module(undefined) : module;
     };
@@ -293,8 +314,7 @@ async function loadAuth() {
     return auth;
   };
   if (configPath) {
-    const file =
-      isAbsolute(configPath) || !existsSync(configPath) ? configPath : resolve(configPath);
+    const file = existsSync(configPath) ? configPath : resolve(cwd, configPath);
     return validate(await load(file));
   }
   for (const file of candidates) {

@@ -2817,6 +2817,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(bearer_router)
         .merge(captcha_router)
         .merge(api_error_router)
+        .merge(fixtures::error_page_fixture::router(config.clone()))
         .merge(dispatch_router)
         .merge(physical_cookie_router)
         .merge(server_error_router)

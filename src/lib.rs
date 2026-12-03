@@ -65,4 +65,4 @@ pub mod wire;
 #[doc(hidden)]
 pub use alibi_core as __private_core;
 pub use alibi_core::*;
-pub use runtime::{Alibi, AuthBuilder};
+pub use runtime::{Alibi, ApiErrorHandler, AuthBuilder};

@@ -10,6 +10,13 @@ use super::{
 };
 use alibi_core::instrumentation::{AuthSpan, http_method_name};
 use alibi_core::plugin::RouteSyntax;
+
+/// Application callback for errors that reach the HTTP router's error boundary.
+#[async_trait::async_trait]
+pub trait ApiErrorHandler<S: AuthSchema>: Send + Sync {
+    async fn on_error(&self, error: &AuthError, context: &AuthContext<S>) -> AuthResult<()>;
+}
+
 struct HttpEndpointTrace {
     span: Arc<AuthSpan>,
     operation_id: String,
@@ -65,27 +72,34 @@ impl<S: AuthSchema> Alibi<S> {
         alibi_core::endpoint::without_endpoint_call_context(with_request_hook_context_value(
             request_context,
             async {
+                let mut inside_router = false;
                 let mut run_after_hooks = false;
                 let mut ordinary_handler_error = false;
                 // Keep the public request future bounded while scoped context
                 // and route-specific authentication retain their actual state.
-                let dispatch =
-                    Box::pin(self.handle_request_inner(&mut req, &mut run_after_hooks, &context))
-                        .await;
+                let dispatch = Box::pin(self.handle_request_inner(
+                    &mut req,
+                    &mut inside_router,
+                    &mut run_after_hooks,
+                    &context,
+                ))
+                .await;
                 let trace = req.extensions().get::<HttpEndpointTrace>();
                 let mut response = match dispatch {
                     Ok(response) => response,
                     Err(err) => {
+                        let api_error = alibi_core::endpoint::is_endpoint_api_error(&err);
                         if let Some(trace) = &trace
-                            && !alibi_core::endpoint::is_endpoint_api_error(&err)
+                            && !api_error
                         {
                             trace.span.record_error(&err);
                             trace.span.end();
                         }
-                        if context.config.throw_api_errors
-                            && !alibi_core::endpoint::is_endpoint_api_error(&err)
-                        {
+                        if context.config.throw_api_errors && !api_error {
                             return Err(unwrap_callback_failure(err));
+                        }
+                        if inside_router && (!run_after_hooks || !api_error) {
+                            self.notify_api_error(&context, &err).await;
                         }
                         if matches!(err, AuthError::CallbackFailure(_)) {
                             run_after_hooks = false;
@@ -171,6 +185,9 @@ impl<S: AuthSchema> Alibi<S> {
                             {
                                 return Err(unwrap_callback_failure(error));
                             }
+                            if !alibi_core::endpoint::is_endpoint_api_error(&error) {
+                                self.notify_api_error(&context, &error).await;
+                            }
                             run_after_hooks = false;
                             _ = req.take_response_headers();
                             error.to_auth_response()
@@ -188,6 +205,7 @@ impl<S: AuthSchema> Alibi<S> {
                             if context.config.throw_api_errors {
                                 return Err(unwrap_callback_failure(error));
                             }
+                            self.notify_api_error(&context, &error).await;
                             // An ordinary application exception aborts completed hooks.
                             // Source drops accumulated headers, including already-issued
                             // cookies, while preserving the committed authentication writes.
@@ -232,6 +250,21 @@ impl<S: AuthSchema> Alibi<S> {
             },
         ))
         .await
+    }
+
+    async fn notify_api_error(&self, context: &AuthContext<S>, error: &AuthError) {
+        if let Some(handler) = &self.api_error_handler
+            && !context.config.throw_api_errors
+            && error.status_code() != 302
+        {
+            let cause = match error {
+                AuthError::CallbackFailure(cause) => cause,
+                error => error,
+            };
+            if let Err(failure) = handler.on_error(cause, context).await {
+                tracing::error!(%failure, "onAPIError.onError threw");
+            }
+        }
     }
 
     pub(in crate::runtime) async fn prepare_http_request(
@@ -281,6 +314,7 @@ impl<S: AuthSchema> Alibi<S> {
     pub(in crate::runtime) async fn handle_request_inner(
         &self,
         req: &mut AuthRequest,
+        inside_router: &mut bool,
         run_after_hooks: &mut bool,
         context: &AuthContext<S>,
     ) -> AuthResult<AuthResponse> {
@@ -362,6 +396,7 @@ impl<S: AuthSchema> Alibi<S> {
         {
             return Ok(AuthResponse::new(404));
         }
+        *inside_router = true;
         let parses_body = plugin.is_none_or(|plugin| plugin.parses_body(global_route));
         if parses_body {
             let allowed_media_types = plugin.map_or_else(

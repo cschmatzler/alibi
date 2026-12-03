@@ -20,6 +20,7 @@ use alibi_core::{
         CsrfMiddleware, Middleware, RateLimitConfig, RateLimitMiddleware,
     },
 };
+pub use http::ApiErrorHandler;
 use std::{ops::Range, sync::Arc};
 
 pub struct Alibi<S: AuthSchema> {
@@ -40,6 +41,7 @@ pub struct Alibi<S: AuthSchema> {
     route_patterns: route_pattern::RoutePatterns,
     schema_tables: Vec<alibi_core::store::schema_validation::ExpectedTable>,
     pub(super) endpoint_hooks: Vec<Arc<dyn alibi_core::endpoint::EndpointHook<S>>>,
+    api_error_handler: Option<Arc<dyn ApiErrorHandler<S>>>,
 }
 
 impl<S: AuthSchema> std::fmt::Debug for Alibi<S> {
@@ -63,6 +65,7 @@ pub struct AuthBuilder<S: AuthSchema> {
     body_limit_config: Option<BodyLimitConfig>,
     custom_middlewares: Vec<Box<dyn Middleware>>,
     endpoint_hooks: Vec<Arc<dyn alibi_core::endpoint::EndpointHook<S>>>,
+    api_error_handler: Option<Arc<dyn ApiErrorHandler<S>>>,
 }
 
 impl<S: AuthSchema> std::fmt::Debug for AuthBuilder<S> {

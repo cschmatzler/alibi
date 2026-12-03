@@ -1,8 +1,21 @@
 import { expect } from "vitest";
 
 import { compatScenario } from "../../../support/scenario";
-for (const mode of ["masked", "throw"] as const) {
-  for (const kind of ["ordinary", "coded"] as const) {
+
+const cases = {
+  ordinary: { status: 500, code: null, message: "Application handler failed" },
+  coded: { status: 403, code: "APPLICATION_DENIED", message: "Application handler rejected" },
+  "before-coded": {
+    status: 409,
+    code: "APPLICATION_BEFORE_DENIED",
+    message: "Application before hook rejected",
+  },
+  "invalid-json": { status: 400, code: "BAD_REQUEST", message: "Invalid JSON in request body" },
+  "method-miss": { status: 404, code: null, message: "" },
+};
+
+for (const mode of ["masked", "throw", "observer-rejection"] as const) {
+  for (const kind of Object.keys(cases) as (keyof typeof cases)[]) {
     compatScenario(
       `onAPIError ${mode} ${kind} preserves the actual public handler return or exception boundary`,
       async (ctx) => {
@@ -23,23 +36,35 @@ for (const mode of ["masked", "throw"] as const) {
         });
         expect(r.status).toBe(200);
         const observed = r.body as any;
-        expect(observed.events).toEqual([
-          { path: "/fixture-failure", method: "POST", marker: "actual-handler-marker" },
-        ]);
+        const ranEndpoint = kind === "ordinary" || kind === "coded";
+        expect(observed.events).toEqual(
+          ranEndpoint
+            ? [{ path: "/fixture-failure", method: "POST", marker: "actual-handler-marker" }]
+            : [],
+        );
+        const { status, code, message } = cases[kind];
+        const caught = kind === "ordinary" || kind === "before-coded" || kind === "invalid-json";
+        expect(observed.errors).toEqual(
+          mode !== "throw" && caught
+            ? [
+                {
+                  status: kind === "ordinary" ? null : status,
+                  code,
+                  message,
+                  basePath: `/__test/profiles/api-error-${mode}/api/auth`,
+                },
+              ]
+            : [],
+        );
         expect(await state("state")).toEqual(before);
         if (mode === "throw" && kind === "ordinary") {
           expect(observed.outcome).toBe("thrown");
           expect(observed.name).toBe("Error");
-          expect(observed.message).toBe("Application handler failed");
+          expect(observed.message).toBe(message);
         } else {
           expect(observed.outcome).toBe("returned");
-          expect(observed.status).toBe(kind === "coded" ? 403 : 500);
-          if (kind === "coded") {
-            expect(observed.body).toEqual({
-              code: "APPLICATION_DENIED",
-              message: "Application handler rejected",
-            });
-          }
+          expect(observed.status).toBe(status);
+          expect(observed.body).toEqual(code ? { code, message } : "");
           expect(observed.headers["set-cookie"]).toEqual([]);
         }
         return ctx.snapshot({ before, observed });

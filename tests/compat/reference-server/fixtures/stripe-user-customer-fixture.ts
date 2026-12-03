@@ -1,6 +1,7 @@
 import { memoryAdapter } from "@better-auth/memory-adapter";
 import { stripe } from "@better-auth/stripe";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { organization } from "better-auth/plugins";
 import type Stripe from "stripe";
 
 const cases = [
@@ -16,8 +17,16 @@ const cases = [
 ] as const;
 const email = (name: string) => `${name}@stripe-fixture.test`;
 
-export async function stripeUserCustomerFixture(options: BetterAuthOptions, baseURL: string) {
+type OrganizationOrder = "before" | "after" | "missing";
+
+async function observeCustomers(
+  options: BetterAuthOptions,
+  baseURL: string,
+  names: readonly string[],
+  organizationOrder?: OrganizationOrder,
+) {
   const calls: string[] = [];
+  const logs: { level: string; message: string }[] = [];
   const data = {
     user: [] as { email: string; stripeCustomerId?: string }[],
     session: [],
@@ -86,6 +95,12 @@ export async function stripeUserCustomerFixture(options: BetterAuthOptions, base
     database: memoryAdapter(data),
     emailAndPassword: { enabled: true },
     rateLimit: { enabled: false },
+    logger: {
+      level: "error",
+      log(level, message) {
+        if (message === "Organization plugin not found") logs.push({ level, message });
+      },
+    },
     databaseHooks: {
       user: {
         create: {
@@ -109,10 +124,12 @@ export async function stripeUserCustomerFixture(options: BetterAuthOptions, base
       },
     },
     plugins: [
+      ...(organizationOrder === "before" ? [organization()] : []),
       stripe({
         stripeClient: stripeClient as unknown as Stripe,
         stripeWebhookSecret: "whsec_compat_fixture",
         createCustomerOnSignUp: true,
+        organization: { enabled: organizationOrder !== undefined },
         getCustomerCreateParams: async (user) => {
           calls.push(`parameters:${user.name}`);
           if (user.name === "parameter-error")
@@ -133,10 +150,11 @@ export async function stripeUserCustomerFixture(options: BetterAuthOptions, base
           if (id === "cus_refused") throw new Error("Fixture rejects the ready callback");
         },
       }),
+      ...(organizationOrder === "after" ? [organization()] : []),
     ],
   });
   const links: Record<string, string | null> = {};
-  for (const name of cases) {
+  for (const name of names) {
     const response = await auth.handler(
       new Request(new URL("/api/auth/sign-up/email", baseURL), {
         method: "POST",
@@ -150,5 +168,18 @@ export async function stripeUserCustomerFixture(options: BetterAuthOptions, base
     if (!user) throw new Error("Fixture user was not stored");
     links[name] = user.stripeCustomerId ?? null;
   }
-  return Response.json({ calls, links });
+  return { calls, links, logs };
+}
+
+export async function stripeUserCustomerFixture(options: BetterAuthOptions, baseURL: string) {
+  const customers = await observeCustomers(options, baseURL, cases);
+  const organizations = Object.fromEntries(
+    await Promise.all(
+      (["before", "after", "missing"] as const).map(async (order) => [
+        order,
+        await observeCustomers(options, baseURL, ["fresh"], order),
+      ]),
+    ),
+  );
+  return Response.json({ ...customers, organizations });
 }

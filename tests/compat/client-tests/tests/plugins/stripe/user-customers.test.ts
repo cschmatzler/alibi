@@ -5,17 +5,21 @@ import { compatScenario } from "../../../support/scenario";
 compatScenario(
   "Stripe signup runs user update hooks before notifying the customer callback",
   async (ctx) => {
+    const freshCalls = [
+      "search:fresh",
+      "parameters:fresh",
+      "create:fresh",
+      "before:cus_fresh",
+      "retrieve:cus_fresh",
+      "after:cus_fresh",
+      "ready:cus_fresh",
+    ];
+    const organization = { calls: freshCalls, links: { fresh: "cus_fresh" }, logs: [] };
     const response = await ctx.rawRequest({
       path: "/api/auth/__test/stripe-user-customers",
       expectedJson: {
         calls: [
-          "search:fresh",
-          "parameters:fresh",
-          "create:fresh",
-          "before:cus_fresh",
-          "retrieve:cus_fresh",
-          "after:cus_fresh",
-          "ready:cus_fresh",
+          ...freshCalls,
           "search:existing",
           "before:cus_existing",
           "retrieve:cus_existing",
@@ -73,6 +77,16 @@ compatScenario(
           malformed: "cus_malformed",
           null: "cus_null",
           "parameter-error": null,
+        },
+        logs: [],
+        organizations: {
+          before: organization,
+          after: organization,
+          missing: {
+            calls: [],
+            links: { fresh: null },
+            logs: [{ level: "error", message: "Organization plugin not found" }],
+          },
         },
       },
     });

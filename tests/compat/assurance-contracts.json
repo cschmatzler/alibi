@@ -160,6 +160,18 @@
       ]
     },
     {
+      "id": "stripe-organization-initialization",
+      "claim": "Enabling Stripe organization support requires the organization plugin at initialization. Its declaration can precede or follow Stripe. A missing dependency logs the initialization error and skips the Stripe user customer hooks.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/index.ts", "kind": "export", "name": "stripe" }
+      ],
+      "scenarios": ["Stripe signup runs user update hooks before notifying the customer callback"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:69300:69329",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:69394:69404"
+      ]
+    },
+    {
       "id": "core-dynamic-base-url-fallback-path",
       "claim": "Direct API calls use the configured auth path on an accepted authority and keep the explicit mount of a fallback URL. Invalid allowed authorities fail before hooks and writes.",
       "upstream": [
@@ -1386,7 +1398,7 @@
     },
     {
       "id": "cli-check-project-configuration",
-      "claim": "The schema checker discovers project configuration or uses an explicit path, loads the published application adapter, reports SQLite, Drizzle and Prisma validation, and keeps connection details out of diagnostics.",
+      "claim": "The schema checker discovers project configuration or uses an explicit path, gives the selected work directory precedence over a competing caller-relative file, resolves extensionless paths and directory indexes, reports SQLite, Drizzle and Prisma validation, and keeps connection details out of diagnostics.",
       "upstream": [
         { "id": "git:packages/cli/src/utils/get-config.ts#export:15115:15390:getAuth" },
         { "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:4043:4419:check > fails rather than passing an unchecked adapter" },
@@ -1394,11 +1406,60 @@
       ],
       "scenarios": ["the CLI resolves project auth configs and reports the configured adapter schema check"],
       "mutations": [
+        "npm:auth/dist/index.mjs#negate-condition:45377:45399",
         "npm:auth/dist/index.mjs#negate-condition:45564:45576",
         "npm:auth/dist/index.mjs#negate-condition:47769:47774",
         "npm:auth/dist/index.mjs#negate-condition:47997:48003",
         "npm:auth/dist/index.mjs#negate-condition:48174:48186",
         "npm:auth/dist/index.mjs#negate-condition:48528:48603"
+      ]
+    },
+    {
+      "id": "http-api-error-observer",
+      "claim": "The HTTP router awaits the configured error callback for malformed JSON, before-hook failures and ordinary endpoint exceptions. An endpoint API error rendered by dispatch skips the callback. Throw mode bypasses the callback, and callback rejection preserves the original response.",
+      "upstream": [
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.onAPIError.onError" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.onAPIError.throw" }
+      ],
+      "scenarios": [
+        "onAPIError masked ordinary preserves the actual public handler return or exception boundary",
+        "onAPIError masked coded preserves the actual public handler return or exception boundary",
+        "onAPIError masked before-coded preserves the actual public handler return or exception boundary",
+        "onAPIError masked invalid-json preserves the actual public handler return or exception boundary",
+        "onAPIError throw ordinary preserves the actual public handler return or exception boundary",
+        "onAPIError observer-rejection ordinary preserves the actual public handler return or exception boundary"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/api/index.mjs#negate-condition:8397:8422",
+        "npm:better-auth/dist/api/index.mjs#negate-condition:8440:8467"
+      ]
+    },
+    {
+      "id": "error-page-customization",
+      "claim": "The configured error page renders in production with application colors, sizes and fonts, uses defaults for empty CSS values, and follows the three decoration flags. An explicit error URL takes precedence over the page.",
+      "upstream": [
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.onAPIError.customizeDefaultErrorPage" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.onAPIError.customizeDefaultErrorPage.colors" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.onAPIError.customizeDefaultErrorPage.size" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.onAPIError.customizeDefaultErrorPage.font" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.onAPIError.customizeDefaultErrorPage.disableTitleBorder" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.onAPIError.customizeDefaultErrorPage.disableCornerDecorations" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.onAPIError.customizeDefaultErrorPage.disableBackgroundGrid" }
+      ],
+      "scenarios": [
+        "error page default CSS with decoration flags 0",
+        "error page custom CSS with decoration flags 0",
+        "error page custom CSS with decoration flags 7",
+        "error page empty values CSS with decoration flags 0",
+        "error page partial CSS with decoration flags 0",
+        "error page customization preserves explicit redirect precedence"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/api/routes/error.mjs#negate-condition:4383:4412",
+        "npm:better-auth/dist/api/routes/error.mjs#negate-condition:5616:5648",
+        "npm:better-auth/dist/api/routes/error.mjs#negate-condition:7150:7176",
+        "npm:better-auth/dist/api/routes/error.mjs#negate-condition:12484:12492",
+        "npm:better-auth/dist/api/routes/error.mjs#negate-condition:12653:12715"
       ]
     },
     {
@@ -3916,6 +3977,19 @@
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:45519:45529",
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:45649:45672",
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:46124:46139"
+      ]
+    },
+    {
+      "id": "stripe-organization-checkout-seat-quantity",
+      "claim": "Organization Checkout uses the member count for configured seat prices, sends one line when the base and seat price are the same, and applies the requested base quantity when the seat price is empty.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/routes.ts", "kind": "export", "name": "upgradeSubscription" }
+      ],
+      "scenarios": ["Stripe organization customer callbacks preserve defaults and defer linking until accepted"],
+      "mutations": [
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:46124:46139",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:46210:46228",
+        "npm:@better-auth/stripe/dist/index.mjs#negate-condition:46279:46297"
       ]
     },
     {

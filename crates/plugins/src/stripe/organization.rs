@@ -170,7 +170,7 @@ impl OrganizationBilling {
             .count_organization_members(organization_id)
             .await?;
         let plans = subscriptions.plans().await?;
-        if !plans.iter().any(|plan| plan.seat_price_id.is_some()) {
+        if !plans.iter().any(|plan| plan.seat_price().is_some()) {
             return Ok(());
         }
         let store = subscriptions.store(ctx)?;
@@ -186,7 +186,7 @@ impl OrganizationBilling {
         };
         let Some((plan, seat_price)) = plans.iter().find_map(|plan| {
             (plan.name.to_lowercase() == local.plan)
-                .then(|| plan.seat_price_id.as_deref().map(|price| (plan, price)))
+                .then(|| plan.seat_price().map(|price| (plan, price)))
                 .flatten()
         }) else {
             return Ok(());

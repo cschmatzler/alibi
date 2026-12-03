@@ -74,6 +74,11 @@ compatScenario(
 compatScenario(
   "Stripe organization customer callbacks preserve defaults and defer linking until accepted",
   async (ctx) => {
+    const session = {
+      id: "cs_org_checkout",
+      url: "https://billing.fixture.test/org-checkout",
+      redirect: false,
+    };
     return assertExactJsonModel(
       {
         failed: {
@@ -82,10 +87,14 @@ compatScenario(
         },
         linkAfterFailure: null,
         checkout: {
-          id: "cs_org_checkout",
-          url: "https://billing.fixture.test/org-checkout",
-          redirect: false,
+          ...session,
+          items: [
+            { price: "price_monthly", quantity: 1 },
+            { price: "price_seat", quantity: 1 },
+          ],
         },
+        seatOnly: { ...session, items: [{ price: "price_monthly", quantity: 1 }] },
+        withoutSeat: { ...session, items: [{ price: "price_monthly", quantity: 4 }] },
         linked: "cus_org_checkout",
         parameters: {
           name: "Original",
@@ -103,6 +112,12 @@ compatScenario(
           "customer:create",
           "customer:callback",
           "customer:search",
+          "subscription:checkout-list",
+          "price:read",
+          "checkout:create",
+          "subscription:checkout-list",
+          "price:read",
+          "checkout:create",
           "subscription:checkout-list",
           "price:read",
           "checkout:create",

@@ -1,6 +1,6 @@
 use super::{
-    Alibi, Arc, AuthBuilder, AuthConfig, AuthContext, AuthError, AuthInitContext, AuthPlugin,
-    AuthResult, AuthSchema, AuthStore, BodyLimitMiddleware, CorsConfig, CorsMiddleware,
+    Alibi, ApiErrorHandler, Arc, AuthBuilder, AuthConfig, AuthContext, AuthError, AuthInitContext,
+    AuthPlugin, AuthResult, AuthSchema, AuthStore, BodyLimitMiddleware, CorsConfig, CorsMiddleware,
     CsrfMiddleware, EmailProvider, Middleware, OpenApiRegistry, RateLimitConfig,
     RateLimitMiddleware, SessionManager,
 };
@@ -23,6 +23,7 @@ impl<S: AuthSchema> AuthBuilder<S> {
             body_limit_config: None,
             custom_middlewares: Vec::new(),
             endpoint_hooks: Vec::new(),
+            api_error_handler: None,
         }
     }
 
@@ -66,6 +67,13 @@ impl<S: AuthSchema> AuthBuilder<S> {
         hook: H,
     ) -> Self {
         self.endpoint_hooks.push(Arc::new(hook));
+        self
+    }
+
+    /// Observe failures caught by the HTTP router before the response is sent.
+    #[must_use]
+    pub fn on_api_error<H: ApiErrorHandler<S> + 'static>(mut self, handler: H) -> Self {
+        self.api_error_handler = Some(Arc::new(handler));
         self
     }
 
@@ -224,9 +232,7 @@ impl<S: AuthSchema> AuthBuilder<S> {
             store.install_verification_field_indexes(&config.verification.additional_fields);
         }
         let mut init_context = AuthInitContext::new(Arc::clone(&config), Arc::clone(&store));
-        for plugin in &self.plugins {
-            init_context.initialize_plugin(plugin.as_ref()).await?;
-        }
+        init_context.initialize_plugins(&self.plugins).await?;
         if !Arc::ptr_eq(&config, &init_context.config) {
             let mut request = (*init_context.config).clone();
             // HTTP dispatch rebuilds the origins from the configured sources.
@@ -346,6 +352,7 @@ impl<S: AuthSchema> AuthBuilder<S> {
             endpoints,
             route_patterns,
             endpoint_hooks: self.endpoint_hooks,
+            api_error_handler: self.api_error_handler,
         })
     }
 

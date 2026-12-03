@@ -122,7 +122,14 @@ export async function stripeOrganizationFixture(
           if (params.customer !== "cus_org_checkout")
             throw new Error("Unexpected organization checkout");
           calls.push("checkout:create");
-          return { id: "cs_org_checkout", url: "https://billing.fixture.test/org-checkout" };
+          return {
+            id: "cs_org_checkout",
+            url: "https://billing.fixture.test/org-checkout",
+            items: params.line_items?.map((item) => ({
+              price: item.price,
+              quantity: item.quantity ?? null,
+            })),
+          };
         },
       },
     },
@@ -167,14 +174,18 @@ export async function stripeOrganizationFixture(
                 enabled: true as const,
                 authorizeReference: async ({ referenceId, action }) =>
                   referenceId === organizationId && action === "upgrade-subscription",
-                plans: [
-                  {
-                    name: "Standard",
-                    priceId: "price_monthly",
-                    seatPriceId: "price_seat",
-                    prorationBehavior: "always_invoice",
-                  },
-                ],
+                plans: (
+                  [
+                    ["Standard", "price_seat"],
+                    ["Seat Only", "price_monthly"],
+                    ["Empty Seat Price", ""],
+                  ] as const
+                ).map(([name, seatPriceId]) => ({
+                  name,
+                  priceId: "price_monthly",
+                  seatPriceId,
+                  prorationBehavior: "always_invoice" as const,
+                })),
               },
             }),
       }),
@@ -220,6 +231,7 @@ export async function stripeOrganizationFixture(
       customerType: "organization",
       referenceId: organizationId,
       disableRedirect: true,
+      seats: 4,
       successUrl: "/success",
       cancelUrl: "/cancel",
       metadata: {
@@ -235,10 +247,22 @@ export async function stripeOrganizationFixture(
       data.organization.find((row) => row.id === organizationId)?.stripeCustomerId ?? null;
     const linkAfterFailure = currentLink();
     const { result: checkout } = await post("subscription/upgrade", request, cookie);
+    const { result: seatOnly } = await post(
+      "subscription/upgrade",
+      { ...request, plan: "Seat Only" },
+      cookie,
+    );
+    const { result: withoutSeat } = await post(
+      "subscription/upgrade",
+      { ...request, plan: "Empty Seat Price" },
+      cookie,
+    );
     return Response.json({
       failed,
       linkAfterFailure,
       checkout,
+      seatOnly,
+      withoutSeat,
       linked: currentLink(),
       parameters: customerParameters,
       calls,

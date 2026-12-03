@@ -40,6 +40,7 @@ import { createAdminBannedMessageFixture } from "./fixtures/admin-banned-message
 import { createAdminPermissionFixture } from "./fixtures/admin-permission-fixture";
 import { anonymousFixture } from "./fixtures/anonymous-fixture";
 import { apiErrorFixture } from "./fixtures/api-error-fixture";
+import { errorPageFixture } from "./fixtures/error-page-fixture";
 import { apiKeyBackgroundFixture } from "./fixtures/api-key-background-fixture";
 import { createApiKeyGenerationFixture } from "./fixtures/api-key-generation-fixture";
 import { createApiKeyHookFixture } from "./fixtures/api-key-hook-fixture";
@@ -3728,6 +3729,9 @@ const server = await serveFixture({
       if (microsoftControl) return microsoftControl;
       if (url.pathname.startsWith("/__test/profiles/error-page/api/auth/")) {
         return errorPageAuth.handler(request);
+      }
+      if (url.pathname === "/__test/api-error/pages" && request.method === "POST") {
+        return errorPageFixture(request, authOptions);
       }
       organizationTransport.observe(request);
       const idStrategyResponse = await idStrategies.handle(request);

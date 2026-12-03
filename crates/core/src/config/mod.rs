@@ -156,6 +156,10 @@ pub struct AuthConfig {
     /// upstream's explicit `onAPIError.customizeDefaultErrorPage` option.
     pub render_error_page: bool,
 
+    /// Application styling for the built-in error page. Setting this enables
+    /// the page in production as well.
+    pub error_page_style: Option<crate::error::page::ErrorPageStyle>,
+
     /// Default OAuth error destination, corresponding to `onAPIError.errorURL`.
     pub api_error_url: Option<String>,
 
@@ -213,6 +217,7 @@ impl Default for AuthConfig {
             trusted_origins: Vec::new(),
             disabled_paths: Vec::new(),
             render_error_page: !std::env::var("NODE_ENV").is_ok_and(|value| value == "production"),
+            error_page_style: None,
             api_error_url: None,
             throw_api_errors: false,
             session: SessionConfig::default(),

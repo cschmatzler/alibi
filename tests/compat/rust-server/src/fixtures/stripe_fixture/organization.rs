@@ -33,7 +33,7 @@ impl StripeApi for OrganizationStripe {
         path: &[&str],
         parameters: &[(&str, &str)],
     ) -> Result<Value, StripeApiError> {
-        let parameter = |key| {
+        let parameter = |key: &str| {
             parameters
                 .iter()
                 .find(|(name, _)| *name == key)
@@ -86,10 +86,19 @@ impl StripeApi for OrganizationStripe {
             (HttpMethod::Post, ["checkout", "sessions"])
                 if parameter("customer") == Some("cus_org_checkout") =>
             {
+                let items: Vec<_> = (0..)
+                    .map_while(|index| {
+                        let price = parameter(&format!("line_items[{index}][price]"))?;
+                        let quantity = parameter(&format!("line_items[{index}][quantity]"))
+                            .and_then(|quantity| quantity.parse::<u32>().ok());
+                        Some(json!({"price": price, "quantity": quantity}))
+                    })
+                    .collect();
                 (
                     "checkout:create".into(),
                     json!({
                         "id":"cs_org_checkout","url":"https://billing.fixture.test/org-checkout",
+                        "items": items,
                     }),
                 )
             }
@@ -267,13 +276,22 @@ async fn probe_store<S: AuthSchema>(
         .organizations(true);
     if mode != Mode::Organization {
         stripe = stripe.subscriptions(
-            StripeSubscriptions::using_auth_store(vec![StripePlan {
-                name: "Standard".into(),
-                price_id: Some("price_monthly".into()),
-                seat_price_id: Some("price_seat".into()),
-                proration_behavior: Some("always_invoice".into()),
-                ..Default::default()
-            }])
+            StripeSubscriptions::using_auth_store(
+                [
+                    ("Standard", "price_seat"),
+                    ("Seat Only", "price_monthly"),
+                    ("Empty Seat Price", ""),
+                ]
+                .into_iter()
+                .map(|(name, seat_price)| StripePlan {
+                    name: name.into(),
+                    price_id: Some("price_monthly".into()),
+                    seat_price_id: Some(seat_price.into()),
+                    proration_behavior: Some("always_invoice".into()),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>(),
+            )
             .authorize_reference(remote.clone())
             .organization_customer_hooks(remote.clone()),
         );
@@ -421,9 +439,9 @@ async fn probe_checkout<S: AuthSchema>(
         .store()
         .stripe_subscriptions()
         .ok_or_else(|| AuthError::internal("Missing fixture Stripe storage"))?;
-    let request = json!({
+    let mut request = json!({
         "plan":"Standard","customerType":"organization","referenceId":organization_id,
-        "disableRedirect":true,"successUrl":"/success","cancelUrl":"/cancel",
+        "disableRedirect":true,"successUrl":"/success","cancelUrl":"/cancel","seats":4,
         "metadata":{
             "fallback":null,"preferred":"checkout","onlyNull":null,
             "organizationId":"ignored-id","customerType":"ignored-type",
@@ -431,7 +449,11 @@ async fn probe_checkout<S: AuthSchema>(
     });
     let (_, failed) = post(auth, "subscription/upgrade", request.clone(), cookie, 400).await?;
     let link_after_failure = store.stripe_customer_id(organization_id, true).await?;
-    let (_, checkout) = post(auth, "subscription/upgrade", request, cookie, 200).await?;
+    let (_, checkout) = post(auth, "subscription/upgrade", request.clone(), cookie, 200).await?;
+    request["plan"] = json!("Seat Only");
+    let (_, seat_only) = post(auth, "subscription/upgrade", request.clone(), cookie, 200).await?;
+    request["plan"] = json!("Empty Seat Price");
+    let (_, without_seat) = post(auth, "subscription/upgrade", request, cookie, 200).await?;
     let linked = store.stripe_customer_id(organization_id, true).await?;
     let state = remote
         .0
@@ -441,6 +463,8 @@ async fn probe_checkout<S: AuthSchema>(
         "failed": failed,
         "linkAfterFailure": link_after_failure,
         "checkout": checkout,
+        "seatOnly": seat_only,
+        "withoutSeat": without_seat,
         "linked": linked,
         "parameters": state.customer_parameters,
         "calls": state.calls,

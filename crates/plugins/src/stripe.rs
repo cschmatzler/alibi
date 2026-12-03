@@ -331,12 +331,17 @@ impl<S: AuthSchema> AuthPlugin<S> for StripePlugin {
 
     async fn on_init(&self, ctx: &mut alibi_core::AuthInitContext<S>) -> AuthResult<()> {
         if let Some(api) = &self.api {
+            let organizations = self.organizations_enabled();
+            if organizations && !ctx.has_plugin("organization") {
+                tracing::error!("Organization plugin not found");
+                return Ok(());
+            }
             ctx.register_adapter_after_hook(Arc::new(customer_hooks::UserCustomerSync {
                 api: Arc::clone(api),
                 create_on_signup: self.create_customer_on_signup,
                 hooks: self.user_customer_hooks.clone(),
             }));
-            if self.organizations_enabled() {
+            if organizations {
                 ctx.extensions.insert(organization::OrganizationBilling {
                     subscriptions: self.subscriptions.clone(),
                     api: Arc::clone(api),

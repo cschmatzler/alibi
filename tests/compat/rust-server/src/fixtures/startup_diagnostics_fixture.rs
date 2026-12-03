@@ -199,7 +199,13 @@ impl AuthPlugin<StatelessSchema> for AppPlugin {
 }
 
 #[derive(Clone, Default)]
-struct DiagnosticLog(Arc<Mutex<Vec<Value>>>);
+pub(super) struct DiagnosticLog(Arc<Mutex<Vec<Value>>>);
+
+impl DiagnosticLog {
+    pub(super) fn entries(&self) -> Vec<Value> {
+        self.0.lock().unwrap().clone()
+    }
+}
 
 #[derive(Default)]
 struct Message(String);
@@ -232,6 +238,7 @@ impl<S: tracing::Subscriber> Layer<S> for DiagnosticLog {
             || message
                 .0
                 .starts_with("Ignoring invalid `advanced.ipAddress.trustedProxies`")
+            || message.0 == "Organization plugin not found"
         {
             self.0.lock().unwrap().push(json!({
                 "level": event.metadata().level().as_str().to_ascii_lowercase(),

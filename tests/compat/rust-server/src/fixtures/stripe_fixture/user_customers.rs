@@ -1,8 +1,10 @@
 use super::organization::{field, signup};
+use crate::fixtures::startup_diagnostics_fixture::DiagnosticLog;
 use alibi::endpoint::EndpointCall;
 use alibi::middleware::RateLimitConfig;
 use alibi::plugins::{
-    EmailPasswordPlugin, StripeApi, StripeApiError, StripePlugin, StripeUserCustomerHooks,
+    EmailPasswordPlugin, OrganizationPlugin, StripeApi, StripeApiError, StripePlugin,
+    StripeUserCustomerHooks,
 };
 use alibi::store::{
     AdapterAfterHook, AdapterEvent, StatelessSchema, UserUpdateHook, UserUpdateHookResult,
@@ -14,6 +16,8 @@ use alibi::{
 use axum::Json;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::layer::SubscriberExt;
 
 const CUSTOMER: &str = "stripeCustomerId";
 const CASES: [&str; 9] = [
@@ -247,22 +251,44 @@ impl StripeUserCustomerHooks for StripeUsers {
     }
 }
 
-pub(super) async fn probe(config: AuthConfig) -> AuthResult<Json<Value>> {
+#[derive(Clone, Copy)]
+enum OrganizationOrder {
+    Before,
+    After,
+    Missing,
+}
+
+async fn observe(
+    config: AuthConfig,
+    names: &[&str],
+    organization: Option<OrganizationOrder>,
+) -> AuthResult<Value> {
     let remote = StripeUsers::default();
-    let auth = AuthBuilder::in_memory(config.base_path("/api/auth"))
+    let mut builder = AuthBuilder::in_memory(config.base_path("/api/auth"))
         .rate_limit(RateLimitConfig::new().enabled(false))
-        .plugin(EmailPasswordPlugin::new().enable_username(false))
-        .plugin(
-            StripePlugin::new("whsec_compat_fixture")
-                .api(remote.clone())
-                .create_customer_on_signup(true)
-                .user_customer_hooks(remote.clone()),
-        )
+        .plugin(EmailPasswordPlugin::new().enable_username(false));
+    if matches!(organization, Some(OrganizationOrder::Before)) {
+        builder = builder.plugin(OrganizationPlugin::new());
+    }
+    builder = builder.plugin(
+        StripePlugin::new("whsec_compat_fixture")
+            .api(remote.clone())
+            .create_customer_on_signup(true)
+            .organizations(organization.is_some())
+            .user_customer_hooks(remote.clone()),
+    );
+    if matches!(organization, Some(OrganizationOrder::After)) {
+        builder = builder.plugin(OrganizationPlugin::new());
+    }
+    let logs = DiagnosticLog::default();
+    let subscriber = tracing_subscriber::registry().with(logs.clone());
+    let auth = builder
         .plugin(remote.clone())
         .build()
+        .with_subscriber(subscriber)
         .await?;
     let mut links = Map::new();
-    for name in CASES {
+    for &name in names {
         let (_, created) = signup(&auth, name, &email(name)).await?;
         let id = field(&created["user"], "id")?;
         let user = auth
@@ -284,5 +310,22 @@ pub(super) async fn probe(config: AuthConfig) -> AuthResult<Json<Value>> {
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    Ok(Json(json!({"calls": &*calls, "links": links})))
+    Ok(json!({"calls": &*calls, "links": links, "logs": logs.entries()}))
+}
+
+pub(super) async fn probe(config: AuthConfig) -> AuthResult<Json<Value>> {
+    let mut customers = observe(config.clone(), &CASES, None).await?;
+    let mut organizations = Map::new();
+    for (name, order) in [
+        ("before", OrganizationOrder::Before),
+        ("after", OrganizationOrder::After),
+        ("missing", OrganizationOrder::Missing),
+    ] {
+        _ = organizations.insert(
+            name.into(),
+            observe(config.clone(), &["fresh"], Some(order)).await?,
+        );
+    }
+    customers["organizations"] = Value::Object(organizations);
+    Ok(Json(customers))
 }

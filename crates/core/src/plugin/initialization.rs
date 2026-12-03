@@ -8,6 +8,9 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 struct InitializingPlugin(Option<&'static str>);
 
+#[derive(Clone, Default)]
+struct ConfiguredPlugins(Vec<&'static str>);
+
 pub struct AuthInitParts {
     pub metadata: MetadataMap,
     pub email_provider: Option<Arc<dyn EmailProvider>>,
@@ -41,6 +44,35 @@ impl<S: AuthSchema> AuthInitContext<S> {
 
     pub fn set_metadata(&mut self, key: impl Into<String>, value: serde_json::Value) {
         _ = self.metadata.insert(key.into(), value);
+    }
+
+    /// Check whether an auth instance is configured with a plugin, including
+    /// plugins whose initialization runs after this one.
+    #[must_use]
+    pub fn has_plugin(&self, name: &str) -> bool {
+        self.extensions
+            .get::<ConfiguredPlugins>()
+            .is_some_and(|plugins| plugins.0.contains(&name))
+    }
+
+    #[doc(hidden)]
+    pub async fn initialize_plugins(
+        &mut self,
+        plugins: &[Box<dyn AuthPlugin<S>>],
+    ) -> AuthResult<()> {
+        let previous = self.extensions.cloned_or_default::<ConfiguredPlugins>();
+        self.extensions.insert(ConfiguredPlugins(
+            plugins.iter().map(|plugin| plugin.name()).collect(),
+        ));
+        let result = async {
+            for plugin in plugins {
+                self.initialize_plugin(plugin.as_ref()).await?;
+            }
+            Ok(())
+        }
+        .await;
+        self.extensions.insert(previous);
+        result
     }
 
     #[doc(hidden)]

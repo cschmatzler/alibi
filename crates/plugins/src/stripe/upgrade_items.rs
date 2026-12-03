@@ -89,8 +89,8 @@ impl StripeSubscriptions {
         };
         let old_plan = current.and_then(|row| plan_by_name(&plans, &row.plan));
         let seat_replacement = old_plan.and_then(|old| {
-            let old = old.seat_price_id.as_deref()?;
-            let new = selection.plan.seat_price_id.as_deref()?;
+            let old = old.seat_price()?;
+            let new = selection.plan.seat_price()?;
             let count = selection.member_count?;
             (old != new).then_some((old, new, count))
         });

@@ -103,6 +103,50 @@ export async function makeSchemaProjects(root) {
       cwd: join(root, "caller-relative-config/app"),
     },
   );
+  for (const dependencies of [false, true]) {
+    const suffix = dependencies ? "-c12" : "";
+    const project = `caller-relative-conflict${suffix}`;
+    await create(
+      project,
+      {
+        "selected.mjs": 'throw new Error("Caller-relative file lost to the project file");',
+        [`app/${project}/selected.mjs`]: sqlite(sqliteFile),
+      },
+      {
+        config: `${project}/selected.mjs`,
+        cwd: join(root, project, "app"),
+        dependencies,
+      },
+    );
+    await create(
+      `extension-order${suffix}`,
+      {
+        "config/selected.js": sqlite(sqliteFile),
+        "config/selected.ts": 'throw new Error("The JavaScript configuration takes precedence");',
+      },
+      { config: "config/selected", dependencies },
+    );
+    await create(
+      `directory-index${suffix}`,
+      { "config/index.mjs": sqlite(sqliteFile) },
+      { config: "config", dependencies },
+    );
+    await create(
+      `hidden-explicit${suffix}`,
+      { ".config/selected.mjs": sqlite(sqliteFile) },
+      { config: "selected", dependencies },
+    );
+  }
+  await create(
+    "json-context",
+    {
+      "selected.json": JSON.stringify({
+        options: {},
+        $context: { adapter: { id: "fixture-json" } },
+      }),
+    },
+    { config: "selected" },
+  );
   await create("empty-explicit", { "auth.ts": sqlite(sqliteFile) }, { config: "" });
   await create("empty-discovery", { "auth.ts": "export {};", "src/auth.ts": sqlite(sqliteFile) });
   await create("invalid-first", {

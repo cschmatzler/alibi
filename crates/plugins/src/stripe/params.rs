@@ -1,5 +1,5 @@
 use super::client::{StripeApi, StripeApiError, StripeRequestOptions};
-use alibi_core::HttpMethod;
+use alibi_core::{HttpMethod, utils::json::number_to_string};
 use serde_json::{Map, Value};
 
 /// Stripe's REST API accepts nested objects in bracketed form parameters.
@@ -35,7 +35,11 @@ pub(super) async fn post_with_options(
 fn flatten(name: String, value: &Value, fields: &mut Vec<(String, String)>) {
     match value {
         Value::Null => fields.push((name, String::new())),
-        Value::Bool(_) | Value::Number(_) => fields.push((name, value.to_string())),
+        Value::Bool(_) => fields.push((name, value.to_string())),
+        Value::Number(number) => fields.push((
+            name,
+            number_to_string(number).unwrap_or_else(|_| number.to_string()),
+        )),
         Value::String(value) => fields.push((name, value.clone())),
         Value::Array(items) => {
             for (index, value) in items.iter().enumerate() {
