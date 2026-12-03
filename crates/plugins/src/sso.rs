@@ -4,6 +4,7 @@ mod callback;
 mod callback_id_token;
 mod configured;
 pub mod discovery;
+mod discovery_error;
 mod domain_confirmation;
 mod domain_verification;
 mod domains;

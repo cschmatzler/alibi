@@ -9,6 +9,7 @@ import { organization, username } from "better-auth/plugins";
 import { createDatabase } from "../sqlite.ts";
 import {
   type DiscoveryProbe,
+  fetchDiscoveryDiagnostic,
   hydrateDiscoveryUtility,
   observeDiscoveryUtility,
 } from "./sso-discovery-utilities";
@@ -687,6 +688,9 @@ export async function ssoFixture(base: BetterAuthOptions) {
     const input = await request.json();
     if (input.action === "discovery-utilities") {
       return Response.json((input.probes as DiscoveryProbe[]).map(observeDiscoveryUtility));
+    }
+    if (input.action === "discovery-fetch-diagnostic") {
+      return Response.json(await fetchDiscoveryDiagnostic(input.endpoint, idp.base));
     }
     if (input.action === "discover-oidc") {
       return Response.json(await hydrateDiscoveryUtility(input.options, idp.base));

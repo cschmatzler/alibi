@@ -1,6 +1,9 @@
-import { beforeAll, expect } from "vitest";
+import { beforeAll, expect, vi } from "vitest";
+import { z } from "zod";
 
 import {
+  DiscoveryError,
+  type DiscoveryObservation,
   type DiscoveryProbe,
   observeDiscoveryUtility,
 } from "../../../../reference-server/fixtures/sso-discovery-utilities";
@@ -20,6 +23,17 @@ const groups = {
   normalizeUrl: [
     "should return endpoint unchanged if already absolute",
     "should return endpoint as an absolute url",
+    "should reject invalid endpoint urls",
+    "should reject urls with unsupported protocols",
+  ],
+  validateDiscoveryUrl: [
+    "should accept valid HTTPS URL",
+    "should accept valid HTTP URL",
+    "should reject invalid URL",
+    "should reject non-HTTP protocols",
+    "should throw DiscoveryError with discovery_invalid_url code for invalid URL",
+    "should throw DiscoveryError with discovery_invalid_url code for non-HTTP protocol",
+    "should throw DiscoveryError with discovery_untrusted_origin code for untrusted origins",
   ],
   needsRuntimeDiscovery: [
     "should return true for undefined config",
@@ -43,21 +57,44 @@ const groups = {
   validateDiscoveryDocument: [
     "should accept valid discovery document",
     "should accept discovery document with only required fields",
+    "should throw discovery_incomplete for missing issuer",
+    "should throw discovery_incomplete for missing authorization_endpoint",
+    "should throw discovery_incomplete for missing token_endpoint",
+    "should throw discovery_incomplete for missing jwks_uri",
+    "should list all missing fields",
+    "should throw issuer_mismatch when issuer doesn't match",
   ],
 };
 const cases = (
-  await Promise.all(
-    Object.entries(groups).map(([group, titles]) =>
+  await Promise.all([
+    ...Object.entries(groups).map(([group, titles]) =>
       selectedPinnedTests(path, digest, ["OIDC Discovery", group], titles),
     ),
-  )
+    selectedPinnedTests(
+      path,
+      digest,
+      ["OIDC Discovery", "validateDiscoveryDocument", "trailing slash issuer mismatches"],
+      [
+        "should reject a trailing slash mismatch in the discovered issuer",
+        "should reject a trailing slash mismatch in the configured issuer",
+      ],
+    ),
+  ])
 ).flat();
 const issuer = "https://idp.example.com";
 type Document = Extract<DiscoveryProbe, { operation: "select" }>["document"];
 type Method = Extract<DiscoveryProbe, { operation: "select" }>["existing"];
 type Config = Extract<DiscoveryProbe, { operation: "needs" }>["config"];
 
-function bindings(observe: typeof observeDiscoveryUtility) {
+function bindings(read: typeof observeDiscoveryUtility) {
+  const observe = (probe: DiscoveryProbe) => {
+    const result = read(probe);
+    if (result !== null && typeof result === "object") {
+      const { code, message, details } = result.error;
+      throw new DiscoveryError(code, message, details);
+    }
+    return result;
+  };
   const createMockDiscoveryDocument = (overrides: Partial<Document> = {}): Document => ({
     issuer,
     authorization_endpoint: issuer + "/oauth2/authorize",
@@ -75,19 +112,23 @@ function bindings(observe: typeof observeDiscoveryUtility) {
   return {
     issuer,
     expect,
+    DiscoveryError,
     createMockDiscoveryDocument,
+    isTrustedOrigin: vi.fn().mockReturnValue(true),
     computeDiscoveryUrl: (issuer: string) => observe({ operation: "compute", issuer }),
     normalizeUrl: (field: string, endpoint: string, issuer: string) =>
       observe({ operation: "normalize", field, endpoint, issuer }),
     needsRuntimeDiscovery: (config?: Config) => observe({ operation: "needs", config }),
     selectTokenEndpointAuthMethod: (document: Document, existing?: Method) =>
       observe({ operation: "select", document, existing }),
+    validateDiscoveryUrl: (endpoint: string, isTrustedOrigin: (url: string) => boolean) =>
+      observe({ operation: "validate-url", endpoint, trusted: isTrustedOrigin(endpoint) }),
     validateDiscoveryDocument: (document: Document, issuer: string) =>
       observe({ operation: "validate", document, issuer }),
   };
 }
 
-const probes = new Map<string, { probe: DiscoveryProbe; expected: string | boolean | null }>();
+const probes = new Map<string, { probe: DiscoveryProbe; expected: DiscoveryObservation }>();
 beforeAll(async () => {
   const collect = bindings((probe) => {
     const expected = observeDiscoveryUtility(probe);
@@ -102,7 +143,7 @@ compatScenario(
   async (ctx) => {
     const inputs = [...probes.values()];
     const values = (await assertExactJsonModel(
-      inputs.map(({ expected }) => expected),
+      z.json().parse(inputs.map(({ expected }) => expected)),
       async () => {
         const response = await ctx.actor().fetch("/__test/server-api/sso", {
           method: "POST",
@@ -115,7 +156,7 @@ compatScenario(
         expect(response.status).toBe(200);
         return response;
       },
-    )) as (string | boolean | null)[];
+    )) as DiscoveryObservation[];
     const observed = new Map(
       inputs.map(({ probe }, index) => [JSON.stringify(probe), values[index]!]),
     );
@@ -169,3 +210,58 @@ compatScenario(
     expect(await overridden.json()).toEqual({ ...expected, ...existingConfig });
   },
 );
+
+compatScenario("standalone OIDC discovery keeps the original response diagnostics", async (ctx) => {
+  const actor = ctx.actor();
+  const control = (input: Record<string, unknown>) =>
+    actor.fetch("/__test/server-api/sso", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+  const peer = await control({ action: "idp" });
+  const { base } = (await peer.json()) as { base: string };
+  const endpoint = base + "/.well-known/openid-configuration";
+  for (const [discoveryCase, code, message, fields] of [
+    ["not-found", "discovery_not_found", "Discovery endpoint not found", { status: 404 }],
+    ["timeout", "discovery_timeout", "Discovery request timed out", { timeout: 10000 }],
+    [
+      "unavailable",
+      "discovery_unexpected_error",
+      "Unexpected discovery error: Service Unavailable",
+      { status: 503, statusText: "Service Unavailable" },
+    ],
+    [
+      "malformed",
+      "discovery_invalid_json",
+      "Discovery endpoint returned invalid JSON",
+      { bodyPreview: "{" },
+    ],
+    ["empty", "discovery_invalid_json", "Discovery endpoint returned an empty response", {}],
+  ] as const) {
+    expect((await control({ action: "idp", discoveryCase })).status).toBe(200);
+    const response = await control({ action: "discovery-fetch-diagnostic", endpoint });
+    expect(response.status, discoveryCase).toBe(200);
+    expect(await response.json(), discoveryCase).toEqual({
+      error: { code, message, details: { url: endpoint, ...fields } },
+    });
+  }
+  expect((await control({ action: "idp", discoveryCase: "redirect" })).status).toBe(200);
+  const redirected = await control({ action: "discovery-fetch-diagnostic", endpoint });
+  expect(redirected.status).toBe(200);
+  expect(await redirected.json()).toEqual({
+    error: {
+      code: "oidc_endpoint_redirect",
+      message:
+        "The discoveryEndpoint (" +
+        endpoint +
+        ") returned an HTTP 302 redirect. Configure the final OIDC endpoint URL instead of a redirecting URL.",
+      details: {
+        endpoint: "discoveryEndpoint",
+        url: endpoint,
+        status: 302,
+        location: "/authorize",
+      },
+    },
+  });
+});

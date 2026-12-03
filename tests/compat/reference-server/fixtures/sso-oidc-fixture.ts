@@ -78,7 +78,7 @@ export async function ssoOidcFixture() {
           case "no-content":
             return new Response(null, { status: 204 });
           case "redirect":
-            return Response.redirect(new URL("/authorize", url), 302);
+            return new Response(null, { status: 302, headers: { location: "/authorize" } });
           case "empty":
             return new Response("");
           case "whitespace":

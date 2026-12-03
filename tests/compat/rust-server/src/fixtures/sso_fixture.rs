@@ -100,6 +100,12 @@ pub(crate) async fn router(config:&AuthConfig,database:DatabaseConnection)->Auth
          Err(error) => error.into_response(),
      };
  }
+ if input["action"] == "discovery-fetch-diagnostic" {
+     return match discovery_utilities::fetch_diagnostic(&input, &idp.base).await {
+         Ok(value) => Json(value).into_response(),
+         Err(error) => error.into_response(),
+     };
+ }
  if input["action"] == "discover-oidc" {
      return match discovery_utilities::hydrate(&input["options"], &idp.base).await {
          Ok(value) => Json(value).into_response(),
