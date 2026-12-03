@@ -11,6 +11,79 @@ const execute = promisify(execFile);
 const instrumentedDateUpdate =
   /\.\$onUpdate\(\(\) => \{\s+(cov_[a-z0-9]+)\(\)\.f\[\d+\]\+\+;\s+\1\(\)\.s\[\d+\]\+\+;\s+return \/\* @__PURE__ \*\/ new Date\(\);\s+\}\)/g;
 
+async function observeAdmin(project, database, run) {
+  const email = "admin@example.test";
+  const credential = ["--email", email, "--password", "fixture-admin-password123"];
+  const missingPlugin = await run(["create-admin", ...credential, "--yes"]);
+  const adminModule = new URL("better-auth/dist/plugins/admin/index.mjs", published).href;
+  const betterAuth = new URL("better-auth/dist/index.mjs", published).href;
+  await writeFile(
+    join(project, "admin-auth.js"),
+    `
+import { auth as base } from "./auth.js";
+import { betterAuth } from ${JSON.stringify(betterAuth)};
+import { admin } from ${JSON.stringify(adminModule)};
+export const auth = betterAuth({ ...base.options, plugins: [admin()] });
+`,
+  );
+  const adminOptions = ["--config", "admin-auth.js"];
+  const migration = await run(["migrate", ...adminOptions, "--yes"]);
+  const create = (args) => run(["create-admin", ...adminOptions, ...args]);
+  const invalidEmail = await create([
+    "--email",
+    "not-an-email",
+    "--password",
+    credential[3],
+    "--yes",
+  ]);
+  const invalidData = await create([...credential, "--data", "{", "--yes"]);
+  const invalidShape = await create([...credential, "--data", "[]", "--yes"]);
+  const first = await create([
+    ...credential,
+    "--data",
+    '{"emailVerified":true}',
+    "--no-email-verified",
+    "--yes",
+  ]);
+  const refused = await create(["--email", "second@example.test", "--password", credential[3]]);
+  const duplicate = await create([...credential, "--yes"]);
+  const connection = new DatabaseSync(database, { readOnly: true });
+  try {
+    const users = connection
+      .prepare('select id, name, email, role, emailVerified from "user"')
+      .all();
+    const accounts = connection
+      .prepare(
+        'select userId, accountId, providerId, password is not null as hasPassword from "account"',
+      )
+      .all();
+    const owner = users.find((user) => user.email === email);
+    const displayedId = first.stdout.match(/^User ID: (.+)$/m)?.[1];
+    return {
+      missingPlugin,
+      migration,
+      invalidEmail,
+      invalidData,
+      invalidShape,
+      first: {
+        ...first,
+        stdout: displayedId ? first.stdout.replace(displayedId, "<stored user>") : first.stdout,
+      },
+      refused,
+      duplicate,
+      displayedStoredUser: displayedId !== undefined && owner?.id === displayedId,
+      users: users.map(({ id: _id, ...user }) => user),
+      accounts: accounts.map(({ userId, accountId, ...account }) => ({
+        ...account,
+        userLinked: owner?.id === userId,
+        accountLinked: owner?.id === accountId,
+      })),
+    };
+  } finally {
+    connection.close();
+  }
+}
+
 export async function observeProjectCommands(run) {
   const root = await mkdtemp(join(tmpdir(), "alibi-cli-project-"));
   const project = join(root, "project");
@@ -97,7 +170,10 @@ export const auth = betterAuth({
     } finally {
       connection.close();
     }
-    return { version, help, generation, migration, repeated, tables };
+    const admin = await observeAdmin(project, database, async (args) =>
+      normalize(await run(project, args)),
+    );
+    return { version, help, generation, migration, repeated, tables, admin };
   } finally {
     await rm(root, { force: true, recursive: true });
   }

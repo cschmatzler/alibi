@@ -18,6 +18,19 @@ compatScenario(
       migration: Command;
       repeated: Command;
       tables: string[];
+      admin: {
+        missingPlugin: Command;
+        migration: Command;
+        invalidEmail: Command;
+        invalidData: Command;
+        invalidShape: Command;
+        first: Command;
+        refused: Command;
+        duplicate: Command;
+        displayedStoredUser: boolean;
+        users: unknown[];
+        accounts: unknown[];
+      };
     };
     expect(output.version).toEqual({ code: 0, stdout: `${UPSTREAM_VERSION}\n`, stderr: "" });
     expect(Object.keys(output.help)).toHaveLength(10);
@@ -47,6 +60,34 @@ compatScenario(
     expect(output.repeated.code).toBe(0);
     expect(output.repeated.stdout).toContain("No migrations needed.");
     expect(output.tables).toEqual(["account", "session", "user", "verification"]);
+    expect(output.admin.migration.code).toBe(0);
+    for (const [result, message] of [
+      [output.admin.missingPlugin, "The admin plugin is required."],
+      [output.admin.invalidEmail, "Invalid email address."],
+      [output.admin.invalidData, "--data must be valid JSON."],
+      [output.admin.invalidShape, "--data must be a JSON object."],
+    ] as const) {
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain(message);
+    }
+    expect(output.admin.first).toMatchObject({
+      code: 0,
+      stdout:
+        "Admin user created successfully.\nUser ID: <stored user>\nEmail: admin@example.test\nRole: admin\n",
+    });
+    expect(output.admin.displayedStoredUser).toBe(true);
+    expect(output.admin.refused.code).toBe(2);
+    expect(output.admin.refused.stderr).toContain("--yes");
+    expect(output.admin.duplicate).toMatchObject({
+      code: 1,
+      stderr: "Error: User already exists. Use another email.\n",
+    });
+    expect(output.admin.users).toEqual([
+      { name: "Admin", email: "admin@example.test", role: "admin", emailVerified: 0 },
+    ]);
+    expect(output.admin.accounts).toEqual([
+      { providerId: "credential", hasPassword: 1, userLinked: true, accountLinked: true },
+    ]);
     return output;
   },
   [],
