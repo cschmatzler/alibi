@@ -1,7 +1,12 @@
 import { afterEach, expect, test, vi } from "vitest";
 
 import { setAssurancePhase } from "../support/assurance/evidence";
-import { pairedTracedStatus } from "../support/assurance/exact-status";
+import {
+  confirmedExactStatusDetections,
+  pairedTracedStatus,
+} from "../support/assurance/exact-status";
+import type { SuiteResult } from "../support/assurance/processes";
+import { wireMutationId, withWireOccurrence, type WireMutation } from "../support/assurance/wire";
 import { compareValues } from "../support/compare";
 import { createTracingFetch, type TraceEntry } from "../support/trace";
 
@@ -87,4 +92,84 @@ test("ignored, rewritten and unequal statuses provide no exact response evidence
   expect(rewritten.differences).toEqual([]);
   expect(rewritten.compared.mock.calls).toEqual([[0, 200, 200]]);
   expect(pairedTracedStatus(scenario, left[0]!, right[0]!, 200, 200)).toBeUndefined();
+});
+
+test("named status proof shares wire discovery identity and stays within the scenario and step", async () => {
+  vi.stubEnv("COMPAT_ASSURANCE_EXACT_STATUS", "1");
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 200 }));
+
+  const route = "/__test/profiles/scim/api/auth/scim/v2/Users/{userId}";
+  const path = "/__test/profiles/scim/api/auth/scim/v2/Users/fixture-user";
+  const method = "GET";
+  const occurrence = "pinned-item";
+  const otherScenario = "read another fixture item";
+  const otherStep = "later-read";
+  const trace = async (label: "TS" | "Rust", name: string, step: string) => {
+    const base = label === "TS" ? leftBaseURL : rightBaseURL;
+    setAssurancePhase(name, label);
+    const entries: TraceEntry[] = [];
+    const fetch = createTracingFetch(base, "reader", entries);
+    await withWireOccurrence(new URL(path, base), method, route, step, () => fetch(path));
+    return entries;
+  };
+  const reference = await trace("TS", scenario, occurrence);
+  const candidate = await trace("Rust", scenario, occurrence);
+  const { compared, differences } = compare(reference, candidate);
+  expect(differences).toEqual([]);
+  expect(compared.mock.calls).toEqual([[0, 200, 200]]);
+  const pair = pairedTracedStatus(scenario, reference[0]!, candidate[0]!, 200, 200);
+  expect(pair?.candidate.request).toMatchObject({ method, route, occurrence });
+
+  const other = await trace("Rust", scenario, otherStep);
+  expect(pairedTracedStatus(scenario, reference[0]!, other[0]!, 200, 200)).toBeUndefined();
+
+  const target = {
+    kind: "wire",
+    operator: "change-status",
+    pointer: [],
+    method,
+    route,
+  } as const;
+  const mutation = (name: string, step?: string): WireMutation => {
+    const request = { ...target, pointer: [], scenario: name, occurrence: step };
+    return { ...request, id: wireMutationId(request) };
+  };
+  const expected = mutation(scenario, occurrence);
+  const candidates = [
+    expected,
+    mutation(scenario, otherStep),
+    mutation(otherScenario, occurrence),
+    mutation(scenario),
+  ];
+  const suite = (
+    name: string,
+    pairs: unknown[],
+  ): Pick<SuiteResult, "runId" | "outcomes" | "exactStatusPairs"> => ({
+    runId: "run",
+    outcomes: [{ name, status: "passed", coverage: {} }],
+    exactStatusPairs: pairs,
+  });
+  const clean = suite(scenario, [{ ...pair, runId: "run" }]);
+  expect(confirmedExactStatusDetections(candidates, clean, clean, clean)).toEqual(
+    new Map([[expected.id, new Set([scenario])]]),
+  );
+  for (const [name, step] of [
+    [scenario, otherStep],
+    [otherScenario, occurrence],
+  ] as const) {
+    const recorded = (observation: NonNullable<typeof pair>["candidate"]) => ({
+      ...observation,
+      request: { ...observation.request, occurrence: step },
+    });
+    const mismatched = suite(name, [
+      {
+        ...pair,
+        runId: "run",
+        scenario: name,
+        reference: recorded(pair!.reference),
+        candidate: recorded(pair!.candidate),
+      },
+    ]);
+    expect(confirmedExactStatusDetections(candidates, clean, mismatched)).toEqual(new Map());
+  }
 });

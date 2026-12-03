@@ -12,6 +12,7 @@ const receipt = {
   scenario: z.string().min(1),
   method: z.string().min(1),
   route: z.string().startsWith("/"),
+  occurrence: z.string().min(1).optional(),
   actual: z.json(),
   expected: z.json(),
 };
@@ -30,13 +31,23 @@ export const exactJsonPairSchema = z.union([
 ]);
 
 export type ExactJsonPair = z.infer<typeof exactJsonPairSchema>;
-type ResponseOwner = Pick<ExactJsonPair, "scenario" | "method" | "route">;
+type ResponseOwner = Pick<ExactJsonPair, "scenario" | "method" | "route" | "occurrence">;
 const capturedResponses = new WeakMap<Response, ResponseOwner>();
 
-export function rememberExactJsonResponse(response: Response, method: string, route: string) {
+export function rememberExactJsonResponse(
+  response: Response,
+  method: string,
+  route: string,
+  occurrence?: string,
+) {
   const phase = assurancePhase();
   if (phase?.label === "Rust" && process.env.COMPAT_ASSURANCE_EXACT_JSON === "1") {
-    capturedResponses.set(response, { scenario: phase.name, method, route });
+    capturedResponses.set(response, {
+      scenario: phase.name,
+      method,
+      route,
+      ...(occurrence && { occurrence }),
+    });
   }
 }
 
@@ -161,8 +172,9 @@ export function exactJsonDetections(
       throw new Error("Exact JSON assertion has no matching clean scenario");
     }
     const mutations = mutationsByRequest.get(requestKey(pair.method, pair.route)) ?? [];
-    for (const { id, operator, pointer } of mutations) {
+    for (const { id, operator, pointer, occurrence, scenario } of mutations) {
       if (operator !== "drop-field" && operator !== "change-value") continue;
+      if (occurrence !== pair.occurrence || (occurrence && scenario !== pair.scenario)) continue;
       if (hasJsonBodyChange(pair.actual, { operator, pointer })) {
         // The clean assertion established that actual equals expected. A changed
         // JSON leaf or a removed field is sufficient to falsify that equality.

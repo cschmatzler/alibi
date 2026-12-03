@@ -79,6 +79,20 @@ describe("complete JSON response mutation proof", () => {
     );
   });
 
+  it("attributes a named request only to the same scenario and occurrence", () => {
+    const [target, differentStep, differentScenario, unbound] = mutations;
+    const occurrence = "before-update";
+    const candidates = [
+      { ...target!, occurrence },
+      { ...differentStep!, occurrence: "after-update" },
+      { ...differentScenario!, occurrence, scenario: "separate fixture", pointer: ["paths"] },
+      { ...unbound!, ...request, operator: "drop-field" as const, pointer: ["paths"] },
+    ];
+    const scopedPair = { ...pair, occurrence };
+    const detections = exactJsonDetections(candidates, [scopedPair], run, new Set([scenario]));
+    expect([...detections.keys()]).toEqual([target!.id]);
+  });
+
   it("applies the same edit rules to exact assertions and physical replay", () => {
     const data = JSON.parse('{"items":[{"__proto__":"observed"},1e100],"enabled":true}');
     const edits = [

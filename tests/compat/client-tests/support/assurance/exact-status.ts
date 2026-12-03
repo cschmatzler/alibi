@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { assurancePhase } from "./evidence";
 import type { SuiteResult } from "./processes";
-import type { WireMutation } from "./wire";
+import { wireMutationId, wireOccurrenceSchema, type WireMutation } from "./wire";
 
 const occurrence = z
   .object({
@@ -11,6 +11,7 @@ const occurrence = z
     method: z.string().regex(/^[A-Z]+$/),
     route: z.string().regex(/^\/(?:__test\/profiles\/[a-z0-9-]+\/)?api\/auth\/[^?#]+$/),
     redirectHop: z.int().min(0).max(10),
+    occurrence: wireOccurrenceSchema.optional(),
   })
   .strict();
 const observation = z.object({ request: occurrence, status: z.int().min(100).max(599) }).strict();
@@ -39,8 +40,8 @@ export function rememberTracedStatus(trace: object, request: Occurrence, respons
   }
 }
 
-function occurrenceKey({ actor, dispatch, method, route, redirectHop }: Occurrence) {
-  return JSON.stringify([actor, dispatch, method, route, redirectHop]);
+function occurrenceKey({ actor, dispatch, method, route, redirectHop, occurrence }: Occurrence) {
+  return JSON.stringify([actor, dispatch, method, route, redirectHop, occurrence]);
 }
 
 export function pairedTracedStatus(
@@ -109,10 +110,10 @@ export function confirmedExactStatusDetections(
 ) {
   const confirmed = provedOccurrences(confirmation);
   const attached = managed && provedOccurrences(managed);
-  const byRoute = new Map(
+  const statusIds = new Set(
     candidates
       .filter(({ operator, pointer }) => operator === "change-status" && !pointer.length)
-      .map((candidate) => [JSON.stringify([candidate.method, candidate.route]), candidate.id]),
+      .map(({ id }) => id),
   );
   const detections = new Map<string, Set<string>>();
   for (const [
@@ -123,8 +124,8 @@ export function confirmedExactStatusDetections(
     },
   ] of provedOccurrences(baseline)) {
     if (!confirmed.has(proof) || (attached && !attached.has(proof))) continue;
-    const id = byRoute.get(JSON.stringify([request.method, request.route]));
-    if (!id) continue;
+    const id = wireMutationId({ ...request, scenario, operator: "change-status", pointer: [] });
+    if (!statusIds.has(id)) continue;
     const owners = detections.get(id) ?? new Set<string>();
     owners.add(scenario);
     detections.set(id, owners);

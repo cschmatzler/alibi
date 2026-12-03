@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { Cookie, CookieJar } from "tough-cookie";
 
 import { rememberTracedStatus } from "./assurance/exact-status";
-import { mutateTransport, routeFor } from "./assurance/wire";
+import { mutateTransport, type WireRequestTarget } from "./assurance/wire";
 import { exactHttpFetch } from "./exact-http";
 import { jsonShape } from "./normalize";
 import { oauthProtocolQuotaSeconds } from "./oauth-protocol-quota";
@@ -207,7 +207,16 @@ export function createTracingFetch(
       const transport =
         headers.has("host") || headers.has("sec-fetch-mode") ? exactHttpFetch : fetch;
       const observedResponse = await transport(outbound);
-      const response = await mutateTransport(outbound, observedResponse);
+      let statusTarget: WireRequestTarget | undefined;
+      const response = await mutateTransport(
+        outbound,
+        observedResponse,
+        process.env.COMPAT_ASSURANCE_EXACT_STATUS === "1" && url.origin === origin.origin
+          ? (target) => {
+              statusTarget = target;
+            }
+          : undefined,
+      );
 
       if (credentials) {
         for (const cookie of response.headers.getSetCookie()) {
@@ -546,25 +555,12 @@ export function createTracingFetch(
         entry.responseErrorBody = rejected;
       }
 
-      if (
-        process.env.COMPAT_ASSURANCE_EXACT_STATUS === "1" &&
-        url.origin === origin.origin &&
-        response === observedResponse
-      ) {
-        const route = routeFor(outbound);
-        if (route) {
-          rememberTracedStatus(
-            entry,
-            {
-              actor,
-              dispatch: order,
-              method: outbound.method,
-              route,
-              redirectHop: redirects,
-            },
-            response,
-          );
-        }
+      if (statusTarget && response === observedResponse) {
+        rememberTracedStatus(
+          entry,
+          { ...statusTarget, actor, dispatch: order, redirectHop: redirects },
+          response,
+        );
       }
       traceOrder.set(entry, order);
       const position = traces.findIndex((previous) => (traceOrder.get(previous) ?? -1) > order);
