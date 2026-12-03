@@ -498,22 +498,67 @@ compatScenario(
     const other = await foreign(ctx);
     await configure(ctx);
     const identifier = "reserve-logical-owner";
+    const expiresAt = "2037-12-01T04:05:06.789Z";
+    const expiry = Date.parse(expiresAt);
+    const cacheKey = `verification:${sha(identifier)}`;
     const observations = [];
+    const startedAt = Date.now();
+    const reserved = await call(ctx, {
+      operation: "reserve",
+      profile: profile("mixed"),
+      identifier,
+      data: { value: "reservation-proof", ...jsonDates, expiresAt },
+    });
+    const finishedAt = Date.now();
+    expect(reserved).toMatchObject({ status: 200, body: true });
 
-    for (const mode of ["mixed", "hashed", "cache"] as const) {
+    const backend = await call(ctx, { operation: "backend-state" });
+    expect(backend.status).toBe(200);
+    const cacheEvents = (backend.body as { cacheEvents: Row[] }).cacheEvents.filter(
+      (row) => row.key === cacheKey,
+    );
+    expect(cacheEvents).toHaveLength(1);
+    const { executedAt, rawValue, storedAt, storageExpiresAt, ...event } = cacheEvents[0]!;
+    const writtenAt = Date.parse(executedAt);
+    const recordedAt = Date.parse(storedAt);
+    expect(event).toMatchObject({ operation: "set", key: cacheKey, value: { expiresAt } });
+    expect(JSON.parse(rawValue)).toEqual(event.value);
+    const ttl = event.ttl as number;
+    expect(Number.isInteger(ttl)).toBe(true);
+    expect(writtenAt).toBeGreaterThanOrEqual(startedAt);
+    expect(recordedAt).toBeGreaterThanOrEqual(writtenAt);
+    expect(recordedAt).toBeLessThanOrEqual(finishedAt);
+    expect(ttl).toBeGreaterThanOrEqual(Math.floor((expiry - writtenAt) / 1000));
+    expect(ttl).toBeLessThanOrEqual(Math.floor((expiry - startedAt) / 1000));
+    expect(Date.parse(storageExpiresAt)).toBe(recordedAt + ttl * 1000);
+
+    function inspectReservation(state: State) {
+      expect(state.cacheEvents).toEqual([event]);
+      expect(state.cache).toEqual([
+        { key: cacheKey, value: event.value, expiresAt: storageExpiresAt },
+      ]);
+      return {
+        ...state,
+        // The physical deadline is checked above. Compare its requested expiry.
+        cache: state.cache.map((row) => ({ ...row, expiresAt })),
+        cacheEvents: [{ ...event, ttl: "verified reservation TTL" }],
+      };
+    }
+
+    const published = await state(ctx);
+    observations.push({ mode: "mixed", result: reserved, state: inspectReservation(published) });
+    for (const mode of ["hashed", "cache"] as const) {
       const result = await call(ctx, {
         operation: "reserve",
         profile: profile(mode),
         identifier,
-        data: { value: "reservation-proof", ...jsonDates },
+        data: { value: "reservation-proof", ...jsonDates, expiresAt },
       });
       expect(result.status).toBe(mode === "cache" ? 500 : 200);
 
-      if (mode !== "cache") {
-        expect(result.body).toBe(mode === "mixed");
-      }
+      if (mode === "hashed") expect(result.body).toBe(false);
 
-      observations.push({ mode, result, state: await state(ctx) });
+      observations.push({ mode, result, state: inspectReservation(await state(ctx)) });
     }
 
     const final = await state(ctx);
@@ -526,7 +571,7 @@ compatScenario(
     expect(Object.hasOwn(final.cache[0]!.value, "createdAt")).toBe(false);
     expect(Object.hasOwn(final.cache[0]!.value, "updatedAt")).toBe(false);
 
-    return observed({ foreign: other, observations, final });
+    return observed({ foreign: other, observations, final: inspectReservation(final) });
   },
 );
 

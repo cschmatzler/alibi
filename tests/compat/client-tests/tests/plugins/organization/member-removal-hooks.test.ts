@@ -61,19 +61,32 @@ async function state(ctx: ScenarioContext, waitFor?: string) {
 async function signup(ctx: ScenarioContext, name: string) {
   const actor = ctx.actor(name, "org-member-removal-hooks");
   const email = ctx.uniqueEmail(name);
+  const startedAt = Date.now();
   const result = await actor.client.signUp.email({ name, email, password: "password123" });
+  const finishedAt = Date.now();
   expect(result.error).toBeNull();
+  const issued = z.object({ user: row, token: z.string() }).parse(result.data);
 
   return {
     ...actor,
     email,
-    userId: z.object({ user: row }).parse(result.data).user.id,
+    userId: issued.user.id,
     user: z.object({ user: z.record(z.string(), z.unknown()) }).parse(ctx.snapshot(result.data))
       .user,
+    issuance: { startedAt, finishedAt, token: issued.token },
   };
 }
 
 type Actor = Awaited<ReturnType<typeof signup>>;
+
+async function signIn(actor: ReturnType<ScenarioContext["actor"]>, owner: Actor): Promise<Actor> {
+  const startedAt = Date.now();
+  const result = await actor.client.signIn.email({ email: owner.email, password: "password123" });
+  const finishedAt = Date.now();
+  expect(result.error).toBeNull();
+  const token = z.object({ token: z.string() }).parse(result.data).token;
+  return { ...owner, ...actor, issuance: { startedAt, finishedAt, token } };
+}
 
 const invitationClock = {
   organizationInvitationAuthPath: "/__test/profiles/org-member-removal-hooks/api/auth",
@@ -86,10 +99,14 @@ async function observeSessions(...actors: Actor[]) {
     expect(current.error).toBeNull();
     const session = current.data!.session;
     expect(session.userId).toBe(actor.userId);
-    const lifetime = new Date(session.expiresAt).getTime() - new Date(session.createdAt).getTime();
+    expect(session.token).toBe(actor.issuance.token);
+    const createdAt = new Date(session.createdAt).getTime();
+    const expiresAt = new Date(session.expiresAt).getTime();
     const sevenDays = 604_800_000;
-    expect(lifetime).toBeGreaterThanOrEqual(sevenDays - 5);
-    expect(lifetime).toBeLessThanOrEqual(sevenDays + 5);
+    expect(createdAt).toBeGreaterThanOrEqual(actor.issuance.startedAt);
+    expect(createdAt).toBeLessThanOrEqual(actor.issuance.finishedAt);
+    expect(expiresAt - sevenDays).toBeGreaterThanOrEqual(actor.issuance.startedAt);
+    expect(expiresAt - sevenDays).toBeLessThanOrEqual(actor.issuance.finishedAt);
   }
 }
 
@@ -171,13 +188,7 @@ async function setup(ctx: ScenarioContext, name: string) {
 
   // A second session for the target, selecting the same organization and team.
   const siblingBase = ctx.actor(`${name}-sibling`, "org-member-removal-hooks");
-  const siblingSignIn = await siblingBase.client.signIn.email({
-    email: target.email,
-    password: "password123",
-  });
-  expect(siblingSignIn.error).toBeNull();
-
-  const sibling = { ...siblingBase, email: target.email, userId: target.userId, user: target.user };
+  const sibling = await signIn(siblingBase, target);
   await select(target, org.id, ownTeam.id);
   await select(sibling, org.id, ownTeam.id);
 
@@ -590,18 +601,13 @@ compatScenario(
         profile,
       );
       const second = await team(owner, org.id, `${profile}-team-second`);
-      const configured = ctx.actor(`${profile}-configured`, profile);
-      const signedIn = await configured.client.signIn.email({
-        email: owner.email,
-        password: "password123",
-      });
-      expect(signedIn.error).toBeNull();
-      await observeSessions(owner, target, sibling, foreign, { ...owner, ...configured });
+      const configured = await signIn(ctx.actor(`${profile}-configured`, profile), owner);
+      await observeSessions(owner, target, sibling, foreign, configured);
 
       await configure(ctx, "record");
       const before = await state(ctx);
       const usersBefore = await users();
-      const result = await remove({ ...owner, ...configured }, org.id, original.id);
+      const result = await remove(configured, org.id, original.id);
       expect(result.error).toBeNull();
 
       const after = await state(ctx);
@@ -906,28 +912,16 @@ compatScenario(
           ctx,
           mode,
         );
-        const configured = ctx.actor(`${mode}-no-hooks`, "org-member-removal-no-hooks");
-        const foreignConfigured = ctx.actor(`${mode}-foreign`, "org-member-removal-no-hooks");
-        const guest = ctx.actor(`${mode}-guest`, "org-member-removal-no-hooks");
-        const ownerSignIn = await configured.client.signIn.email({
-          email: owner.email,
-          password: "password123",
-        });
-        expect(ownerSignIn.error).toBeNull();
-
-        const foreignSignIn = await foreignConfigured.client.signIn.email({
-          email: foreign.email,
-          password: "password123",
-        });
-        expect(foreignSignIn.error).toBeNull();
-        await observeSessions(
+        const configured = await signIn(
+          ctx.actor(`${mode}-no-hooks`, "org-member-removal-no-hooks"),
           owner,
-          target,
-          sibling,
-          foreign,
-          { ...owner, ...configured },
-          { ...foreign, ...foreignConfigured },
         );
+        const foreignConfigured = await signIn(
+          ctx.actor(`${mode}-foreign`, "org-member-removal-no-hooks"),
+          foreign,
+        );
+        const guest = ctx.actor(`${mode}-guest`, "org-member-removal-no-hooks");
+        await observeSessions(owner, target, sibling, foreign, configured, foreignConfigured);
 
         await configure(ctx, mode, {
           memberId: original.id,

@@ -1,6 +1,7 @@
 import { passkeyClient } from "@better-auth/passkey/client";
 import { type CBORType, decodeCBOR, decodePartialCBOR, encodeCBOR } from "@levischuck/tiny-cbor";
 import { createAuthClient } from "better-auth/client";
+import { jwtVerify } from "jose";
 import { Cookie } from "tough-cookie";
 import { expect } from "vitest";
 import { z } from "zod";
@@ -148,6 +149,7 @@ async function setup(ctx: ScenarioContext, profile: FixtureProfile = "passkey-fi
   expect(foreignSignup.error).toBeNull();
 
   const context = ctx.uniqueToken("source-registration");
+  const enrollmentStartedAt = Date.now();
   const enrollmentResponse = await ctx
     .actor("registration-owner", profile)
     .fetch(`${ctx.baseURL}/__test/passkey-enrollment`, {
@@ -155,10 +157,32 @@ async function setup(ctx: ScenarioContext, profile: FixtureProfile = "passkey-fi
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ context, mode: "normal", userId: foreignSignup.data!.user.id }),
     });
+  const enrollmentFinishedAt = Date.now();
   expect(enrollmentResponse.status).toBe(200);
 
-  const enrollment = await enrollmentResponse.json();
-  expect(enrollment.userId).toBe(signup.data!.user.id);
+  const issued = z
+    .object({ token: z.string(), userId: z.string() })
+    .strict()
+    .parse(await enrollmentResponse.json());
+  expect(issued.userId).toBe(signup.data!.user.id);
+  const secret = new TextEncoder().encode("compat-test-only-key-not-real-minimum-32chars");
+  const { payload, protectedHeader } = await jwtVerify(issued.token, secret, {
+    algorithms: ["HS256"],
+  });
+  const { iat, exp, ...claims } = payload;
+  expect(claims).toEqual({ userId: issued.userId, context, mode: "normal" });
+  expect(protectedHeader).toEqual({ alg: "HS256", typ: "JWT" });
+  expect(Number.isInteger(iat)).toBe(true);
+  expect(iat).toBeGreaterThanOrEqual(Math.floor(enrollmentStartedAt / 1000));
+  expect(iat).toBeLessThanOrEqual(Math.floor(enrollmentFinishedAt / 1000));
+  expect(exp).toBe(iat! + 300);
+  const enrollmentCookie = enrollmentResponse.headers
+    .getSetCookie()
+    .map((raw) => Cookie.parse(raw));
+  expect(enrollmentCookie).toMatchObject([
+    { key: "passkey_enrollment", value: issued.token, maxAge: 300 },
+  ]);
+  const enrollment = { userId: issued.userId, claims, protectedHeader, lifetime: exp! - iat! };
 
   await owner.signOut();
   const before = await ctx.readUserState({ userId: signup.data!.user.id });
@@ -212,6 +236,21 @@ async function setup(ctx: ScenarioContext, profile: FixtureProfile = "passkey-fi
   };
 }
 
+async function observeForeignSession(fixture: Awaited<ReturnType<typeof setup>>) {
+  const current = await fixture.foreign.getSession();
+  expect(current.error).toBeNull();
+  expect(current.data!.session.token).toBe(fixture.foreignSignup.data!.token);
+  expect(fixture.foreignBefore).toMatchObject({
+    sessions: [
+      {
+        id: current.data!.session.id,
+        token: current.data!.session.token,
+        expiresAt: new Date(current.data!.session.expiresAt).toISOString(),
+      },
+    ],
+  });
+}
+
 for (const mode of [
   "none-uv-absent",
   "packed-uv-absent",
@@ -226,18 +265,7 @@ for (const mode of [
     `passkey ${mode} registration verifies genuine credential before callback session and signed authentication`,
     async (ctx) => {
       const fixture = await setup(ctx);
-      const foreignSession = await fixture.foreign.getSession();
-      expect(foreignSession.error).toBeNull();
-      expect(foreignSession.data!.session.token).toBe(fixture.foreignSignup.data!.token);
-      expect(fixture.foreignBefore).toMatchObject({
-        sessions: [
-          {
-            id: foreignSession.data!.session.id,
-            token: foreignSession.data!.session.token,
-            expiresAt: new Date(foreignSession.data!.session.expiresAt).toISOString(),
-          },
-        ],
-      });
+      await observeForeignSession(fixture);
       const options = await fixture.options();
       const registrationOptions = options.data;
       const device = new Authenticator(mode.startsWith("eddsa") ? "Ed25519" : "ES256");
@@ -461,6 +489,7 @@ compatScenario(
   "passkey registration rejects actual packed signature failures malformed proofs flags origins and wrong owner before writes",
   async (ctx) => {
     const fixture = await setup(ctx);
+    await observeForeignSession(fixture);
     const device = new Authenticator();
     const outputs = [];
 
