@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario } from "../../../support/scenario";
+import { adminResponseFetch } from "./response-models";
 
 const path = "packages/better-auth/src/plugins/admin/admin.test.ts";
 const digest = "aaa595c6c45d5258fb96d8f7e92397ff0311bfaf31ce898448d80354782f185e";
@@ -90,11 +91,12 @@ compatScenario(
   "pinned admin assertions cover user and session operations through the published client",
   async (ctx) => {
     const actor = ctx.actor("pinned-admin");
+    const fetch = adminResponseFetch(ctx, actor.fetch);
     const client = createAuthClient({
       baseURL: ctx.baseURL,
       plugins: [adminClient()],
       fetchOptions: {
-        customFetchImpl: (input, init) => actor.fetch(input, { ...init, credentials: "omit" }),
+        customFetchImpl: (input, init) => fetch(input, { ...init, credentials: "omit" }),
       },
     });
     const signInWithUser = async (email: string, password: string) => {

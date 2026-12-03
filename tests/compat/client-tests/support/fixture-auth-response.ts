@@ -90,6 +90,32 @@ async function publicUser(
   return user;
 }
 
+export async function committedFixtureUserByEmail(ctx: Context, email: string) {
+  const { user } = await stateByEmail(ctx, email);
+  expect(user, "committed fixture user").not.toBeNull();
+  return publicUser(ctx, { email }, user!, "full");
+}
+
+export async function committedFixtureUserById(ctx: Context, userId: string) {
+  const user = userFields.parse(
+    (await fixtureValue(ctx, "/__test/user-state", { userId, includeProfile: "true" })).user,
+  );
+  const expected = await committedFixtureUserByEmail(ctx, user.email);
+  expect(expected.id).toBe(userId);
+  return expected;
+}
+
+async function committedSessions(ctx: Context) {
+  const { snapshot } = await fixtureValue(ctx, "/__test/organization-invitation-stage/state");
+  return z.array(sessionFields).parse(snapshot.sessions);
+}
+
+export async function committedFixtureUserSessions(ctx: Context, userId: string) {
+  return (await committedSessions(ctx))
+    .filter((session) => session.userId === userId)
+    .map(({ activeTeamId: _, ...session }) => session);
+}
+
 async function signupModel(ctx: Context, identity: Identity, shape: Shape) {
   const state = await stateByEmail(ctx, identity.email);
   expect(state.user, "committed fixture signup user").not.toBeNull();
@@ -122,15 +148,11 @@ async function sessionModel(
   signedCookie?: string,
 ) {
   if (!identities.size) return;
-  const { snapshot } = await fixtureValue(ctx, "/__test/organization-invitation-stage/state");
-  const sessions = z
-    .array(sessionFields)
-    .parse(snapshot.sessions)
-    .filter(
-      (session) =>
-        identities.has(session.userId) &&
-        (!signedCookie || signedCookie.startsWith(`${session.token}.`)),
-    );
+  const sessions = (await committedSessions(ctx)).filter(
+    (session) =>
+      identities.has(session.userId) &&
+      (!signedCookie || signedCookie.startsWith(`${session.token}.`)),
+  );
   if (sessions.length !== 1) return;
   const { activeOrganizationId, activeTeamId, impersonatedBy, ...session } = sessions[0]!;
   const identity = identities.get(session.userId)!;
