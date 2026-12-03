@@ -1,0 +1,356 @@
+# Better Auth v1.7.29 release-collection.test.ts, createReleaseWithFollowUpCommit.
+# Source SHA-256: 9adff0a876aa6cdd6bed582eb9dfca62888a9ab98282a9ddcfa5b8ff04449c26
+# Cases and setup arguments are in pinned-release-collection.json.
+blob
+mark :1
+data 13
+# Better Auth
+blob
+mark :2
+data 40
+{"name":"better-auth","version":"1.0.0"}
+reset refs/heads/merged-version-pr
+commit refs/heads/merged-version-pr
+mark :3
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 34
+chore: initialize release fixture
+M 100644 :1 packages/better-auth/README.md
+M 100644 :2 packages/better-auth/package.json
+
+blob
+mark :4
+data 78
+---
+"better-auth": major
+---
+
+Require an explicit migration after the release.
+blob
+mark :5
+data 28
+export const session = true;
+commit refs/heads/follow-up
+mark :6
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 47
+fix(session): require explicit migration (#42)
+from :3
+M 100644 :4 .changeset/pr-42.md
+M 100644 :5 packages/better-auth/src/session.ts
+
+blob
+mark :7
+data 18
+export default {};
+commit refs/heads/superseded-changeset
+mark :8
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 33
+fix: isolate package tests (#43)
+from :6
+M 100644 :7 packages/better-auth/vitest.config.ts
+
+blob
+mark :9
+data 68
+---
+"better-auth": patch
+---
+
+Replace the superseded release intent.
+commit refs/heads/superseded-changeset
+mark :10
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 44
+revert: replace the superseded change (#44)
+from :8
+D .changeset/pr-42.md
+M 100644 :9 .changeset/pr-44.md
+
+blob
+mark :11
+data 40
+{"name":"better-auth","version":"2.0.0"}
+commit refs/heads/superseded-changeset
+mark :12
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 22
+chore: release v2.0.0
+from :10
+D .changeset/pr-44.md
+M 100644 :11 packages/better-auth/package.json
+
+blob
+mark :13
+data 22
+Reviewed release copy.
+commit refs/heads/superseded-changeset
+mark :14
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 26
+docs: review release copy
+from :12
+M 100644 :13 release-follow-up.md
+
+blob
+mark :15
+data 56
+---
+"better-auth": major
+---
+
+Require explicit migration
+commit refs/heads/standalone-changeset
+mark :16
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 29
+chore: add release changeset
+from :3
+M 100644 :15 .changeset/standalone-description.md
+
+commit refs/heads/standalone-changeset
+mark :17
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 47
+fix(session): require explicit migration (#42)
+from :16
+M 100644 :5 packages/better-auth/src/session.ts
+
+commit refs/heads/standalone-changeset
+mark :18
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 22
+chore: release v2.0.0
+from :17
+D .changeset/standalone-description.md
+M 100644 :11 packages/better-auth/package.json
+
+commit refs/heads/standalone-changeset
+mark :19
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 26
+docs: review release copy
+from :18
+M 100644 :13 release-follow-up.md
+
+commit refs/heads/split-version-commit
+mark :20
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 33
+chore: consume release changeset
+from :6
+D .changeset/pr-42.md
+
+commit refs/heads/split-version-commit
+mark :21
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 22
+chore: release v2.0.0
+from :20
+M 100644 :11 packages/better-auth/package.json
+
+commit refs/heads/split-version-commit
+mark :22
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 26
+docs: review release copy
+from :21
+M 100644 :13 release-follow-up.md
+
+blob
+mark :23
+data 65
+---
+"better-auth": patch
+---
+
+Also validate the migration target.
+commit refs/heads/multiple-changesets
+mark :24
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 47
+fix(session): require explicit migration (#42)
+from :3
+M 100644 :4 .changeset/pr-42.md
+M 100644 :23 .changeset/second-intent.md
+M 100644 :5 packages/better-auth/src/session.ts
+
+commit refs/heads/multiple-changesets
+mark :25
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 22
+chore: release v2.0.0
+from :24
+D .changeset/pr-42.md
+D .changeset/second-intent.md
+M 100644 :11 packages/better-auth/package.json
+
+commit refs/heads/multiple-changesets
+mark :26
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 26
+docs: review release copy
+from :25
+M 100644 :13 release-follow-up.md
+
+commit refs/heads/mixed-case-changeset
+mark :27
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 47
+fix(session): require explicit migration (#42)
+from :3
+M 100644 :4 .changeset/parseSetCookieHeader-value-validation.md
+M 100644 :5 packages/better-auth/src/session.ts
+
+commit refs/heads/mixed-case-changeset
+mark :28
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 22
+chore: release v2.0.0
+from :27
+D .changeset/parseSetCookieHeader-value-validation.md
+M 100644 :11 packages/better-auth/package.json
+
+commit refs/heads/mixed-case-changeset
+mark :29
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 26
+docs: review release copy
+from :28
+M 100644 :13 release-follow-up.md
+
+commit refs/heads/follow-up
+mark :30
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 22
+chore: release v2.0.0
+from :6
+D .changeset/pr-42.md
+M 100644 :11 packages/better-auth/package.json
+
+commit refs/heads/merged-version-pr
+mark :31
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 24
+chore: merge version PR
+from :3
+merge :30
+M 100644 :11 packages/better-auth/package.json
+M 100644 :5 packages/better-auth/src/session.ts
+
+commit refs/heads/merged-version-pr
+mark :32
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 26
+docs: review release copy
+from :31
+M 100644 :13 release-follow-up.md
+
+blob
+mark :33
+data 914
+---
+"better-auth": patch
+---
+
+Orphan changes keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts keep working across restarts
+commit refs/heads/long-orphan
+mark :34
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 33
+chore: add long orphan changeset
+from :6
+M 100644 :33 .changeset/long-orphan.md
+
+commit refs/heads/long-orphan
+mark :35
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 22
+chore: release v2.0.0
+from :34
+D .changeset/long-orphan.md
+D .changeset/pr-42.md
+M 100644 :11 packages/better-auth/package.json
+
+commit refs/heads/long-orphan
+mark :36
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 26
+docs: review release copy
+from :35
+M 100644 :13 release-follow-up.md
+
+blob
+mark :37
+data 60
+---
+"better-auth": patch
+---
+
+Unrelated follow-up changeset.
+commit refs/heads/later-deletion
+mark :38
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 31
+chore: add follow-up changeset
+from :30
+M 100644 :37 .changeset/pr-99.md
+
+commit refs/heads/later-deletion
+mark :39
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 35
+chore: consume follow-up changeset
+from :38
+D .changeset/pr-99.md
+
+commit refs/heads/later-deletion
+mark :40
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 26
+docs: review release copy
+from :39
+M 100644 :13 release-follow-up.md
+
+commit refs/heads/follow-up
+mark :41
+author Release Test <release-test@example.com> 1767225600 +0000
+committer Release Test <release-test@example.com> 1767225600 +0000
+data 26
+docs: review release copy
+from :30
+M 100644 :13 release-follow-up.md
+
+reset refs/heads/stale-tag
+from :41
+
+done
