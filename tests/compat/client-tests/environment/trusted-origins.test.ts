@@ -82,6 +82,37 @@ if (process.env.COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT === "trusted-origins") {
       }
     }
   });
+
+  compatScenario(
+    "dynamic dispatch appends the environment after its request-local origins",
+    async (ctx) => {
+      const observed = await observeStartup(ctx, {
+        directContext: {
+          baseURL: {
+            allowedHosts: ["auth.fixture.test", "localhost:8080"],
+            fallback: "https://fallback.fixture.test/auth",
+          },
+          calls: [{}, { headers: { host: "auth.fixture.test" } }],
+        },
+      });
+      const trustList = (request: boolean) => [
+        "https://auth.fixture.test",
+        "https://localhost:8080",
+        "http://localhost:8080",
+        "https://fallback.fixture.test",
+        "https://configured.fixture.test",
+        request ? "https://request.fixture.test" : "https://initial.fixture.test",
+        "http://app1.com",
+        "http://app2.com",
+        " https://spaced.example.test",
+        "https://*.trusted.example.test",
+      ];
+      expect(observed).toMatchObject({
+        startup: { trustedOrigins: trustList(false) },
+        results: [{ trustedOrigins: trustList(false) }, { trustedOrigins: trustList(true) }],
+      });
+    },
+  );
 } else {
   test.skip("trusted origin scenarios require the trusted-origins fixture mode", () => {});
 }

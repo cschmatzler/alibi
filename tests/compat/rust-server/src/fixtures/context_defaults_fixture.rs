@@ -89,20 +89,20 @@ struct DirectCall {
 }
 
 #[derive(Clone, Default)]
-struct DirectSourceObservations(Arc<Mutex<Vec<Value>>>);
+struct DirectSourceObservations(Arc<Mutex<Vec<(&'static str, Value)>>>);
 
 impl DirectSourceObservations {
-    fn record(&self, request: Option<&AuthRequest>) -> &'static str {
-        self.0
-            .lock()
-            .expect("fixture recorder is available")
-            .push(request.map_or(Value::Null, |request| {
+    fn record(&self, resolver: &'static str, request: Option<&AuthRequest>) -> &'static str {
+        self.0.lock().expect("fixture recorder is available").push((
+            resolver,
+            request.map_or(Value::Null, |request| {
                 json!({
                     "method": format!("{:?}", request.method()).to_ascii_uppercase(),
                     "url": request.url().map(url::Url::as_str),
                     "marker": request.header("x-marker"),
                 })
-            }));
+            }),
+        ));
         if request.is_some() {
             "request"
         } else {
@@ -110,7 +110,7 @@ impl DirectSourceObservations {
         }
     }
 
-    fn take(&self) -> Vec<Value> {
+    fn take(&self) -> Vec<(&'static str, Value)> {
         std::mem::take(&mut *self.0.lock().expect("fixture recorder is available"))
     }
 }
@@ -118,13 +118,16 @@ impl DirectSourceObservations {
 #[async_trait::async_trait]
 impl TrustedOriginsResolver for DirectSourceObservations {
     async fn resolve_initial(&self) -> AuthResult<Vec<String>> {
-        Ok(vec![format!("https://{}.fixture.test", self.record(None))])
+        Ok(vec![format!(
+            "https://{}.fixture.test",
+            self.record("origins", None)
+        )])
     }
 
     async fn resolve(&self, request: &AuthRequest) -> AuthResult<Vec<String>> {
         Ok(vec![format!(
             "https://{}.fixture.test",
-            self.record(Some(request))
+            self.record("origins", Some(request))
         )])
     }
 }
@@ -132,7 +135,10 @@ impl TrustedOriginsResolver for DirectSourceObservations {
 #[async_trait::async_trait]
 impl TrustedProvidersResolver for DirectSourceObservations {
     async fn resolve(&self, request: Option<&AuthRequest>) -> AuthResult<Vec<String>> {
-        Ok(vec![self.record(request).into(), String::new()])
+        Ok(vec![
+            self.record("providers", request).into(),
+            String::new(),
+        ])
     }
 }
 
@@ -179,6 +185,7 @@ impl AuthPlugin<alibi::store::StatelessSchema> for DirectContextEndpoint {
             "cookieDomain": cookie.domain,
             "initialTrusted": config.is_origin_trusted("https://initial.fixture.test"),
             "requestTrusted": config.is_origin_trusted("https://request.fixture.test"),
+            "trustedOrigins": config.trusted_origins,
             "trustedProviders": config.account.account_linking.trusted_providers,
             "requestPresent": call.request().is_some(),
             "marker": call.headers().and_then(|headers| headers.get("x-marker")),
@@ -187,8 +194,7 @@ impl AuthPlugin<alibi::store::StatelessSchema> for DirectContextEndpoint {
 }
 
 async fn observe_direct_context(secret: &'static str, input: DirectContext) -> AuthResult<Value> {
-    let origins = DirectSourceObservations::default();
-    let providers = DirectSourceObservations::default();
+    let observations = DirectSourceObservations::default();
     let mut config = AuthConfig::new(secret)
         .dynamic_base_url(DynamicBaseUrl {
             allowed_hosts: input.base_url.allowed_hosts,
@@ -199,8 +205,9 @@ async fn observe_direct_context(secret: &'static str, input: DirectContext) -> A
                 DirectProtocol::Https => BaseUrlProtocol::Https,
             }),
         })
-        .trusted_origins_resolver(origins.clone())
-        .trusted_providers_resolver(providers.clone());
+        .trusted_origins(vec!["https://configured.fixture.test".into()])
+        .trusted_origins_resolver(observations.clone())
+        .trusted_providers_resolver(observations.clone());
     config.advanced.trust_forwarded_host = input.trust_proxy;
     if input.cross_subdomain {
         config = config.cross_sub_domain_cookies("");
@@ -212,6 +219,12 @@ async fn observe_direct_context(secret: &'static str, input: DirectContext) -> A
         .plugin(DirectContextEndpoint)
         .build()
         .await?;
+    let startup_config = &auth.context().config;
+    let startup = json!({
+        "baseURL": startup_config.base_url,
+        "trustedOrigins": startup_config.trusted_origins,
+        "cookieDomain": session_token_cookie_attributes(startup_config).domain,
+    });
     let mut results = Vec::with_capacity(input.calls.len());
     for call in input.calls {
         let request = if let Some(url) = call.url {
@@ -246,7 +259,21 @@ async fn observe_direct_context(secret: &'static str, input: DirectContext) -> A
             }
         });
     }
-    Ok(json!({ "results": results, "origins": origins.take(), "providers": providers.take() }))
+    let entries = observations.take();
+    let for_resolver = |resolver| {
+        entries
+            .iter()
+            .filter(|(role, _)| *role == resolver)
+            .map(|(_, observation)| observation)
+            .collect::<Vec<_>>()
+    };
+    Ok(json!({
+        "startup": startup,
+        "results": results,
+        "origins": for_resolver("origins"),
+        "providers": for_resolver("providers"),
+        "callbackOrder": entries.iter().map(|(role, _)| role).collect::<Vec<_>>(),
+    }))
 }
 
 #[derive(Deserialize)]

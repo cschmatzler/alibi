@@ -78,7 +78,11 @@ export async function createLastLoginMethodFixture(base: BetterAuthOptions, data
         ? {
             advanced: {
               ...base.advanced,
-              defaultCookieAttributes: { sameSite: "strict" },
+              defaultCookieAttributes: { sameSite: "strict", domain: "localhost", secure: false },
+              cookies: {
+                ...base.advanced?.cookies,
+                session_token: { attributes: { partitioned: true } },
+              },
             },
           }
         : {}),

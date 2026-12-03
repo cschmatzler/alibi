@@ -393,9 +393,28 @@ const directCalls: DirectCall[] = [
   { url: "https://unlisted.fixture.test/physical?entry=3" },
 ];
 
-const allowedHosts = ["exact.fixture.test", "*.preview.fixture.test", "localhost:8080"];
+const allowedHosts = [
+  "exact.fixture.test",
+  "*.preview.fixture.test",
+  "localhost:8080",
+  "https://explicit.fixture.test",
+];
 const noDirectSource =
   "Dynamic baseURL could not be resolved for this direct auth.api call. Pass `headers: request.headers` (or `request`) to the call, or add `fallback` to your baseURL config.";
+
+compatScenario("dynamic startup rejects an empty allowlist even with a fallback", async (ctx) => {
+  await initialize(
+    ctx,
+    [undefined, "https://fallback.fixture.test"].map((fallback) => ({
+      reportBaseUrlError: true,
+      directContext: { baseURL: { allowedHosts: [], fallback }, calls: [] },
+    })),
+    Array.from({ length: 2 }, () => ({
+      error:
+        'baseURL.allowedHosts cannot be empty. Provide at least one allowed host pattern (e.g., ["myapp.com", "*.vercel.app"]).',
+    })),
+  );
+});
 
 for (const [fallbackLabel, fallback] of [
   ["without a fallback", undefined],
@@ -408,6 +427,23 @@ for (const [fallbackLabel, fallback] of [
       const probes = [];
       const expected = [];
       for (const protocol of [undefined, "auto", "http", "https"] as const) {
+        const trustedOrigins = allowedHosts.flatMap((host) =>
+          host.includes("://")
+            ? [host]
+            : [
+                ...(protocol !== "http" ? [`https://${host}`] : []),
+                ...(protocol === "http" || protocol === "auto" || host === "localhost:8080"
+                  ? [`http://${host}`]
+                  : []),
+              ],
+        );
+        if (fallback) trustedOrigins.push(new URL(fallback).origin);
+        trustedOrigins.push("https://configured.fixture.test");
+        const startup = {
+          baseURL: "",
+          trustedOrigins: [...trustedOrigins, "https://initial.fixture.test"],
+          cookieDomain: null,
+        };
         for (const trustProxy of [false, true]) {
           for (const crossSubdomain of [false, true]) {
             for (const baselinePath of [undefined, "/custom-auth"]) {
@@ -469,13 +505,23 @@ for (const [fallbackLabel, fallback] of [
                     cookieDomain: crossSubdomain ? base.hostname : null,
                     initialTrusted: !hasSource,
                     requestTrusted: hasSource,
+                    trustedOrigins: [
+                      ...trustedOrigins,
+                      hasSource ? "https://request.fixture.test" : "https://initial.fixture.test",
+                    ],
                     trustedProviders: [hasSource ? "request" : "initial"],
                     requestPresent: Boolean(url),
                     marker: headers?.["x-marker"] ?? null,
                   };
                 },
               );
-              expected.push({ results, origins: receipts, providers: receipts });
+              expected.push({
+                startup,
+                results,
+                origins: receipts,
+                providers: receipts,
+                callbackOrder: receipts.flatMap(() => ["origins", "providers"]),
+              });
             }
           }
         }

@@ -56,6 +56,34 @@ impl std::fmt::Debug for dyn TrustedProvidersResolver {
 }
 
 impl DynamicBaseUrl {
+    /// Origin patterns contributed by the allowed hosts and fallback URL.
+    #[must_use]
+    pub fn trusted_origins(&self) -> Vec<String> {
+        let mut origins = Vec::new();
+        for host in &self.allowed_hosts {
+            if host.contains("://") {
+                origins.push(host.clone());
+                continue;
+            }
+            if self.protocol != Some(BaseUrlProtocol::Http) {
+                origins.push(format!("https://{host}"));
+            }
+            if matches!(
+                self.protocol,
+                Some(BaseUrlProtocol::Http | BaseUrlProtocol::Auto)
+            ) || crate::utils::host::is_loopback_host(host)
+            {
+                origins.push(format!("http://{host}"));
+            }
+        }
+        if let Some(fallback) = &self.fallback
+            && let Ok(url) = url::Url::parse(fallback)
+        {
+            origins.push(url.origin().ascii_serialization());
+        }
+        origins
+    }
+
     fn resolve_source(
         &self,
         request: Option<&AuthRequest>,
@@ -227,27 +255,9 @@ impl AuthConfig {
             }
             config.session.cookie_name =
                 crate::utils::cookie_utils::related_cookie_name(&config, "session_token");
-            for host in &dynamic.allowed_hosts {
-                if host.contains("://") {
-                    config.trusted_origins.push(host.clone());
-                } else {
-                    if dynamic.protocol != Some(BaseUrlProtocol::Http) {
-                        config.trusted_origins.push(format!("https://{host}"));
-                    }
-                    if matches!(
-                        dynamic.protocol,
-                        Some(BaseUrlProtocol::Http | BaseUrlProtocol::Auto)
-                    ) || trusted_loopback(host)
-                    {
-                        config.trusted_origins.push(format!("http://{host}"));
-                    }
-                }
-            }
-            if let Some(fallback) = &dynamic.fallback
-                && let Some(origin) = super::extract_origin(fallback)
-            {
-                config.trusted_origins.push(origin);
-            }
+            config
+                .trusted_origins
+                .splice(..0, dynamic.trusted_origins());
         } else if config.base_url.is_empty()
             && let Some(request) = source.request()
             && let Some(base) = resolve_static_base_url(
@@ -498,12 +508,6 @@ fn loopback(host: &str) -> bool {
         || hostname.ends_with(".localhost")
         || hostname == "::1"
         || hostname.starts_with("127.")
-}
-
-// Trusted-origin generation uses the server classifier, rather than the
-// deliberately permissive dev-scheme heuristic above (e.g. 127.example.test).
-fn trusted_loopback(host: &str) -> bool {
-    crate::utils::host::is_loopback_host(host)
 }
 
 /// Source `validateProxyHeader`: DNS labels, IPv4 or bracketed IPv6 and a

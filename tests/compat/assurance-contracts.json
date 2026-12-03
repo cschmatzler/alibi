@@ -2368,17 +2368,51 @@
       ]
     },
     {
+      "id": "dynamic-startup-origin-policy",
+      "claim": "Dynamic startup requires an allowlist and leaves the base URL and inferred cookie domain unresolved. Its trust list places the protocol-specific allowed hosts and fallback before application origins. Origins resolve before account-linking providers.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/context/create-context.ts", "kind": "export", "name": "createAuthContext" },
+        { "id": "npm:better-auth/dist/context/create-context.mjs#export:11267:11284:createAuthContext" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "DynamicBaseURLConfig.allowedHosts" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "DynamicBaseURLConfig.protocol" },
+        { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "DynamicBaseURLConfig.fallback" }
+      ],
+      "scenarios": [
+        "dynamic startup rejects an empty allowlist even with a fallback",
+        "direct dynamic trust callbacks preserve their request source without a fallback",
+        "direct dynamic trust callbacks preserve their request source with an HTTPS fallback",
+        "direct dynamic trust callbacks preserve their request source with a mounted HTTP fallback"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/context/create-context.mjs#negate-condition:3608:3650",
+        "npm:better-auth/dist/context/helpers.mjs#negate-condition:2921:2942",
+        "npm:better-auth/dist/context/helpers.mjs#negate-condition:2953:3000",
+        "npm:better-auth/dist/context/helpers.mjs#negate-condition:3192:3216"
+      ]
+    },
+    {
       "id": "trusted-origin-environment",
-      "claim": "Startup and HTTP callback validation include nonempty comma-separated environment origins. They preserve whitespace and combine environment entries with configured origins.",
+      "claim": "Startup, HTTP callback validation and dynamic direct dispatch include nonempty comma-separated environment origins. They preserve whitespace and append environment entries after configured and callback origins.",
       "upstream": [
         { "source": "git:packages/better-auth/src/context/helpers.ts", "kind": "export", "name": "getTrustedOrigins" },
         { "id": "npm:better-auth/dist/context/helpers.mjs#export:7385:7402:getTrustedOrigins" }
       ],
       "scenarios": [
         "startup appends environment origins after configured origins",
-        "HTTP callback checks use environment trusted origins"
+        "HTTP callback checks use environment trusted origins",
+        "dynamic dispatch appends the environment after its request-local origins"
       ],
       "mutations": ["npm:better-auth/dist/context/helpers.mjs#negate-condition:3852:3869"]
+    },
+    {
+      "id": "last-login-cookie-session-attributes",
+      "claim": "After login emits a session cookie, the browser-readable last login cookie inherits its resolved domain, SameSite and partitioning policy. Its configured lifetime replaces the session cookie lifetime.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/plugins/last-login-method/index.ts", "kind": "export", "name": "lastLoginMethod" },
+        { "id": "npm:better-auth/dist/plugins/last-login-method/index.mjs#export:3450:3465:lastLoginMethod" }
+      ],
+      "scenarios": ["last login policy preserves real cookie consent database updates and failed authentication ownership"],
+      "mutations": ["npm:better-auth/dist/plugins/last-login-method/index.mjs#negate-condition:2496:2564"]
     },
     {
       "id": "trusted-origin-pattern-admission",

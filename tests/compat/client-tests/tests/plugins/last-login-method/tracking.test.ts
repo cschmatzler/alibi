@@ -215,6 +215,11 @@ for (const mode of [
         expect(cookie!.path).toBe("/");
         expect(cookie!.sameSite).toBe(mode === "policy" ? "strict" : "lax");
         expect(cookie!.expires).toBe("Infinity");
+        if (mode === "policy") {
+          expect(cookie!.domain).toBe("localhost");
+          expect(cookie!.secure).toBe(true);
+          expect(cookie!.extensions).toContain("Partitioned");
+        }
       }
 
       const afterSignup = await state(ctx);

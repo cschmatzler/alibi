@@ -117,7 +117,6 @@ impl<S: AuthSchema> AuthBuilder<S> {
         self.resolve_oauth_state_strategy();
         resolve_environment_secrets(&mut self.config)?;
         self.config.validate()?;
-        self.resolve_trusted_providers().await?;
         normalize_session_cookie_name(&mut self.config);
         log_endpoint_conflicts(&self.plugins);
         let invalid_proxies: Vec<_> = self
@@ -194,16 +193,29 @@ impl<S: AuthSchema> AuthBuilder<S> {
         } else {
             Vec::new()
         };
+        self.resolve_trusted_providers().await?;
+        let dynamic_origins = self.config.dynamic_base_url.as_ref().map_or_else(
+            Vec::new,
+            alibi_core::config::DynamicBaseUrl::trusted_origins,
+        );
+        let dynamic_count = dynamic_origins.len();
         let origin_start = self.config.trusted_origins.len();
         super::append_environment_origins(&mut self.config);
-        let startup_environment_origins = origin_start..self.config.trusted_origins.len();
+        // Request resolution prepends the dynamic policy before the configured list.
+        let startup_environment_origins =
+            origin_start + dynamic_count..self.config.trusted_origins.len() + dynamic_count;
         let request_config = Arc::new(self.config);
         let mut config = Arc::clone(&request_config);
-        if !startup_origins.is_empty() {
+        if !startup_origins.is_empty() || config.dynamic_base_url.is_some() {
             // HTTP and dynamic direct dispatch resolve from the unmodified request config.
-            Arc::make_mut(&mut config)
+            let config = Arc::make_mut(&mut config);
+            config
                 .trusted_origins
                 .splice(origin_start..origin_start, startup_origins);
+            config.trusted_origins.splice(..0, dynamic_origins);
+            if config.dynamic_base_url.is_some() {
+                config.base_url.clear();
+            }
         }
         let store = self
             .store

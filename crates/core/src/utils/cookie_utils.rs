@@ -25,9 +25,9 @@ pub(crate) fn decode_cookie_value(value: &str) -> Cow<'_, str> {
 
 fn valid_cookie_name(name: &str) -> bool {
     !name.is_empty()
-        && name.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
-        })
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
 }
 
 /// Parse a Better Auth Cookie header, keeping the last valid value per name.
@@ -45,7 +45,9 @@ pub fn parse_cookie_header(header: &str) -> indexmap::IndexMap<String, String> {
             .and_then(|inner| inner.strip_suffix('"'))
             .unwrap_or(value);
         if !valid_cookie_name(name)
-            || !value.bytes().all(|byte| matches!(byte, 0x20..=0x21 | 0x23..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
+            || !value
+                .bytes()
+                .all(|byte| matches!(byte, 0x20..=0x21 | 0x23..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
         {
             continue;
         }
@@ -125,8 +127,26 @@ pub fn create_session_transfer_cookie(
     max_age_seconds: i64,
     config: &AuthConfig,
 ) -> AuthResult<String> {
+    create_session_transfer_cookie_with_max_age(
+        name,
+        value,
+        number_from_i64(max_age_seconds),
+        config,
+    )
+}
+
+/// Serialize a browser-readable cookie with session token attributes and a
+/// JavaScript numeric lifetime.
+/// # Errors
+/// Returns an error when the resolved attributes exceed cookie format limits.
+pub fn create_session_transfer_cookie_with_max_age(
+    name: &str,
+    value: &str,
+    max_age_seconds: f64,
+    config: &AuthConfig,
+) -> AuthResult<String> {
     let mut attributes = cookie_attributes(&related_cookie_name(config, "session_token"), config);
-    attributes.max_age = Some(number_from_i64(max_age_seconds));
+    attributes.max_age = Some(max_age_seconds);
     attributes.http_only = Some(false);
     let encoded = percent_encoding::utf8_percent_encode(value, URI_COMPONENT).to_string();
     render_encoded_cookie(name, &encoded, &attributes)

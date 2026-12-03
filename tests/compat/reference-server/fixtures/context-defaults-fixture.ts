@@ -43,6 +43,7 @@ async function observeDirectContext(config: NonNullable<Probe["directContext"]>,
   }
   const origins: ReturnType<typeof observation>[] = [];
   const providers: ReturnType<typeof observation>[] = [];
+  const callbackOrder: string[] = [];
   const auth = betterAuth({
     secret,
     baseURL: config.baseURL,
@@ -52,12 +53,17 @@ async function observeDirectContext(config: NonNullable<Probe["directContext"]>,
       crossSubDomainCookies: { enabled: config.crossSubdomain ?? false },
     },
     trustedOrigins(request) {
+      callbackOrder.push("origins");
       origins.push(observation(request));
-      return [request ? "https://request.fixture.test" : "https://initial.fixture.test"];
+      return [
+        "https://configured.fixture.test",
+        request ? "https://request.fixture.test" : "https://initial.fixture.test",
+      ];
     },
     account: {
       accountLinking: {
         trustedProviders(request) {
+          callbackOrder.push("providers");
           providers.push(observation(request));
           return [request ? "request" : "initial", ""];
         },
@@ -76,6 +82,7 @@ async function observeDirectContext(config: NonNullable<Probe["directContext"]>,
               cookieDomain: cookie.attributes.domain ?? null,
               initialTrusted: ctx.context.isTrustedOrigin("https://initial.fixture.test"),
               requestTrusted: ctx.context.isTrustedOrigin("https://request.fixture.test"),
+              trustedOrigins: ctx.context.trustedOrigins,
               trustedProviders: ctx.context.trustedProviders,
               requestPresent: Boolean(ctx.request),
               marker: new Headers(ctx.headers).get("x-marker"),
@@ -87,6 +94,12 @@ async function observeDirectContext(config: NonNullable<Probe["directContext"]>,
     logger: { level: "error" },
     telemetry: { enabled: false },
   });
+  const context = await auth.$context;
+  const startup = {
+    baseURL: context.baseURL,
+    trustedOrigins: context.trustedOrigins,
+    cookieDomain: context.authCookies.sessionToken.attributes.domain ?? null,
+  };
   const results = [];
   for (const { url, headers, requestHeaders } of config.calls) {
     const request = url ? new Request(url, { method: "POST", headers: requestHeaders }) : undefined;
@@ -97,7 +110,7 @@ async function observeDirectContext(config: NonNullable<Probe["directContext"]>,
       results.push({ error: error.message, status: error.statusCode });
     }
   }
-  return { results, origins, providers };
+  return { startup, results, origins, providers, callbackOrder };
 }
 
 function keyName(key: string | undefined) {
@@ -246,7 +259,14 @@ export async function contextDefaultsFixture(request: Request, secret: string) {
   const results = [];
   for (const { apiKeyConfigurationIds, directContext, reportBaseUrlError, ...probe } of probes) {
     if (directContext) {
-      results.push(await observeDirectContext(directContext, secret));
+      try {
+        results.push(await observeDirectContext(directContext, secret));
+      } catch (error) {
+        if (!reportBaseUrlError || !(error instanceof Error) || error.name !== "BetterAuthError") {
+          throw error;
+        }
+        results.push({ error: error.message });
+      }
     } else if (apiKeyConfigurationIds) {
       try {
         const plugin = apiKey(

@@ -287,62 +287,12 @@ impl LastLoginMethodPlugin {
         })
     }
     fn cookie(&self, method: &str, config: &alibi_core::AuthConfig) -> AuthResult<String> {
-        if self.config.max_age > 34_560_000.0 {
-            return Err(alibi_core::AuthError::CallbackFailure(Box::new(
-                alibi_core::AuthError::internal("Invalid login-method cookie lifetime"),
-            )));
-        }
-        let defaults = &config.advanced.default_cookie_attributes;
-        let overrides = config
-            .advanced
-            .cookies
-            .get("session_token")
-            .map(|cookie| &cookie.attributes);
-        let secure = overrides
-            .and_then(|attrs| attrs.secure)
-            .or(defaults.secure)
-            .unwrap_or(config.session.cookie_secure);
-        let same_site = overrides
-            .and_then(|attrs| attrs.same_site.as_ref())
-            .or(defaults.same_site.as_ref())
-            .unwrap_or(&config.session.cookie_same_site);
-        let path = overrides
-            .and_then(|attrs| attrs.path.as_deref())
-            .or(defaults.path.as_deref())
-            .unwrap_or("/");
-        let domain = overrides
-            .and_then(|attrs| attrs.domain.as_deref())
-            .or(defaults.domain.as_deref())
-            .or_else(|| {
-                config
-                    .advanced
-                    .cross_sub_domain_cookies
-                    .as_ref()
-                    .map(|cross| cross.domain.as_str())
-            });
-        let value = alibi_core::utils::javascript::encode_uri_component(method);
-        let mut cookie = cookie::Cookie::build((self.config.cookie_name.clone(), value))
-            .path(path)
-            .secure(secure)
-            .http_only(false)
-            .same_site(match same_site {
-                alibi_core::config::SameSite::Strict => cookie::SameSite::Strict,
-                alibi_core::config::SameSite::Lax => cookie::SameSite::Lax,
-                alibi_core::config::SameSite::None => cookie::SameSite::None,
-            });
-        if let Some(domain) = domain {
-            cookie = cookie.domain(domain.to_owned());
-        }
-        if self.config.max_age >= 0.0 {
-            #[expect(
-                clippy::as_conversions,
-                clippy::cast_possible_truncation,
-                reason = "Cookie max age is finite, bounded, and floors nonnegative JavaScript seconds"
-            )]
-            let seconds = self.config.max_age.floor() as i64;
-            cookie = cookie.max_age(cookie::time::Duration::seconds(seconds));
-        }
-        Ok(cookie.build().to_string())
+        alibi_core::utils::cookie_utils::create_session_transfer_cookie_with_max_age(
+            &self.config.cookie_name,
+            method,
+            self.config.max_age,
+            config,
+        )
     }
 }
 #[async_trait]

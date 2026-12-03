@@ -549,7 +549,7 @@ impl AuthConfig {
             .is_some_and(|policy| policy.allowed_hosts.is_empty())
         {
             return Err(AuthError::config(
-                "Dynamic base URL allowed hosts cannot be empty",
+                r#"baseURL.allowedHosts cannot be empty. Provide at least one allowed host pattern (e.g., ["myapp.com", "*.vercel.app"])."#,
             ));
         }
         if let Some(secrets) = &self.managed_secrets {
