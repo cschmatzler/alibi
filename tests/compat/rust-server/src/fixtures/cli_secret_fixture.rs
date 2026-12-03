@@ -23,7 +23,10 @@ pub(crate) fn router() -> Router<Arc<Alibi<TestSchema>>> {
     Router::new()
         .route("/api/auth/__test/cli-secret", get(probe))
         .route("/api/auth/__test/cli-check", get(check_probe))
-        .route("/api/auth/__test/cli-config-check", get(config_check_probe))
+        .route(
+            "/api/auth/__test/cli-config-check/{area}",
+            get(config_check_probe),
+        )
         .route(
             "/api/auth/__test/cli-project-commands/{area}",
             get(project_commands_probe),
@@ -120,12 +123,12 @@ async fn check_probe() -> AuthResult<Json<Value>> {
     result.map(Json)
 }
 
-async fn config_check_probe() -> AuthResult<Json<Value>> {
+async fn config_check_probe(RoutePath(area): RoutePath<String>) -> AuthResult<Json<Value>> {
     let path = std::env::temp_dir().join(format!("alibi-cli-config-{}", uuid::Uuid::new_v4()));
     tokio::fs::create_dir(&path)
         .await
         .map_err(|error| AuthError::internal(error.to_string()))?;
-    let result = observe_config_check(&path).await;
+    let result = observe_config_check(&path, &area).await;
     _ = tokio::fs::remove_dir_all(&path).await;
     result.map(Json)
 }
@@ -152,27 +155,31 @@ async fn project_commands_probe(RoutePath(area): RoutePath<String>) -> AuthResul
     Ok(Json(value))
 }
 
-async fn observe_config_check(path: &Path) -> AuthResult<Value> {
+async fn observe_config_check(path: &Path, area: &str) -> AuthResult<Value> {
     #[derive(Deserialize)]
     struct Project {
         name: String,
         args: Vec<String>,
     }
 
-    let executable = CLI.get_or_try_init(build_cli).await?;
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/cli-schema-project.mjs");
     let setup = Command::new("node")
         .arg(script)
         .arg(path)
+        .arg(area)
         .kill_on_drop(true)
         .output()
         .await
         .map_err(|error| AuthError::internal(error.to_string()))?;
+    if setup.status.code() == Some(2) {
+        return Err(AuthError::bad_request("Unknown CLI config check area"));
+    }
     if !setup.status.success() {
         return Err(AuthError::internal(String::from_utf8_lossy(&setup.stderr)));
     }
     let projects: Vec<Project> = serde_json::from_slice(&setup.stdout)
         .map_err(|error| AuthError::internal(error.to_string()))?;
+    let executable = CLI.get_or_try_init(build_cli).await?;
     let mut observations = serde_json::Map::new();
     for project in projects {
         let output = Command::new(executable)

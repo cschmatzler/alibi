@@ -1551,7 +1551,17 @@
         { "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:4043:4419:check > fails rather than passing an unchecked adapter" },
         { "id": "git:packages/cli/src/commands/check.test.ts#upstream-test:4423:4965:check > does not print database credentials when validation cannot run" }
       ],
-      "scenarios": ["the CLI resolves project auth configs and reports the configured adapter schema check"],
+      "scenarios": [
+        "the CLI discovers project auth configs under the project root",
+        "the CLI discovers project auth configs under src",
+        "the CLI discovers project auth configs under app",
+        "the CLI resolves explicit auth configuration paths",
+        "the CLI resolves auth configuration paths through C12",
+        "the CLI handles hidden, missing, and invalid discovered auth configs",
+        "the CLI loads dotenv overrides and interpolation for auth configs",
+        "the CLI loads project aliases, JSX, and framework modules in auth configs",
+        "the CLI checks configured adapters and redacts connection diagnostics"
+      ],
       "mutations": [
         "npm:auth/dist/index.mjs#negate-condition:45377:45399",
         "npm:auth/dist/index.mjs#negate-condition:45564:45576",

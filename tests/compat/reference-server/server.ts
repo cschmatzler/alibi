@@ -3611,8 +3611,11 @@ const server = await serveFixture({
       if (url.pathname === "/api/auth/__test/cli-check" && request.method === "GET") {
         return cliCheckFixture();
       }
-      if (url.pathname === "/api/auth/__test/cli-config-check" && request.method === "GET") {
-        return cliConfigCheckFixture();
+      const configCheckArea = /^\/api\/auth\/__test\/cli-config-check\/([^/]+)$/.exec(
+        url.pathname,
+      )?.[1];
+      if (configCheckArea && request.method === "GET") {
+        return cliConfigCheckFixture(configCheckArea);
       }
       const projectCommands = /^\/api\/auth\/__test\/cli-project-commands\/([^/]+)$/.exec(
         url.pathname,

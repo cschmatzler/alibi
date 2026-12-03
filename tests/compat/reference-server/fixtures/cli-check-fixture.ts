@@ -8,7 +8,7 @@ import {
   isProjectCommandArea,
   observeProjectCommands,
 } from "../../fixtures/cli-project-commands.mjs";
-import { makeSchemaProjects } from "../../fixtures/cli-schema-project.mjs";
+import { isConfigCheckArea, makeSchemaProjects } from "../../fixtures/cli-schema-project.mjs";
 import { runPinnedCli, runProgram } from "./cli-runner.ts";
 
 const betterAuth = new URL("../node_modules/better-auth/dist/index.mjs", import.meta.url);
@@ -34,11 +34,14 @@ export async function cliProjectCommandsFixture(area: string) {
   );
 }
 
-export async function cliConfigCheckFixture() {
+export async function cliConfigCheckFixture(area: string) {
+  if (!isConfigCheckArea(area)) {
+    return Response.json({ message: "Unknown CLI config check area" }, { status: 400 });
+  }
   const root = await mkdtemp(join(tmpdir(), "better-auth-cli-config-"));
   try {
     const observations: Record<string, unknown> = {};
-    for (const { name, args } of await makeSchemaProjects(root)) {
+    for (const { name, args } of await makeSchemaProjects(root, area)) {
       const { code, stdout, stderr } = await runPinnedCli(root, ["check", ...args]);
       observations[name] = { code, stdout, stderr: stderr.replaceAll(root, "<workspace>") };
     }
