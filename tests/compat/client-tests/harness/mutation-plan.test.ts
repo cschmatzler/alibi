@@ -14,6 +14,7 @@ import {
 } from "../support/assurance/mutations";
 import {
   readSuiteReceipt,
+  readSuiteShards,
   runSuite,
   startFixture,
   type SuiteResult,
@@ -246,7 +247,7 @@ test("a mutation plan reuses a pristine journal and replays its exact effective 
   }
 });
 
-test("a scoped reference command uses its primary discovery receipt and confirms after replay", async () => {
+test("a scoped reference command reuses sharded discovery and confirms the same exact selection", async () => {
   const directory = await mkdtemp(join(tmpdir(), "alibi-reference-campaign-"));
   const hash = digest("reference");
   const scope: ReferenceScope = {
@@ -281,12 +282,15 @@ test("a scoped reference command uses its primary discovery receipt and confirms
     stop: async () => {},
   }));
   const replays = vi.mocked(runSuite).mockReset();
-  replays.mockImplementation(async ({ directory, runId, paths, env, referenceScope }) => {
-    const names = JSON.parse(env!.COMPAT_ASSURANCE_SCENARIOS!) as string[];
+  replays.mockImplementation(async ({ directory, runId, paths, env, referenceScope, shard }) => {
+    const selectedScenarios = JSON.parse(env!.COMPAT_ASSURANCE_SCENARIOS!) as string[];
+    const names = shard ? [selectedScenarios[Number(shard[0]) - 1]!] : selectedScenarios;
     const result = {
       ...suite(names),
       runId,
       paths,
+      selectedScenarios,
+      shard,
       referenceScopeDigest: referenceScopeDigest(referenceScope!),
     };
     for (const { coverage } of result.outcomes) coverage.TS!.runId = runId;
@@ -306,6 +310,12 @@ test("a scoped reference command uses its primary discovery receipt and confirms
       paths[0]!,
       "--scenario",
       "fast",
+      "--scenario",
+      "contract",
+      "--scenario",
+      "fast",
+      "--suite-jobs",
+      "2",
       "--mutation",
       "all",
     ];
@@ -315,7 +325,7 @@ test("a scoped reference command uses its primary discovery receipt and confirms
     expect(await readJSON(join(output, "execution.json"))).toMatchObject({
       mode: "reference-only",
       referenceScope: scope,
-      baselineShards: 1,
+      baselineShards: 2,
       campaignReceipt: true,
     });
     expect(
@@ -328,21 +338,32 @@ test("a scoped reference command uses its primary discovery receipt and confirms
       })),
     ).toEqual(
       [
-        ["/parity", "1"],
+        ["/parity/shard-1", "1"],
+        ["/parity/shard-2", "1"],
         ["/campaign/mutation-0", undefined],
-        ["/campaign/confirmation", undefined],
+        ["/campaign/confirmation/shard-1", undefined],
+        ["/campaign/confirmation/shard-2", undefined],
       ].map(([path, discovering]) => ({
         path,
         paths,
-        scenarios: JSON.stringify(["fast"]),
+        scenarios: JSON.stringify(["contract", "fast"]),
         discovering,
         referenceScope: scope,
       })),
     );
-    for (const file of ["suite.json", "events.jsonl"]) {
-      expect(await readFile(join(output, "campaign", "baseline", file))).toEqual(
-        await readFile(join(output, "parity", file)),
-      );
+    for (const shard of ["shard-1", "shard-2"]) {
+      for (const file of ["suite.json", "events.jsonl"]) {
+        expect(await readFile(join(output, "campaign", "baseline", shard, file))).toEqual(
+          await readFile(join(output, "parity", shard, file)),
+        );
+      }
+    }
+    for (const phase of ["baseline", "confirmation"]) {
+      expect(await readSuiteShards(join(output, "campaign", phase), 2)).toMatchObject({
+        complete: true,
+        registered: ["contract", "fast"],
+        selectedScenarios: ["contract", "fast"],
+      });
     }
     expect(process.exitCode).toBe(0);
   } finally {

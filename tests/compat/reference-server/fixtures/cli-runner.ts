@@ -75,7 +75,12 @@ export function runVitestProbe(
   const vitest = fileURLToPath(new URL("../node_modules/vitest/vitest.mjs", import.meta.url));
   return executeCli([vitest, "run", "--pool=forks", "--no-file-parallelism", file], {
     cwd,
-    env: { PATH: process.env.PATH, NO_COLOR: "1", ALIBI_ADAPTER_FIXTURE_RECEIPT: receipt },
+    env: {
+      PATH: process.env.PATH,
+      NO_COLOR: "1",
+      ALIBI_ADAPTER_FIXTURE_RECEIPT: receipt,
+      COMPAT_ASSURANCE_ADAPTER_CALLBACKS: process.env.COMPAT_ASSURANCE_ADAPTER_CALLBACKS,
+    },
     timeout: 25_000,
     vitestReceiptDirectory: receiptDirectory,
   });

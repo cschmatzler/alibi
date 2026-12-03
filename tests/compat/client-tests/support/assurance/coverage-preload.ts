@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 
 import type { FileCoverageData } from "istanbul-lib-coverage";
 
+import type { AdapterCallbackInsertion } from "../../../reference-server/fixtures/adapter-callbacks.ts";
 import { collectCliExit, setCliRunner } from "../../../reference-server/fixtures/cli-runner.ts";
 import { serveFixture, setRequestScope } from "../../../reference-server/http.ts";
 import {
@@ -95,6 +96,7 @@ async function loadMutation(path: string) {
 
 const runtime = globalThis as typeof globalThis & {
   __compatCoverage?: Record<string, FileCoverageData>;
+  __compatAdapterCallbackInsertions?: (path: string, text: string) => AdapterCallbackInsertion[];
 };
 
 const scope = new CoverageScope(vitestWorker);
@@ -155,13 +157,18 @@ const sourceFilter = new RegExp(
 
 function instrumentSource(text: string, id: string, sourcePath: string, mutated: boolean): string {
   const probes = mutated ? [] : (controlProbes.get(id) ?? []);
-  const mapPath = probes.some(({ probe }) => probe.kind === "chain-nullable")
-    ? sourcePath
-    : undefined;
+  const insertions = runtime.__compatAdapterCallbackInsertions?.(sourcePath, text);
+  const mapPath =
+    insertions?.length || probes.some(({ probe }) => probe.kind === "chain-nullable")
+      ? sourcePath
+      : undefined;
 
   // Only transformed code is shared. Runs keep independent process state and receipts.
   // Source integrity and the exact mutated or pristine input determine the cache key.
-  const path = join(instrumentCache, `${digest(JSON.stringify([id, digest(text), mapPath]))}.txt`);
+  const path = join(
+    instrumentCache,
+    `${digest(JSON.stringify([id, digest(text), mapPath, insertions]))}.txt`,
+  );
   try {
     const saved = readFileSync(path, "utf8");
     const checksum = saved.slice(0, 64);
@@ -171,7 +178,7 @@ function instrumentSource(text: string, id: string, sourcePath: string, mutated:
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
-  const output = compileControlFlowCoverage(text, probes, id, sourcePath);
+  const output = compileControlFlowCoverage(text, probes, id, sourcePath, insertions);
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
   writeFileSync(temporary, `${digest(output)}\n${output}`, { mode: 0o600 });
   renameSync(temporary, path);

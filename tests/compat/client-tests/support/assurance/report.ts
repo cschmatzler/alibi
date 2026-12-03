@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+import {
+  adapterCallbackCases,
+  adapterCallbackReceipt,
+  adapterCallbackScenario,
+  adapterCallbackScenarioFile,
+} from "../../../reference-server/fixtures/adapter-callbacks";
 import { digest, upstreamPin } from "./common";
 import { controlFlowArms } from "./control-flow";
 import { coverageSchema } from "./evidence";
@@ -647,6 +653,26 @@ export function assuranceReportForRuns(
         }
       }
       const proofs = outcome.pinnedTests;
+      if (outcome.adapterCallbacks && run.mode === "parity" && run.candidateBuiltByRun) {
+        const matched = adapterCallbackCases.filter(({ bindingHash }) => bindingHash);
+        if (
+          outcome.name !== adapterCallbackScenario ||
+          outcome.file !== adapterCallbackScenarioFile ||
+          outcome.adapterCallbacks.TS !== adapterCallbackReceipt ||
+          outcome.adapterCallbacks.Rust !== adapterCallbackReceipt ||
+          !matched.every(
+            ({ id, source, sourceSha256, snippetHash }) =>
+              sources.get(source)?.sha256 === sourceSha256 &&
+              surfaces.get(id)?.kind === "upstream-test" &&
+              surfaces.get(id)?.source === source &&
+              surfaces.get(id)?.snippetHash === snippetHash,
+          )
+        ) {
+          record(`${outcome.name}: invalid paired adapter callback receipt`);
+        } else {
+          for (const { id } of matched) pinnedTests.set(id, new Set([outcome.name]));
+        }
+      }
       if (!proofs || run.mode === "reference-only" || !run.candidateBuiltByRun) continue;
       const unique = new Set(proofs.map(({ id }) => id));
       const valid =

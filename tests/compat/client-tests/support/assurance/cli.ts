@@ -157,8 +157,8 @@ const suiteJobs = Number(values["suite-jobs"]);
 if (!Number.isInteger(suiteJobs) || suiteJobs < 1 || suiteJobs > 32) {
   throw new Error("Suite jobs must be an integer from 1 to 32");
 }
-if (suiteJobs > 1 && (!["run", "mutate"].includes(verb) || values.scenario)) {
-  throw new Error("--suite-jobs requires run or mutate with no scenario filter");
+if (suiteJobs > 1 && !["run", "mutate"].includes(verb)) {
+  throw new Error("--suite-jobs requires run or mutate");
 }
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 32) {
   throw new Error("Jobs must be an integer from 1 to 32");
@@ -441,7 +441,7 @@ if (verb === "generate") {
       COMPAT_ASSURANCE_EXACT_STATUS: values["verify-exact-status"] ? "1" : undefined,
     };
     if (values.scenario) {
-      env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)]);
+      env.COMPAT_ASSURANCE_SCENARIOS = JSON.stringify([...new Set(values.scenario)].sort());
     }
 
     if (values.seed) {
@@ -511,6 +511,8 @@ if (verb === "generate") {
       }
 
       const parityDirectory = join(directory, "parity");
+      const adapterCallbackEvidence =
+        mode === "reference-only" || !process.env.COMPAT_RUST_EXECUTABLE;
       const shardDirectory = (index: number) =>
         suiteJobs === 1 ? directory : suiteShardDirectory(parityDirectory, index, suiteJobs);
       const startOracle = async (directory: string) => {
@@ -520,6 +522,7 @@ if (verb === "generate") {
           inventoryPath: runtimeInventoryPath,
           role: "oracle",
           instrument: true,
+          adapterCallbackEvidence,
           fixtureEnvironment,
           referenceScope,
         });
@@ -576,6 +579,7 @@ ${cliBuild.stderr}`);
           inventoryPath: runtimeInventoryPath,
           role: "candidate",
           instrument: mode === "reference-only",
+          adapterCallbackEvidence,
           rustExecutable: candidate?.executable,
           rustBackend: candidate?.backend,
           cliTargetDirectory,

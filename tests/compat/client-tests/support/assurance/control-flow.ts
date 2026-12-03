@@ -1,6 +1,7 @@
 import { addSegment, GenMapping, setSourceContent, toEncodedMap } from "@jridgewell/gen-mapping";
 import { createInstrumenter } from "istanbul-lib-instrument";
 
+type SourceInsertion = { offset: number; text: string };
 export type ControlProbe =
   | { kind: "nullable"; start: number; end: number }
   | { kind: "local-nullable"; start: number; end: number; binding: string }
@@ -24,8 +25,13 @@ export function controlFlowArms(id: string, probe: ControlProbe) {
 type Probes = ReadonlyArray<{ id: string; probe: ControlProbe }>;
 
 /** Keep optional chain results and their receiver references intact. */
-function prepareControlFlow(text: string, probes: Probes, source?: string) {
-  const edits: { offset: number; order: number; span: number; tie: number; text: string }[] = [];
+function prepareControlFlow(
+  text: string,
+  probes: Probes,
+  source?: string,
+  insertions: readonly SourceInsertion[] = [],
+) {
+  const edits = insertions.map((insertion) => ({ ...insertion, order: 1, span: 0, tie: 0 }));
   function wrap(start: number, end: number, opening: string, closing: string) {
     const span = end - start;
     const tie = edits.length;
@@ -89,7 +95,7 @@ function prepareControlFlow(text: string, probes: Probes, source?: string) {
   const result: string[] = [];
   let end = 0;
   const mapping =
-    source && probes.some(({ probe }) => probe.kind === "chain-nullable")
+    source && (insertions.length || probes.some(({ probe }) => probe.kind === "chain-nullable"))
       ? new GenMapping()
       : undefined;
   let line = 0;
@@ -133,8 +139,9 @@ export function compileControlFlowCoverage(
   probes: Probes,
   id: string,
   source: string,
+  insertions?: readonly SourceInsertion[],
 ) {
-  const { code, map } = prepareControlFlow(text, probes, source);
+  const { code, map } = prepareControlFlow(text, probes, source, insertions);
   const instrumenter = createInstrumenter({
     esModules: true,
     compact: true,

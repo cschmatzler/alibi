@@ -553,6 +553,7 @@ export async function mutationCampaign(options: {
               directory: output,
               instrument: true,
               mutationCountersOnly,
+              adapterCallbackEvidence: mutation.kind === "wire",
             };
             const [oracle, candidate] = await Promise.allSettled([
               startFixture({ ...fixtureOptions, role: "oracle" }),
