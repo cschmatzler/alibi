@@ -1,3 +1,6 @@
+import { expect } from "vitest";
+import { z } from "zod";
+
 import { compatScenario } from "../../../support/scenario";
 import { adminActor, signUpAndPromoteAdmin } from "./helpers";
 
@@ -151,3 +154,84 @@ compatScenario("admin list-users and has-permission match TS", async (ctx) => {
     memberHasPermission: ctx.snapshot(memberHasPermission),
   };
 });
+
+compatScenario(
+  "admin collections preserve complete user pages and unexpired session rows",
+  async (ctx) => {
+    await signUpAndPromoteAdmin(ctx, "collection-admin", "admin-collection-admin");
+    const admin = adminActor(ctx, "collection-admin");
+    const target = adminActor(ctx, "collection-target");
+    const password = "password123";
+    const email = ctx.uniqueEmail("admin-collection-target");
+    const signedUp = await target.client.signUp.email({
+      email,
+      password,
+      name: "Collection Target",
+    });
+    expect(signedUp.error).toBeNull();
+    const userId = z.string().parse(signedUp.data?.user.id);
+    for (let index = 0; index < 2; index++) {
+      expect((await target.client.signIn.email({ email, password })).error).toBeNull();
+    }
+    const ownSessions = await ctx.rawRequest({
+      actor: "collection-target",
+      path: "/api/auth/list-sessions",
+    });
+    expect(ownSessions.status).toBe(200);
+    const sessionRows = z.array(z.record(z.string(), z.json())).parse(ownSessions.body);
+    expect(sessionRows.map((row) => row.userId)).toEqual(Array(3).fill(userId));
+
+    const collectionUsers = [];
+    for (let index = 0; index < 4; index++) {
+      const created = await admin.adminClient.admin.createUser({
+        email: ctx.uniqueEmail(`admin-collection-${index}`),
+        name: `Parity Collection ${index}`,
+        role: "user",
+      });
+      expect(created.error).toBeNull();
+      const id = z.string().parse(created.data?.user.id);
+      const stored = await ctx.rawRequest({
+        actor: "collection-admin",
+        path: `/api/auth/admin/get-user?id=${encodeURIComponent(id)}`,
+      });
+      expect(stored.status).toBe(200);
+      expect(stored.body).toMatchObject({ id, name: `Parity Collection ${index}` });
+      collectionUsers.push(z.json().parse(stored.body));
+    }
+
+    const usersPath = "/api/auth/admin/list-users";
+    const page = await ctx.rawRequest({
+      actor: "collection-admin",
+      path: `${usersPath}?searchField=name&searchValue=Parity%20Collection&sortBy=name&limit=3&offset=1`,
+      expectedJson: { users: collectionUsers.slice(1), total: 4, limit: 3, offset: 1 },
+    });
+    expect(page.status).toBe(200);
+
+    const sessionsPath = "/api/auth/admin/list-user-sessions";
+    const sessions = await ctx.rawRequest({
+      actor: "collection-admin",
+      path: sessionsPath,
+      method: "POST",
+      json: { userId },
+      expectedJson: { sessions: sessionRows },
+    });
+    expect(sessions.status).toBe(200);
+
+    for (const [path, code, message] of [
+      [usersPath, "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS", "You are not allowed to list users"],
+      [
+        sessionsPath,
+        "YOU_ARE_NOT_ALLOWED_TO_LIST_USERS_SESSIONS",
+        "You are not allowed to list users sessions",
+      ],
+    ] as const) {
+      const denied = await ctx.rawRequest({
+        actor: "collection-target",
+        path,
+        ...(path === sessionsPath && { method: "POST", json: { userId } }),
+        expectedJson: { code, message },
+      });
+      expect(denied.status).toBe(403);
+    }
+  },
+);
