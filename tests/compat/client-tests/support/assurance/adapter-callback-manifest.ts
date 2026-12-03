@@ -159,8 +159,10 @@ function substituteIntegerConstant(
     return;
   const [declarator] = declaration.get("declarations");
   const id = declarator!.get("id");
-  const literal = exactIntegerLiteral(declarator!.get("init"));
-  if (!id.isIdentifier() || !literal) return;
+  const init = declarator!.get("init");
+  if (!id.isIdentifier() || !init.isNumericLiteral()) return;
+  const literal = exactIntegerLiteral(init);
+  if (!literal) return;
 
   const binding = id.scope.getBinding(id.node.name);
   if (!binding?.constant || binding.path !== declarator || !binding.referencePaths.length) return;
