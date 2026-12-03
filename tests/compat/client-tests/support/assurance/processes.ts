@@ -14,6 +14,7 @@ import {
   CLIENT_ROOT,
   command,
   COMPAT_ROOT,
+  digest,
   harnessDigest,
   localURL,
   REFERENCE_ROOT,
@@ -92,6 +93,7 @@ export async function startFixture(options: {
   sourceMutation?: RuntimeMutation;
   rustExecutable?: string;
   rustBackend?: "sqlx" | "seaorm";
+  cliTargetDirectory?: string;
   salesforceControl?: string;
   fixtureEnvironment?: FixtureEnvironment;
 }): Promise<ManagedFixture> {
@@ -140,6 +142,7 @@ export async function startFixture(options: {
       cwd: options.rustExecutable ? REPO_ROOT : REFERENCE_ROOT,
       env: {
         ...process.env,
+        ...(options.cliTargetDirectory && { CARGO_TARGET_DIR: options.cliTargetDirectory }),
         PORT: String(port),
         NODE_ENV: nodeEnvironment,
         BETTER_AUTH_URL: baseUrlEnvironment ? "http://localhost:5147" : undefined,
@@ -267,8 +270,9 @@ export async function buildRustExecutable(directory: string): Promise<{
     throw new Error(`Unknown Rust fixture backend: ${backend}`);
   }
 
-  // Cargo writes the final executable to the same filename for both feature sets.
-  // Use different target directories so another backend cannot replace it before copying.
+  // Cargo writes the final executable to a fixed filename and releases its lock
+  // before the runner copies it. Separate backends and checkouts that share a
+  // target root so another build cannot replace the executable during that gap.
   const targetRoot = resolve(
     REPO_ROOT,
     process.env.CARGO_TARGET_DIR || "tests/compat/rust-server/target",
@@ -279,7 +283,7 @@ export async function buildRustExecutable(directory: string): Promise<{
     return undefined;
   });
   if (linkedTarget) await mkdir(resolve(dirname(targetRoot), linkedTarget), { recursive: true });
-  const targetDirectory = join(targetRoot, "assurance", backend);
+  const targetDirectory = join(targetRoot, "assurance", backend, digest(REPO_ROOT));
   const build = await command(
     [
       "cargo",

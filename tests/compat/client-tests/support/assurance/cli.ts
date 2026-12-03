@@ -12,6 +12,7 @@ import {
   REPO_ROOT,
   candidateSourceDigest,
   command,
+  digest,
   fileDigest,
   harnessDigest,
   readJSON,
@@ -392,6 +393,7 @@ if (verb === "generate") {
       };
       const firstOracle = await startOracle(shardDirectory(0));
       let candidate: z.infer<typeof executionSchema>["candidate"];
+      let cliTargetDirectory: string | undefined;
       if (mode === "parity") {
         const sourceDigest = await candidateSourceDigest();
         const externalExecutable = process.env.COMPAT_RUST_EXECUTABLE;
@@ -401,8 +403,14 @@ if (verb === "generate") {
         });
         if (includesCli && !externalExecutable) {
           console.log("Building the Alibi CLI for subprocess scenarios...");
+          cliTargetDirectory = join(
+            resolve(REPO_ROOT, process.env.CARGO_TARGET_DIR || "target"),
+            "assurance-cli",
+            digest(REPO_ROOT),
+          );
           const cliBuild = await command(["cargo", "build", "--locked", "--package", "alibi-cli"], {
             cwd: REPO_ROOT,
+            env: { CARGO_TARGET_DIR: cliTargetDirectory },
             timeoutMs: 1_800_000,
           });
           if (cliBuild.code !== 0 || cliBuild.timedOut) {
@@ -435,6 +443,7 @@ ${cliBuild.stderr}`);
           instrument: mode === "reference-only",
           rustExecutable: candidate?.executable,
           rustBackend: candidate?.backend,
+          cliTargetDirectory,
           salesforceControl: candidate ? left.url : undefined,
           fixtureEnvironment,
         });
