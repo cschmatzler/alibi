@@ -1,6 +1,6 @@
 //! Statement-level namespace policy, retained across nested transactions.
 use super::map_db_err;
-use alibi_core::config::{SsoProviderDatabaseConfig, TwoFactorDatabaseConfig};
+use alibi_core::config::{ApiKeyDatabaseConfig, SsoProviderDatabaseConfig, TwoFactorDatabaseConfig};
 use alibi_core::error::AuthResult;
 use async_trait::async_trait;
 use sea_orm::{
@@ -16,6 +16,7 @@ pub(crate) struct Scoped<C> {
     pub(super) schema: Option<String>,
     pub(super) factor: Option<TwoFactorDatabaseConfig>,
     pub(super) sso_provider: Option<SsoProviderDatabaseConfig>,
+    pub(super) api_key: Option<ApiKeyDatabaseConfig>,
 }
 pub(super) type ScopedConnection = Scoped<DatabaseConnection>;
 pub(super) type ScopedTransaction = Scoped<DatabaseTransaction>;
@@ -25,6 +26,10 @@ impl<C: ConnectionTrait> Scoped<C> {
         self.inner.get_database_backend()
     }
     fn sql(&self, mut sql: String) -> Result<String, DbErr> {
+        if let Some(mapping) = &self.api_key {
+            sql = alibi_core::database_sql::map_api_key(&sql, mapping)
+                .map_err(|error| DbErr::Custom(error.to_string()))?;
+        }
         if let Some(mapping) = &self.factor {
             sql = alibi_core::database_sql::map_two_factor(&sql, mapping)
                 .map_err(|error| DbErr::Custom(error.to_string()))?;
@@ -47,6 +52,7 @@ impl<C: ConnectionTrait> Scoped<C> {
             schema: self.schema.clone(),
             factor: self.factor.clone(),
             sso_provider: self.sso_provider.clone(),
+            api_key: self.api_key.clone(),
         }
     }
 

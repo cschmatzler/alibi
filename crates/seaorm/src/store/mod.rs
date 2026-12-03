@@ -735,6 +735,7 @@ impl<S: AuthSchema> SeaOrmStore<S> {
         let schema = config.advanced.database.schema_name.clone();
         let factor = config.advanced.database.two_factor.clone();
         let sso_provider = config.advanced.database.sso_provider.clone();
+        let api_key = config.advanced.database.api_key.clone();
         Self {
             config,
             schema_validation: Arc::new(schema_check::validation(&db)),
@@ -743,6 +744,7 @@ impl<S: AuthSchema> SeaOrmStore<S> {
                 schema,
                 factor,
                 sso_provider,
+                api_key,
             },
             hooks: Vec::new(),
             _schema: PhantomData,
@@ -811,6 +813,7 @@ impl<S: AuthSchema> SeaOrmStore<S> {
 
     async fn migrate_bundled_schema(&self) -> AuthResult<()> {
         let physical_verification = self.config.verification.uses_database();
+        let bundled_api_key = self.db.api_key.is_none();
         if self.db.get_database_backend() == sea_orm::DbBackend::Postgres
             && let Some(schema) = &self.db.schema
         {
@@ -832,7 +835,7 @@ impl<S: AuthSchema> SeaOrmStore<S> {
                 ))
                 .await
                 .map_err(map_db_err)?;
-            migrator::run_selected(&transaction, physical_verification)
+            migrator::run_selected(&transaction, physical_verification, bundled_api_key)
                 .await
                 .map_err(map_db_err)?;
             if physical_verification {
@@ -842,15 +845,58 @@ impl<S: AuthSchema> SeaOrmStore<S> {
             }
             return transaction.commit().await.map_err(map_db_err);
         }
-        if physical_verification {
+        if physical_verification && bundled_api_key {
             migrator::run_migrations(&self.db.inner)
                 .await
                 .map_err(map_db_err)
         } else {
-            migrator::run_selected(&self.db.inner, false)
+            migrator::run_selected(&self.db.inner, physical_verification, bundled_api_key)
                 .await
-                .map_err(map_db_err)
+                .map_err(map_db_err)?;
+            if physical_verification
+                && !self.db.has_table("verification").await.map_err(map_db_err)?
+            {
+                let transaction = self.db.begin_immediate().await?;
+                migrator::ensure_verification(&transaction.inner).await.map_err(map_db_err)?;
+                transaction.commit().await.map_err(map_db_err)?;
+            }
+            Ok(())
         }
+    }
+
+    async fn install_api_key_schema(
+        &self,
+        mapping: &alibi_core::config::ApiKeyDatabaseConfig,
+    ) -> AuthResult<()> {
+        use alibi_schema_registry::{MYSQL_AUTH_SCHEMA, POSTGRES_AUTH_SCHEMA, SQLITE_AUTH_SCHEMA};
+        use sea_orm::{ConnectionTrait, DbBackend};
+        let backend = self.db.get_database_backend();
+        let schema = match backend {
+            DbBackend::Sqlite => SQLITE_AUTH_SCHEMA,
+            DbBackend::Postgres => POSTGRES_AUTH_SCHEMA,
+            DbBackend::MySql => MYSQL_AUTH_SCHEMA,
+            _ => return Err(AuthError::not_implemented("API key schema mapping is unavailable")),
+        };
+        let statements = alibi_core::database_sql::api_key_schema_statements(
+            schema, mapping, backend == DbBackend::MySql,
+        )?;
+        if backend == DbBackend::MySql {
+            // MySQL DDL commits implicitly. The table and its indexes use one statement.
+            for sql in statements {
+                _ = self.db.execute_unprepared(&sql).await.map_err(map_db_err)?;
+            }
+            return Ok(());
+        }
+        let transaction = self.db.begin_immediate().await?;
+        if backend == DbBackend::Postgres {
+            _ = transaction.execute_unprepared(
+                "SELECT pg_advisory_xact_lock(hashtextextended('alibi_api_key_schema', 0))",
+            ).await.map_err(map_db_err)?;
+        }
+        for sql in statements {
+            _ = transaction.execute_unprepared(&sql).await.map_err(map_db_err)?;
+        }
+        transaction.commit().await.map_err(map_db_err)
     }
 }
 
@@ -866,7 +912,16 @@ impl<S: AuthSchema> SchemaMigrator for SeaOrmStore<S> {
 
     async fn migrate(&self) -> AuthResult<()> {
         let result = async {
+            if let Some(mapping) = &self.db.api_key {
+                mapping.validate()?;
+            }
             self.migrate_bundled_schema().await?;
+            if let Some(mapping) = &self.db.api_key {
+                self.install_api_key_schema(mapping).await?;
+            } else if !self.db.has_table("apikey").await.map_err(map_db_err)? {
+                // A previous mapped installation can have recorded the core migration.
+                self.install_api_key_schema(&Default::default()).await?;
+            }
             if self.config.advanced.database.serial_ids() {
                 use sea_orm::ConnectionTrait;
                 let ddl = if self.db.get_database_backend() == sea_orm::DbBackend::MySql {

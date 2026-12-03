@@ -1,25 +1,25 @@
 //! Bundled migrations compiled from the pinned Better Auth TypeScript schema.
 use alibi_schema_registry::{
     AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS, BundledMigration, MYSQL_AUTH_SCHEMA,
-    POSTGRES_AUTH_SCHEMA, SQLITE_AUTH_SCHEMA, is_verification_statement,
+    POSTGRES_AUTH_SCHEMA, SQLITE_AUTH_SCHEMA, is_api_key_statement, is_verification_statement,
 };
 use sea_orm::sea_query::IntoIden;
 use sea_orm::{ConnectionTrait, SqliteTransactionMode, TransactionOptions, TransactionTrait};
 use sea_orm_migration::prelude::*;
 #[derive(Debug)]
-pub struct SelectedAuthMigrator<const INCLUDE_VERIFICATION: bool>;
+pub struct SelectedAuthMigrator<const INCLUDE_VERIFICATION: bool, const INCLUDE_API_KEY: bool = true>;
 
 pub type AuthMigrator = SelectedAuthMigrator<true>;
 
 #[async_trait::async_trait]
-impl<const INCLUDE_VERIFICATION: bool> MigratorTrait
-    for SelectedAuthMigrator<INCLUDE_VERIFICATION>
+impl<const INCLUDE_VERIFICATION: bool, const INCLUDE_API_KEY: bool> MigratorTrait
+    for SelectedAuthMigrator<INCLUDE_VERIFICATION, INCLUDE_API_KEY>
 {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         AUTH_MIGRATIONS
             .iter()
             .map(|migration| {
-                Box::new(AuthMigration::<INCLUDE_VERIFICATION>(migration))
+                Box::new(AuthMigration::<INCLUDE_VERIFICATION, INCLUDE_API_KEY>(migration))
                     as Box<dyn MigrationTrait>
             })
             .collect()
@@ -49,11 +49,13 @@ pub async fn run_migrations(db: &sea_orm::DatabaseConnection) -> Result<(), DbEr
 pub(crate) async fn run_selected<'a>(
     db: impl sea_orm_migration::IntoSchemaManagerConnection<'a> + Send,
     physical: bool,
+    api_key: bool,
 ) -> Result<(), DbErr> {
-    if physical {
-        AuthMigrator::up(db, None).await
-    } else {
-        SelectedAuthMigrator::<false>::up(db, None).await
+    match (physical, api_key) {
+        (true, true) => AuthMigrator::up(db, None).await,
+        (true, false) => SelectedAuthMigrator::<true, false>::up(db, None).await,
+        (false, true) => SelectedAuthMigrator::<false>::up(db, None).await,
+        (false, false) => SelectedAuthMigrator::<false, false>::up(db, None).await,
     }
 }
 
@@ -114,15 +116,17 @@ pub(crate) async fn ensure_verification(
     Ok(())
 }
 
-struct AuthMigration<const INCLUDE_VERIFICATION: bool>(&'static BundledMigration);
+struct AuthMigration<const INCLUDE_VERIFICATION: bool, const INCLUDE_API_KEY: bool>(&'static BundledMigration);
 
-impl<const INCLUDE_VERIFICATION: bool> MigrationName for AuthMigration<INCLUDE_VERIFICATION> {
+impl<const INCLUDE_VERIFICATION: bool, const INCLUDE_API_KEY: bool> MigrationName
+    for AuthMigration<INCLUDE_VERIFICATION, INCLUDE_API_KEY> {
     fn name(&self) -> &'static str {
         self.0.name
     }
 }
 
-impl<const INCLUDE_VERIFICATION: bool> AuthMigration<INCLUDE_VERIFICATION> {
+impl<const INCLUDE_VERIFICATION: bool, const INCLUDE_API_KEY: bool>
+    AuthMigration<INCLUDE_VERIFICATION, INCLUDE_API_KEY> {
     fn sql(&self, manager: &SchemaManager<'_>) -> Result<&'static str, DbErr> {
         Ok(match manager.get_database_backend() {
             sea_orm::DbBackend::Sqlite => self.0.sqlite,
@@ -140,11 +144,13 @@ async fn apply(
     manager: &SchemaManager<'_>,
     sql: &str,
     include_verification: bool,
+    include_api_key: bool,
 ) -> Result<(), DbErr> {
     for statement in sql
         .split(';')
         .filter(|statement| !statement.trim().is_empty())
         .filter(|statement| include_verification || !is_verification_statement(statement))
+        .filter(|statement| include_api_key || !is_api_key_statement(statement))
     {
         _ = manager
             .get_connection()
@@ -154,7 +160,8 @@ async fn apply(
     Ok(())
 }
 #[async_trait::async_trait]
-impl<const INCLUDE_VERIFICATION: bool> MigrationTrait for AuthMigration<INCLUDE_VERIFICATION> {
+impl<const INCLUDE_VERIFICATION: bool, const INCLUDE_API_KEY: bool> MigrationTrait
+    for AuthMigration<INCLUDE_VERIFICATION, INCLUDE_API_KEY> {
     fn use_transaction(&self) -> Option<bool> {
         Some(true)
     }
@@ -164,7 +171,7 @@ impl<const INCLUDE_VERIFICATION: bool> MigrationTrait for AuthMigration<INCLUDE_
         reason = "MigrationTrait requires a late-bound manager lifetime"
     )]
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        apply(manager, self.sql(manager)?, INCLUDE_VERIFICATION).await
+        apply(manager, self.sql(manager)?, INCLUDE_VERIFICATION, INCLUDE_API_KEY).await
     }
 
     #[expect(
@@ -177,6 +184,7 @@ impl<const INCLUDE_VERIFICATION: bool> MigrationTrait for AuthMigration<INCLUDE_
             .split(';')
             .rev()
             .filter(|statement| INCLUDE_VERIFICATION || !is_verification_statement(statement))
+            .filter(|statement| INCLUDE_API_KEY || !is_api_key_statement(statement))
         {
             if let Some(create) = statement.split("create table ").nth(1) {
                 let name = create

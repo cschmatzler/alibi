@@ -170,6 +170,9 @@ pub struct AdvancedDatabaseConfig {
     /// Optional physical table and column mapping for durable SSO providers.
     pub sso_provider: Option<SsoProviderDatabaseConfig>,
 
+    /// Optional physical table and column mapping for bundled API keys.
+    pub api_key: Option<super::ApiKeyDatabaseConfig>,
+
     /// Declared provider fields, including input/output policy and physical names.
     pub sso_provider_fields: crate::field_policy::SessionFields,
 
@@ -251,6 +254,7 @@ impl Default for AdvancedDatabaseConfig {
             schema_name: None,
             two_factor: None,
             sso_provider: None,
+            api_key: None,
             sso_provider_fields: crate::field_policy::SessionFields::default(),
             use_number_id: false,
             generate_id: None,

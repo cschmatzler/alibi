@@ -30,9 +30,11 @@ where
     async fn create_api_key(&self, input: CreateApiKey) -> AuthResult<ApiKey> {
         let now = Utc::now();
         let start = input.start.as_ref().map(ApiKeyStart::prepare);
+        let table = self.config.advanced.database.api_key.as_ref()
+            .map_or("apikey", |mapping| mapping.table_name.as_str());
         let model = ActiveModel {
             id: Set(self
-                .generated_id(&self.db, "apikey", "apikey", "id")
+                .generated_id(&self.db, "apikey", table, "id")
                 .await?
                 .unwrap_or_else(|| alibi_core::utils::id::generate_id(32))),
             name: Set(input.name),

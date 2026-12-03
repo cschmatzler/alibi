@@ -1001,6 +1001,7 @@ export const FIXTURE_PROFILES = [
   "api-key-usage-rate-deferred",
   "api-key-generation",
   "api-key-options",
+  "api-key-custom-schema",
   "api-key-org-static",
   "api-key-no-default",
   "passkey-fresh",

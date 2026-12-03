@@ -46,6 +46,7 @@ import { createApiKeyGenerationFixture } from "./fixtures/api-key-generation-fix
 import { createApiKeyHookFixture } from "./fixtures/api-key-hook-fixture";
 import { createApiKeyOptionsFixture } from "./fixtures/api-key-options-fixture";
 import { apiKeyStorageFixture } from "./fixtures/api-key-storage-fixture";
+import { apiKeySchemaFixture } from "./fixtures/api-key-schema-fixture";
 import { appleProviderFixture } from "./fixtures/apple-provider-fixture";
 import { atlassianProviderFixture } from "./fixtures/atlassian-provider-fixture";
 import { autoChangesetFixture } from "./fixtures/auto-changeset-fixture";
@@ -1493,6 +1494,7 @@ for (const [path, auth] of physicalCookies.profiles) {
 const deviceGrant = await deviceGrantFixture(authOptions);
 const deletionHooks = deleteHooksFixture(authOptions);
 const customFactorTable = await twoFactorTableFixture(authOptions);
+const customApiKeySchema = await apiKeySchemaFixture(authOptions);
 const postgresSchema = await postgresSchemaFixture(authOptions);
 const casing = await casingFixture(authOptions);
 const auth = betterAuth(authOptions);
@@ -3794,6 +3796,8 @@ const server = await serveFixture({
       if (deletionResponse) return deletionResponse;
       const factorTableResponse = await customFactorTable.handle(request);
       if (factorTableResponse) return factorTableResponse;
+      const apiKeySchemaResponse = await customApiKeySchema(request);
+      if (apiKeySchemaResponse) return apiKeySchemaResponse;
       const postgresResponse = await postgresSchema.handle(request);
       if (postgresResponse) return postgresResponse;
       const casingResponse = await casing.handle(request);

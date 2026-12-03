@@ -35,11 +35,63 @@ pub(crate) async fn run_migrations_scoped(
     pool: &SqlxPool,
     config: &Arc<AuthConfig>,
 ) -> AuthResult<()> {
+    let mapped_api_key = config
+        .advanced.database.api_key.as_ref()
+        .map(|mapping| api_key_schema(pool.engine(), mapping))
+        .transpose()?;
     apply_scoped(pool, AUTH_MIGRATION_LEDGER, AUTH_MIGRATIONS, Some(config)).await?;
     if config.verification.uses_database() {
         ensure_verification_schema(pool, Some(config)).await?;
     }
+    if let Some(statements) = mapped_api_key {
+        install_api_key_schema(pool, config, statements).await?;
+    } else if !has_table(Exec::pool(pool).with_config(config), "apikey").await? {
+        // A previous mapped installation can have recorded the core migration.
+        let statements = api_key_schema(pool.engine(), &Default::default())?;
+        install_api_key_schema(pool, config, statements).await?;
+    }
     Ok(())
+}
+
+fn api_key_schema(
+    backend: Engine,
+    mapping: &alibi_core::config::ApiKeyDatabaseConfig,
+) -> AuthResult<Vec<String>> {
+    let schema = match backend {
+        Engine::Sqlite => SQLITE_AUTH_SCHEMA,
+        Engine::Postgres => POSTGRES_AUTH_SCHEMA,
+    };
+    alibi_core::database_sql::api_key_schema_statements(schema, mapping, false)
+}
+
+async fn install_api_key_schema(
+    pool: &SqlxPool,
+    config: &Arc<AuthConfig>,
+    statements: Vec<String>,
+) -> AuthResult<()> {
+    let backend = pool.engine();
+    #[cfg(feature = "d1")]
+    if let SqlxPool::D1(d1) = pool {
+        let exec = Exec::pool(pool).with_config(config);
+        let batch = statements.iter().map(|sql| Sql::with(backend, sql)).collect();
+        _ = exec.execute_d1_batch(d1, batch).await?;
+        return Ok(());
+    }
+    let mut transaction = pool.begin(backend == Engine::Sqlite).await?;
+    transaction.config = Some(config.clone());
+    let exec = Exec::tx(&transaction);
+    if backend == Engine::Postgres {
+        _ = exec
+            .execute(Sql::with(
+                backend,
+                "SELECT pg_advisory_xact_lock(hashtextextended('alibi_api_key_schema', 0))",
+            ))
+            .await?;
+    }
+    for sql in statements {
+        _ = exec.execute(Sql::with(backend, &sql)).await?;
+    }
+    transaction.commit().await
 }
 
 async fn ensure_verification_schema(
@@ -111,6 +163,7 @@ async fn apply_scoped(
         exec = exec.with_config(config.as_ref());
     }
     let skip_verification = config.is_some_and(|config| !config.verification.uses_database());
+    let skip_api_key = config.is_some_and(|config| config.advanced.database.api_key.is_some());
     let backend = pool.engine();
     let applied_at = match backend {
         Engine::Sqlite => "integer",
@@ -160,10 +213,13 @@ async fn apply_scoped(
             Engine::Sqlite => migration.sqlite,
             Engine::Postgres => migration.postgres,
         };
-        let script = if skip_verification {
+        let script = if skip_verification || skip_api_key {
             script
                 .split_inclusive(';')
-                .filter(|statement| !is_verification_statement(statement))
+                .filter(|statement| !skip_verification || !is_verification_statement(statement))
+                .filter(|statement| {
+                    !skip_api_key || !alibi_schema_registry::is_api_key_statement(statement)
+                })
                 .collect()
         } else {
             script.to_owned()

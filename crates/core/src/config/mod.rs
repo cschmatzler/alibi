@@ -1,5 +1,6 @@
 mod account;
 mod advanced;
+mod api_key;
 pub(crate) use advanced::{sso_provider_column, two_factor_column};
 mod client_ip;
 mod id;
@@ -13,6 +14,7 @@ pub use advanced::{
     AdvancedConfig, AdvancedDatabaseConfig, CookieAttributes, CookieOverride, CrossSubDomainConfig,
     FindManyLimit, IpAddressConfig, SameSite, SsoProviderDatabaseConfig, TwoFactorDatabaseConfig,
 };
+pub use api_key::ApiKeyDatabaseConfig;
 #[doc(hidden)]
 pub use id::serial_id_statements;
 pub use id::{DatabaseIdGenerator, DatabaseIdStrategy};
@@ -581,6 +583,9 @@ impl AuthConfig {
     ///
     /// Returns a configuration error for an empty signing secret or invalid storage configuration.
     pub fn validate(&self) -> Result<(), AuthError> {
+        if let Some(schema) = &self.advanced.database.api_key {
+            schema.validate()?;
+        }
         if self.session.stateless
             && (self.session.secondary_storage.is_some()
                 || self.session.store_in_database

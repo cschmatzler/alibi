@@ -1378,6 +1378,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         fixtures::delete_hooks_fixture::router(&config, reset_database.clone()).await?;
     let factor_table_router =
         fixtures::two_factor_table_fixture::router(&config, reset_database.clone()).await?;
+    let api_key_schema_router = fixtures::api_key_schema_fixture::router(&config).await?;
     let (postgres_schema_router, postgres_schema_reset) =
         fixtures::postgres_schema_fixture::router(&config).await?;
     let app = Router::new()
@@ -2775,6 +2776,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(session_adapter_failure_router)
         .merge(database_delete_hooks_router)
         .merge(factor_table_router)
+        .merge(api_key_schema_router)
         .merge(postgres_schema_router)
         .merge(error_page_router)
         .merge(error_url_router)

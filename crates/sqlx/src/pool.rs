@@ -376,6 +376,12 @@ impl<'a> Exec<'a> {
     pub(crate) fn qualify(self, mut sql: String) -> AuthResult<String> {
         if let Some(mapping) = self
             .config
+            .and_then(|config| config.advanced.database.api_key.as_ref())
+        {
+            sql = alibi_core::database_sql::map_api_key(&sql, mapping)?;
+        }
+        if let Some(mapping) = self
+            .config
             .and_then(|config| config.advanced.database.two_factor.as_ref())
         {
             sql = alibi_core::database_sql::map_two_factor(&sql, mapping)?;
