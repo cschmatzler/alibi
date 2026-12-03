@@ -22,6 +22,36 @@ export function asArray(value: unknown): unknown[] {
   return value;
 }
 
+export const wireTimestamp = z.union([
+  z.iso.datetime(),
+  z.date().transform((date) => date.toISOString()),
+]);
+
+const membership = z.object({
+  id: z.string(),
+  organizationId: z.string(),
+  userId: z.string(),
+  role: z.string(),
+  createdAt: wireTimestamp,
+});
+
+export function joinedMember(
+  row: unknown,
+  principal: { id: string; email: string; name: string; image?: string | null },
+) {
+  const member = membership.parse(row);
+  expect(member.userId).toBe(principal.id);
+  return {
+    ...member,
+    user: {
+      id: principal.id,
+      email: principal.email,
+      name: principal.name,
+      image: principal.image ?? null,
+    },
+  };
+}
+
 export function organizationActor(ctx: CompatContext, name = "primary") {
   const actor = ctx.actor(name);
 
@@ -101,15 +131,7 @@ const stateSchema = z.object({
       updatedAt: z.string().nullable(),
     }),
   ),
-  members: z.array(
-    z.object({
-      id: z.string(),
-      organizationId: z.string(),
-      userId: z.string(),
-      role: z.string(),
-      createdAt: z.string(),
-    }),
-  ),
+  members: z.array(membership),
   invitations: z.array(
     z.object({
       id: z.string(),

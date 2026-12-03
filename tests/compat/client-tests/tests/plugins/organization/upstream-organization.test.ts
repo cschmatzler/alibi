@@ -6,10 +6,12 @@ import { parseSetCookieHeader, setCookieToHeader } from "better-auth/cookies";
 import { expect } from "vitest";
 import { z } from "zod";
 
+import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { pinnedServerApi } from "../../../support/assurance/upstream-server-api";
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { authProfilePath, type FixtureProfile } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
+import { joinedMember, wireTimestamp } from "./helpers";
 
 const path = "packages/better-auth/src/plugins/organization/organization.test.ts";
 const digest = "7c1d173e360fe618cc25600640deece73b4a85a8e0ba3b8f35e7e29b05967f0a";
@@ -220,16 +222,25 @@ compatScenario("pinned organization metadata reads use the published client", as
 
 compatScenario("pinned organization member reads use the published client", async (ctx) => {
   const bindings = await setupOrganizationReads(ctx, ...readOrganizations);
-  const { auth, org } = bindings;
-  const organizationId = z.object({ id: z.string() }).parse(org.data).id;
-  const newUser = z.object({ user: z.object({ id: z.string() }) });
+  const { auth, client, headers, org } = bindings;
+  const created = z
+    .object({ id: z.string(), createdAt: wireTimestamp, members: z.tuple([z.unknown()]) })
+    .parse(org.data);
+  const organizationId = created.id;
+  const newUser = z.object({
+    user: z.object({ id: z.string(), email: z.string(), name: z.string() }),
+  });
+  const members = [joinedMember(created.members[0], bindings.user)];
   for (let index = 0; index < 10; index++) {
     const { user } = newUser.parse(
       await auth.api.signUpEmail({
         body: { email: `test${index}@test.com`, name: `test${index}`, password: "password" },
       }),
     );
-    await auth.api.addMember({ body: { organizationId, userId: user.id, role: "member" } });
+    const membership = await auth.api.addMember({
+      body: { organizationId, userId: user.id, role: "member" },
+    });
+    members.push(joinedMember(membership, user));
   }
   // The pinned date filter derives its request from Date.now(). Keep the cutoff
   // identical across the two executions while the servers use their own clocks.
@@ -247,18 +258,72 @@ compatScenario("pinned organization member reads use the published client", asyn
     expect(result.data?.total).toBe(10);
     expect(result.data?.members.map(({ role }) => role)).toEqual(Array(10).fill("member"));
   }
-  const invalidFilter = await ctx
-    .actor("pinned-organization", "server-dispatch")
-    .fetch(
-      "/api/auth/organization/list-members?filterField=role&filterOperator=in&filterValue=member",
-      {
-        credentials: "omit",
-        headers: bindings.headers,
-      },
-    );
+  const actor = ctx.actor("pinned-organization", "server-dispatch");
+  const invalidFilter = await actor.fetch(
+    "/api/auth/organization/list-members?filterField=role&filterOperator=in&filterValue=member",
+    {
+      credentials: "omit",
+      headers: bindings.headers,
+    },
+  );
   expect(invalidFilter.status).toBe(500);
   expect(invalidFilter.headers.get("content-type")).toBeNull();
   expect(await invalidFilter.text()).toBe("");
+
+  async function get(path: string, status = 200) {
+    const response = await actor.fetch(path, { credentials: "omit", headers });
+    expect(response.status).toBe(status);
+    expect(response.headers.get("content-type")).toBe("application/json");
+    return response;
+  }
+
+  // The write receipts identify every member and timestamp before either collection is read.
+  await assertExactJsonModel({ members, total: members.length }, () =>
+    get(
+      `/api/auth/organization/list-members?organizationId=${organizationId}&sortBy=createdAt&sortDirection=asc`,
+    ),
+  );
+
+  const invited = await client.organization.inviteMember({
+    organizationId,
+    email: "collection-invitation@test.com",
+    role: "member",
+    fetchOptions: { headers },
+  });
+  expect(invited.error).toBeNull();
+  const invitation = z
+    .object({ id: z.string(), createdAt: wireTimestamp, expiresAt: wireTimestamp })
+    .parse(invited.data);
+  const primary = readOrganizations[0];
+  await assertExactJsonModel(
+    {
+      id: organizationId,
+      name: primary.name,
+      slug: primary.slug,
+      logo: null,
+      createdAt: created.createdAt,
+      metadata: JSON.stringify(primary.metadata),
+      members: members.slice(0, 5),
+      invitations: [
+        {
+          ...invitation,
+          organizationId,
+          email: "collection-invitation@test.com",
+          role: "member",
+          inviterId: bindings.user.id,
+          status: "pending",
+        },
+      ],
+    },
+    () =>
+      get(
+        `/api/auth/organization/get-full-organization?organizationId=${organizationId}&membersLimit=5`,
+      ),
+  );
+  const { code, message } = ORGANIZATION_ERROR_CODES.ORGANIZATION_NOT_FOUND;
+  await assertExactJsonModel({ code, message }, () =>
+    get("/api/auth/organization/get-full-organization?organizationId=collection-absent", 400),
+  );
 });
 
 compatScenario("pinned organization lifecycle assertions use the published client", async (ctx) => {

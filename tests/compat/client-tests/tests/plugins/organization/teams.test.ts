@@ -1,8 +1,17 @@
 import { expect } from "vitest";
 import { z } from "zod";
 
+import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { compatScenario } from "../../../support/scenario";
-import { data, orgActor, serverOperation, signUp, state } from "./helpers";
+import {
+  data,
+  joinedMember,
+  orgActor,
+  serverOperation,
+  signUp,
+  state,
+  wireTimestamp,
+} from "./helpers";
 
 compatScenario(
   "organization teams persist membership identity and active-team session changes",
@@ -151,10 +160,65 @@ compatScenario(
     const select = await invitee.client.organization.setActiveTeam({ teamId: team.id });
     expect(data(select).id).toBe(team.id);
 
-    const beforeRemoval = await state(ctx, org.id);
-    expect(beforeRemoval.parsed.teams.find((candidate) => candidate.id === team.id)?.name).toBe(
+    const additionalTeam = data(await owner.client.organization.createTeam({ name: "Research" }));
+    const withAllTeams = await state(ctx, org.id);
+    expect(withAllTeams.parsed.teams).toHaveLength(3);
+    expect(withAllTeams.parsed.teams.find((candidate) => candidate.id === team.id)?.name).toBe(
       "Platform",
     );
+
+    const principals = new Map([owner.user, invitee.user].map((user) => [user.id, user]));
+    const membersInStorage = withAllTeams.parsed.members.map((member) => {
+      const principal = principals.get(member.userId);
+      if (!principal) throw new Error("Unexpected organization member in storage");
+      return joinedMember(member, principal);
+    });
+    const invitations = z
+      .object({
+        invitations: z.array(
+          z.object({
+            id: z.string(),
+            organizationId: z.string(),
+            email: z.string(),
+            role: z.string(),
+            teamId: z.string(),
+            status: z.string(),
+            inviterId: z.string(),
+            createdAt: z.string(),
+            expiresAt: z.string(),
+          }),
+        ),
+      })
+      .parse(withAllTeams.raw).invitations;
+    const actor = ctx.actor("owner", "org-teams");
+    async function readCollection(route: string) {
+      const response = await actor.fetch(
+        `/api/auth/organization/${route}?organizationId=${org.id}`,
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/json");
+      return response;
+    }
+    await assertExactJsonModel(
+      {
+        id: org.id,
+        name: "Team Org",
+        slug: org.slug,
+        logo: null,
+        metadata: null,
+        createdAt: wireTimestamp.parse(org.createdAt),
+        members: membersInStorage,
+        invitations,
+        teams: withAllTeams.parsed.teams,
+      },
+      () => readCollection("get-full-organization"),
+    );
+    await assertExactJsonModel(
+      withAllTeams.parsed.teams.map(({ memberCount, ...team }) => team),
+      () => readCollection("list-teams"),
+    );
+    data(await owner.client.organization.removeTeam({ teamId: additionalTeam.id }));
+    const beforeRemoval = await state(ctx, org.id);
 
     const removeMember = await owner.client.organization.removeTeamMember({
       teamId: team.id,
