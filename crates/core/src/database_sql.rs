@@ -404,7 +404,7 @@ mod tests {
             assert_eq!(sql.len(), 4);
             assert!(sql[0].starts_with(r#"CREATE TABLE IF NOT EXISTS "credential_records""#));
             assert!(sql.iter().any(|statement| statement.contains(
-                r#"INDEX IF NOT EXISTS "credential_records_owner_id_idx" ON "credential_records" ("owner_id")"#,
+                r#"INDEX IF NOT EXISTS "credential_records_owner_id_idx" ON "credential_records"("owner_id")"#,
             )));
         }
         let sql = super::api_key_schema_statements(MYSQL_AUTH_SCHEMA, &mapping, true).unwrap();

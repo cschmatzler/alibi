@@ -48,6 +48,22 @@ export async function apiKeySchemaFixture(base: BetterAuthOptions) {
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('apikey', 'fixture_api_credentials') ORDER BY name",
       )
       .all() as { name: string }[];
+    const tableNames = tables.map(({ name }) => name);
+    const columns = database
+      .prepare("SELECT name FROM pragma_table_info('fixture_api_credentials')")
+      .all() as { name: string }[];
+    const columnNames = new Set(columns.map(({ name }) => name));
+    if (
+      ![
+        "fixture_label",
+        "fixture_metadata",
+        "fixture_owner",
+        "fixture_digest",
+        "fixture_last_request",
+      ].every((name) => columnNames.has(name))
+    ) {
+      return Response.json({ tables: tableNames, rows: [] });
+    }
     const rows = database
       .prepare(
         "SELECT id, fixture_label AS name, fixture_metadata AS metadata, fixture_last_request IS NOT NULL AS used FROM fixture_api_credentials WHERE fixture_owner = ? ORDER BY fixture_label",
@@ -59,7 +75,7 @@ export async function apiKeySchemaFixture(base: BetterAuthOptions) {
       used: number;
     }[];
     return Response.json({
-      tables: tables.map(({ name }) => name),
+      tables: tableNames,
       rows: rows.map((row) => ({
         ...row,
         metadata: row.metadata === null ? null : JSON.parse(row.metadata),

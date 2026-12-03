@@ -264,6 +264,19 @@
       "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:29344:29384"]
     },
     {
+      "id": "api-key-installed-schema",
+      "claim": "API-key schema options select the physical table and columns for migration, CRUD, sorting, and credential admission. Public API fields remain logical.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:382:454:ApiKeyOptions.schema" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:4803:4875:ApiKeyOptions.schema" }
+      ],
+      "scenarios": ["api-key schema overrides keep public fields and use the configured table for CRUD and admission"],
+      "mutations": [
+        "npm:better-auth/dist/db/schema.mjs#negate-condition:6227:6236",
+        "npm:better-auth/dist/db/schema.mjs#negate-condition:6329:6347"
+      ]
+    },
+    {
       "id": "api-key-installed-disable-key-hashing",
       "claim": "When key hashing is disabled, creation stores the issued key verbatim and verification looks it up verbatim. With hashing enabled, creation stores the key digest and verification still accepts the issued key.",
       "upstream": [
