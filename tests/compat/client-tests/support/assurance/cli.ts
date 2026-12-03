@@ -505,6 +505,8 @@ if (verb === "generate") {
       }
 
       const parityDirectory = join(directory, "parity");
+      const adapterCallbackEvidence =
+        mode === "reference-only" || !process.env.COMPAT_RUST_EXECUTABLE;
       const shardDirectory = (index: number) =>
         suiteJobs === 1 ? directory : suiteShardDirectory(parityDirectory, index, suiteJobs);
       const startOracle = async (directory: string) => {
@@ -514,6 +516,7 @@ if (verb === "generate") {
           inventoryPath: runtimeInventoryPath,
           role: "oracle",
           instrument: true,
+          adapterCallbackEvidence,
           fixtureEnvironment,
           referenceScope,
         });
@@ -570,6 +573,7 @@ ${cliBuild.stderr}`);
           inventoryPath: runtimeInventoryPath,
           role: "candidate",
           instrument: mode === "reference-only",
+          adapterCallbackEvidence,
           rustExecutable: candidate?.executable,
           rustBackend: candidate?.backend,
           cliTargetDirectory,

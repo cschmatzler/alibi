@@ -42,6 +42,7 @@ export const fixtureEnvironmentSchema = z.enum([
 export type FixtureEnvironment = z.infer<typeof fixtureEnvironmentSchema> | "oauth-proxy";
 
 export type ManagedFixture = {
+  adapterCallbackEvidence?: boolean;
   url: string;
   bridge?: string;
   inventoryPath: string;
@@ -100,11 +101,13 @@ export async function startFixture(options: {
   salesforceControl?: string;
   fixtureEnvironment?: FixtureEnvironment;
   referenceScope?: ReferenceScope;
+  adapterCallbackEvidence?: boolean;
 }): Promise<ManagedFixture> {
   await mkdir(options.directory, { recursive: true });
   const sourceMutationPath = options.sourceMutation
     ? join(options.directory, `${options.role}-source-mutation.json`)
     : undefined;
+  const adapterCallbackEvidence = options.adapterCallbackEvidence ?? true;
   if (sourceMutationPath) await writeJSON(sourceMutationPath, options.sourceMutation);
   const port = await freePort();
   const url = `http://localhost:${port}`;
@@ -183,6 +186,7 @@ export async function startFixture(options: {
             }
           : {}),
         COMPAT_ASSURANCE_RUN_ID: options.runId,
+        COMPAT_ASSURANCE_ADAPTER_CALLBACKS: adapterCallbackEvidence ? "1" : undefined,
         COMPAT_ASSURANCE_INVENTORY: options.inventoryPath,
         COMPAT_ASSURANCE_BRIDGE_FILE: bridge,
         COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: sourceMutationPath,
@@ -252,7 +256,14 @@ export async function startFixture(options: {
         "coverage bridge",
       );
     }
-    return { url, bridge, inventoryPath: options.inventoryPath, sourceMutationPath, stop };
+    return {
+      url,
+      bridge,
+      inventoryPath: options.inventoryPath,
+      sourceMutationPath,
+      adapterCallbackEvidence,
+      stop,
+    };
   } catch (error) {
     await stop();
     throw error;
@@ -388,6 +399,10 @@ export const suiteSchema = z
           phase: z.enum(["TS", "Rust"]).optional(),
           reproduction: z.unknown().optional(),
           pinnedTests: z.array(pinnedTestSchema).min(1).optional(),
+          adapterCallbacks: z
+            .object({ TS: z.string().min(1), Rust: z.string().min(1) })
+            .strict()
+            .optional(),
           sdkExport: sdkExportReceiptSchema.optional(),
           coverage: z
             .object({
@@ -614,6 +629,10 @@ export async function runSuite(options: {
         COMPAT_ASSURANCE_LEFT_BRIDGE: options.left.bridge,
         COMPAT_ASSURANCE_RIGHT_BRIDGE: options.right.bridge,
         COMPAT_ASSURANCE_CLIENT_WORKER: instrumentedClient ? "1" : undefined,
+        COMPAT_ASSURANCE_ADAPTER_CALLBACKS:
+          options.left.adapterCallbackEvidence && options.right.adapterCallbackEvidence
+            ? "1"
+            : undefined,
         COMPAT_ASSURANCE_INVENTORY: instrumentedClient ? options.left.inventoryPath : undefined,
         COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: instrumentedClient
           ? options.right.sourceMutationPath

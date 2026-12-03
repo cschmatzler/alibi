@@ -166,6 +166,7 @@ type ScenarioRun = {
   traces: TraceEntry[];
   physicalObservations: PhysicalObservation[];
   pinnedTests?: PinnedTestEvidence[];
+  adapterCallbacks?: string;
   sdkExport?: SdkExportReceipt;
 };
 
@@ -400,6 +401,7 @@ async function runScenario(
       traces,
       physicalObservations,
       pinnedTests: execution.proofs,
+      adapterCallbacks: execution.adapterCallbacks,
       ...(candidateSdkWorkflow && { sdkExport: await observeCreateAuthClient(traces) }),
     };
   } finally {
@@ -504,6 +506,12 @@ export function compatScenario(
           throw new Error("Paired sides ran different pinned upstream tests");
         }
         outcome.pinnedTests = ts.pinnedTests;
+        if (ts.adapterCallbacks !== rust.adapterCallbacks) {
+          throw new Error("Paired sides ran different adapter callback rows");
+        }
+        if (ts.adapterCallbacks !== undefined && rust.adapterCallbacks !== undefined) {
+          outcome.adapterCallbacks = { TS: ts.adapterCallbacks, Rust: rust.adapterCallbacks };
+        }
         const observationsDirectory = process.env.COMPAT_OBSERVATIONS_DIR;
         if (observationsDirectory) {
           await mkdir(observationsDirectory, { recursive: true });
