@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import type { FileCoverageData } from "istanbul-lib-coverage";
-import { createInstrumenter } from "istanbul-lib-instrument";
 
 import { collectCliExit, setCliRunner } from "../../../reference-server/fixtures/cli-runner.ts";
 import { serveFixture, setRequestScope } from "../../../reference-server/http.ts";
@@ -19,7 +18,7 @@ import {
   upstreamPin,
   writeJSON,
 } from "./common.ts";
-import { instrumentControlFlow } from "./control-flow.ts";
+import { compileControlFlowCoverage, observeChainNullable } from "./control-flow.ts";
 import { CoverageScope } from "./coverage-scope.ts";
 import { coverageSchema, type ScenarioCoverage } from "./evidence.ts";
 import type { RuntimeInventory, RuntimeMutation } from "./inventory";
@@ -79,6 +78,9 @@ const roots = clientWorker
   : referenceRoots;
 const expected = new Map(inventory.sources.map((source) => [source.id, source]));
 const controlProbes = Map.groupBy(inventory.controlProbes, ({ source }) => source);
+if (inventory.controlProbes.some(({ probe }) => probe.kind === "chain-nullable")) {
+  process.setSourceMapsEnabled(true);
+}
 const loaded = new Set<string>();
 const mutationPath = process.env.COMPAT_ASSURANCE_SOURCE_MUTATION_PATH;
 const mutation = mutationPath ? await loadMutation(mutationPath) : undefined;
@@ -106,6 +108,7 @@ function hitControlFlow(id: string) {
 
 Object.defineProperties(runtime, {
   __compatEnterControlFlow: { value: hitControlFlow },
+  __compatObserveChainNullable: { value: observeChainNullable.bind(undefined, hitControlFlow) },
   __compatObserveNullable: {
     value: (entered: string, shortCircuited: string, value: unknown) => {
       hitControlFlow(value === null || value === undefined ? shortCircuited : entered);
@@ -150,17 +153,15 @@ const sourceFilter = new RegExp(
   `^(?:${roots.map((root) => root.root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})/dist/.*\\.[cm]?js$`,
 );
 
-function instrumentSource(text: string, id: string): string {
-  const compile = () =>
-    createInstrumenter({
-      esModules: true,
-      compact: true,
-      coverageVariable: "__compatCoverage",
-    }).instrumentSync(text, id);
+function instrumentSource(text: string, id: string, sourcePath: string, mutated: boolean): string {
+  const probes = mutated ? [] : (controlProbes.get(id) ?? []);
+  const mapPath = probes.some(({ probe }) => probe.kind === "chain-nullable")
+    ? sourcePath
+    : undefined;
 
   // Only transformed code is shared. Runs keep independent process state and receipts.
   // Source integrity and the exact mutated or pristine input determine the cache key.
-  const path = join(instrumentCache, `${digest(JSON.stringify([id, digest(text)]))}.txt`);
+  const path = join(instrumentCache, `${digest(JSON.stringify([id, digest(text), mapPath]))}.txt`);
   try {
     const saved = readFileSync(path, "utf8");
     const checksum = saved.slice(0, 64);
@@ -170,7 +171,7 @@ function instrumentSource(text: string, id: string): string {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
-  const output = compile();
+  const output = compileControlFlowCoverage(text, probes, id, sourcePath);
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
   writeFileSync(temporary, `${digest(output)}\n${output}`, { mode: 0o600 });
   renameSync(temporary, path);
@@ -199,7 +200,8 @@ registerHooks({
 
     let contents = text;
 
-    if (mutation?.source === id) {
+    const mutated = mutation?.source === id;
+    if (mutated) {
       if (
         source.sha256 !== mutation.sourceHash ||
         text.slice(mutation.start, mutation.end) !== mutation.original
@@ -212,11 +214,9 @@ registerHooks({
         text.slice(0, mutation.start) +
         `(globalThis.__compatApplySourceMutation() ? (${mutation.replacement}) : (${mutation.original}))` +
         text.slice(mutation.end);
-    } else {
-      contents = instrumentControlFlow(contents, controlProbes.get(id) ?? []);
     }
 
-    contents = instrumentSource(contents, id);
+    contents = instrumentSource(contents, id, path, mutated);
     loaded.add(id);
     return { ...result, source: contents };
   },

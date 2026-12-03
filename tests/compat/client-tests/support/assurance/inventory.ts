@@ -8,6 +8,7 @@ import { createInstrumenter } from "istanbul-lib-instrument";
 
 import { digest, filesUnder, upstreamPin, writeJSON } from "./common";
 import { controlFlowArms, instrumentControlFlow, type ControlProbe } from "./control-flow";
+import { laterMemberChain } from "./optional-member";
 import { upstreamSource, verifiedPublishedRoots, withPublishedArchive } from "./source";
 
 const require = createRequire(import.meta.url);
@@ -730,6 +731,9 @@ export function runtimeEvidence(source: Source, text: string) {
   type ProbeEntry = { id: string; probe: ControlProbe; entry: Surface };
   const controlProbes: ProbeEntry[] = [];
   const lexicalCandidates = new Map<object, Surface>();
+  const memberCandidates = new Map<object, Surface>();
+  const identifiers = new Set<string>();
+  let directEval = false;
 
   for (const [id, branch] of Object.entries(coverage.branchMap)) {
     branch.locations.forEach((location, arm) =>
@@ -771,6 +775,15 @@ export function runtimeEvidence(source: Source, text: string) {
   }
 
   function visit(value: Node, inCallee = false) {
+    if (value.type === "Identifier") identifiers.add(String(value.name));
+    if (
+      value.type === "CallExpression" &&
+      node(value.callee) &&
+      value.callee.type === "Identifier" &&
+      value.callee.name === "eval"
+    ) {
+      directEval = true;
+    }
     // Babel uses the optional node types for the whole chain. Only a node
     // with an explicit optional operator makes a separate nullish check.
     const optionalCheck =
@@ -790,6 +803,9 @@ export function runtimeEvidence(source: Source, text: string) {
       const entry = surface(source, text, value, "unmeasured-control-flow", value.type);
       const probe = controlProbe(value, inCallee);
       if (probe) controlProbes.push({ id: entry.id, probe, entry });
+      if (optionalCheck && value.type === "OptionalMemberExpression" && !inCallee) {
+        memberCandidates.set(value, entry);
+      }
       const operand = value.type === "OptionalCallExpression" ? value.callee : value.object;
       if (!probe && optionalCheck && node(operand) && operand.type === "Identifier") {
         lexicalCandidates.set(value, entry);
@@ -852,14 +868,50 @@ export function runtimeEvidence(source: Source, text: string) {
   visit(tree as unknown as Node);
 
   const localProbes: ProbeEntry[] = [];
-  if (lexicalCandidates.size) {
+  const memberChains: ProbeEntry[][] = [];
+  // The edit map targets the original runtime file. Leave modules with an
+  // upstream map or unsupported line separators on the existing path.
+  const scanMemberChains =
+    memberCandidates.size && !directEval && !/[\r\u2028\u2029]|sourceMappingURL\s*=/.test(text);
+  let frameNumber = 0;
+  if (lexicalCandidates.size || scanMemberChains) {
     const { default: traverse } = require("@babel/traverse") as typeof import("@babel/traverse");
     traverse(tree, {
       enter(path) {
         const entry = lexicalCandidates.get(path.node);
-        if (!entry) return;
-        const probe = localNullableProbe(path);
-        if (probe) localProbes.push({ id: entry.id, probe, entry });
+        if (entry) {
+          const probe = localNullableProbe(path);
+          if (probe) localProbes.push({ id: entry.id, probe, entry });
+        }
+        if (!scanMemberChains || !path.isOptionalMemberExpression()) return;
+        const chain = laterMemberChain(path);
+        if (!chain) return;
+        const entries = chain.decisions.map((decision) => memberCandidates.get(decision));
+        if (
+          entries.some((entry) => !entry) ||
+          chain.decisions.some(({ object }) => object.start == null || object.end == null)
+        ) {
+          return;
+        }
+        let frame: string;
+        do frame = `__compatOptionalChain${frameNumber++}`;
+        while (identifiers.has(frame));
+        memberChains.push(
+          chain.decisions.map(({ object }, index) => {
+            const entry = entries[index]!;
+            return {
+              id: entry.id,
+              entry,
+              probe: {
+                kind: "chain-nullable",
+                frame,
+                start: object.start!,
+                end: object.end!,
+                ...(index === entries.length - 1 && { initializeAt: chain.declaration }),
+              },
+            };
+          }),
+        );
       },
     });
   }
@@ -889,11 +941,21 @@ export function runtimeEvidence(source: Source, text: string) {
   }
 
   const combined = [...controlProbes, ...localProbes];
-  const measured = keepsCounters(combined)
+  let measured = keepsCounters(combined)
     ? combined
     : localProbes.length && keepsCounters(controlProbes)
       ? controlProbes
       : [];
+  const measuredIds = new Set(measured.map(({ id }) => id));
+  const usableChains = memberChains.filter(
+    ([first, ...later]) =>
+      first && measuredIds.has(first.id) && later.every(({ id }) => !measuredIds.has(id)),
+  );
+  if (usableChains.length) {
+    const firstIds = new Set(usableChains.map(([first]) => first!.id));
+    const withChains = [...measured.filter(({ id }) => !firstIds.has(id)), ...usableChains.flat()];
+    if (keepsCounters(withChains)) measured = withChains;
+  }
   for (const { id, probe, entry } of measured) {
     entry.controlProbe = probe;
     for (const arm of controlFlowArms(id, probe)) {
@@ -1087,7 +1149,7 @@ async function buildInventory(): Promise<Inventory> {
     sources,
     surfaces,
     mutations,
-    instrumentation: "istanbul-lib-instrument@6.0.3:__compatCoverage+control-flow-v1",
+    instrumentation: "istanbul-lib-instrument@6.0.3:__compatCoverage+control-flow-v2",
   };
   return {
     schemaVersion: 1,

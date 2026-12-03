@@ -204,6 +204,66 @@
       ]
     },
     {
+      "id": "api-key-installed-default-key-length",
+      "claim": "The configured key length controls the emitted random suffix independently of the prefix. Fractional lengths round up and zero or NaN uses the default length.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:2437:2475:ApiKeyConfigurationOptions.defaultKeyLength" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:6886:6924:ApiKeyConfigurationOptions.defaultKeyLength" }
+      ],
+      "scenarios": ["api-key raw numeric generation options preserve safe fractional nonfinite and rejected write phases"],
+      "mutations": ["wire:8b1217301660b0d284ba18d6"]
+    },
+    {
+      "id": "api-key-installed-default-prefix",
+      "claim": "The configured default prefix is supplied to the key generator and returned and stored on the row, including when configured as an empty string.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:2636:2671:ApiKeyConfigurationOptions.defaultPrefix" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:7091:7126:ApiKeyConfigurationOptions.defaultPrefix" }
+      ],
+      "scenarios": ["api-key numeric default expiry and fractional policy retain callback input and complete failure state"],
+      "mutations": ["wire:85b97ac0a9e1fe2f58715c3f"]
+    },
+    {
+      "id": "api-key-installed-start-storage",
+      "claim": "With starting-character storage disabled, create, get, list, update, and verify return a null start and SQLite stores NULL. An enabled configuration with the same length stores text.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:2076:2098:ApiKeyConfigurationOptions.startingCharactersConfig.shouldStore" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:6524:6546:ApiKeyConfigurationOptions.startingCharactersConfig.shouldStore" }
+      ],
+      "scenarios": ["api-key UTF16 starting characters preserve actual SQLite TEXT bytes across public reads updates and verification"],
+      "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:30087:30128"]
+    },
+    {
+      "id": "api-key-installed-metadata",
+      "claim": "A configuration with metadata disabled rejects metadata on creation and leaves rows unchanged. An enabled configuration accepts an object and persists its JSON.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:3303:3340:ApiKeyConfigurationOptions.enableMetadata" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:7794:7831:ApiKeyConfigurationOptions.enableMetadata" }
+      ],
+      "scenarios": ["api-key metadata and prefix name bounds reject without creating keys and permit valid retries"],
+      "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:28052:28081"]
+    },
+    {
+      "id": "api-key-installed-minimum-prefix-length",
+      "claim": "A supplied prefix shorter than the configured minimum returns INVALID_PREFIX_LENGTH and creates no row.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:2967:3008:ApiKeyConfigurationOptions.minimumPrefixLength" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:7440:7481:ApiKeyConfigurationOptions.minimumPrefixLength" }
+      ],
+      "scenarios": ["api-key metadata and prefix name bounds reject without creating keys and permit valid retries"],
+      "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:29216:29256"]
+    },
+    {
+      "id": "api-key-installed-maximum-prefix-length",
+      "claim": "A supplied prefix longer than the configured maximum returns INVALID_PREFIX_LENGTH and creates no row.",
+      "upstream": [
+        { "id": "git:packages/api-key/src/types.ts#option:2741:2782:ApiKeyConfigurationOptions.maximumPrefixLength" },
+        { "id": "npm:@better-auth/api-key/dist/types-NU6BvcQ4.d.mts#option:7202:7243:ApiKeyConfigurationOptions.maximumPrefixLength" }
+      ],
+      "scenarios": ["api-key metadata and prefix name bounds reject without creating keys and permit valid retries"],
+      "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:29344:29384"]
+    },
+    {
       "id": "stripe-user-customer-signup",
       "claim": "Signup protects customer metadata, reuses a customer only for a verified email with matching ownership, and checks later list pages when search returns no data field. It runs user update hooks before the ready callback. A rejected update prevents linking and notification, and a rejected ready callback leaves the link durable.",
       "upstream": [

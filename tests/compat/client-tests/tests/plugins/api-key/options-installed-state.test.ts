@@ -269,6 +269,8 @@ compatScenario(
       }
 
       const prefix = configId === "empty-prefix" ? "" : "optKEY_";
+      expect(key.prefix).toBe(prefix);
+      expect(key.key.startsWith(`${prefix}application-owned-secret-`)).toBe(true);
       expect(callback).toEqual([
         { kind: "generator", configId, length: { value: 16, text: "16" }, prefix, mode: "normal" },
       ]);

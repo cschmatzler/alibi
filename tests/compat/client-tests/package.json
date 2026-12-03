@@ -34,6 +34,7 @@
   "devDependencies": {
     "@babel/parser": "7.29.9",
     "@babel/traverse": "7.29.13",
+    "@jridgewell/gen-mapping": "0.3.13",
     "@types/babel__traverse": "7.28.0",
     "@types/istanbul-lib-instrument": "1.7.8",
     "fast-xml-parser": "5.11.2",
