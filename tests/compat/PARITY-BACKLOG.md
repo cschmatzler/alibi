@@ -36,6 +36,8 @@ The reference is Better Auth **1.7.29**, including its published companion packa
 
 ## Targeted verification
 
+- The standalone framework tests matched the pinned Next.js and SolidStart route wrappers as an application's handler was added and removed. The Next.js cookie hook also matched module resolution retry, caching after a successful import, and the difference between an unavailable request scope and a failed header lookup. [Framework comparisons](client-tests/harness/framework-loaders.test.ts)
+
 - The request-state scenario passed on SQLx and SeaORM. It matched lazy initialization, before and after hooks, direct and HTTP endpoint calls, and inheritance in a detached task. A separate nested scope and concurrent top-level calls kept independent state. [Paired scenario](client-tests/tests/core/request/request-state.test.ts) · [Pinned request state](https://github.com/better-auth/better-auth/blob/v1.7.29/packages/core/src/context/request-state.ts)
 
 - SQLx and SeaORM each passed all 21 selected SSO, Stripe, and OAuth resource scenarios. SSO sign-in found a verified provider beyond the first 100 rows and used the provider ID's locale order when several matches belonged to one organization. Stripe matched the warnings for failed customer searches and deleted customers. SQLx detected all five selected OAuth resource source mutations and 336 exact JSON response mutations. [SSO scenarios](client-tests/tests/plugins/sso/verified-domain-membership.test.ts) · [Stripe scenarios](client-tests/tests/plugins/stripe/user-customers.test.ts) · [OAuth resource scenarios](client-tests/tests/plugins/oauth-provider/resource-metadata.test.ts)

@@ -1,5 +1,5 @@
 export function fetchHandler(auth) {
-  return "handler" in auth ? (request) => auth.handler(request) : (request) => auth(request);
+  return (request) => ("handler" in auth ? auth.handler(request) : auth(request));
 }
 
 export function routeHandlers(handler) {

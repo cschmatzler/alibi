@@ -32,13 +32,15 @@ export function nextCookies({ loadHeaders } = {}) {
         warned = true;
       }
       if (context.call.transport === "http") return;
+      let headers;
       try {
-        const headers = await (await load()).headers();
-        if (headers.get("RSC") === "1" && !headers.get("next-action")) {
-          context.suppressSessionRefresh = true;
-        }
+        headers = await (await load()).headers();
       } catch {
         // A logical call may run outside a Next.js request scope.
+        return;
+      }
+      if (headers.get("RSC") === "1" && !headers.get("next-action")) {
+        context.suppressSessionRefresh = true;
       }
     },
     async after(context) {
