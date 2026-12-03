@@ -1,6 +1,7 @@
 import { expect } from "vitest";
 
 import {
+  assertExactJsonModelPayload,
   assertExactJsonResponses,
   rememberExactJsonResponse,
 } from "../../../support/assurance/exact-json";
@@ -8,6 +9,22 @@ import { withWireOccurrence } from "../../../support/assurance/wire";
 
 type ScimCollection = "Users" | "Groups";
 type ScimReader = "group-reader" | "other-reader";
+
+export function assertScimErrorPayload(
+  response: Response,
+  payload: unknown,
+  status: number,
+  scimType: string,
+  detail: string,
+) {
+  expect(response.status).toBe(status);
+  assertExactJsonModelPayload(response, payload, {
+    schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"],
+    status: String(status),
+    detail,
+    scimType,
+  });
+}
 
 export async function readScimCreatedItem(
   baseURL: string,
@@ -67,15 +84,11 @@ export async function assertScimItemResponse(
   method: string,
   headers: Headers,
   send: () => Promise<Response>,
+  occurrence = "pinned-item",
 ) {
   const url = new URL(path, baseURL);
-  const item = /^\/__test\/profiles\/scim\/api\/auth\/scim\/v2\/(Users|Groups)\/([^/]+)$/.exec(
-    url.pathname,
-  );
-  if (!item) throw new Error(`Expected a SCIM resource item path, got ${url.pathname}`);
+  const { collection, id } = scimItemRoute(url);
   expect(headers.get("authorization")).toBe("Bearer group-reader");
-  const collection: ScimCollection = item[1] === "Users" ? "Users" : "Groups";
-  const id = decodeURIComponent(item[2]!);
   const readStoredItem = () =>
     readScimStoredItem(
       baseURL,
@@ -88,9 +101,28 @@ export async function assertScimItemResponse(
   // Reads use the independently observed pre-request state. A successful
   // write is read back once so its committed fields and timestamps are exact.
   const before = method === "GET" ? await readStoredItem() : undefined;
-  const route = `/__test/profiles/scim/api/auth/scim/v2/${collection}/{${collection === "Users" ? "userId" : "groupId"}}`;
-  const response = await withWireOccurrence(url, method, route, "pinned-item", send);
+  const response = await withScimItemOccurrence(url, method, occurrence, send);
   expect(response.status).toBe(200);
   await assertExactJsonResponses(response, before ?? (await readStoredItem()));
   return response;
+}
+
+function scimItemRoute(url: URL) {
+  const item = /^\/__test\/profiles\/scim\/api\/auth\/scim\/v2\/(Users|Groups)\/([^/]+)$/.exec(
+    url.pathname,
+  );
+  if (!item) throw new Error(`Expected a SCIM resource item path, got ${url.pathname}`);
+  const collection: ScimCollection = item[1] === "Users" ? "Users" : "Groups";
+  return { collection, id: decodeURIComponent(item[2]!) };
+}
+
+export function withScimItemOccurrence(
+  url: URL,
+  method: string,
+  occurrence: string,
+  send: () => Promise<Response>,
+) {
+  const { collection } = scimItemRoute(url);
+  const route = `/__test/profiles/scim/api/auth/scim/v2/${collection}/{${collection === "Users" ? "userId" : "groupId"}}`;
+  return withWireOccurrence(url, method, route, occurrence, send);
 }

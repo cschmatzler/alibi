@@ -1,8 +1,14 @@
 import { expect } from "vitest";
 
+import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import { pinnedPureTests, replayPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
-import { assertScimItemResponse } from "./item-response";
+import {
+  assertScimErrorPayload,
+  assertScimItemResponse,
+  readScimCreatedItem,
+  withScimItemOccurrence,
+} from "./item-response";
 
 const imports = {
   "better-auth": ["betterAuth"],
@@ -41,7 +47,14 @@ type Dispatch = {
   query?: Record<string, string>;
 };
 
-function scimBoundary(ctx: ScenarioContext, sourceToken: string, proofMethod?: "GET" | "PATCH") {
+type HttpProof = "duplicate-user" | "duplicate-complex-replace" | "pathless-group-remove";
+
+function scimBoundary(
+  ctx: ScenarioContext,
+  sourceToken: string,
+  proofMethod?: "GET" | "PATCH",
+  httpProof?: HttpProof,
+) {
   const { fetch } = ctx.actor("pinned-scim-contract");
   const headers = { authorization: `Bearer ${sourceToken}` };
   let legacyGroupSchema = false;
@@ -55,6 +68,8 @@ function scimBoundary(ctx: ScenarioContext, sourceToken: string, proofMethod?: "
   }
 
   function createAuth(acceptLegacyGroupSchema = false) {
+    let createdId: string | undefined;
+    let rejectedReplacement = false;
     async function configure() {
       if (acceptLegacyGroupSchema === legacyGroupSchema) return;
       const response = await control("configure-entra-group-compatibility", {
@@ -77,7 +92,12 @@ function scimBoundary(ctx: ScenarioContext, sourceToken: string, proofMethod?: "
           token: "group-reader",
         });
         expect(response.ok, await response.clone().text()).toBe(true);
-        return response.json();
+        const resource = await response.json();
+        if (httpProof === "pathless-group-remove" && operation === "createSCIMGroup") {
+          expect(typeof resource.id).toBe("string");
+          createdId = resource.id;
+        }
+        return resource;
       };
 
     return {
@@ -112,6 +132,68 @@ function scimBoundary(ctx: ScenarioContext, sourceToken: string, proofMethod?: "
             credentials: "omit",
             redirect: "manual",
           });
+        if (
+          request.method === "POST" &&
+          url.pathname === "/api/auth/scim/v2/Users" &&
+          (httpProof === "duplicate-complex-replace" || httpProof === "duplicate-user")
+        ) {
+          const input = (await request.clone().json()) as Record<string, unknown>;
+          const response = await send();
+          const payload = await response.clone().json();
+          if (httpProof === "duplicate-user" && createdId !== undefined) {
+            assertScimErrorPayload(
+              response,
+              payload,
+              409,
+              "uniqueness",
+              "SCIM User userName already exists",
+            );
+          } else {
+            expect(response.status).toBe(201);
+            const stored = await readScimCreatedItem(ctx.baseURL, "Users", "group-reader", input);
+            assertExactJsonModelPayload(response, payload, stored);
+            expect(typeof stored.id).toBe("string");
+            createdId = stored.id;
+          }
+          return response;
+        }
+        if (httpProof === "duplicate-complex-replace" || httpProof === "pathless-group-remove") {
+          expect(createdId).toBeDefined();
+          const collection = httpProof === "duplicate-complex-replace" ? "Users" : "Groups";
+          expect(url.pathname).toBe(
+            `/api/auth/scim/v2/${collection}/${encodeURIComponent(createdId!)}`,
+          );
+          expect(requestHeaders.get("authorization")).toBe("Bearer group-reader");
+          if (request.method === "GET" && httpProof === "duplicate-complex-replace") {
+            return assertScimItemResponse(
+              ctx.baseURL,
+              path,
+              request.method,
+              requestHeaders,
+              send,
+              rejectedReplacement ? "read-after-rejected-replace" : "read-before-rejected-replace",
+            );
+          }
+          const replace = httpProof === "duplicate-complex-replace";
+          expect(request.method).toBe(replace ? "PUT" : "PATCH");
+          const response = await withScimItemOccurrence(
+            new URL(path, ctx.baseURL),
+            request.method,
+            replace ? "reject-duplicate-complex-types" : "reject-pathless-remove",
+            send,
+          );
+          assertScimErrorPayload(
+            response,
+            await response.clone().json(),
+            400,
+            replace ? "invalidValue" : "noTarget",
+            replace
+              ? "[body.phoneNumbers] phoneNumbers cannot contain duplicate defined types"
+              : "A pathless remove operation has no target",
+          );
+          rejectedReplacement = replace;
+          return response;
+        }
         if (request.method === proofMethod && /\/scim\/v2\/(Users|Groups)\//.test(url.pathname)) {
           return assertScimItemResponse(ctx.baseURL, path, request.method, requestHeaders, send);
         }
@@ -156,12 +238,25 @@ for (const test of projection.cases) {
   });
 }
 
+const httpProofs = new Map<string, HttpProof>([
+  ["returns a SCIM uniqueness error for a duplicate User", "duplicate-user"],
+  [
+    "rejects case-insensitive duplicate complex types over HTTP PUT without replacing the User",
+    "duplicate-complex-replace",
+  ],
+  ["returns noTarget for a pathless Group remove", "pathless-group-remove"],
+]);
 for (const test of http.cases) {
   compatScenario(`pinned ${test.name}`, async (ctx) => {
     const proveItem = test.name.endsWith(
       " > accepts the exact classic Entra Group marker only on enabled POST ingress",
     );
-    const { createAuth } = scimBoundary(ctx, "active-scim-token", proveItem ? "GET" : undefined);
+    const { createAuth } = scimBoundary(
+      ctx,
+      "active-scim-token",
+      proveItem ? "GET" : undefined,
+      httpProofs.get(test.name.split(" > ").at(-1)!),
+    );
     await replayPinnedTests([test], {
       expect,
       createSCIMAuth(credentials?: unknown, compatibility?: unknown) {

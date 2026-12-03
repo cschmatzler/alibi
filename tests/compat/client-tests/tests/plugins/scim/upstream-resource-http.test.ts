@@ -3,7 +3,13 @@ import { expect } from "vitest";
 import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
-import { assertScimItemResponse, readScimCreatedItem, readScimStoredItem } from "./item-response";
+import {
+  assertScimErrorPayload,
+  assertScimItemResponse,
+  readScimCreatedItem,
+  readScimStoredItem,
+  withScimItemOccurrence,
+} from "./item-response";
 
 const SCIM_USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User";
 const SCIM_GROUP_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:Group";
@@ -36,15 +42,28 @@ const fullUser = {
 function resourceFixture(
   ctx: ScenarioContext,
   schemas = [SCIM_USER_SCHEMA],
-  { itemMethod, verifyCreate = false }: { itemMethod?: string; verifyCreate?: boolean } = {},
+  {
+    itemMethod,
+    verifyCreate = false,
+    verifyNullActive = false,
+    verifyGroupPatch = false,
+  }: {
+    itemMethod?: string;
+    verifyCreate?: boolean;
+    verifyNullActive?: boolean;
+    verifyGroupPatch?: boolean;
+  } = {},
 ) {
   const { fetch } = ctx.actor("pinned-scim-resource");
+  let createdUserId: string | undefined;
+  let createdGroupId: string | undefined;
   async function send(
     method: "GET" | "PATCH" | "POST" | "PUT",
     path: string,
-    body?: unknown,
+    body?: Record<string, unknown>,
     token: "group-reader" | "other-reader" = "group-reader",
     expected?: JsonModel,
+    itemStep?: "clear-group-attributes" | "reject-null-group-name",
   ) {
     const headers = new Headers({ accept: mediaType, authorization: `Bearer ${token}` });
     if (body !== undefined) headers.set("content-type", mediaType);
@@ -55,24 +74,71 @@ function resourceFixture(
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-    const response =
-      method === itemMethod
-        ? await assertScimItemResponse(ctx.baseURL, target, method, headers, request)
-        : await request();
+    const rejectsNullActive =
+      verifyNullActive &&
+      body?.active === null &&
+      ((method === "POST" && path === "/Users") ||
+        (method === "PUT" && createdUserId !== undefined && path === `/Users/${createdUserId}`));
+    const rejectionDetail = rejectsNullActive
+      ? "[body.active] Invalid input: expected boolean, received null"
+      : itemStep === "reject-null-group-name"
+        ? "displayName is required and cannot be removed"
+        : undefined;
+    const rejectedItemStep =
+      itemStep === "reject-null-group-name"
+        ? itemStep
+        : rejectsNullActive && method === "PUT"
+          ? "reject-null-active"
+          : undefined;
+    let response: Response;
+    if (rejectedItemStep) {
+      response = await withScimItemOccurrence(
+        new URL(target, ctx.baseURL),
+        method,
+        rejectedItemStep,
+        request,
+      );
+    } else if (method === itemMethod || itemStep === "clear-group-attributes") {
+      response = await assertScimItemResponse(
+        ctx.baseURL,
+        target,
+        method,
+        headers,
+        request,
+        itemStep,
+      );
+    } else {
+      response = await request();
+    }
     const resource = await response.json();
     if (expected !== undefined) {
       expect(response.status).toBe(200);
       assertExactJsonModelPayload(response, resource, expected);
     }
-    if (verifyCreate && method === "POST" && (path === "/Users" || path === "/Groups")) {
+    if (rejectionDetail !== undefined) {
+      assertScimErrorPayload(
+        response,
+        resource,
+        400,
+        itemStep === "reject-null-group-name" ? "mutability" : "invalidValue",
+        rejectionDetail,
+      );
+    } else if (
+      method === "POST" &&
+      ((path === "/Users" && (verifyCreate || verifyNullActive)) ||
+        (path === "/Groups" && (verifyCreate || verifyGroupPatch)))
+    ) {
       expect(response.status).toBe(201);
+      if (!body) throw new Error("Missing submitted SCIM resource");
       const stored = await readScimCreatedItem(
         ctx.baseURL,
         path === "/Users" ? "Users" : "Groups",
         token,
-        body as Record<string, unknown>,
+        body,
       );
       assertExactJsonModelPayload(response, resource, stored);
+      if (path === "/Users" && verifyNullActive) createdUserId = stored.id;
+      if (path === "/Groups" && verifyGroupPatch) createdGroupId = stored.id;
     }
     return { status: response.status, resource };
   }
@@ -81,8 +147,22 @@ function resourceFixture(
     expect(status, JSON.stringify(resource)).toBe(201);
     return resource;
   }
-  function patch(path: string, operations: unknown[]) {
-    return send("PATCH", path, { schemas: [patchSchema], Operations: operations });
+  function patch(path: string, operations: { path?: string }[]) {
+    let itemStep: "clear-group-attributes" | "reject-null-group-name" | undefined;
+    if (verifyGroupPatch) {
+      expect(createdGroupId).toBeDefined();
+      expect(path).toBe(`/Groups/${createdGroupId}`);
+      itemStep =
+        operations[0]?.path === "displayName" ? "reject-null-group-name" : "clear-group-attributes";
+    }
+    return send(
+      "PATCH",
+      path,
+      { schemas: [patchSchema], Operations: operations },
+      undefined,
+      undefined,
+      itemStep,
+    );
   }
   return { send, createUser, patch };
 }
@@ -139,6 +219,8 @@ const createProofCases = new Set([
   "provisions Microsoft Entra's documented create request with top-level null attributes",
   "treats null Group attributes as unassigned",
   "treats null sub-attributes as unassigned",
+  "clears attributes a PUT sends as null",
+  "clears null sub-attributes of selected and replaced multi-valued entries",
 ]);
 for (const [cases, schemas] of [
   [nullCases, [SCIM_USER_SCHEMA]],
@@ -154,6 +236,8 @@ for (const [cases, schemas] of [
             resourceFixture(ctx, [...schemas], {
               itemMethod: itemProofMethods.get(title),
               verifyCreate: createProofCases.has(title),
+              verifyNullActive: title === "still rejects a null active value",
+              verifyGroupPatch: title === "clears Group attributes a PATCH sets to null",
             }),
           expect,
           fullUser,
