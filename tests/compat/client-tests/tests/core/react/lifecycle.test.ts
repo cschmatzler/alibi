@@ -536,6 +536,16 @@ compatScenario(
       [bobEmail, "bob-signup"],
     ]);
     let revokedToken: string | undefined;
+    const cookieObservations = new Map<
+      string,
+      { count: number; httpOnly: boolean; retired: boolean }
+    >();
+    function expectDeviceCookie(step: string, retired = false) {
+      const observed = cookieObservations.get(step);
+      expect(observed?.count, "one cookie for the affected device session").toBe(1);
+      expect(observed?.httpOnly, "device cookie is HttpOnly").toBe(true);
+      expect(observed?.retired, "device cookie retirement matches the request").toBe(retired);
+    }
     let anonymous = true;
     let ordinaryReads = true;
     let activeResponse: Awaited<ReturnType<typeof committedFixtureSession>> | undefined;
@@ -586,9 +596,11 @@ compatScenario(
           const name = `better-auth.session_token_multi-${token.toLowerCase()}`;
           const cookies = response.headers.getSetCookie().map((raw) => Cookie.parse(raw));
           const matches = cookies.filter((cookie) => cookie?.key === name);
-          expect(matches.length, "one cookie for the affected device session").toBe(1);
-          expect(matches[0]?.httpOnly, "device cookie is HttpOnly").toBe(true);
-          if (!signup) expect(matches[0]?.maxAge, "revoked device cookie is retired").toBe(0);
+          cookieObservations.set(cookieStep, {
+            count: matches.length,
+            httpOnly: matches[0]?.httpOnly === true,
+            retired: matches[0]?.maxAge === 0,
+          });
         }
         if (literal) await literal.onResponse({ response });
         if (expected) {
@@ -611,6 +623,7 @@ compatScenario(
         aliceEmail,
       );
       expect(alice.error).toBeNull();
+      expectDeviceCookie("alice-signup");
       await settledSession(page, { userId: alice.data!.user.id, token: alice.data!.token! });
       const bob = await page.evaluate(
         (email) =>
@@ -618,6 +631,7 @@ compatScenario(
         bobEmail,
       );
       expect(bob.error).toBeNull();
+      expectDeviceCookie("bob-signup");
       const before = await settledSession(page, {
         userId: bob.data!.user.id,
         token: bob.data!.token!,
@@ -669,6 +683,7 @@ compatScenario(
         revokedToken,
       );
       expect(revoked.error).toBeNull();
+      expectDeviceCookie("alice-revoke", true);
       const stale = JSON.parse((await page.locator("#session").textContent())!);
       expect(stale).toEqual(switched);
       await page.locator("#refetch").click();
