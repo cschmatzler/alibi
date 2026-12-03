@@ -37,8 +37,29 @@ async function openProbe(
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   });
   const methods: string[] = [];
-  const organizationFetch = options.exactOrganizationResponses
-    ? organizationResponseFetch(ctx, actor.fetch, { teams: false })
+  let previousDispatch = Promise.resolve();
+  const organizationFetch: typeof actor.fetch = options.exactOrganizationResponses
+    ? async (input, init) => {
+        const previous = previousDispatch;
+        const dispatched = Promise.withResolvers<void>();
+        previousDispatch = dispatched.promise;
+        await previous;
+        try {
+          const fetchWithModel = organizationResponseFetch(
+            ctx,
+            (...args) => {
+              // Reserve each real trace in bridge order after its independent pre-read.
+              const response = actor.fetch(...args);
+              dispatched.resolve();
+              return response;
+            },
+            { teams: false },
+          );
+          return await fetchWithModel(input, init);
+        } finally {
+          dispatched.resolve();
+        }
+      }
     : actor.fetch;
   const fetch = options.fixtureAuth
     ? fixtureAuthResponseFetch(ctx, organizationFetch, options.fixtureAuth)
@@ -106,6 +127,18 @@ async function settledSession(
   return JSON.parse((await page.locator("#session").textContent())!);
 }
 
+async function settledOrganizationMount(page: Page) {
+  await page.waitForFunction(() => {
+    const node = document.querySelector("#organizations");
+    if (!node) return false;
+    const state = JSON.parse(node.textContent!) as Record<
+      string,
+      { isPending: boolean; isRefetching: boolean }
+    >;
+    return Object.values(state).every(({ isPending, isRefetching }) => !isPending && !isRefetching);
+  });
+}
+
 compatScenario(
   "Official React hooks observe auth and organization lifecycle mutations",
   async (ctx) => {
@@ -145,10 +178,9 @@ compatScenario(
       expect(created.error).toBeNull();
       expect(created.data?.user.email).toBe(email);
       const userId = created.data!.user.id;
-      await page.waitForFunction((id) => {
-        const node = document.querySelector("#session");
-        return node && JSON.parse(node.textContent!).data?.user.id === id;
-      }, userId);
+      await settledSession(page, { userId });
+      // The session render mounts the organization hooks, whose reads settle separately.
+      await settledOrganizationMount(page);
       const renamed = await page.evaluate(() =>
         window.reactClient.updateUser({ name: "Renamed Owner" }),
       );
@@ -282,11 +314,8 @@ compatScenario(
         username,
       );
       expect(signedIn.error).toBeNull();
-      await page.waitForFunction(
-        (id) => JSON.parse(document.querySelector("#session")!.textContent!).data?.user.id === id,
-        userId,
-      );
-      const afterSignIn = await session();
+      const afterSignIn = await settledSession(page, { userId });
+      await settledOrganizationMount(page);
       expect(afterSignIn.data.user.name).toBe("Renamed Owner");
       const revoked = await page.evaluate(
         (token) => window.reactClient.revokeSession({ token }),
