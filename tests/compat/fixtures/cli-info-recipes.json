@@ -1,0 +1,303 @@
+{
+  "info command > should display system information without auth config": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-project\",\"version\":\"1.0.0\",\"dependencies\":{\"better-auth\":\"^1.0.0\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > reports installed versions for protocol-based dependencies": {
+    "files": [
+      [
+        "node_modules/better-auth/package.json",
+        "{\"name\":\"better-auth\",\"version\":\"1.7.2\"}"
+      ],
+      [
+        "node_modules/drizzle-orm/package.json",
+        "{\"name\":\"drizzle-orm\",\"version\":\"0.45.1\"}"
+      ],
+      [
+        "node_modules/next/package.json",
+        "{\"name\":\"next\",\"version\":\"16.1.0\"}"
+      ],
+      [
+        "package.json",
+        "{\"name\":\"test-project\",\"version\":\"1.0.0\",\"dependencies\":{\"better-auth\":\"catalog:auth\",\"next\":\"catalog:frontend\",\"drizzle-orm\":\"workspace:*\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > keeps --json output parseable when --copy fails": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-project\"}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--copy"
+        ],
+        "withoutClipboard": true
+      }
+    ]
+  },
+  "info command > prints no tips in a non-interactive run": {
+    "files": [
+      [
+        "package.json",
+        "{\"name\":\"test-project\"}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > reports the installed version when config loading fails": {
+    "files": [
+      [
+        "node_modules/better-auth/package.json",
+        "{\"name\":\"better-auth\",\"version\":\"1.7.2\"}"
+      ],
+      [
+        "package.json",
+        "{\"name\":\"test-project\",\"dependencies\":{\"better-auth\":\"catalog:\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--config",
+          "missing-auth.ts"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > should load and sanitize auth configuration": {
+    "files": [
+      [
+        "auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\texport const auth = betterAuth({\n\t\t\t\tsecret: \"super-secret-key-123\",\n\t\t\t\tbaseURL: \"https://example.com\",\n\t\t\t\temailAndPassword: {\n\t\t\t\t\tenabled: true,\n\t\t\t\t},\n\t\t\t\tsocialProviders: {\n\t\t\t\t\tgithub: {\n\t\t\t\t\t\tclientId: \"github-client-id\",\n\t\t\t\t\t\tclientSecret: \"github-client-secret\"\n\t\t\t\t\t},\n\t\t\t\t\tgoogle: {\n\t\t\t\t\t\tclientId: \"google-client-id\",\n\t\t\t\t\t\tclientSecret: \"google-client-secret\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t})"
+      ],
+      [
+        "package.json",
+        "{\"name\":\"test-project\",\"version\":\"1.0.0\",\"dependencies\":{\"better-auth\":\"^1.0.0\",\"next\":\"^14.0.0\",\"react\":\"^18.0.0\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > should redact versioned secrets": {
+    "files": [
+      [
+        "auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\texport const auth = betterAuth({\n\t\t\t\tsecrets: [\n\t\t\t\t\t{ version: 1, value: \"old-rotation-secret-123\" },\n\t\t\t\t\t{ version: 2, value: \"new-rotation-secret-456\" },\n\t\t\t\t],\n\t\t\t\temailAndPassword: {\n\t\t\t\t\tenabled: true,\n\t\t\t\t}\n\t\t\t})"
+      ],
+      [
+        "package.json",
+        "{\"name\":\"test-project\",\"version\":\"1.0.0\",\"dependencies\":{\"better-auth\":\"^1.0.0\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > should detect installed frameworks": {
+    "files": [
+      [
+        "node_modules/@sveltejs/kit/package.json",
+        "{\"name\":\"@sveltejs/kit\",\"version\":\"2.0.0\"}"
+      ],
+      [
+        "node_modules/next/package.json",
+        "{\"name\":\"next\",\"version\":\"14.0.0\"}"
+      ],
+      [
+        "node_modules/react/package.json",
+        "{\"name\":\"react\",\"version\":\"18.0.0\"}"
+      ],
+      [
+        "node_modules/svelte/package.json",
+        "{\"name\":\"svelte\",\"version\":\"4.0.0\"}"
+      ],
+      [
+        "package.json",
+        "{\"name\":\"test-project\",\"version\":\"1.0.0\",\"dependencies\":{\"better-auth\":\"^1.0.0\",\"next\":\"^14.0.0\",\"react\":\"^18.0.0\"},\"devDependencies\":{\"@sveltejs/kit\":\"^2.0.0\",\"svelte\":\"^4.0.0\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > should detect database clients": {
+    "files": [
+      [
+        "node_modules/@prisma/client/package.json",
+        "{\"name\":\"@prisma/client\",\"version\":\"5.0.0\"}"
+      ],
+      [
+        "node_modules/better-sqlite3/package.json",
+        "{\"name\":\"better-sqlite3\",\"version\":\"9.0.0\"}"
+      ],
+      [
+        "node_modules/drizzle-orm/package.json",
+        "{\"name\":\"drizzle-orm\",\"version\":\"0.29.0\"}"
+      ],
+      [
+        "node_modules/kysely/package.json",
+        "{\"name\":\"kysely\",\"version\":\"0.26.0\"}"
+      ],
+      [
+        "package.json",
+        "{\"name\":\"test-project\",\"version\":\"1.0.0\",\"dependencies\":{\"better-auth\":\"^1.0.0\",\"@prisma/client\":\"^5.0.0\",\"kysely\":\"^0.26.0\"},\"devDependencies\":{\"drizzle-orm\":\"^0.29.0\",\"better-sqlite3\":\"^9.0.0\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > should support custom config path": {
+    "files": [
+      [
+        "config/auth.config.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\texport const auth = betterAuth({\n\t\t\t\tsecret: \"my-secret\",\n\t\t\t\tappName: \"Custom Config App\",\n\t\t\t\temailAndPassword: {\n\t\t\t\t\tenabled: true,\n\t\t\t\t}\n\t\t\t})"
+      ],
+      [
+        "package.json",
+        "{\"name\":\"test-project\",\"version\":\"1.0.0\",\"dependencies\":{\"better-auth\":\"^1.0.0\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--config",
+          "config/auth.config.ts",
+          "--json"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > should sanitize plugin configurations": {
+    "files": [
+      [
+        "auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\t\t\timport { twoFactor, organization } from \"better-auth/plugins\";\n\n\t\t\texport const auth = betterAuth({\n\t\t\t\tplugins: [\n\t\t\t\t\ttwoFactor({\n\t\t\t\t\t\totpOptions: {\n\t\t\t\t\t\t\tsecret: \"otp-secret-key\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}),\n\t\t\t\t\torganization({\n\t\t\t\t\t\tapiKey: \"org-api-key\",\n\t\t\t\t\t\twebhookSecret: \"webhook-secret\"\n\t\t\t\t\t})\n\t\t\t\t]\n\t\t\t})"
+      ],
+      [
+        "package.json",
+        "{\"name\":\"test-project\",\"version\":\"1.0.0\",\"dependencies\":{\"better-auth\":\"^1.0.0\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > should handle missing package.json gracefully": {
+    "files": [],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > secret key shapes > redacts separator, casing, plural and nested variants in --json output": {
+    "files": [
+      [
+        "auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t\tminPasswordLength: 12,\n\t\t\t\t\t},\n\t\t\t\t\tplugins: [\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\tid: \"custom-provider\",\n\t\t\t\t\t\t\toptions: {\"api_key\":\"fake-snake-api-key\",\"API_KEY\":\"fake-upper-api-key\",\"api-key\":\"fake-kebab-api-key\",\"secret_key\":\"fake-snake-secret-key\",\"private_key\":\"fake-snake-private-key\",\"client_secret\":\"fake-snake-client-secret\",\"authTokens\":\"fake-plural-auth-tokens\",\"encPrivateKeyPass\":\"fake-private-key-passphrase\",\"issuer\":\"https://idp.example.com\",\"tokenUrl\":\"https://idp.example.com/token\",\"apiKeyHeaders\":\"x-api-key\",\"lookupKey\":\"pro_monthly\",\"siteKey\":\"public-captcha-site-key\",\"privateKey\":{\"privateKeyPem\":\"fake-nested-private-key-pem\",\"privateKeyJwk\":{\"d\":\"fake-nested-jwk-d\"}}},\n\t\t\t\t\t\t},\n\t\t\t\t\t],\n\t\t\t\t})"
+      ],
+      [
+        "package.json",
+        "{\"dependencies\":{\"better-auth\":\"^1.0.0\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      },
+      {
+        "argv": [],
+        "withoutClipboard": false
+      }
+    ]
+  },
+  "info command > secret key shapes > redacts separator, casing, plural and nested variants in text output": {
+    "files": [
+      [
+        "auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\t\texport const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t\tminPasswordLength: 12,\n\t\t\t\t\t},\n\t\t\t\t\tplugins: [\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\tid: \"custom-provider\",\n\t\t\t\t\t\t\toptions: {\"api_key\":\"fake-snake-api-key\",\"API_KEY\":\"fake-upper-api-key\",\"api-key\":\"fake-kebab-api-key\",\"secret_key\":\"fake-snake-secret-key\",\"private_key\":\"fake-snake-private-key\",\"client_secret\":\"fake-snake-client-secret\",\"authTokens\":\"fake-plural-auth-tokens\",\"encPrivateKeyPass\":\"fake-private-key-passphrase\",\"issuer\":\"https://idp.example.com\",\"tokenUrl\":\"https://idp.example.com/token\",\"apiKeyHeaders\":\"x-api-key\",\"lookupKey\":\"pro_monthly\",\"siteKey\":\"public-captcha-site-key\",\"privateKey\":{\"privateKeyPem\":\"fake-nested-private-key-pem\",\"privateKeyJwk\":{\"d\":\"fake-nested-jwk-d\"}}},\n\t\t\t\t\t\t},\n\t\t\t\t\t],\n\t\t\t\t})"
+      ],
+      [
+        "package.json",
+        "{\"dependencies\":{\"better-auth\":\"^1.0.0\"}}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json"
+        ],
+        "withoutClipboard": false
+      },
+      {
+        "argv": [],
+        "withoutClipboard": false
+      }
+    ]
+  }
+}

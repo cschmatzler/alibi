@@ -80,6 +80,10 @@ async fn build_cli() -> AuthResult<String> {
         .ok_or_else(|| AuthError::internal("Alibi CLI build produced no executable"))
 }
 
+pub(super) async fn cli_executable() -> AuthResult<&'static str> {
+    CLI.get_or_try_init(build_cli).await.map(String::as_str)
+}
+
 async fn probe() -> AuthResult<Json<Value>> {
     let executable = CLI.get_or_try_init(build_cli).await?;
     let mut samples = Vec::new();

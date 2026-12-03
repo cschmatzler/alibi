@@ -166,6 +166,7 @@ fn mapper_receipt_json(
         .clone();
     native_json(&values)
 }
+pub(crate) mod cli_info_fixture;
 pub(crate) mod cli_secret_fixture;
 pub(crate) mod instrumentation_fixture;
 pub(crate) mod redis_storage_fixture;

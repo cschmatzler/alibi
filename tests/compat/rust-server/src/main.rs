@@ -1387,6 +1387,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(fixtures::schema_validation_fixture::router(config.clone()))
         .merge(fixtures::test_utils_fixture::router(config.clone()))
         .merge(fixtures::cli_secret_fixture::router())
+        .merge(fixtures::cli_info_fixture::router())
         .merge(fixtures::redis_storage_fixture::router())
         .merge(organization_timestamp_fixture::router(
             reset_database.clone(),

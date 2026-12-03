@@ -59,6 +59,7 @@ import {
   cliConfigCheckFixture,
   cliProjectCommandsFixture,
 } from "./fixtures/cli-check-fixture";
+import { cliInfoFixture } from "./fixtures/cli-info-fixture";
 import { cliSecretFixture } from "./fixtures/cli-secret-fixture";
 import { createClientIpFixture } from "./fixtures/client-ip-fixture";
 import { cloudflareProviderFixture } from "./fixtures/cloudflare-provider-fixture";
@@ -3621,6 +3622,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/cli-secret" && request.method === "GET") {
         return cliSecretFixture();
+      }
+      if (url.pathname === "/api/auth/__test/cli-info" && request.method === "GET") {
+        return cliInfoFixture(url.searchParams.get("case"));
       }
       if (url.pathname === "/api/auth/__test/test-utils/cleanup" && request.method === "GET") {
         return testUtilsCleanup();
