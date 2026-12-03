@@ -5,8 +5,8 @@ use super::{
 };
 use crate::helpers::get_cookie;
 use crate::oauth::{
-    OAuthTokenSet, OAuthUserInfo,
-    handlers::OAuthProcessPolicy,
+    OAuthUserInfo,
+    handlers::{OAuthProcessPolicy, parse_token_response},
     state::{OAuthStatePayload, state_cookie_name, state_verification_identifier},
 };
 use alibi_core::utils::{
@@ -298,42 +298,34 @@ impl SsoPlugin {
                 credentials.set_sensitive(true);
                 grant = grant.header(reqwest::header::AUTHORIZATION, credentials);
             }
-            let raw = grant
+            let response = grant
                 .form(&form)
                 .send()
                 .await
-                .map_err(|e| AuthError::internal(e.to_string()))?
-                .error_for_status()
-                .map_err(|e| AuthError::internal(e.to_string()))?
-                .json::<Value>()
-                .await
                 .map_err(|e| AuthError::internal(e.to_string()))?;
-            let verified = if let Some(token) = raw
-                .get("id_token")
-                .and_then(Value::as_str)
-                .filter(|token| !token.is_empty())
-            {
-                let endpoint = config
-                    .get("jwksEndpoint")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| api(400, "jwks_endpoint_not_found"))?;
-                Some(
-                    super::callback_id_token::verify(
-                        token,
-                        endpoint,
-                        client_id,
-                        &provider.issuer,
-                        ctx,
+            let raw = super::oidc_grant::Endpoint::Token
+                .read(response, token_endpoint)
+                .await?;
+            let tokens = parse_token_response(raw, true)?;
+            let verified =
+                if let Some(token) = tokens.id_token.as_deref().filter(|token| !token.is_empty()) {
+                    let endpoint = config
+                        .get("jwksEndpoint")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| api(400, "jwks_endpoint_not_found"))?;
+                    Some(
+                        super::callback_id_token::verify(
+                            token,
+                            endpoint,
+                            client_id,
+                            &provider.issuer,
+                            ctx,
+                        )
+                        .await?,
                     )
-                    .await?,
-                )
-            } else {
-                None
-            };
-            let access = raw
-                .get("access_token")
-                .and_then(Value::as_str)
-                .ok_or_else(|| AuthError::internal("missing_access_token"))?;
+                } else {
+                    None
+                };
             if self.config.resolve_user.is_some() && verified.is_none() {
                 return Err(api(400, "id_token_required_for_user_resolution"));
             }
@@ -343,19 +335,21 @@ impl SsoPlugin {
                 .and_then(Value::as_str)
                 .filter(|endpoint| !endpoint.is_empty())
             {
+                let access = tokens
+                    .access_token
+                    .as_deref()
+                    .ok_or_else(|| AuthError::internal("missing_access_token"))?;
                 let (client, info_url) =
                     super::discovery::outbound_client("userInfoEndpoint", endpoint, ctx).await?;
-                let profile = client
+                let response = client
                     .get(info_url)
                     .bearer_auth(access)
                     .send()
                     .await
-                    .map_err(|error| AuthError::internal(error.to_string()))?
-                    .error_for_status()
-                    .map_err(|error| AuthError::internal(error.to_string()))?
-                    .json::<Value>()
-                    .await
                     .map_err(|error| AuthError::internal(error.to_string()))?;
+                let profile = super::oidc_grant::Endpoint::UserInfo
+                    .read(response, endpoint)
+                    .await?;
                 if verified
                     .as_ref()
                     .is_some_and(|claims| profile.get("sub") != claims.get("sub"))
@@ -426,50 +420,6 @@ impl SsoPlugin {
                         profile.get(field("emailVerified", "email_verified")),
                     ),
                 additional_fields,
-            };
-            let tokens = OAuthTokenSet {
-                id_token: raw
-                    .get("id_token")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                access_token: Some(access.into()),
-                refresh_token: raw
-                    .get("refresh_token")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                token_type: raw
-                    .get("token_type")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                access_token_expires_at: raw.get("expires_in").and_then(Value::as_i64).and_then(
-                    |seconds| {
-                        chrono::Utc::now().checked_add_signed(chrono::Duration::seconds(seconds))
-                    },
-                ),
-                scopes: raw.get("scope").and_then(Value::as_str).map_or_else(
-                    || {
-                        config.get("scopes").and_then(Value::as_array).map_or_else(
-                            || {
-                                vec![
-                                    "openid".into(),
-                                    "email".into(),
-                                    "profile".into(),
-                                    "offline_access".into(),
-                                ]
-                            },
-                            |scopes| {
-                                scopes
-                                    .iter()
-                                    .filter_map(Value::as_str)
-                                    .map(str::to_owned)
-                                    .collect()
-                            },
-                        )
-                    },
-                    |scope| scope.split(' ').map(str::to_owned).collect(),
-                ),
-                raw: Some(raw.clone().into()),
-                ..Default::default()
             };
             Ok((user, tokens, profile, verified_claims))
         }

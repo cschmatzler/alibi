@@ -263,6 +263,51 @@
       "mutations": ["npm:@better-auth/api-key/dist/index.mjs#negate-condition:9144:9161"]
     },
     {
+      "id": "sso-oidc-grant-metadata",
+      "claim": "OIDC account creation stores the scopes granted by the token endpoint and both token expiries. It reads array and whitespace-delimited scopes, preserves fractional expiry, and accepts a verified ID-token-only grant when UserInfo is absent.",
+      "upstream": [
+        { "source": "git:packages/core/src/oauth2/utils.ts", "kind": "export", "name": "parseScopeField" },
+        { "source": "git:packages/core/src/oauth2/utils.ts", "kind": "export", "name": "getOAuth2Tokens" },
+        { "source": "npm:@better-auth/core/dist/oauth2/utils.mjs", "kind": "function", "name": "getOAuth2Tokens" }
+      ],
+      "scenarios": [
+        "SSO default stores granted scopes and both token expiries",
+        "SSO user-resolution stores granted scopes and both token expiries"
+      ],
+      "mutations": [
+        "npm:@better-auth/core/dist/oauth2/utils.mjs#negate-condition:445:465",
+        "npm:@better-auth/core/dist/oauth2/utils.mjs#negate-condition:552:577",
+        "npm:@better-auth/core/dist/oauth2/utils.mjs#negate-condition:921:936",
+        "npm:@better-auth/core/dist/oauth2/utils.mjs#negate-condition:999:1028"
+      ]
+    },
+    {
+      "id": "sso-oidc-grant-redirects",
+      "claim": "Token, UserInfo, and JWKS redirects stop OIDC callback processing and return an endpoint-specific error. The callback leaves the account and session unissued.",
+      "upstream": [
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "fetchOIDCEndpoint" },
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "fetchOIDCEndpointResponse" }
+      ],
+      "scenarios": ["SSO refuses redirects from server-side OIDC endpoints"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:21539:21600",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:22052:22089"
+      ]
+    },
+    {
+      "id": "sso-oidc-grant-errors",
+      "claim": "OIDC callback errors preserve the token endpoint's nested and outer error descriptions and messages in order. UserInfo uses its top-level message, then the HTTP status text. Empty responses have endpoint-specific diagnostics.",
+      "upstream": [
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "function", "name": "getOIDCErrorDescription" }
+      ],
+      "scenarios": ["SSO preserves token and UserInfo endpoint failure details"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:162991:163002",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:168109:168114",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:170310:170332"
+      ]
+    },
+    {
       "id": "sso-saml-error-query-replacement",
       "claim": "SAML ACS signature errors replace duplicate error parameters and reserialize retained parameters. Relative destinations used by request correlation errors preserve query text and append a URI-component-encoded error. Success returns the configured destination directly.",
       "upstream": [

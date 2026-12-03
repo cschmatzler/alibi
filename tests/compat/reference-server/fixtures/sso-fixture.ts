@@ -1181,7 +1181,8 @@ export async function ssoFixture(base: BetterAuthOptions) {
     if (
       input.action === "account-row" ||
       input.action === "saml-account-row" ||
-      input.action === "id-token-account-row"
+      input.action === "id-token-account-row" ||
+      input.action === "oidc-grant-account-row"
     ) {
       const context = await auth.$context;
       const row = await context.adapter.findOne({
@@ -1200,6 +1201,14 @@ export async function ssoFixture(base: BetterAuthOptions) {
                 providerId: row.providerId,
                 accountId: row.accountId,
                 ...(input.action === "id-token-account-row" ? { idToken: row.idToken } : {}),
+                ...(input.action === "oidc-grant-account-row"
+                  ? {
+                      scope: row.scope ?? null,
+                      hasAccessToken: typeof row.accessToken === "string",
+                      accessTokenExpiresAt: row.accessTokenExpiresAt ?? null,
+                      refreshTokenExpiresAt: row.refreshTokenExpiresAt ?? null,
+                    }
+                  : {}),
                 ...(input.action === "saml-account-row"
                   ? { accessToken: row.accessToken, refreshToken: row.refreshToken }
                   : {}),

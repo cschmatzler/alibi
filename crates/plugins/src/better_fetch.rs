@@ -33,3 +33,14 @@ pub(crate) fn parse_body(body: &[u8], textual: bool) -> JsValue {
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     parse_value(text).unwrap_or_else(|_| JsValue::String(text.into()))
 }
+
+pub(crate) async fn read_body(response: reqwest::Response) -> Result<JsValue, reqwest::Error> {
+    let textual = is_text_response(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default(),
+    );
+    Ok(parse_body(&response.bytes().await?, textual))
+}

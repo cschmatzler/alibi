@@ -117,6 +117,32 @@ pub(super) async fn start() -> Peer {
                     output["id_token"] =
                         serde_json::json!(signed_id_token(&issuer, &email, &case, &profile));
                 }
+                match case.as_str() {
+                    "grant-array" => {
+                        output["scope"] =
+                            serde_json::json!([" profile ", "", 2, "email", "\tcalendar\n"]);
+                        output["expires_in"] = serde_json::json!(90.125);
+                        output["refresh_token_expires_in"] = serde_json::json!("360.25");
+                    }
+                    "grant-spaces" => {
+                        output["scope"] =
+                            serde_json::json!("\u{00a0}openid\t email\r\nprofile\u{feff}");
+                        output["expires_in"] = serde_json::json!(-2.25);
+                        output["refresh_token_expires_in"] = serde_json::json!(0);
+                    }
+                    "grant-id-only" => {
+                        let fields = output.as_object_mut().unwrap();
+                        let _ = fields.remove("access_token");
+                        let _ = fields.remove("expires_in");
+                        let _ = fields.remove("scope");
+                    }
+                    "grant-no-scope" => {
+                        let fields = output.as_object_mut().unwrap();
+                        let _ = fields.remove("scope");
+                        let _ = fields.remove("expires_in");
+                    }
+                    _ => {}
+                }
                 Json(output).into_response()
             }
         },
@@ -178,6 +204,20 @@ pub(super) async fn start() -> Peer {
         .route("/oauth/token", token_handler.clone())
         .route("/token-jwt", token_handler.clone())
         .route("/token-basic", token_handler)
+        .route(
+            "/redirect/{status}",
+            axum::routing::any(
+                |axum::extract::Path(status): axum::extract::Path<u16>| async move {
+                    match StatusCode::from_u16(status) {
+                        Ok(status) if status.is_redirection() => {
+                            (status, [("location", "/userinfo")]).into_response()
+                        }
+                        _ => StatusCode::BAD_REQUEST.into_response(),
+                    }
+                },
+            ),
+        )
+        .route("/failure/{kind}", axum::routing::any(oidc_failure))
         .route("/userinfo", userinfo_handler.clone())
         .route("/api/v4/user", userinfo_handler)
         .route(
@@ -249,6 +289,48 @@ pub(super) async fn start() -> Peer {
         token_pause,
     }
 }
+async fn oidc_failure(axum::extract::Path(kind): axum::extract::Path<String>) -> Response {
+    use serde_json::json;
+    let (status, data) = match kind.as_str() {
+        "nested-description" => (
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({
+                "error": { "error_description": "Nested description", "message": "Nested message" },
+                "error_description": "Outer description",
+                "message": "Outer message",
+                "statusText": "Provided status",
+            }),
+        ),
+        "outer-description" => (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": { "message": "Nested message" }, "error_description": "Outer description",
+            }),
+        ),
+        "nested-message" => (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": { "message": "Nested message" }, "message": "Outer message",
+            }),
+        ),
+        "status" => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "Provider error", "statusText": "Provided status",
+            }),
+        ),
+        "userinfo-message" => (
+            StatusCode::UNAUTHORIZED,
+            json!({
+                "message": "Profile access refused", "error_description": "OAuth description",
+            }),
+        ),
+        "empty" => (StatusCode::OK, serde_json::Value::Null),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (status, Json(data)).into_response()
+}
+
 fn failure() -> Response {
     (
         StatusCode::BAD_REQUEST,

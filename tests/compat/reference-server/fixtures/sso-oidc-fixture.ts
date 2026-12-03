@@ -20,6 +20,53 @@ export async function ssoOidcFixture() {
     hostname: "127.0.0.1",
     async fetch(request) {
       const url = new URL(request.url);
+      const redirectStatus = /^\/redirect\/(3[0-9]{2})$/.exec(url.pathname);
+      if (redirectStatus) {
+        return new Response(null, {
+          status: Number(redirectStatus[1]),
+          headers: { location: "/userinfo" },
+        });
+      }
+      if (url.pathname.startsWith("/failure/")) {
+        const cases: Record<string, [number, unknown]> = {
+          "nested-description": [
+            429,
+            {
+              error: { error_description: "Nested description", message: "Nested message" },
+              error_description: "Outer description",
+              message: "Outer message",
+              statusText: "Provided status",
+            },
+          ],
+          "outer-description": [
+            400,
+            {
+              error: { message: "Nested message" },
+              error_description: "Outer description",
+            },
+          ],
+          "nested-message": [
+            400,
+            {
+              error: { message: "Nested message" },
+              message: "Outer message",
+            },
+          ],
+          status: [503, { error: "Provider error", statusText: "Provided status" }],
+          "userinfo-message": [
+            401,
+            {
+              message: "Profile access refused",
+              error_description: "OAuth description",
+            },
+          ],
+          empty: [200, null],
+        };
+        const selected = cases[url.pathname.slice("/failure/".length)];
+        return selected
+          ? Response.json(selected[1], { status: selected[0] })
+          : new Response(null, { status: 404 });
+      }
       if (url.pathname === "/.well-known/openid-configuration") {
         switch (discoveryCase) {
           case "timeout":
@@ -169,6 +216,21 @@ export async function ssoOidcFixture() {
             stored.tokenCase,
             grantedProfile,
           );
+        }
+        if (stored.tokenCase === "grant-array") {
+          output.scope = [" profile ", "", 2, "email", "\tcalendar\n"];
+          output.expires_in = 90.125;
+          output.refresh_token_expires_in = "360.25";
+        }
+        if (stored.tokenCase === "grant-spaces") {
+          output.scope = "\u00a0openid\t email\r\nprofile\uFEFF";
+          output.expires_in = -2.25;
+          output.refresh_token_expires_in = 0;
+        }
+        if (stored.tokenCase === "grant-id-only") delete output.access_token;
+        if (stored.tokenCase === "grant-no-scope" || stored.tokenCase === "grant-id-only") {
+          delete output.scope;
+          delete output.expires_in;
         }
         return Response.json(output);
       }

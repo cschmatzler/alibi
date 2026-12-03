@@ -310,7 +310,7 @@ pub(in crate::oauth::handlers) fn with_default_access_expiry(
     Ok(tokens)
 }
 
-pub(in crate::oauth::handlers) fn parse_token_response(
+pub(crate) fn parse_token_response(
     token_data: serde_json::Value,
     allow_missing_access_token: bool,
 ) -> AuthResult<OAuthTokenSet> {

@@ -2,14 +2,14 @@
 use super::identity::{
     identity_source, provider_candidate, provider_fields, validate_provider_identity,
 };
-use super::{OAuthProcessPolicy, OAuthSignInError, ProcessOAuthUserResult};
+use super::{OAuthProcessPolicy, OAuthSignInError, ProcessOAuthUserResult, provider_account};
 use crate::oauth::providers::{OAuthTokenSet, OAuthUserInfo};
 use crate::sso::{SsoResolvedProfile, SsoUserResolution};
 use alibi_core::user_validation::UserValidationAction;
 use alibi_core::utils::json::JsValue as Value;
 use alibi_core::{
     AdapterRecord, AuthAccount, AuthContext, AuthError, AuthResult, AuthSchema, AuthTransaction,
-    AuthUser, CreateAccount, RequestMeta, UpdateAccount, UpdateUser,
+    AuthUser, RequestMeta, UpdateAccount, UpdateUser,
 };
 pub(crate) struct Identity<'a, S: AuthSchema> {
     pub provider: &'a str,
@@ -144,20 +144,13 @@ pub(crate) async fn authenticate<S: AuthSchema>(
             }
         } else {
             database
-                .create_account_record(CreateAccount {
-                    additional_fields: alibi_core::field_policy::FieldValues::default(),
-                    user_id: existing_user.id().to_string(),
-                    account_id: user.id.clone(),
-                    provider_id: (*provider).into(),
-                    access_token: token_bundle.access_token,
-                    refresh_token: token_bundle.refresh_token,
-                    id_token: token_bundle.id_token,
-                    access_token_expires_at: tokens.access_token_expires_at,
-                    refresh_token_expires_at: tokens.refresh_token_expires_at,
-                    scope: (tokens.raw.is_some() || !tokens.scopes.is_empty())
-                        .then(|| tokens.scopes.join(" ")),
-                    password: None,
-                })
+                .create_account_record(provider_account(
+                    existing_user.id().to_string(),
+                    user.id.clone(),
+                    (*provider).into(),
+                    token_bundle,
+                    tokens,
+                ))
                 .await?
         }
     } else {
@@ -180,20 +173,13 @@ pub(crate) async fn authenticate<S: AuthSchema>(
             )
             .await?;
         let account = database
-            .create_account_record(CreateAccount {
-                additional_fields: alibi_core::field_policy::FieldValues::default(),
-                user_id: created.id().to_string(),
-                account_id: user.id.clone(),
-                provider_id: (*provider).into(),
-                access_token: token_bundle.access_token,
-                refresh_token: token_bundle.refresh_token,
-                id_token: token_bundle.id_token,
-                access_token_expires_at: tokens.access_token_expires_at,
-                refresh_token_expires_at: tokens.refresh_token_expires_at,
-                scope: (tokens.raw.is_some() || !tokens.scopes.is_empty())
-                    .then(|| tokens.scopes.join(" ")),
-                password: None,
-            })
+            .create_account_record(provider_account(
+                created.id().to_string(),
+                user.id.clone(),
+                (*provider).into(),
+                token_bundle,
+                tokens,
+            ))
             .await?;
         existing = Some(created);
         account

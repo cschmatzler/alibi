@@ -44,14 +44,11 @@ pub(super) async fn verify<S: AuthSchema>(
     {
         return Err(invalid());
     }
-    let (client, endpoint) = super::discovery::outbound_client("jwksEndpoint", endpoint, ctx)
+    let (client, url) = super::discovery::outbound_client("jwksEndpoint", endpoint, ctx)
         .await
         .map_err(|_| invalid())?;
-    let jwks = client
-        .get(endpoint)
-        .send()
-        .await
-        .map_err(|_| invalid())?
+    let response = client.get(url).send().await.map_err(|_| invalid())?;
+    let jwks = super::discovery::reject_endpoint_redirect(response, "jwksEndpoint", endpoint)?
         .error_for_status()
         .map_err(|_| invalid())?
         .json::<Value>()

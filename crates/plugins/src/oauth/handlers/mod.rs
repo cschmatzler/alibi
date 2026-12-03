@@ -36,6 +36,7 @@ pub(super) use linking::{link_with_id_token_core, sign_in_with_id_token_core};
 pub(crate) use redirects::ambiguous_account_sign_in_response;
 pub(super) use redirects::callback_failure_redirect;
 pub(crate) use token_exchange::fetch_user_info_from_provider;
+pub(crate) use token_exchange::parse_token_response;
 pub(super) use token_exchange::refresh_tokens_via_provider;
 pub(crate) use token_exchange::validate_authorization_code_via_provider;
 

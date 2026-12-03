@@ -133,27 +133,21 @@ pub(super) async fn resolve<S: AuthSchema>(
     let url = absolute("discoveryEndpoint", &endpoint)?;
     trusted(&url, "main discovery endpoint", ctx)?;
     let (client, url) = outbound_client("discoveryEndpoint", url.as_str(), ctx).await?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(discovery_fetch_error)?;
+    let response = reject_endpoint_redirect(
+        client
+            .get(url)
+            .send()
+            .await
+            .map_err(discovery_fetch_error)?,
+        "discoveryEndpoint",
+        &endpoint,
+    )?;
     let status = response.status();
     if status == StatusCode::NOT_FOUND {
         return Err(failure(400,"discovery_not_found","OIDC discovery endpoint not found. The issuer may not support OIDC discovery, or the URL is incorrect. Discovery endpoint not found".into()));
     }
     if status == StatusCode::REQUEST_TIMEOUT {
         return Err(discovery_timeout());
-    }
-    if status.is_redirection() {
-        return Err(failure(
-            400,
-            "oidc_endpoint_redirect",
-            format!(
-                "The discoveryEndpoint ({endpoint}) returned an HTTP {} redirect. Configure the final OIDC endpoint URL instead of a redirecting URL.",
-                status.as_u16()
-            ),
-        ));
     }
     if !status.is_success() {
         return Err(failure(
@@ -165,15 +159,9 @@ pub(super) async fn resolve<S: AuthSchema>(
             ),
         ));
     }
-    let textual = crate::better_fetch::is_text_response(
-        response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default(),
-    );
-    let body = response.bytes().await.map_err(discovery_fetch_error)?;
-    let document = crate::better_fetch::parse_body(&body, textual);
+    let document = crate::better_fetch::read_body(response)
+        .await
+        .map_err(discovery_fetch_error)?;
     if !document.is_truthy() || document.is_string() {
         let reason = if document.is_truthy() {
             "invalid JSON"
@@ -287,6 +275,25 @@ fn discovery_timeout() -> AuthError {
         "discovery_timeout",
         "OIDC discovery timed out: Discovery request timed out".into(),
     )
+}
+
+pub(super) fn reject_endpoint_redirect(
+    response: reqwest::Response,
+    field: &str,
+    endpoint: &str,
+) -> AuthResult<reqwest::Response> {
+    let status = response.status();
+    if status.is_redirection() {
+        return Err(failure(
+            400,
+            "oidc_endpoint_redirect",
+            format!(
+                "The {field} ({endpoint}) returned an HTTP {} redirect. Configure the final OIDC endpoint URL instead of a redirecting URL.",
+                status.as_u16()
+            ),
+        ));
+    }
+    Ok(response)
 }
 
 fn discovery_fetch_error(error: reqwest::Error) -> AuthError {

@@ -16,6 +16,7 @@ mod idp_metadata_xml;
 mod idp_services;
 mod mapping_schema;
 mod mutation_guard;
+mod oidc_grant;
 mod oidc_scopes;
 mod user_resolution;
 pub use mutation_guard::{
