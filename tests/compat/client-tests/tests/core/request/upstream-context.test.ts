@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { BetterAuthOptions } from "better-auth";
 import { expect, vi } from "vitest";
 
+import { publishedBaseUrlUtilities } from "../../../../reference-server/fixtures/base-url-utilities";
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 
@@ -174,16 +175,22 @@ compatScenario(
     expect(observations).toMatchObject([
       {
         baseURL: "",
+        cookieSecure: true,
+        cookieName: "__Secure-better-auth.session_token",
         resolvedRequest: {
           baseURL: "http://transport.example.test/api/auth",
+          cookieName: "__Secure-better-auth.session_token",
           transportTrusted: true,
           configuredTrusted: true,
         },
       },
       {
         baseURL: "",
+        cookieSecure: true,
+        cookieName: "__Secure-better-auth.session_token",
         resolvedRequest: {
           baseURL: "https://service.example.test/api/auth",
+          cookieName: "__Secure-better-auth.session_token",
           transportTrusted: false,
           configuredTrusted: true,
         },
@@ -211,6 +218,84 @@ compatScenario(
     expect(
       results.map((result) => (result as { trustedProviders: string[] }).trustedProviders),
     ).toEqual(expected);
+  },
+  [],
+  60_000,
+);
+
+compatScenario(
+  "cross-subdomain cookies require a domain when the static base URL is blank",
+  async (ctx) => {
+    const results = await initialize(ctx, [
+      {
+        baseURL: "",
+        reportBaseUrlError: true,
+        advanced: { crossSubDomainCookies: { enabled: true } },
+      },
+      {
+        baseURL: "",
+        reportBaseUrlError: true,
+        advanced: { crossSubDomainCookies: { enabled: true, domain: "example.test" } },
+      },
+    ]);
+    expect(results).toEqual([
+      { error: "baseURL is required when crossSubdomainCookies are enabled." },
+      { error: null, baseOrigin: "", cookieSecure: true },
+    ]);
+  },
+);
+
+compatScenario(
+  "static base URL initialization validates schemes and exposes the canonical origin",
+  async (ctx) => {
+    const oracle = await publishedBaseUrlUtilities();
+    const inputs = ["http", "https", "HTTP", "HTTPS", "ftp", "file", "myapp", "ws"].flatMap(
+      (scheme) =>
+        [
+          "localhost",
+          "localhost:80",
+          "localhost:443",
+          "localhost:99999",
+          "example.test",
+          "Éxample.test",
+          "127.1",
+          "127.0.0.1",
+          "[::1]",
+          "[2001:DB8::1]:80",
+          "[bad]",
+          "invalid host",
+          "example.test:0",
+          "",
+          "sub.example.test.",
+          "localhost:",
+        ].flatMap((authority) =>
+          [
+            "",
+            "/",
+            "/api/auth",
+            "/something/../auth",
+            "?query=x",
+            "/path?query=x",
+            "/%2E",
+            "/callback#hash",
+          ].map((path) => `${scheme}://${authority}${path}`),
+        ),
+    );
+
+    const expected = inputs.map((config) => {
+      const value = oracle({ operation: "static", config, trustProxy: false, loadEnv: false });
+      if (typeof value === "string") {
+        const url = new URL(value);
+        return { error: null, baseOrigin: url.origin, cookieSecure: url.protocol === "https:" };
+      }
+      expect(value).toEqual({ error: expect.any(String) });
+      return value;
+    });
+    const results = await initialize(
+      ctx,
+      inputs.map((baseURL) => ({ baseURL, reportBaseUrlError: true })),
+    );
+    expect(results).toEqual(expected);
   },
   [],
   60_000,

@@ -297,8 +297,20 @@ export async function apiKeyStorageFixture(
           };
         })
         .sort((a, b) => {
-          const order = (entry: any) =>
-            `${entry.namespace}:${entry.value.name ?? database.prepare<[string], { email: string }>("SELECT email FROM user WHERE id=?").get(entry.lookup.referenceId)?.email ?? database.prepare<[string], { slug: string }>("SELECT slug FROM organization WHERE id=?").get(entry.lookup.referenceId)?.slug ?? entry.lookup.referenceId}`;
+          const order = (entry: any) => {
+            if (entry.namespace !== "reference")
+              return `${entry.namespace}:${entry.value.name ?? ""}`;
+            const reference = entry.lookup.referenceId;
+            const label =
+              database
+                .prepare<[string], { email: string }>("SELECT email FROM user WHERE id=?")
+                .get(reference)?.email ??
+              database
+                .prepare<[string], { slug: string }>("SELECT slug FROM organization WHERE id=?")
+                .get(reference)?.slug ??
+              reference;
+            return `${entry.namespace}:${label}`;
+          };
           return order(a).localeCompare(order(b));
         }),
     }));

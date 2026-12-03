@@ -17,6 +17,7 @@ type Probe = Options & {
   secretSetup?: SecretSetup;
   resolvedTrustedProviders?: string[];
   apiKeyConfigurationIds?: (string | null)[];
+  reportBaseUrlError?: boolean;
   request?: { url: string; headers?: Record<string, string> };
 };
 
@@ -91,6 +92,7 @@ async function observe(
                   const transportOrigin = new URL(request.url).origin;
                   return ctx.json({
                     baseURL: ctx.context.baseURL,
+                    cookieName: ctx.context.authCookies.sessionToken.name,
                     transportTrusted: ctx.context.isTrustedOrigin(transportOrigin),
                     configuredTrusted: ctx.context.isTrustedOrigin("https://app.example.test"),
                   });
@@ -122,6 +124,8 @@ async function observe(
       baseURL: context.baseURL,
       trustedOrigins: context.trustedOrigins,
       trustedProviders: context.trustedProviders,
+      cookieSecure: context.authCookies.sessionToken.attributes.secure ?? false,
+      cookieName: context.authCookies.sessionToken.name,
       sessionConfig: context.sessionConfig,
       skipOriginCheck: context.skipOriginCheck,
       skipCSRFCheck: context.skipCSRFCheck,
@@ -130,6 +134,7 @@ async function observe(
         skipStateCookieCheck: Boolean(context.oauthConfig.skipStateCookieCheck),
       },
       options: {
+        baseURL: context.options.baseURL,
         account: { storeAccountCookie: context.options.account?.storeAccountCookie === true },
       },
     };
@@ -141,7 +146,7 @@ async function observe(
 export async function contextDefaultsFixture(request: Request, secret: string) {
   const probes = (await request.json()) as Probe[];
   const results = [];
-  for (const { apiKeyConfigurationIds, ...probe } of probes) {
+  for (const { apiKeyConfigurationIds, reportBaseUrlError, ...probe } of probes) {
     if (apiKeyConfigurationIds) {
       try {
         const plugin = apiKey(
@@ -156,6 +161,18 @@ export async function contextDefaultsFixture(request: Request, secret: string) {
         });
         await auth.$context;
         results.push({ error: null });
+      } catch (error) {
+        if (!(error instanceof Error) || error.name !== "BetterAuthError") throw error;
+        results.push({ error: error.message });
+      }
+    } else if (reportBaseUrlError) {
+      try {
+        const observation = await observe(probe, secret);
+        results.push({
+          error: null,
+          baseOrigin: observation.options.baseURL,
+          cookieSecure: observation.cookieSecure,
+        });
       } catch (error) {
         if (!(error instanceof Error) || error.name !== "BetterAuthError") throw error;
         results.push({ error: error.message });

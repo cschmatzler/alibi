@@ -264,7 +264,8 @@ impl AuthConfig {
     #[must_use]
     pub fn base_url(mut self, url: impl Into<String>) -> Self {
         self.base_url = url.into();
-        self.session.cookie_secure = self.base_url.starts_with("https://");
+        self.session.cookie_secure =
+            url::Url::parse(&self.base_url).is_ok_and(|parsed| parsed.scheme() == "https");
         self
     }
 

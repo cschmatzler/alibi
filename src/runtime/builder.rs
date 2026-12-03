@@ -390,22 +390,35 @@ fn resolve_static_mount(config: &mut AuthConfig) -> AuthResult<()> {
     if config.dynamic_base_url.is_some() {
         return Ok(());
     }
-    let infer = config.base_url.is_empty();
-    if infer {
-        config.base_url = alibi_core::config::resolve_static_base_url(None, "", None, true, false)?
-            .unwrap_or_default();
-    }
-    let Ok(url) = url::Url::parse(&config.base_url) else {
+    let configured = (!config.base_url.is_empty()).then_some(config.base_url.as_str());
+    let Some(base) =
+        alibi_core::config::resolve_static_base_url(configured, "", None, true, false)?
+    else {
+        if config
+            .advanced
+            .cross_sub_domain_cookies
+            .as_ref()
+            .is_some_and(|settings| settings.domain.is_empty())
+        {
+            return Err(AuthError::config(
+                "baseURL is required when crossSubdomainCookies are enabled.",
+            ));
+        }
+        let secure = std::env::var("NODE_ENV").is_ok_and(|value| value == "production");
+        config.session.cookie_secure = secure;
+        // Request-based URL resolution retains the cookies created at startup.
+        config.advanced.use_secure_cookies.get_or_insert(secure);
         return Ok(());
     };
-    if infer {
+    let url = url::Url::parse(&base).map_err(|error| AuthError::config(error.to_string()))?;
+    if configured.is_none() {
         config.session.cookie_secure = url.scheme() == "https";
     }
     let mount = url.path().trim_end_matches('/');
-    if matches!(url.scheme(), "http" | "https") && !mount.is_empty() {
+    if !mount.is_empty() {
         mount.clone_into(&mut config.base_path);
-        config.base_url = url.origin().ascii_serialization();
     }
+    config.base_url = url.origin().ascii_serialization();
     Ok(())
 }
 

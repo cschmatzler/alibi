@@ -1,4 +1,5 @@
 //! Observe the initialized auth options through the ordinary builder.
+use alibi::utils::cookie_utils::{related_cookie_name, session_token_cookie_attributes};
 use alibi::{
     AuthBuilder, AuthConfig, AuthContext, AuthPlugin, AuthRequest, AuthResponse, AuthResult,
     AuthRoute, CookieCacheConfig, CookieCacheStrategy, CookieRefreshCache, HttpMethod,
@@ -20,6 +21,7 @@ struct Options {
     resolved_trusted_providers: Option<Vec<String>>,
     request: Option<Request>,
     api_key_configuration_ids: Option<Vec<Option<String>>>,
+    report_base_url_error: bool,
     trusted_origins: Vec<String>,
     database: bool,
     secondary_storage: bool,
@@ -63,6 +65,7 @@ impl AuthPlugin<alibi::store::StatelessSchema> for ContextOrigin {
             200,
             &json!({
                 "baseURL": format!("{}{}", config.base_url, config.base_path),
+                "cookieName": related_cookie_name(config, "session_token"),
                 "transportTrusted": config.is_origin_trusted(&transport.origin().ascii_serialization()),
                 "configuredTrusted": config.is_origin_trusted("https://app.example.test"),
             }),
@@ -140,10 +143,17 @@ enum Strategy {
 #[serde(default, rename_all = "camelCase")]
 struct Advanced {
     disable_origin_check: Option<bool>,
+    cross_sub_domain_cookies: Option<CrossSubDomainCookies>,
     #[serde(rename = "trustedProxyHeaders")]
     trusted_proxy_headers: bool,
     #[serde(rename = "disableCSRFCheck")]
     disable_csrf_check: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct CrossSubDomainCookies {
+    enabled: bool,
+    domain: Option<String>,
 }
 
 async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
@@ -182,6 +192,13 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     config.advanced.trust_forwarded_host = options.advanced.trusted_proxy_headers;
     if let Some(disabled) = options.advanced.disable_origin_check {
         config = config.disable_origin_check(disabled);
+    }
+    if let Some(cross) = options
+        .advanced
+        .cross_sub_domain_cookies
+        .filter(|cross| cross.enabled)
+    {
+        config = config.cross_sub_domain_cookies(cross.domain.unwrap_or_default());
     }
     if let Some(disabled) = options.advanced.disable_csrf_check {
         config = config.disable_csrf_check(disabled);
@@ -272,6 +289,8 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
         },
         "trustedOrigins": trusted_origins,
         "trustedProviders": config.account.account_linking.trusted_providers,
+        "cookieSecure": session_token_cookie_attributes(config).secure.unwrap_or(false),
+        "cookieName": related_cookie_name(config, "session_token"),
         "sessionConfig": {
             "expiresIn": session.expires_in.num_seconds(),
             "updateAge": session.update_age.map_or(0, |age| age.num_seconds()),
@@ -288,7 +307,10 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
             },
             "skipStateCookieCheck": config.account.skip_state_cookie_check,
         },
-        "options": { "account": { "storeAccountCookie": config.account.store_account_cookie } },
+        "options": {
+            "baseURL": config.base_url,
+            "account": { "storeAccountCookie": config.account.store_account_cookie },
+        },
     });
     if let Some(keys) = &fixture_keys {
         let name = |secret: &str| {
@@ -353,7 +375,21 @@ pub(crate) fn router(secret: &'static str) -> Router {
         post(move |Json(probes): Json<Vec<Options>>| async move {
             let mut results = Vec::with_capacity(probes.len());
             for probe in probes {
-                results.push(observe(secret, probe).await?);
+                let report_error = probe.report_base_url_error;
+                let observation = observe(secret, probe).await;
+                results.push(if report_error {
+                    match observation {
+                        Ok(observation) => json!({
+                            "error": null,
+                            "baseOrigin": observation["options"]["baseURL"],
+                            "cookieSecure": observation["cookieSecure"],
+                        }),
+                        Err(alibi::AuthError::Config(message)) => json!({ "error": message }),
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    observation?
+                });
             }
             Ok::<_, alibi::AuthError>(Json(results))
         }),
