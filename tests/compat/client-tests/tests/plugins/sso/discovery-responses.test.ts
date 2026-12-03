@@ -126,6 +126,14 @@ compatScenario(
         "client_secret_basic",
       ],
       ["unknown-auth", {}, "client_secret_basic"],
+      ["string-post-auth", {}, "client_secret_post"],
+      ["string-basic-auth", {}, "client_secret_basic"],
+      ["empty-auth-methods", {}, "client_secret_basic"],
+      [
+        "malformed-auth-methods",
+        { tokenEndpointAuthentication: "client_secret_post" },
+        "client_secret_post",
+      ],
     ] as const) {
       await peer(mode);
       const id = `discovery-${mode}-${Object.keys(options).length}`;
@@ -150,5 +158,20 @@ compatScenario(
       expect(stored.id, mode).toBe(created.id);
       expect(JSON.parse(stored.oidcConfig), mode).toEqual(config);
     }
+
+    await peer("malformed-auth-methods");
+    const invalidMethods = "discovery-malformed-auth-methods";
+    const rejected = await register(invalidMethods, base);
+    expect(rejected.status).toBe(500);
+    expect(await rejected.text()).toBe("");
+    expect(await row(invalidMethods)).toBeNull();
+  },
+  [],
+  undefined,
+  {
+    oracle: {
+      collapsedFixtureErrors:
+        "The direct registration fixture returns an empty 500 for an escaped exception from malformed discovery metadata.",
+    },
   },
 );

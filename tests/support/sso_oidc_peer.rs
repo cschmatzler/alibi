@@ -221,6 +221,10 @@ pub(super) async fn start() -> Peer {
                     document["jwks_uri"] = serde_json::json!(0);
                 }
                 "post-auth" => document["token_endpoint_auth_methods_supported"] = serde_json::json!(["client_secret_post"]),
+                "string-post-auth" => document["token_endpoint_auth_methods_supported"] = serde_json::json!("private_key_jwt client_secret_post"),
+                "string-basic-auth" => document["token_endpoint_auth_methods_supported"] = serde_json::json!("client_secret_post client_secret_basic"),
+                "empty-auth-methods" => document["token_endpoint_auth_methods_supported"] = serde_json::json!({"length": 0}),
+                "malformed-auth-methods" => document["token_endpoint_auth_methods_supported"] = serde_json::json!({"length": "0"}),
                 "unknown-auth" => {
                     document["token_endpoint_auth_methods_supported"] = serde_json::json!(["unspecified"]);
                     let _ = document.as_object_mut().unwrap().remove("userinfo_endpoint");

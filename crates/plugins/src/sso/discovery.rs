@@ -1,6 +1,6 @@
 //! OIDC discovery hydration for registered enterprise providers.
 use super::{AuthContext, AuthError, AuthResult, AuthSchema, Value, json};
-use alibi_core::utils::json::JsValue;
+use alibi_core::utils::json::{JsString, JsValue};
 use reqwest::StatusCode;
 pub(super) const ENDPOINT_FIELDS: &[&str] = &[
     "authorizationEndpoint",
@@ -177,26 +177,33 @@ pub(super) async fn resolve<S: AuthSchema>(
         .get("tokenEndpointAuthentication")
         .is_none_or(Value::is_null)
     {
-        let methods = document
-            .get("token_endpoint_auth_methods_supported")
-            .and_then(JsValue::as_array);
-        let method = [
-            "client_secret_basic",
-            "client_secret_post",
-            "private_key_jwt",
-        ]
-        .into_iter()
-        .find(|method| {
-            methods.is_some_and(|methods| {
-                methods
-                    .iter()
-                    .any(|supported| supported.as_str() == Some(method))
-            })
-        })
-        .unwrap_or("client_secret_basic");
+        let method = token_authentication(document.get("token_endpoint_auth_methods_supported"))?;
         _ = output.insert("tokenEndpointAuthentication".into(), json!(method));
     }
     Ok(Value::Object(output))
+}
+
+fn token_authentication(supported: Option<&JsValue>) -> AuthResult<&'static str> {
+    let order = [
+        "client_secret_basic",
+        "client_secret_post",
+        "private_key_jwt",
+    ];
+    let selected = match supported {
+        Some(JsValue::Array(entries)) => order
+            .into_iter()
+            .find(|method| entries.iter().any(|entry| entry.as_str() == Some(*method))),
+        Some(JsValue::String(value)) => order
+            .into_iter()
+            .find(|method| value.contains(&JsString::from(*method))),
+        Some(value)
+            if value.is_truthy() && value.get("length").and_then(JsValue::as_f64) != Some(0.0) =>
+        {
+            return Err(AuthError::internal("supported.includes is not a function"));
+        }
+        _ => None,
+    };
+    Ok(selected.unwrap_or("client_secret_basic"))
 }
 
 fn discovery_timeout() -> AuthError {

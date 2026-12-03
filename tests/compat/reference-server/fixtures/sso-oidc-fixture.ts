@@ -72,6 +72,18 @@ export async function ssoOidcFixture() {
         if (discoveryCase === "post-auth") {
           document.token_endpoint_auth_methods_supported = ["client_secret_post"];
         }
+        if (discoveryCase === "string-post-auth") {
+          document.token_endpoint_auth_methods_supported = "private_key_jwt client_secret_post";
+        }
+        if (discoveryCase === "string-basic-auth") {
+          document.token_endpoint_auth_methods_supported = "client_secret_post client_secret_basic";
+        }
+        if (discoveryCase === "empty-auth-methods") {
+          document.token_endpoint_auth_methods_supported = { length: 0 };
+        }
+        if (discoveryCase === "malformed-auth-methods") {
+          document.token_endpoint_auth_methods_supported = { length: "0" };
+        }
         if (discoveryCase === "unknown-auth") {
           document.token_endpoint_auth_methods_supported = ["unspecified"];
           delete document.userinfo_endpoint;
