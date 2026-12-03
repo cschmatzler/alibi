@@ -139,6 +139,48 @@ const deletionAndPermissions = await selectedPinnedTests(path, digest, "api-key"
   "should fail to verify when required permissions are specified but API key has no permissions",
   "should update an API key with permissions",
 ]);
+const lifecycleBoundaries = await selectedPinnedTests(path, digest, "api-key", [
+  "should fail to create API keys from client without headers",
+  "should fail to create API key with custom refillAndAmount from client auth",
+  "should fail to create API key with custom rate-limit options from client auth",
+]);
+const metadataReads = await selectedPinnedTests(
+  path,
+  digest,
+  ["api-key", "legacy double-stringified metadata migration"],
+  [
+    "should handle already properly formatted metadata (no migration needed)",
+    "should handle null metadata gracefully",
+  ],
+);
+const optionCases = [
+  {
+    title: "should require name in API keys if configured",
+    configId: "name-required",
+    options: { requireName: true },
+  },
+  {
+    title:
+      "should fail to create a key with a custom expiresIn value when customExpiresTime is disabled",
+    configId: "expiration-disabled",
+    options: { enableMetadata: true, keyExpiration: { disableCustomExpiresTime: true } },
+  },
+  {
+    title: "create API key with with metadata when metadata is disabled (should fail)",
+    configId: "metadata-disabled",
+    options: { enableMetadata: false },
+  },
+  {
+    title: "should have the start property as null if shouldStore is false",
+    configId: "start-disabled",
+    options: { startingCharactersConfig: { shouldStore: false } },
+  },
+  {
+    title: "should fail to update expiresIn value if `disableCustomExpiresTime` is enabled",
+    configId: "expiration-disabled",
+    options: { keyExpiration: { disableCustomExpiresTime: true } },
+  },
+] as const;
 
 const timestampFields = ["createdAt", "updatedAt", "expiresAt", "lastRequest", "lastRefillAt"];
 
@@ -153,11 +195,7 @@ function restoreKeyDates(value: unknown): unknown {
   );
 }
 
-async function setup(
-  ctx: ScenarioContext,
-  profile: Profile = "server-dispatch-api-key",
-  issuedKeys?: unknown[],
-) {
+async function setupUser(ctx: ScenarioContext, profile: Profile | "api-key-options") {
   const actor = ctx.actor("pinned-api-key", profile);
   const client = createAuthClient({
     baseURL: ctx.baseURL + authProfilePath(profile),
@@ -188,6 +226,15 @@ async function setup(
     expect(headers.has("cookie")).toBe(true);
     return { headers, user: result.data!.user };
   };
+  return { client, signInWithTestUser };
+}
+
+async function setup(
+  ctx: ScenarioContext,
+  profile: Profile = "server-dispatch-api-key",
+  issuedKeys?: unknown[],
+) {
+  const { client, signInWithTestUser } = await setupUser(ctx, profile);
   const direct = pinnedServerApi(ctx, profile);
   const auth = {
     api: {
@@ -217,6 +264,101 @@ async function setup(
     isAPIError,
     ERROR_CODES: API_KEY_ERROR_CODES,
   };
+}
+
+compatScenario("pinned API key client creation rejects unsupported settings", async (ctx) => {
+  const bindings = await setup(ctx);
+  const { create } = bindings.client.apiKey;
+  const directStatusNames = new Map([
+    [400, "BAD_REQUEST"],
+    [401, "UNAUTHORIZED"],
+  ]);
+  const client = {
+    apiKey: {
+      async create(...args: Parameters<typeof create>) {
+        const result = await create(...args);
+        if (!result.error) return result;
+        const { status, statusText } = result.error;
+        // The pinned in-process handler exposes symbolic status text. Restore
+        // that view from the HTTP status after tracing the real response.
+        return {
+          ...result,
+          error: { ...result.error, statusText: directStatusNames.get(status) ?? statusText },
+        };
+      },
+    },
+  };
+  await replayPinnedTests(lifecycleBoundaries, { ...bindings, client });
+});
+
+compatScenario("pinned API key metadata reads preserve objects and null", async (ctx) => {
+  await replayPinnedTests(metadataReads, await setup(ctx));
+});
+
+for (const { title, configId, options } of optionCases) {
+  const cases = await selectedPinnedTests(path, digest, "api-key", [title]);
+  compatScenario(`pinned API key settings: ${title}`, async (ctx) => {
+    const { client, signInWithTestUser } = await setupUser(ctx, "api-key-options");
+    const owner = await signInWithTestUser();
+    const clientPlugin = apiKeyClient();
+    const call =
+      (operation: "create" | "update") =>
+      async ({ body, headers }: { body: Record<string, unknown>; headers?: Headers }) => {
+        // The control dispatches with a user ID. Only the fixture owner's
+        // signed headers can supply that ID for the pinned configuration case.
+        expect(body.userId ?? owner.user.id).toBe(owner.user.id);
+        if (headers !== undefined) expect(headers).toBe(owner.headers);
+        const receipt = await ctx.rawRequest({
+          path: `/__test/api-key-options/${operation}`,
+          method: "POST",
+          json: { ...body, userId: owner.user.id, configId },
+        });
+        expect(receipt.status).toBe(200);
+        const result = receipt.body as
+          | { value: unknown; error: null }
+          | {
+              value: null;
+              error: {
+                api: boolean;
+                status: ConstructorParameters<typeof APIError>[0];
+                body: ConstructorParameters<typeof APIError>[1];
+              };
+            };
+        if (result.error) {
+          expect(result.error.api).toBe(true);
+          const status = result.error.status === 400 ? "BAD_REQUEST" : result.error.status;
+          throw new APIError(status, result.error.body);
+        }
+        return restoreKeyDates(result.value);
+      };
+    await replayPinnedTests(cases, {
+      expect,
+      ERROR_CODES: API_KEY_ERROR_CODES,
+      apiKey: (settings: unknown) => settings,
+      apiKeyClient: () => clientPlugin,
+      getTestInstance: async (authOptions: unknown, clientOptions: unknown) => {
+        expect(authOptions).toEqual({ plugins: [options] });
+        expect(clientOptions).toEqual({ clientOptions: { plugins: [clientPlugin] } });
+        return {
+          signInWithTestUser: async () => owner,
+          auth: { api: { createApiKey: call("create"), updateApiKey: call("update") } },
+          client: {
+            apiKey: {
+              async create(
+                body: Parameters<typeof client.apiKey.create>[0],
+                request: Parameters<typeof client.apiKey.create>[1],
+              ) {
+                const result = await client.apiKey.create({ ...body, configId }, request);
+                expect(result.error).toBeNull();
+                expect(result.data).not.toBeNull();
+                return result;
+              },
+            },
+          },
+        };
+      },
+    });
+  });
 }
 
 compatScenario(

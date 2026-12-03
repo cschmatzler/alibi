@@ -1,4 +1,5 @@
 import { apiKeyClient } from "@better-auth/api-key/client";
+import { APIError } from "@better-auth/core/error";
 import { createAuthClient } from "better-auth/client";
 import { expect } from "vitest";
 
@@ -29,7 +30,14 @@ const fallbackCases = await selectedPinnedTests(
   path,
   digest,
   ["api-key", "secondary-storage-with-fallback"],
-  ["should read from secondary storage first"],
+  [
+    "should read from secondary storage first",
+    "verifyApiKey should persist quota updates to the database when fallbackToDatabase is true",
+    "should write to secondary storage only",
+    "should create in both database and secondary storage when fallbackToDatabase is true",
+    "should update both database and secondary storage when fallbackToDatabase is true",
+    "should delete from both database and secondary storage when fallbackToDatabase is true",
+  ],
 );
 
 type Profile = "api-key-storage-secondary" | "api-key-storage-fallback";
@@ -46,6 +54,19 @@ async function storageBindings(ctx: ScenarioContext, profile: Profile) {
   const store = new Map<string, string>();
   const expirationMap = new Map<string, number>();
   const actor = ctx.actor("pinned-api-key-cache", profile);
+  let clearBeforeNextCall = false;
+
+  async function clearStorage() {
+    const reset = await ctx.rawRequest({
+      path: "/__test/api-key-storage/control",
+      method: "POST",
+      json: { action: "clear" },
+    });
+    expect(reset.status).toBe(200);
+    clearBeforeNextCall = false;
+    store.clear();
+    expirationMap.clear();
+  }
 
   async function observeStorage() {
     const snapshot = await ctx.rawRequest({ path: "/__test/api-key-storage/state" });
@@ -95,14 +116,7 @@ async function storageBindings(ctx: ScenarioContext, profile: Profile) {
   expect((await client.signUp.email(testUser)).error).toBeNull();
 
   async function signInWithTestUser() {
-    const reset = await ctx.rawRequest({
-      path: "/__test/api-key-storage/control",
-      method: "POST",
-      json: { action: "clear" },
-    });
-    expect(reset.status).toBe(200);
-    store.clear();
-    expirationMap.clear();
+    await clearStorage();
 
     const headers = new Headers();
     const result = await client.signIn.email({
@@ -123,6 +137,7 @@ async function storageBindings(ctx: ScenarioContext, profile: Profile) {
   }
 
   async function call(operation: "create" | "verify", body: unknown) {
+    if (clearBeforeNextCall) await clearStorage();
     const result = await ctx.rawRequest({
       path: `/__test/api-key-storage/${operation}?profile=${profile}`,
       method: "POST",
@@ -136,13 +151,48 @@ async function storageBindings(ctx: ScenarioContext, profile: Profile) {
   return {
     client,
     signInWithTestUser,
-    store,
+    store: {
+      get: store.get.bind(store),
+      has: store.has.bind(store),
+      clear() {
+        // The pinned in-process case clears its map synchronously. Apply the
+        // same eviction to the managed fixture before its next server call.
+        store.clear();
+        clearBeforeNextCall = true;
+      },
+    },
     expirationMap,
     expect,
     auth: {
       api: {
         createApiKey: ({ body }: { body: unknown }) => call("create", body),
         verifyApiKey: ({ body }: { body: unknown }) => call("verify", body),
+        async getApiKey({ query, headers }: { query: { id: string }; headers: Headers }) {
+          const result = await client.apiKey.get({ query }, { headers });
+          const database = await ctx.rawRequest({ path: "/__test/api-key-storage/database" });
+          expect(database.status).toBe(200);
+          const rows = database.body as {
+            id: string;
+            name: string | null;
+            remaining: number | null;
+          }[];
+          const stored = rows.find(({ id }) => id === query.id);
+          if (result.error) {
+            expect(stored).toBeUndefined();
+            throw new APIError(
+              result.error.status === 404
+                ? "NOT_FOUND"
+                : (result.error.status as ConstructorParameters<typeof APIError>[0]),
+              result.error,
+            );
+          }
+          expect(stored).toMatchObject({
+            id: query.id,
+            name: result.data?.name,
+            remaining: result.data?.remaining,
+          });
+          return result.data;
+        },
       },
     },
   };
