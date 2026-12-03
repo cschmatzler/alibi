@@ -369,6 +369,38 @@ export function createTracingFetch(
       const applicationKey = (verificationInput as { key?: unknown } | undefined)?.key;
       const isApplicationKeyVerification =
         request.method === "POST" && url.pathname === "/__test/api-key-storage/verify";
+      const organizationInput = verificationInput as
+        | {
+            name?: unknown;
+            slug?: unknown;
+            keepCurrentActiveOrganization?: unknown;
+            organizationId?: unknown;
+          }
+        | undefined;
+      let organizationSessionWrite: RequestWindow["organizationSessionWrite"];
+      if (actor === "react" && request.method === "POST") {
+        if (
+          url.pathname === "/api/auth/organization/create" &&
+          typeof organizationInput?.name === "string" &&
+          typeof organizationInput.slug === "string" &&
+          (organizationInput.keepCurrentActiveOrganization === undefined ||
+            organizationInput.keepCurrentActiveOrganization === false)
+        ) {
+          organizationSessionWrite = {
+            kind: "create",
+            name: organizationInput.name,
+            slug: organizationInput.slug,
+          };
+        } else if (
+          url.pathname === "/api/auth/organization/delete" &&
+          typeof organizationInput?.organizationId === "string"
+        ) {
+          organizationSessionWrite = {
+            kind: "delete",
+            organizationId: organizationInput.organizationId,
+          };
+        }
+      }
       const entry: TraceEntry = {
         [requestWindow]: {
           startedAt,
@@ -379,6 +411,7 @@ export function createTracingFetch(
           ...(logicalEndpoint ? { logicalEndpoint } : {}),
           ...(remoteJwtObserver ? { remoteJwtObserver } : {}),
           ...(controlObservation ? { controlObservation } : {}),
+          ...(organizationSessionWrite ? { organizationSessionWrite } : {}),
           ...(request.method === "POST" &&
           /\/api\/auth\/(?:sign-in\/social|link-social)$/.test(url.pathname) &&
           typeof (verificationInput as { errorCallbackURL?: unknown })?.errorCallbackURL ===

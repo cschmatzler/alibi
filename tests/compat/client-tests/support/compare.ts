@@ -53,6 +53,8 @@ export type ComparisonContext = {
   /** Configured lifetime for the invitation lifecycle fixture's issued responses. */
   readonly organizationInvitationLifetimeMs?: number;
   readonly organizationInvitationAuthPath?: string;
+  /** Match React's session refetch timestamps to its observed active-organization writes. */
+  readonly reactOrganizationSessionClock?: true;
   readonly leftBaseURL: string;
   readonly rightBaseURL: string;
   readonly leftOAuthURL?: string | undefined;
@@ -1710,6 +1712,190 @@ export function compareValues(
           }
         }
       }
+    }
+  }
+
+  if (context.reactOrganizationSessionClock) {
+    const authPath = "/api/auth";
+    const sessionRow = z.object({
+      session: z.object({
+        id: z.string().min(1),
+        token: z.string().min(1),
+        userId: z.string().min(1),
+        activeOrganizationId: z.string().nullish(),
+        createdAt: z.string(),
+        updatedAt: z.string(),
+        expiresAt: z.string(),
+      }),
+      user: z.object({ id: z.string() }),
+    });
+    type SessionRow = z.infer<typeof sessionRow>["session"];
+    const sameSession = (a: SessionRow, b: SessionRow) =>
+      a.id === b.id && a.token === b.token && a.userId === b.userId;
+    const precedes = (
+      first: { left: RequestWindow; right: RequestWindow },
+      second: { left: RequestWindow; right: RequestWindow },
+    ) =>
+      first.left.finishedAt <= second.left.startedAt &&
+      first.right.finishedAt <= second.right.startedAt;
+    const reactTraces = tracePairs.filter(
+      ({ a, b }) =>
+        a.actor === "react" &&
+        b.actor === "react" &&
+        a.responseStatus === 200 &&
+        b.responseStatus === 200,
+    );
+    const reads = reactTraces.flatMap((trace) => {
+      if (trace.path !== `${authPath}/get-session` || trace.a.method !== "GET") return [];
+      const a = sessionRow.safeParse(trace.a.responseBody);
+      const b = sessionRow.safeParse(trace.b.responseBody);
+      return a.success && b.success ? [{ trace, a: a.data, b: b.data }] : [];
+    });
+    const writes = reactTraces.filter(
+      ({ a, path }) =>
+        a.method === "POST" &&
+        (path === `${authPath}/organization/create` || path === `${authPath}/organization/delete`),
+    );
+    const transition = (
+      path: string,
+      window: RequestWindow,
+      response: unknown,
+      before: SessionRow,
+      after: SessionRow,
+    ) => {
+      const input = window.organizationSessionWrite;
+      if (!input || !record(response) || typeof response.id !== "string") return false;
+      if (path === `${authPath}/organization/create` && input.kind === "create") {
+        return (
+          before.activeOrganizationId == null &&
+          after.activeOrganizationId === response.id &&
+          input.name === response.name &&
+          input.slug === response.slug &&
+          Array.isArray(response.members) &&
+          response.members.some(
+            (member) =>
+              record(member) &&
+              member.userId === after.userId &&
+              member.organizationId === response.id &&
+              member.role === "owner",
+          )
+        );
+      }
+      return (
+        path === `${authPath}/organization/delete` &&
+        input.kind === "delete" &&
+        input.organizationId === response.id &&
+        before.activeOrganizationId === response.id &&
+        after.activeOrganizationId === null
+      );
+    };
+
+    for (const { trace, a, b } of reads) {
+      const am = a.session;
+      const bm = b.session;
+      const pair = JSON.stringify([am.token, bm.token]);
+      const issuer = issuances.get(pair);
+      const followsSession = (candidate: (typeof reads)[number]) =>
+        sameSession(candidate.a.session, am) && sameSession(candidate.b.session, bm);
+      const producer = writes.findLast(
+        (candidate) =>
+          candidate.index < trace.index &&
+          precedes(candidate, trace) &&
+          (!issuer || precedes(issuer, candidate)),
+      );
+      if (!producer) {
+        const previous = reads.findLast(
+          (candidate) =>
+            candidate.trace.index < trace.index &&
+            followsSession(candidate) &&
+            precedes(candidate.trace, trace),
+        );
+        if (
+          previous &&
+          (previous.a.session.activeOrganizationId !== am.activeOrganizationId ||
+            previous.b.session.activeOrganizationId !== bm.activeOrganizationId)
+        ) {
+          fail(
+            `traces.${trace.index}.responseBody.session.updatedAt`,
+            "React session organization changed without an observed write",
+          );
+        }
+        continue;
+      }
+      const previous = reads.findLast(
+        (candidate) =>
+          candidate.trace.index < producer.index &&
+          followsSession(candidate) &&
+          precedes(candidate.trace, producer),
+      );
+      const provesSession = (receipt: (typeof tracePairs)[number]) =>
+        issuedCookie(receipt.left.sessionCookie, am.token, authPath) &&
+        issuedCookie(receipt.right.sessionCookie, bm.token, authPath);
+      const dates = [
+        am.createdAt,
+        bm.createdAt,
+        am.expiresAt,
+        bm.expiresAt,
+        am.updatedAt,
+        bm.updatedAt,
+      ];
+      if (
+        issuer?.authPath !== authPath ||
+        !signedCookieIssuances.has(pair) ||
+        issuer.leftUser !== am.userId ||
+        issuer.rightUser !== bm.userId ||
+        a.user.id !== am.userId ||
+        b.user.id !== bm.userId ||
+        !previous ||
+        previous.a.user.id !== am.userId ||
+        previous.b.user.id !== bm.userId ||
+        !provesSession(previous.trace) ||
+        !provesSession(producer) ||
+        !provesSession(trace) ||
+        !transition(
+          producer.path,
+          producer.left,
+          producer.a.responseBody,
+          previous.a.session,
+          am,
+        ) ||
+        !transition(
+          producer.path,
+          producer.right,
+          producer.b.responseBody,
+          previous.b.session,
+          bm,
+        ) ||
+        !dates.every(isDate) ||
+        !isDate(previous.a.session.updatedAt) ||
+        !isDate(previous.b.session.updatedAt) ||
+        am.createdAt !== previous.a.session.createdAt ||
+        bm.createdAt !== previous.b.session.createdAt ||
+        am.expiresAt !== previous.a.session.expiresAt ||
+        bm.expiresAt !== previous.b.session.expiresAt ||
+        !inWindows(Date.parse(am.createdAt), Date.parse(bm.createdAt), issuer.left, issuer.right) ||
+        !inWindows(
+          Date.parse(am.expiresAt) - 604800000,
+          Date.parse(bm.expiresAt) - 604800000,
+          issuer.left,
+          issuer.right,
+        ) ||
+        Date.parse(am.updatedAt) <= Date.parse(previous.a.session.updatedAt) ||
+        Date.parse(bm.updatedAt) <= Date.parse(previous.b.session.updatedAt) ||
+        !inWindows(
+          Date.parse(am.updatedAt),
+          Date.parse(bm.updatedAt),
+          producer.left,
+          producer.right,
+        )
+      ) {
+        fail(
+          `traces.${trace.index}.responseBody.session.updatedAt`,
+          "React session update lacks its signed organization write clock",
+        );
+        continue;
+      }
+      approveDate(dateOwners(am, bm), "updatedAt", am.updatedAt, bm.updatedAt);
     }
   }
 

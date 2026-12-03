@@ -448,6 +448,7 @@ export function compatScenario(
     readonly remoteJwtSignerSecret?: ComparisonContext["remoteJwtSignerSecret"];
     readonly organizationInvitationLifetimeMs?: number;
     readonly organizationInvitationAuthPath?: string;
+    readonly reactOrganizationSessionClock?: true;
     readonly sessionCookieSecret?: string;
     /** External service required by this scenario; register an explicit skip when absent. */
     readonly requiresEnvironment?: string;

@@ -302,6 +302,7 @@ compatScenario(
   },
   [],
   60_000,
+  { reactOrganizationSessionClock: true },
 );
 
 compatScenario(

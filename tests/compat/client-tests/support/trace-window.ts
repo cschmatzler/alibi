@@ -44,6 +44,9 @@ export type RequestWindow = {
   /** Original direct server-call input and library response, before client projection. */
   logicalEndpoint?: { input: unknown; response: unknown; digest: string };
   memberAdditionOwner?: { organizationId: string; userId: string };
+  organizationSessionWrite?:
+    | { kind: "create"; name: string; slug: string }
+    | { kind: "delete"; organizationId: string };
   jwtKeyringInput?: {
     profile: string;
     operation: string;
