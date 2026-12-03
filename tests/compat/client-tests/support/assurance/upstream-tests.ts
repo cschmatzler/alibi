@@ -164,33 +164,39 @@ export async function pinnedClientTests(path: string, sha256: string) {
 export async function selectedPinnedTests<Bindings extends Record<string, unknown>>(
   path: string,
   sha256: string,
-  suiteName: string,
+  suiteName: string | readonly string[],
   titles: readonly string[],
 ) {
   const text = await readPinnedSourceFile(path, sha256);
   const statements = parse(text, { sourceType: "module", plugins: ["typescript"] }).program.body;
-  const suites = statements.flatMap((statement) => {
-    if (
-      statement.type !== "ExpressionStatement" ||
-      statement.expression.type !== "CallExpression"
-    ) {
-      return [];
+  const segments = typeof suiteName === "string" ? [suiteName] : suiteName;
+  const qualifiedName = segments.join(" > ");
+  let suite: readonly (typeof statements)[number][] = statements;
+  for (const name of segments) {
+    const matches = suite.flatMap((statement) => {
+      if (
+        statement.type !== "ExpressionStatement" ||
+        statement.expression.type !== "CallExpression"
+      ) {
+        return [];
+      }
+      const { callee, arguments: args } = statement.expression;
+      const [title, body] = args;
+      return callee.type === "Identifier" &&
+        callee.name === "describe" &&
+        args.length === 2 &&
+        title?.type === "StringLiteral" &&
+        title.value === name &&
+        body?.type === "ArrowFunctionExpression" &&
+        body.body.type === "BlockStatement"
+        ? [body.body.body]
+        : [];
+    });
+    const [match] = matches;
+    if (!match || matches.length !== 1) {
+      throw new Error(`Expected one pinned suite: ${path} > ${qualifiedName}`);
     }
-    const { callee, arguments: args } = statement.expression;
-    const [title, body] = args;
-    return callee.type === "Identifier" &&
-      callee.name === "describe" &&
-      args.length === 2 &&
-      title?.type === "StringLiteral" &&
-      title.value === suiteName &&
-      body?.type === "ArrowFunctionExpression" &&
-      body.body.type === "BlockStatement"
-      ? [body.body.body]
-      : [];
-  });
-  const [suite] = suites;
-  if (!suite || suites.length !== 1) {
-    throw new Error(`Expected one pinned suite: ${path} > ${suiteName}`);
+    suite = match;
   }
   const byTitle = Map.groupBy(
     suite.flatMap((statement) => {
@@ -223,7 +229,7 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
   );
   return Promise.all(
     titles.map(async (title) => {
-      const name = `${suiteName} > ${title}`;
+      const name = `${qualifiedName} > ${title}`;
       const matches = byTitle.get(title);
       const match = matches?.[0];
       if (!match || matches?.length !== 1) {

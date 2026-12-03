@@ -276,6 +276,10 @@ pub(super) async fn start() -> Peer {
                     document["token_endpoint"] = serde_json::json!(false);
                     document["jwks_uri"] = serde_json::json!(0);
                 }
+                "scope-metadata" => {
+                    document["scopes_supported"] = serde_json::json!(["openid", "profile", "email"]);
+                    document["token_endpoint_auth_methods_supported"] = serde_json::json!(["private_key_jwt"]);
+                }
                 "post-auth" => document["token_endpoint_auth_methods_supported"] = serde_json::json!(["client_secret_post"]),
                 "string-post-auth" => document["token_endpoint_auth_methods_supported"] = serde_json::json!("private_key_jwt client_secret_post"),
                 "string-basic-auth" => document["token_endpoint_auth_methods_supported"] = serde_json::json!("client_secret_post client_secret_basic"),

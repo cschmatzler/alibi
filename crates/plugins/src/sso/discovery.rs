@@ -1,8 +1,11 @@
 //! OIDC discovery hydration for registered enterprise providers.
 use super::{AuthContext, AuthError, AuthResult, AuthSchema, Value, json};
-use alibi_core::utils::json::{JsString, JsValue};
+use alibi_core::utils::json::{JsObject, JsString, JsValue};
 use reqwest::StatusCode;
 use std::{net::SocketAddr, time::Duration};
+
+/// Default deadline for an OIDC discovery request.
+pub const DEFAULT_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) const ENDPOINT_FIELDS: &[&str] = &[
     "authorizationEndpoint",
@@ -43,14 +46,13 @@ fn validate_endpoint(
     Ok(url)
 }
 
-async fn server_endpoint<S: AuthSchema>(
+async fn server_endpoint(
     field: &str,
     value: &str,
-    ctx: &AuthContext<S>,
+    is_trusted: &impl Fn(&str) -> bool,
     allow_dns_error: bool,
 ) -> AuthResult<(url::Url, Vec<SocketAddr>)> {
-    let is_trusted = |url: &str| ctx.config.is_redirect_target_trusted(url);
-    let url = validate_endpoint(field, value, &is_trusted)?;
+    let url = validate_endpoint(field, value, is_trusted)?;
     if let Some(url::Host::Domain(host)) = url.host()
         && !is_trusted(url.as_str())
     {
@@ -89,13 +91,28 @@ pub(super) async fn outbound_client<S: AuthSchema>(
     endpoint: &str,
     ctx: &AuthContext<S>,
 ) -> AuthResult<(reqwest::Client, url::Url)> {
-    let (url, addresses) = server_endpoint(field, endpoint, ctx, false).await?;
+    pinned_client(
+        field,
+        endpoint,
+        &|url| ctx.config.is_redirect_target_trusted(url),
+        DEFAULT_DISCOVERY_TIMEOUT,
+    )
+    .await
+}
+
+async fn pinned_client(
+    field: &str,
+    endpoint: &str,
+    is_trusted: &impl Fn(&str) -> bool,
+    timeout: Duration,
+) -> AuthResult<(reqwest::Client, url::Url)> {
+    let (url, addresses) = server_endpoint(field, endpoint, is_trusted, false).await?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err(AuthError::internal("Invalid OIDC endpoint URL"));
     }
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
+        .timeout(timeout)
         .no_proxy();
     if let Some(host) = url.host_str().filter(|_| !addresses.is_empty()) {
         builder = builder.resolve_to_addrs(host, &addresses);
@@ -106,33 +123,56 @@ pub(super) async fn outbound_client<S: AuthSchema>(
     Ok((client, url))
 }
 
-const REQUIRED: &[&str] = &[
+/// Required fields in an OpenID Connect discovery document.
+pub const REQUIRED_DISCOVERY_FIELDS: &[&str] = &[
     "issuer",
     "authorization_endpoint",
     "token_endpoint",
     "jwks_uri",
 ];
-pub(super) async fn resolve<S: AuthSchema>(
-    input: &Value,
-    issuer: &str,
-    ctx: &AuthContext<S>,
-) -> AuthResult<Value> {
-    let endpoint = input
-        .get("discoveryEndpoint")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .map_or_else(
-            || {
-                format!(
-                    "{}/.well-known/openid-configuration",
-                    issuer.strip_suffix('/').unwrap_or(issuer)
-                )
-            },
-            str::to_owned,
-        );
-    let url = absolute("discoveryEndpoint", &endpoint)?;
-    trusted(&url, "main discovery endpoint", ctx)?;
-    let (client, url) = outbound_client("discoveryEndpoint", url.as_str(), ctx).await?;
+/// Derive the discovery endpoint from the configured issuer, removing one trailing slash.
+#[must_use]
+pub fn compute_discovery_url(issuer: &str) -> String {
+    format!(
+        "{}/.well-known/openid-configuration",
+        issuer.strip_suffix('/').unwrap_or(issuer)
+    )
+}
+
+/// Resolve an absolute or relative endpoint against the issuer's path.
+///
+/// # Errors
+/// Returns a discovery URL error if the resulting endpoint is invalid.
+pub fn normalize_url(name: &str, endpoint: &str, issuer: &str) -> AuthResult<url::Url> {
+    match absolute(name, endpoint) {
+        Ok(url) => Ok(url),
+        Err(_) => normalize_relative_url(name, endpoint, issuer),
+    }
+}
+
+/// Validate the URL and trust policy for the main discovery endpoint.
+///
+/// # Errors
+/// Returns a discovery error for invalid URLs and refused origins.
+pub fn validate_discovery_url(
+    endpoint: &str,
+    is_trusted: impl Fn(&str) -> bool,
+) -> AuthResult<url::Url> {
+    let url = absolute("discoveryEndpoint", endpoint)?;
+    trusted(&url, "main discovery endpoint", &is_trusted)?;
+    Ok(url)
+}
+
+/// Fetch and decode the discovery response using the OIDC endpoint policy.
+///
+/// # Errors
+/// Returns a discovery error for failed requests or responses without a document.
+pub async fn fetch_discovery_document(
+    endpoint: &str,
+    timeout: Duration,
+    is_trusted: impl Fn(&str) -> bool,
+) -> AuthResult<JsValue> {
+    let (client, url) = pinned_client("discoveryEndpoint", endpoint, &is_trusted, timeout).await?;
     let response = reject_endpoint_redirect(
         client
             .get(url)
@@ -140,7 +180,7 @@ pub(super) async fn resolve<S: AuthSchema>(
             .await
             .map_err(discovery_fetch_error)?,
         "discoveryEndpoint",
-        &endpoint,
+        endpoint,
     )?;
     let status = response.status();
     if status == StatusCode::NOT_FOUND {
@@ -174,7 +214,106 @@ pub(super) async fn resolve<S: AuthSchema>(
             format!("OIDC discovery returned invalid data: Discovery endpoint returned {reason}"),
         ));
     }
-    let missing = REQUIRED
+    Ok(document)
+}
+
+/// Fetch and hydrate an issuer's endpoint configuration.
+///
+/// The application trust callback governs the discovery URL and normalized endpoint origins.
+/// An explicit discovery endpoint takes precedence for the request. Existing configuration
+/// values take precedence in the returned metadata.
+///
+/// # Errors
+/// Returns a discovery error if fetching, validating, or normalizing the document fails.
+pub async fn discover_oidc_config(
+    issuer: &str,
+    existing: Option<&Value>,
+    discovery_endpoint: Option<&str>,
+    timeout: Duration,
+    is_trusted: impl Fn(&str) -> bool,
+) -> AuthResult<Value> {
+    let existing = existing.unwrap_or(&Value::Null);
+    let endpoint = discovery_endpoint
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            existing
+                .get("discoveryEndpoint")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+        })
+        .map_or_else(|| compute_discovery_url(issuer), str::to_owned);
+    _ = validate_discovery_url(&endpoint, &is_trusted)?;
+    let document = fetch_discovery_document(&endpoint, timeout, &is_trusted).await?;
+    validate_discovery_document(&document, issuer)?;
+    let document = document
+        .as_object()
+        .ok_or_else(|| AuthError::internal("Invalid OIDC discovery document"))?;
+    let document = normalize_discovery_urls(document, issuer, is_trusted)?;
+    let explicit_auth = existing
+        .get("tokenEndpointAuthentication")
+        .and_then(Value::as_str);
+    let selected_auth = select_token_endpoint_auth_method(&document, explicit_auth)?;
+    let mut output = serde_json::Map::new();
+    for (field, default) in [
+        ("issuer", json!(issuer)),
+        ("discoveryEndpoint", json!(endpoint)),
+        ("tokenEndpointAuthentication", json!(selected_auth)),
+    ] {
+        let value = existing
+            .get(field)
+            .filter(|value| !value.is_null())
+            .cloned()
+            .unwrap_or(default);
+        _ = output.insert(field.into(), value);
+    }
+    for (field, source) in [
+        ("tokenEndpoint", "token_endpoint"),
+        ("authorizationEndpoint", "authorization_endpoint"),
+        ("jwksEndpoint", "jwks_uri"),
+        ("userInfoEndpoint", "userinfo_endpoint"),
+        ("scopesSupported", "scopes_supported"),
+    ] {
+        let value = if let Some(value) = existing.get(field).filter(|value| !value.is_null()) {
+            value.clone()
+        } else if let Some(value) = document.get(source) {
+            value.to_json_value()?
+        } else {
+            continue;
+        };
+        _ = output.insert(field.into(), value);
+    }
+    Ok(Value::Object(output))
+}
+
+pub(super) async fn resolve<S: AuthSchema>(
+    input: &Value,
+    issuer: &str,
+    ctx: &AuthContext<S>,
+) -> AuthResult<Value> {
+    let mut output = input
+        .as_object()
+        .cloned()
+        .ok_or_else(|| AuthError::internal("Invalid OIDC configuration"))?;
+    let resolved = discover_oidc_config(
+        issuer,
+        Some(input),
+        None,
+        DEFAULT_DISCOVERY_TIMEOUT,
+        |url| ctx.config.is_redirect_target_trusted(url),
+    )
+    .await?;
+    if let Value::Object(hydrated) = resolved {
+        output.extend(hydrated);
+    }
+    Ok(Value::Object(output))
+}
+
+/// Require the discovery fields and compare the reported issuer verbatim.
+///
+/// # Errors
+/// Returns a discovery error for missing fields or a different issuer.
+pub fn validate_discovery_document(document: &JsValue, issuer: &str) -> AuthResult<()> {
+    let missing = REQUIRED_DISCOVERY_FIELDS
         .iter()
         .filter(|field| !document.get(**field).is_some_and(JsValue::is_truthy))
         .copied()
@@ -204,51 +343,62 @@ pub(super) async fn resolve<S: AuthSchema>(
             ),
         ));
     }
-    let mut output = input
-        .as_object()
-        .cloned()
-        .ok_or_else(|| AuthError::internal("Invalid OIDC configuration"))?;
-    _ = output.insert("issuer".into(), json!(issuer));
-    if output.get("discoveryEndpoint").is_none_or(Value::is_null) {
-        _ = output.insert("discoveryEndpoint".into(), json!(endpoint));
-    }
-    for (field, source) in [
-        ("tokenEndpoint", "token_endpoint"),
-        ("authorizationEndpoint", "authorization_endpoint"),
-        ("jwksEndpoint", "jwks_uri"),
-        ("userInfoEndpoint", "userinfo_endpoint"),
-        ("revocationEndpoint", "revocation_endpoint"),
-        ("endSessionEndpoint", "end_session_endpoint"),
-        ("introspectionEndpoint", "introspection_endpoint"),
+    Ok(())
+}
+
+/// Normalize the advertised endpoints and apply the configured origin policy to each one.
+///
+/// # Errors
+/// Returns a discovery error if an endpoint cannot be resolved or its origin is refused.
+pub fn normalize_discovery_urls(
+    document: &JsObject,
+    issuer: &str,
+    is_trusted: impl Fn(&str) -> bool,
+) -> AuthResult<JsObject> {
+    let mut normalized = document.clone();
+    for name in [
+        "token_endpoint",
+        "authorization_endpoint",
+        "jwks_uri",
+        "userinfo_endpoint",
+        "revocation_endpoint",
+        "end_session_endpoint",
+        "introspection_endpoint",
     ] {
-        let Some(value) = document.get(source) else {
+        let value = document.get(name);
+        let required = matches!(
+            name,
+            "token_endpoint" | "authorization_endpoint" | "jwks_uri"
+        );
+        if !required && !value.is_some_and(JsValue::is_truthy) {
             continue;
-        };
-        let normalized = if value.is_truthy() {
-            let url = normalize(source, value, issuer)?;
-            trusted(&url, source, ctx)?;
-            json!(url.as_str())
-        } else if field == "userInfoEndpoint" {
-            value.to_json_value()?
-        } else {
-            continue;
-        };
-        if matches!(
-            field,
-            "authorizationEndpoint" | "tokenEndpoint" | "jwksEndpoint" | "userInfoEndpoint"
-        ) && output.get(field).is_none_or(Value::is_null)
-        {
-            _ = output.insert(field.into(), normalized);
         }
+        let value = value.unwrap_or(&JsValue::Undefined);
+        let url = if let Some(endpoint) = value.as_str() {
+            normalize_url(name, endpoint, issuer)?
+        } else {
+            let endpoint = value.coerce_string().map_err(AuthError::internal)?;
+            absolute(name, &endpoint)
+                .map_err(|_| AuthError::internal("Invalid OIDC endpoint URL"))?
+        };
+        trusted(&url, name, &is_trusted)?;
+        _ = normalized.insert(name.into(), JsValue::String(url.as_str().into()));
     }
-    if output
-        .get("tokenEndpointAuthentication")
-        .is_none_or(Value::is_null)
-    {
-        let method = token_authentication(document.get("token_endpoint_auth_methods_supported"))?;
-        _ = output.insert("tokenEndpointAuthentication".into(), json!(method));
+    Ok(normalized)
+}
+
+/// Choose an application override or the first supported token authentication method.
+///
+/// # Errors
+/// Returns an error when the advertised methods cannot be searched.
+pub fn select_token_endpoint_auth_method<'a>(
+    document: &JsObject,
+    existing: Option<&'a str>,
+) -> AuthResult<&'a str> {
+    if let Some(existing) = existing.filter(|value| !value.is_empty()) {
+        return Ok(existing);
     }
-    Ok(Value::Object(output))
+    token_authentication(document.get("token_endpoint_auth_methods_supported"))
 }
 
 fn token_authentication(supported: Option<&JsValue>) -> AuthResult<&'static str> {
@@ -328,15 +478,8 @@ fn absolute(name: &str, value: &str) -> AuthResult<url::Url> {
         )),
     }
 }
-fn normalize(name: &str, value: &JsValue, issuer: &str) -> AuthResult<url::Url> {
-    let coerced = value.coerce_string().map_err(AuthError::internal)?;
-    if let Ok(url) = absolute(name, &coerced) {
-        return Ok(url);
-    }
+fn normalize_relative_url(name: &str, value: &str, issuer: &str) -> AuthResult<url::Url> {
     let base = absolute(name, issuer)?;
-    let value = value
-        .as_str()
-        .ok_or_else(|| AuthError::internal("Invalid OIDC endpoint URL"))?;
     absolute(
         name,
         &format!(
@@ -347,8 +490,8 @@ fn normalize(name: &str, value: &JsValue, issuer: &str) -> AuthResult<url::Url> 
         ),
     )
 }
-fn trusted<S: AuthSchema>(url: &url::Url, name: &str, ctx: &AuthContext<S>) -> AuthResult<()> {
-    if !ctx.config.is_redirect_target_trusted(url.as_str()) {
+fn trusted(url: &url::Url, name: &str, is_trusted: &impl Fn(&str) -> bool) -> AuthResult<()> {
+    if !is_trusted(url.as_str()) {
         return Err(failure(
             400,
             "discovery_untrusted_origin",
@@ -367,6 +510,19 @@ fn failure(status: u16, code: &str, message: String) -> AuthError {
     }
 }
 
+/// Whether the configured endpoints must be hydrated before starting OIDC.
+#[must_use]
+pub fn needs_runtime_discovery(input: Option<&Value>) -> bool {
+    ["authorizationEndpoint", "tokenEndpoint", "jwksEndpoint"]
+        .into_iter()
+        .any(|field| {
+            input
+                .and_then(|input| input.get(field))
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        })
+}
+
 pub(super) async fn ensure<S: AuthSchema>(
     input: &Value,
     issuer: &str,
@@ -376,15 +532,7 @@ pub(super) async fn ensure<S: AuthSchema>(
         .as_object()
         .cloned()
         .ok_or_else(|| AuthError::internal("Invalid OIDC configuration"))?;
-    if ["authorizationEndpoint", "tokenEndpoint", "jwksEndpoint"]
-        .into_iter()
-        .any(|field| {
-            input
-                .get(field)
-                .and_then(Value::as_str)
-                .is_none_or(str::is_empty)
-        })
-    {
+    if needs_runtime_discovery(Some(input)) {
         let hydrated = resolve(input, issuer, ctx).await?;
         for field in [
             "authorizationEndpoint",
@@ -405,7 +553,13 @@ pub(super) async fn ensure<S: AuthSchema>(
             .filter(|endpoint| !endpoint.is_empty())
         {
             // A DNS error alone is deferred until the fetch, which must pin a vetted answer.
-            server_endpoint(field, endpoint, ctx, true).await?;
+            server_endpoint(
+                field,
+                endpoint,
+                &|url| ctx.config.is_redirect_target_trusted(url),
+                true,
+            )
+            .await?;
         }
     }
     Ok(Value::Object(output))

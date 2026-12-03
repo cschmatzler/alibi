@@ -3,7 +3,7 @@ mod additional_fields;
 mod callback;
 mod callback_id_token;
 mod configured;
-mod discovery;
+pub mod discovery;
 mod domain_confirmation;
 mod domain_verification;
 mod domains;

@@ -7,6 +7,11 @@ import { getMigrations } from "better-auth/db/migration";
 import { organization, username } from "better-auth/plugins";
 
 import { createDatabase } from "../sqlite.ts";
+import {
+  type DiscoveryProbe,
+  hydrateDiscoveryUtility,
+  observeDiscoveryUtility,
+} from "./sso-discovery-utilities";
 import { ssoDnsFixture } from "./sso-dns-fixture";
 import { ssoOidcFixture } from "./sso-oidc-fixture";
 import { samlGrant, signedLogout } from "./sso-saml-grant";
@@ -680,6 +685,12 @@ export async function ssoFixture(base: BetterAuthOptions) {
 
   const handle = async (request: Request) => {
     const input = await request.json();
+    if (input.action === "discovery-utilities") {
+      return Response.json((input.probes as DiscoveryProbe[]).map(observeDiscoveryUtility));
+    }
+    if (input.action === "discover-oidc") {
+      return Response.json(await hydrateDiscoveryUtility(input.options, idp.base));
+    }
     if (input.action === "field-collision") {
       let error: string | null = null;
       try {

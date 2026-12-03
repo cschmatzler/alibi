@@ -135,6 +135,10 @@ export async function ssoOidcFixture() {
           document.token_endpoint = false;
           document.jwks_uri = 0;
         }
+        if (discoveryCase === "scope-metadata") {
+          document.scopes_supported = ["openid", "profile", "email"];
+          document.token_endpoint_auth_methods_supported = ["private_key_jwt"];
+        }
         if (discoveryCase === "post-auth") {
           document.token_endpoint_auth_methods_supported = ["client_secret_post"];
         }
