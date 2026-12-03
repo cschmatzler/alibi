@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
@@ -42,6 +42,8 @@ export async function observeCliInfo(name, run) {
       command,
       observeFiles,
       environment,
+      observeLoader,
+      processDirectory,
     } of invocations) {
       for (const name of directories ?? []) {
         await mkdir(join(project, name), { recursive: true });
@@ -56,12 +58,36 @@ export async function observeCliInfo(name, run) {
       const fileState = () =>
         Object.fromEntries(observeFiles.map((name) => [name, existsSync(join(project, name))]));
       const before = observeFiles && fileState();
-      const result = await run(
-        directory ? join(project, directory) : project,
-        [command ?? "info", ...argv],
-        path,
-        Object.fromEntries(environment ?? []),
+      const cwd = directory ? join(project, directory) : project;
+      const decoy = processDirectory === "decoy" && (await mkdtemp(join(root, "decoy-")));
+      const args = argv.map((arg) =>
+        arg.startsWith("/pinned-project/")
+          ? join(project, arg.slice("/pinned-project/".length))
+          : arg,
       );
+      if (decoy) args.push("--cwd", cwd);
+      const env = Object.fromEntries(environment ?? []);
+      let observationFile;
+      let output;
+      let outputExisted;
+      if (observeLoader) {
+        observationFile = join(root, "config-observation.json");
+        const entry = realpathSync(fileURLToPath(new URL("auth/dist/index.mjs", published)));
+        if (observeLoader === "placeholder") {
+          const outputArgument = args[args.indexOf("--output") + 1];
+          output = resolve(cwd, outputArgument);
+          outputExisted = existsSync(output);
+        }
+        env.NODE_OPTIONS = `--import=${new URL("./observe-cli-config.mjs", import.meta.url).href}`;
+        env.ALIBI_CLI_CONFIG_OBSERVATION = JSON.stringify({
+          entry: pathToFileURL(entry).href,
+          kind: observeLoader,
+          receipt: observationFile,
+          output,
+          ...(decoy && { decoyOutput: resolve(decoy, args[args.indexOf("--output") + 1]) }),
+        });
+      }
+      const result = await run(decoy || cwd, [command ?? "info", ...args], path, env);
       const probeSha256 = createHash("sha256")
         .update(
           JSON.stringify({
@@ -72,12 +98,20 @@ export async function observeCliInfo(name, run) {
             ...(directories && { directories }),
             ...(command && { command }),
             ...(environment && { environment }),
+            ...(observeLoader && { observeLoader }),
+            ...(processDirectory && { processDirectory }),
           }),
         )
         .digest("hex");
       runs.push({
         probeSha256,
         code: result.code,
+        ...(observationFile && {
+          loader: {
+            ...JSON.parse(await readFile(observationFile, "utf8")),
+            ...(output && { outputExisted }),
+          },
+        }),
         ...(observeFiles && { files: { before, after: fileState() } }),
         stdout: result.stdout
           .replaceAll(root, "<workspace>")

@@ -77,6 +77,23 @@ export const cliConfigDiagnosticCases = await selectedPinnedTests(source, sha256
   "should remove the placeholder file it created if the retry fails for an unrelated reason",
 ]);
 
+const loaderCases = {
+  "should resolve path aliases from referenced tsconfig files": "adapter",
+  "should resolve export default auth": "github",
+  "should resolve export default auth with named export": "github",
+  "should recover when the config imports its own not-yet-generated --output file": "placeholder",
+  "should resolve a relative outputPath against the getConfig cwd, not process.cwd()":
+    "placeholder",
+} as const;
+type LoaderObservation = (typeof loaderCases)[keyof typeof loaderCases];
+
+export const cliConfigLoaderCases = (
+  await selectedPinnedTests(source, sha256, "getConfig", Object.keys(loaderCases))
+).map((test) => ({
+  ...test,
+  kind: loaderCases[test.name.slice("getConfig > ".length) as keyof typeof loaderCases],
+}));
+
 export type CliConfigProbe = {
   argv: string[];
   files: [string, string][];
@@ -85,6 +102,13 @@ export type CliConfigProbe = {
   directories?: string[];
   command?: "generate";
   environment?: [string, string][];
+  observeLoader?: LoaderObservation;
+  processDirectory?: "decoy";
+};
+
+export type LoaderFiles = {
+  outputExisted: boolean;
+  files: { exists: boolean; empty: boolean; decoyExists?: boolean };
 };
 
 export function cliConfigBindings(
@@ -94,18 +118,31 @@ export function cliConfigBindings(
     exists: (file: string, when: "before" | "after") => boolean;
   },
   resetBetweenRows = false,
+  loader?: { kind: LoaderObservation; files?: LoaderFiles },
 ) {
   const tmpDir = "/pinned-project";
+  const initialCwd = "/pinned-process";
+  const decoyCwd = `${initialCwd}/getConfig_test-decoy-pinned`;
   const files = new Map<string, string>();
   const directories = new Set<string>();
   const environment = new Map<string, string>();
+  const loaderFiles = loader?.files;
   let observed = false;
+  let processCwd = initialCwd;
+  let outputFile: string | undefined;
+  let beforeFile: string | undefined;
   function workspacePath(file: string) {
     if (file === tmpDir) return "";
     if (!file.startsWith(`${tmpDir}/`) || path.normalize(file) !== file) {
       throw new Error(`Pinned getConfig case used an unknown workspace path ${file}`);
     }
     return file.slice(tmpDir.length + 1);
+  }
+  function readPlaceholder(file: string) {
+    if (!loaderFiles || file !== outputFile || !observed || !loaderFiles.files.empty) {
+      throw new Error("Missing empty loader placeholder receipt");
+    }
+    return "";
   }
   return {
     tmpDir,
@@ -120,6 +157,34 @@ export function cliConfigBindings(
       existsSync: (file: string) =>
         diagnostic.exists(workspacePath(file), observed ? "after" : "before"),
     }),
+    ...(loaderFiles && {
+      process: {
+        cwd: () => processCwd,
+        chdir(file: string) {
+          if (file !== initialCwd && file !== decoyCwd) throw new Error("Unknown pinned cwd");
+          processCwd = file;
+        },
+      },
+      existsSync(file: string) {
+        if (!observed) {
+          workspacePath(file);
+          beforeFile = file;
+          return loaderFiles.outputExisted;
+        }
+        if (file === outputFile) return loaderFiles.files.exists;
+        if (
+          processCwd === decoyCwd &&
+          outputFile &&
+          file === path.join(decoyCwd, workspacePath(outputFile))
+        ) {
+          if (loaderFiles.files.decoyExists === undefined) {
+            throw new Error("Missing loader placeholder receipt for the decoy cwd");
+          }
+          return loaderFiles.files.decoyExists;
+        }
+        throw new Error("Unknown pinned placeholder");
+      },
+    }),
     fs: {
       async mkdir(file: string) {
         const directory = workspacePath(file);
@@ -130,6 +195,21 @@ export function cliConfigBindings(
         if (!name) throw new Error("Cannot write the fixture workspace as a file");
         files.set(name, value);
       },
+      ...(loaderFiles && {
+        async mkdtemp(prefix: string) {
+          if (prefix !== `${initialCwd}/getConfig_test-decoy-`) {
+            throw new Error("Unknown pinned decoy prefix");
+          }
+          return decoyCwd;
+        },
+        async rm(file: string) {
+          if (file !== decoyCwd) throw new Error("Unknown pinned decoy cleanup");
+        },
+        async readFile(file: string, encoding: string) {
+          if (encoding !== "utf-8") throw new Error("Unknown pinned placeholder encoding");
+          return readPlaceholder(file);
+        },
+      }),
     },
     async getConfig(options: {
       cwd: string;
@@ -138,13 +218,27 @@ export function cliConfigBindings(
       shouldThrowOnError?: boolean;
     }) {
       const directory = workspacePath(options.cwd);
-      const argv = diagnostic ? ["--yes"] : ["--json"];
+      const placeholder = loader?.kind === "placeholder";
+      const argv = placeholder
+        ? ["--yes", "--adapter", "prisma", "--dialect", "sqlite"]
+        : diagnostic
+          ? ["--yes"]
+          : ["--json"];
       if (options.configPath !== undefined) argv.push("--config", options.configPath);
       if (options.outputPath !== undefined) {
-        if (!diagnostic) {
+        if (!diagnostic && !placeholder) {
           throw new Error("The info command does not accept a generator output path");
         }
-        argv.push("--output", workspacePath(options.outputPath));
+        if (placeholder) {
+          outputFile = path.resolve(options.cwd, options.outputPath);
+          workspacePath(outputFile);
+          if (beforeFile !== undefined && beforeFile !== outputFile) {
+            throw new Error("Pinned callback checked a different file before loading");
+          }
+          argv.push("--output", options.outputPath);
+        } else {
+          argv.push("--output", workspacePath(options.outputPath));
+        }
       }
       const result = await observe({
         argv,
@@ -152,8 +246,10 @@ export function cliConfigBindings(
         withoutClipboard: false,
         ...(directory && { directory }),
         ...(directories.size && { directories: [...directories].sort() }),
-        ...(diagnostic && { command: "generate" }),
+        ...((diagnostic || placeholder) && { command: "generate" }),
         ...(environment.size && { environment: [...environment].sort() }),
+        ...(loader && { observeLoader: loader.kind }),
+        ...(processCwd === decoyCwd && { processDirectory: "decoy" }),
       });
       if (resetBetweenRows) {
         files.clear();

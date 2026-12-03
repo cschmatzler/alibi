@@ -1558,5 +1558,147 @@
         ]
       }
     ]
+  },
+  "getConfig > should resolve path aliases from referenced tsconfig files": {
+    "files": [
+      [
+        "apps/web/server/auth/auth.ts",
+        "import {betterAuth} from \"better-auth\";\n\t\t\t import {prismaAdapter} from \"better-auth/adapters/prisma\";\t\t\t\n\t\t\t import {db} from \"@shared/db\";\n\n\t\t\t export const auth = betterAuth({\n\t\t\t\t\tdatabase: prismaAdapter(db, {\n\t\t\t\t\t\t\tprovider: 'sqlite'\n\t\t\t\t\t}),\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t}\n\t\t\t })"
+      ],
+      [
+        "apps/web/tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@web/*\": [\"./server/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ],
+      [
+        "packages/shared/db/db.ts",
+        "class PrismaClient {\n\t\t\t\tconstructor() {}\n\t\t\t}\n\t\t\t\n\t\t\texport const db = new PrismaClient()"
+      ],
+      [
+        "packages/shared/tsconfig.json",
+        "{\n\t\t\t\t\"compilerOptions\": {\n\t\t\t\t\t\"paths\": {\n\t\t\t\t\t\t\"@shared/*\": [\"./db/*\"]\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}"
+      ],
+      [
+        "tsconfig.json",
+        "{\n\t\t\t\t\"references\": [\n\t\t\t\t\t{ \"path\": \"./apps/web\" },\n\t\t\t\t\t{ \"path\": \"./packages/shared\" }\n\t\t\t\t]\n\t\t\t}"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "apps/web/server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "apps/web/server/auth",
+          "packages/shared/db"
+        ],
+        "observeLoader": "adapter"
+      }
+    ]
+  },
+  "getConfig > should resolve export default auth": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\t const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t},\n\t\t\t\t\tsocialProviders: {\n\t\t\t\t\t\tgithub: {\n\t\t\t\t\t\t\tclientId: \"test-id\",\n\t\t\t\t\t\t\tclientSecret: \"test-secret\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t });\n\t\t\t \n\t\t\t export default auth;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth"
+        ],
+        "observeLoader": "github"
+      }
+    ]
+  },
+  "getConfig > should resolve export default auth with named export": {
+    "files": [
+      [
+        "server/auth/auth.ts",
+        "import { betterAuth } from \"better-auth\";\n\n\t\t\t const auth = betterAuth({\n\t\t\t\t\temailAndPassword: {\n\t\t\t\t\t\tenabled: true,\n\t\t\t\t\t},\n\t\t\t\t\tsocialProviders: {\n\t\t\t\t\t\tgithub: {\n\t\t\t\t\t\t\tclientId: \"test-id\",\n\t\t\t\t\t\t\tclientSecret: \"test-secret\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t });\n\t\t\t \n\t\t\t export { auth };\n\n\t\t\t export default auth;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--json",
+          "--config",
+          "server/auth/auth.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "server/auth"
+        ],
+        "observeLoader": "github"
+      }
+    ]
+  },
+  "getConfig > should recover when the config imports its own not-yet-generated --output file": {
+    "files": [
+      [
+        "convex/betterAuth/auth.ts",
+        "import schema from \"./schema\";\n\n\t\t\t export const options = {\n\t\t\t\t\tappName: \"ok\",\n\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t };\n\n\t\t\t // referenced so the import isn't optimized away before evaluation\n\t\t\t export const __schema = schema;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--adapter",
+          "prisma",
+          "--dialect",
+          "sqlite",
+          "--config",
+          "convex/betterAuth/auth.ts",
+          "--output",
+          "/pinned-project/convex/betterAuth/schema.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "convex/betterAuth"
+        ],
+        "command": "generate",
+        "observeLoader": "placeholder"
+      }
+    ]
+  },
+  "getConfig > should resolve a relative outputPath against the getConfig cwd, not process.cwd()": {
+    "files": [
+      [
+        "convex/betterAuth/auth.ts",
+        "import schema from \"./schema\";\n\n\t\t\t export const options = {\n\t\t\t\t\tappName: \"ok\",\n\t\t\t\t\temailAndPassword: { enabled: true },\n\t\t\t };\n\n\t\t\t // referenced so the import isn't optimized away before evaluation\n\t\t\t export const __schema = schema;"
+      ]
+    ],
+    "invocations": [
+      {
+        "argv": [
+          "--yes",
+          "--adapter",
+          "prisma",
+          "--dialect",
+          "sqlite",
+          "--config",
+          "convex/betterAuth/auth.ts",
+          "--output",
+          "convex/betterAuth/schema.ts"
+        ],
+        "withoutClipboard": false,
+        "directories": [
+          "convex/betterAuth"
+        ],
+        "command": "generate",
+        "observeLoader": "placeholder",
+        "processDirectory": "decoy"
+      }
+    ]
   }
 }
