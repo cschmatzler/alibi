@@ -155,7 +155,7 @@ pub(super) async fn resolve<S: AuthSchema>(
             "discovery_unexpected_error",
             format!(
                 "OIDC discovery failed: Unexpected discovery error: {}",
-                status.canonical_reason().unwrap_or_default()
+                crate::better_fetch::status_text(&response)
             ),
         ));
     }
@@ -221,19 +221,24 @@ pub(super) async fn resolve<S: AuthSchema>(
         ("endSessionEndpoint", "end_session_endpoint"),
         ("introspectionEndpoint", "introspection_endpoint"),
     ] {
-        if let Some(value) = document.get(source).filter(|value| value.is_truthy()) {
-            let value = value
-                .as_str()
-                .ok_or_else(|| AuthError::internal("Invalid OIDC endpoint URL"))?;
+        let Some(value) = document.get(source) else {
+            continue;
+        };
+        let normalized = if value.is_truthy() {
             let url = normalize(source, value, issuer)?;
             trusted(&url, source, ctx)?;
-            if matches!(
-                field,
-                "authorizationEndpoint" | "tokenEndpoint" | "jwksEndpoint" | "userInfoEndpoint"
-            ) && output.get(field).is_none_or(Value::is_null)
-            {
-                _ = output.insert(field.into(), json!(url.as_str()));
-            }
+            json!(url.as_str())
+        } else if field == "userInfoEndpoint" {
+            value.to_json_value()?
+        } else {
+            continue;
+        };
+        if matches!(
+            field,
+            "authorizationEndpoint" | "tokenEndpoint" | "jwksEndpoint" | "userInfoEndpoint"
+        ) && output.get(field).is_none_or(Value::is_null)
+        {
+            _ = output.insert(field.into(), normalized);
         }
     }
     if output
@@ -323,11 +328,15 @@ fn absolute(name: &str, value: &str) -> AuthResult<url::Url> {
         )),
     }
 }
-fn normalize(name: &str, value: &str, issuer: &str) -> AuthResult<url::Url> {
-    if let Ok(url) = absolute(name, value) {
+fn normalize(name: &str, value: &JsValue, issuer: &str) -> AuthResult<url::Url> {
+    let coerced = value.coerce_string().map_err(AuthError::internal)?;
+    if let Ok(url) = absolute(name, &coerced) {
         return Ok(url);
     }
     let base = absolute(name, issuer)?;
+    let value = value
+        .as_str()
+        .ok_or_else(|| AuthError::internal("Invalid OIDC endpoint URL"))?;
     absolute(
         name,
         &format!(

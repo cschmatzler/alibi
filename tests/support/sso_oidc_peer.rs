@@ -254,7 +254,23 @@ pub(super) async fn start() -> Peer {
                 "empty-object" => return Json(serde_json::json!({})).into_response(),
                 "missing" => {let _ = document.as_object_mut().unwrap().remove("jwks_uri");}
                 "issuer" => document["issuer"] = serde_json::json!("https://wrong-issuer.example.test"),
+                "issuer-trailing-slash" => document["issuer"] = serde_json::json!("https://wrong-issuer.example.test/"),
                 "numeric-issuer" => document["issuer"] = serde_json::json!(7),
+                "userinfo-null" => document["userinfo_endpoint"] = serde_json::Value::Null,
+                "userinfo-empty" => document["userinfo_endpoint"] = serde_json::json!(""),
+                "userinfo-false" => document["userinfo_endpoint"] = serde_json::json!(false),
+                "userinfo-zero" => document["userinfo_endpoint"] = serde_json::json!(0),
+                "userinfo-array" => document["userinfo_endpoint"] = serde_json::json!([format!("{issuer}/userinfo")]),
+                "relative-endpoints" => {
+                    document["issuer"] = serde_json::json!(format!("{issuer}/tenant/"));
+                    document["token_endpoint"] = serde_json::json!("token");
+                    document["authorization_endpoint"] = serde_json::json!("/authorize");
+                    document["jwks_uri"] = serde_json::json!("///keys");
+                    document["userinfo_endpoint"] = serde_json::json!("../userinfo?format=json#profile");
+                    document["revocation_endpoint"] = serde_json::json!("revoke");
+                    document["end_session_endpoint"] = serde_json::json!("/logout");
+                    document["introspection_endpoint"] = serde_json::json!("inspect");
+                }
                 "false-fields" => {
                     document["authorization_endpoint"] = serde_json::json!("");
                     document["token_endpoint"] = serde_json::json!(false);

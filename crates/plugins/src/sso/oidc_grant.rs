@@ -15,14 +15,7 @@ impl Endpoint {
         let response = super::discovery::reject_endpoint_redirect(response, field, url)?;
         let status = response.status();
         if !status.is_success() {
-            let reason = response
-                .extensions()
-                .get::<hyper::ext::ReasonPhrase>()
-                .map_or_else(
-                    || status.canonical_reason().unwrap_or_default().into(),
-                    |phrase| String::from_utf8_lossy(phrase.as_bytes()),
-                )
-                .into_owned();
+            let reason = crate::better_fetch::status_text(&response).into_owned();
             let body = response
                 .bytes()
                 .await

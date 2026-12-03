@@ -102,6 +102,41 @@ compatScenario(
       await control({ action: "row", providerId: "read-provider" })
     ).json()) as any;
     expect(JSON.parse(row.oidcConfig).clientSecret).toBe("stored-secret");
+    for (const [index, [clientId, mask]] of [
+      ["😀ab", "****"],
+      ["prefixab😀", "****ab😀"],
+      ["prefix😀abc", "****\ude00abc"],
+    ].entries()) {
+      const id = `read-provider-unicode-${index}`;
+      const created = await control({
+        headers,
+        body: {
+          providerId: id,
+          issuer: "https://idp.example.com",
+          domain: "company.com",
+          oidcConfig: { clientId, clientSecret: "stored-secret", skipDiscovery: true },
+        },
+      });
+      expect(created.status).toBe(200);
+      const read = await control({ action: "get", query: { providerId: id }, headers });
+      expect(read.status).toBe(200);
+      expect((await read.json()).oidcConfig.clientIdLastFour).toBe(mask);
+      const updated = await control({
+        action: "update",
+        body: { providerId: id, domain: "updated.example.com" },
+        headers,
+      });
+      expect(updated.status).toBe(200);
+      expect((await updated.json()).oidcConfig.clientIdLastFour).toBe(mask);
+      const list = await control({ action: "list", headers });
+      expect(list.status).toBe(200);
+      const { providers } = (await list.json()) as {
+        providers: { providerId: string; oidcConfig: { clientIdLastFour: string } }[];
+      };
+      expect(
+        providers.find(({ providerId }) => providerId === id)?.oidcConfig.clientIdLastFour,
+      ).toBe(mask);
+    }
     return {
       provider: {
         ...provider,

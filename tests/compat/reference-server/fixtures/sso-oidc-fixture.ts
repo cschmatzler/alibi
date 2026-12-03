@@ -110,7 +110,26 @@ export async function ssoOidcFixture() {
         };
         if (discoveryCase === "missing") delete document.jwks_uri;
         if (discoveryCase === "issuer") document.issuer = "https://wrong-issuer.example.test";
+        if (discoveryCase === "issuer-trailing-slash") {
+          document.issuer = "https://wrong-issuer.example.test/";
+        }
         if (discoveryCase === "numeric-issuer") document.issuer = 7;
+        if (discoveryCase === "userinfo-null") document.userinfo_endpoint = null;
+        if (discoveryCase === "userinfo-empty") document.userinfo_endpoint = "";
+        if (discoveryCase === "userinfo-false") document.userinfo_endpoint = false;
+        if (discoveryCase === "userinfo-zero") document.userinfo_endpoint = 0;
+        if (discoveryCase === "userinfo-array")
+          document.userinfo_endpoint = [`${url.origin}/userinfo`];
+        if (discoveryCase === "relative-endpoints") {
+          document.issuer = `${url.origin}/tenant/`;
+          document.token_endpoint = "token";
+          document.authorization_endpoint = "/authorize";
+          document.jwks_uri = "///keys";
+          document.userinfo_endpoint = "../userinfo?format=json#profile";
+          document.revocation_endpoint = "revoke";
+          document.end_session_endpoint = "/logout";
+          document.introspection_endpoint = "inspect";
+        }
         if (discoveryCase === "false-fields") {
           document.authorization_endpoint = "";
           document.token_endpoint = false;
@@ -266,6 +285,8 @@ export async function ssoOidcFixture() {
     },
     setEmail(value: string) {
       email = value;
+    },
+    clearExchanges() {
       exchanges.length = 0;
     },
     exchanges() {

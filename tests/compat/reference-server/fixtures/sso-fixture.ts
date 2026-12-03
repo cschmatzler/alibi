@@ -666,6 +666,8 @@ export async function ssoFixture(base: BetterAuthOptions) {
     ["configured-changed", betterAuth(configuredOptions(true))],
     ["configured", betterAuth(configuredOptions())],
     ["default", betterAuth(options)],
+    ["oidc-cookie", betterAuth({ ...options, account: { storeStateStrategy: "cookie" } })],
+
     ["no-signup", betterAuth(noSignupOptions)],
     ["validation", betterAuth(validationOptions)],
     ["trusted-claims", betterAuth(trustedClaimsOptions)],
@@ -711,6 +713,7 @@ export async function ssoFixture(base: BetterAuthOptions) {
       });
     }
     const mode = [
+      "oidc-cookie",
       "storage-schema",
       "storage-swap",
       "storage-domain-swap",
@@ -1087,6 +1090,7 @@ export async function ssoFixture(base: BetterAuthOptions) {
     }
     if (input.action === "idp") {
       if (input.email) idp.setEmail(input.email);
+      idp.clearExchanges();
       idp.setIdTokenCase(input.idTokenCase ?? "none");
       idp.setDiscoveryCase(input.discoveryCase ?? "valid");
       idp.setProfile(input.profile ?? null);

@@ -3,6 +3,8 @@ use super::{
     AuthContext, AuthError, AuthResult, AuthSchema, AuthUser, EndpointResponse, JsValue,
     ServerEndpoint, SessionRequest, SsoPlugin, SsoProvider, Value, api, json,
 };
+use alibi_core::utils::json::{JsObject, JsString, parse_value};
+
 impl SsoPlugin {
     pub fn get_sso_provider_endpoint(provider_id: &str) -> AuthResult<ServerEndpoint<Value>> {
         ServerEndpoint::new("sso", "getSSOProvider").with_query(&json!({"providerId":provider_id}))
@@ -14,7 +16,7 @@ impl SsoPlugin {
         ctx: &AuthContext<S>,
     ) -> AuthResult<EndpointResponse> {
         let provider = self.authorized_provider(input, request, ctx).await?;
-        EndpointResponse::json(&sanitize(&provider, ctx)?)
+        Ok(EndpointResponse::value(sanitize(&provider, ctx)?))
     }
     pub(super) async fn authorized_provider<S: AuthSchema>(
         &self,
@@ -69,14 +71,16 @@ impl SsoPlugin {
 pub(super) fn sanitize<S: AuthSchema>(
     provider: &SsoProvider,
     ctx: &AuthContext<S>,
-) -> AuthResult<Value> {
+) -> AuthResult<JsValue> {
     let saml = provider
         .saml_config
         .as_deref()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         .filter(|value| !value.is_null());
     let base = super::sso_base(&ctx.config);
-    let mut output = json!({"providerId":provider.provider_id,"type":if saml.is_some(){"saml"}else{"oidc"},"issuer":provider.issuer,"domain":provider.domain,"organizationId":provider.organization_id.as_deref().filter(|id|!id.is_empty()),"domainVerified":provider.domain_verified.unwrap_or(false),"spMetadataUrl":format!("{base}/sso/saml2/sp/metadata?providerId={}",alibi_core::utils::javascript::encode_uri_component(&provider.provider_id))});
+    let mut output = JsValue::from(
+        json!({"providerId":provider.provider_id,"type":if saml.is_some(){"saml"}else{"oidc"},"issuer":provider.issuer,"domain":provider.domain,"organizationId":provider.organization_id.as_deref().filter(|id|!id.is_empty()),"domainVerified":provider.domain_verified.unwrap_or(false),"spMetadataUrl":format!("{base}/sso/saml2/sp/metadata?providerId={}",alibi_core::utils::javascript::encode_uri_component(&provider.provider_id))}),
+    );
     if let Some(config) = saml {
         let mut safe = serde_json::Map::new();
         for field in [
@@ -117,15 +121,15 @@ pub(super) fn sanitize<S: AuthSchema>(
         let object = output
             .as_object_mut()
             .ok_or_else(|| AuthError::internal("SSO provider serialization failed"))?;
-        _ = object.insert("samlConfig".into(), Value::Object(safe));
+        _ = object.insert("samlConfig".into(), JsValue::from(Value::Object(safe)));
     }
     if let Some(config) = provider
         .oidc_config
         .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .filter(|value| !value.is_null())
+        .and_then(|raw| parse_value(raw).ok())
+        .filter(JsValue::is_truthy)
     {
-        let mut safe = serde_json::Map::new();
+        let mut safe = JsObject::new();
         for field in [
             "discoveryEndpoint",
             "pkce",
@@ -142,29 +146,31 @@ pub(super) fn sanitize<S: AuthSchema>(
         }
         let client_id = config
             .get("clientId")
-            .and_then(Value::as_str)
+            .and_then(JsValue::as_js_string)
             .ok_or_else(|| AuthError::internal("Stored OIDC configuration has no clientId"))?;
-        let units: Vec<u16> = client_id.encode_utf16().collect();
-        let last = units
-            .get(units.len().saturating_sub(4)..)
-            .unwrap_or_default();
-        let masked = if units.len() <= 4 {
-            "****".into()
+        let units = client_id.code_units();
+        let suffix = if units.len() > 4 {
+            &units[units.len() - 4..]
         } else {
-            format!("****{}", String::from_utf16_lossy(last))
+            &[]
         };
-        _ = safe.insert("clientIdLastFour".into(), json!(masked));
+        let mut masked = vec![u16::from(b'*'); 4];
+        masked.extend_from_slice(suffix);
+        _ = safe.insert(
+            "clientIdLastFour".into(),
+            JsValue::String(JsString::from_code_units(masked)),
+        );
         let object = output
             .as_object_mut()
             .ok_or_else(|| AuthError::internal("SSO provider serialization failed"))?;
-        _ = object.insert("oidcConfig".into(), Value::Object(safe));
+        _ = object.insert("oidcConfig".into(), JsValue::Object(safe));
     }
     if let Some(object) = output.as_object_mut() {
         for (name, field) in &ctx.config.advanced.database.sso_provider_fields.0 {
             if field.returned
                 && let Some(value) = provider.additional_fields.get(name)
             {
-                _ = object.insert(name.clone(), value.clone());
+                _ = object.insert(name.as_str().into(), JsValue::from(value));
             }
         }
     }

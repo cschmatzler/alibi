@@ -1750,7 +1750,7 @@ for (const fails of [false, true]) {
     let second: ReturnType<typeof s.owner.apiKey.create> | undefined;
     const first = s.owner.apiKey.create({ name: "first" });
     try {
-      const barrier = await control(ctx, { action: "wait", count: 1 });
+      const barrier = await control(ctx, { action: "wait", count: 1, timeoutMs: 5000 });
       expect(barrier).toMatchObject({ entered: 1, pending: 1 });
       second = s.owner.apiKey.create({ name: "second" });
       await control(ctx, { action: "wait-for-key-index", store: s.store, name: "second" });
@@ -1767,6 +1767,7 @@ for (const fails of [false, true]) {
       }
     } finally {
       await control(ctx, { action: "release" });
+      await Promise.allSettled(second ? [first, second] : [first]);
     }
 
     const admitted = await first;

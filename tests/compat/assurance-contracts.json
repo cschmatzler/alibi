@@ -189,6 +189,21 @@
       ]
     },
     {
+      "id": "sso-oidc-discovered-endpoint-values",
+      "claim": "Discovery resolves relative endpoint paths against an issuer path, keeps explicit falsy UserInfo metadata, and rejects issuer mismatches in both trailing-slash directions without persisting a provider.",
+      "upstream": [
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "normalizeDiscoveryUrls" },
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "normalizeUrl" },
+        { "id": "git:packages/sso/src/oidc/discovery.test.ts#upstream-test:8861:9215:OIDC Discovery > validateDiscoveryDocument > trailing slash issuer mismatches > should reject a trailing slash mismatch in the discovered issuer" },
+        { "id": "git:packages/sso/src/oidc/discovery.test.ts#upstream-test:9221:9575:OIDC Discovery > validateDiscoveryDocument > trailing slash issuer mismatches > should reject a trailing slash mismatch in the configured issuer" }
+      ],
+      "scenarios": ["SSO classifies discovery responses and persists only valid provider metadata"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:25756:25787",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:26673:26694"
+      ]
+    },
+    {
       "id": "sso-oidc-runtime-endpoints",
       "claim": "OIDC sign-in validates stored token, user-info and JWKS endpoint URLs in that order before writing authorization state. A trusted origin can host server endpoints and the browser authorization endpoint keeps its own policy.",
       "upstream": [
@@ -234,6 +249,20 @@
         "npm:better-auth/dist/oauth2/state.mjs#negate-condition:2592:2612",
         "npm:better-auth/dist/state.mjs#negate-condition:5060:5127",
         "npm:better-auth/dist/state.mjs#negate-condition:5949:5982"
+      ]
+    },
+    {
+      "id": "sso-oidc-cookie-state",
+      "claim": "OIDC cookie state is independent of database proofs, refuses missing, malformed or unrelated cookies, and consumes the cookie when an authenticated round trip succeeds.",
+      "upstream": [
+        { "id": "git:packages/core/src/types/init-options.ts#option:41013:41056:BetterAuthOptions.account.storeStateStrategy" }
+      ],
+      "scenarios": ["SSO classifies encrypted OIDC state and preserves the authenticated cookie flow"],
+      "mutations": [
+        "npm:better-auth/dist/state.mjs#negate-condition:2235:2288",
+        "npm:better-auth/dist/state.mjs#negate-condition:3714:3745",
+        "npm:better-auth/dist/state.mjs#negate-condition:3899:3913",
+        "npm:better-auth/dist/state.mjs#negate-condition:4455:4512"
       ]
     },
     {

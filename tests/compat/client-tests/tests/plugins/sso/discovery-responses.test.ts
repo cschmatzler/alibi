@@ -14,22 +14,22 @@ compatScenario(
         body: JSON.stringify(input),
         redirect: "manual",
       });
-    const owner = await control({
-      action: "signup",
-      body: {
-        email: ctx.uniqueEmail("sso-discovery-owner"),
-        name: "Owner",
-        password: "password123",
-      },
-    });
-    expect(owner.status).toBe(200);
-    const cookie = owner.headers
-      .getSetCookie()
-      .map((raw) => Cookie.parse(raw))
-      .filter((parsed) => parsed?.value)
-      .map((parsed) => parsed!.cookieString())
-      .join("; ");
-    expect(cookie).not.toBe("");
+    const signUp = async (label: string) => {
+      const owner = await control({
+        action: "signup",
+        body: { email: ctx.uniqueEmail(label), name: "Owner", password: "password123" },
+      });
+      expect(owner.status).toBe(200);
+      const cookie = owner.headers
+        .getSetCookie()
+        .map((raw) => Cookie.parse(raw))
+        .filter((parsed) => parsed?.value)
+        .map((parsed) => parsed!.cookieString())
+        .join("; ");
+      expect(cookie).not.toBe("");
+      return cookie;
+    };
+    let cookie = await signUp("sso-discovery-owner");
 
     const peer = async (discoveryCase: string) => {
       const response = await control({ action: "idp", discoveryCase });
@@ -165,6 +165,62 @@ compatScenario(
     expect(rejected.status).toBe(500);
     expect(await rejected.text()).toBe("");
     expect(await row(invalidMethods)).toBeNull();
+
+    cookie = await signUp("sso-discovery-endpoint-owner");
+    for (const [mode, userInfoEndpoint] of [
+      ["userinfo-null", null],
+      ["userinfo-empty", ""],
+      ["userinfo-false", false],
+      ["userinfo-zero", 0],
+      ["userinfo-array", `${base}/userinfo`],
+    ] as const) {
+      await peer(mode);
+      const id = `discovery-${mode}`;
+      const response = await register(id, base);
+      expect(response.status, mode).toBe(200);
+      expect((await response.json()).oidcConfig.userInfoEndpoint, mode).toBe(userInfoEndpoint);
+      expect(JSON.parse((await row(id)).oidcConfig).userInfoEndpoint, mode).toBe(userInfoEndpoint);
+    }
+
+    await peer("relative-endpoints");
+    const tenantIssuer = `${base}/tenant/`;
+    const relative = await register("discovery-relative-endpoints", tenantIssuer, {
+      discoveryEndpoint: endpoint,
+    });
+    expect(relative.status).toBe(200);
+    const relativeConfig = {
+      issuer: tenantIssuer,
+      discoveryEndpoint: endpoint,
+      authorizationEndpoint: `${base}/tenant/authorize`,
+      tokenEndpoint: `${base}/tenant/token`,
+      jwksEndpoint: `${base}/tenant/keys`,
+      userInfoEndpoint: `${base}/userinfo?format=json#profile`,
+    };
+    expect((await relative.json()).oidcConfig).toMatchObject(relativeConfig);
+    expect(JSON.parse((await row("discovery-relative-endpoints")).oidcConfig)).toMatchObject(
+      relativeConfig,
+    );
+    const externalIssuer = "https://wrong-issuer.example.test";
+    await peer("issuer-trailing-slash");
+    const mismatch = await register("discovery-trailing-mismatch", externalIssuer, {
+      discoveryEndpoint: endpoint,
+    });
+    expect(mismatch.status).toBe(400);
+    expect(await mismatch.json()).toEqual({
+      code: "issuer_mismatch",
+      message: `OIDC issuer mismatch: Discovered issuer "${externalIssuer}/" does not match configured issuer "${externalIssuer}"`,
+    });
+    expect(await row("discovery-trailing-mismatch")).toBeNull();
+    await peer("issuer");
+    const reverse = await register("discovery-trailing-mismatch-configured", `${externalIssuer}/`, {
+      discoveryEndpoint: endpoint,
+    });
+    expect(reverse.status).toBe(400);
+    expect(await reverse.json()).toEqual({
+      code: "issuer_mismatch",
+      message: `OIDC issuer mismatch: Discovered issuer "${externalIssuer}" does not match configured issuer "${externalIssuer}/"`,
+    });
+    expect(await row("discovery-trailing-mismatch-configured")).toBeNull();
   },
   [],
   undefined,

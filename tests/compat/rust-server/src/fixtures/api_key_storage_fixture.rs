@@ -704,8 +704,17 @@ pub(crate) async fn router(
                         state.entered = 0;
                     }
                     "wait" => {
-                        app.wait(usize::try_from(input["count"].as_u64().unwrap()).unwrap())
-                            .await
+                        let wait =
+                            app.wait(usize::try_from(input["count"].as_u64().unwrap()).unwrap());
+                        if let Some(timeout) = input["timeoutMs"].as_u64() {
+                            _ = tokio::time::timeout(
+                                std::time::Duration::from_millis(timeout),
+                                wait,
+                            )
+                            .await;
+                        } else {
+                            wait.await;
+                        }
                     }
                     "wait-for-key-index" => {
                         let mut changed = app.changed.subscribe();

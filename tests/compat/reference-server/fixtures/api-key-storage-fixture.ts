@@ -360,12 +360,16 @@ export async function apiKeyStorageFixture(
           break;
         case "wait":
           await new Promise<void>((resolve) => {
-            const listener = () => {
-              if (entered >= input.count) {
-                listeners.delete(listener);
-                resolve();
-              }
+            const finish = () => {
+              if (timer !== undefined) clearTimeout(timer);
+              listeners.delete(listener);
+              resolve();
             };
+            const listener = () => {
+              if (entered >= input.count) finish();
+            };
+            const timer =
+              input.timeoutMs === undefined ? undefined : setTimeout(finish, input.timeoutMs);
             listeners.add(listener);
             listener();
           });

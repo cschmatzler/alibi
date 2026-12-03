@@ -2,6 +2,22 @@
 
 use alibi_core::utils::json::{JsObject, JsValue, parse_value};
 
+pub(crate) fn status_text(response: &reqwest::Response) -> std::borrow::Cow<'_, str> {
+    response
+        .extensions()
+        .get::<hyper::ext::ReasonPhrase>()
+        .map_or_else(
+            || {
+                response
+                    .status()
+                    .canonical_reason()
+                    .unwrap_or_default()
+                    .into()
+            },
+            |phrase| String::from_utf8_lossy(phrase.as_bytes()),
+        )
+}
+
 pub(crate) fn is_text_response(content_type: &str) -> bool {
     let media = content_type.split(';').next().unwrap_or_default();
     let json = media

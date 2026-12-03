@@ -7,11 +7,13 @@ use serde::de::DeserializeOwned;
 #[derive(Clone, Copy)]
 pub(crate) enum JsonFieldKind {
     String,
+    Url,
     NonEmptyString,
     Email,
     Boolean,
     Number,
     CustomString,
+    Object,
     Record,
     OneOf(&'static [&'static str]),
 }
@@ -144,12 +146,22 @@ pub(crate) fn field_issue(
     received_type: &str,
 ) -> Option<String> {
     match kind {
-        JsonFieldKind::String | JsonFieldKind::NonEmptyString | JsonFieldKind::Email
+        JsonFieldKind::String
+        | JsonFieldKind::Url
+        | JsonFieldKind::NonEmptyString
+        | JsonFieldKind::Email
             if !value.is_some_and(JsValue::is_string) =>
         {
             Some(format!(
                 "Invalid input: expected string, received {received_type}"
             ))
+        }
+        JsonFieldKind::Url
+            if value
+                .and_then(JsValue::as_str)
+                .is_none_or(|value| url::Url::parse(value).is_err()) =>
+        {
+            Some("Invalid URL".to_owned())
         }
         JsonFieldKind::NonEmptyString
             if value.and_then(JsValue::as_str).is_some_and(str::is_empty) =>
@@ -184,6 +196,9 @@ pub(crate) fn field_issue(
                     .join("|")
             ))
         }
+        JsonFieldKind::Object if !value.is_some_and(JsValue::is_object) => Some(format!(
+            "Invalid input: expected object, received {received_type}"
+        )),
         JsonFieldKind::Record if !value.is_some_and(JsValue::is_object) => Some(format!(
             "Invalid input: expected record, received {received_type}"
         )),

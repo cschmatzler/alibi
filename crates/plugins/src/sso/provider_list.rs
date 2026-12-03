@@ -1,7 +1,7 @@
 //! Enumerate only configurations the authenticated caller can manage.
 use super::{
-    AuthContext, AuthResult, AuthSchema, AuthUser, EndpointResponse, SessionRequest, SsoPlugin,
-    Value, json,
+    AuthContext, AuthResult, AuthSchema, AuthUser, EndpointResponse, JsValue, SessionRequest,
+    SsoPlugin, Value,
 };
 impl SsoPlugin {
     #[must_use]
@@ -41,6 +41,10 @@ impl SsoPlugin {
                 accessible.push(super::provider_read::sanitize(row, ctx)?);
             }
         }
-        EndpointResponse::json(&json!({"providers":accessible}))
+        Ok(EndpointResponse::value(JsValue::Object(
+            [("providers".into(), JsValue::Array(accessible))]
+                .into_iter()
+                .collect(),
+        )))
     }
 }

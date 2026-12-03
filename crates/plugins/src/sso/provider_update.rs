@@ -96,7 +96,9 @@ impl SsoPlugin {
                 .await?
                 .ok_or_else(|| api(404, "Provider not found"))?
         };
-        EndpointResponse::json(&super::provider_read::sanitize(&updated, ctx)?)
+        Ok(EndpointResponse::value(super::provider_read::sanitize(
+            &updated, ctx,
+        )?))
     }
 }
 fn prepare_update(
@@ -215,7 +217,7 @@ pub(super) fn validate_update(input: Option<&JsValue>) -> AuthResult<JsValue> {
             JsonField::string("domain", false),
             JsonField {
                 name: "oidcConfig",
-                kind: JsonFieldKind::Record,
+                kind: JsonFieldKind::Object,
                 required: false,
             },
             JsonField {
@@ -236,71 +238,9 @@ pub(super) fn validate_update(input: Option<&JsValue>) -> AuthResult<JsValue> {
         ));
     }
     if let Some(config) = output.get("oidcConfig") {
-        let original_mapping = config.get("mapping");
-        let config = super::super::endpoint::validate_fields(
-            Some(config),
-            "body.oidcConfig",
-            &[
-                JsonField::string("clientId", false),
-                JsonField::string("clientSecret", false),
-                JsonField::string("authorizationEndpoint", false),
-                JsonField::string("tokenEndpoint", false),
-                JsonField::string("userInfoEndpoint", false),
-                JsonField {
-                    name: "tokenEndpointAuthentication",
-                    kind: JsonFieldKind::OneOf(&[
-                        "client_secret_post",
-                        "client_secret_basic",
-                        "private_key_jwt",
-                    ]),
-                    required: false,
-                },
-                JsonField::string("privateKeyId", false),
-                JsonField::string("privateKeyAlgorithm", false),
-                JsonField::string("jwksEndpoint", false),
-                JsonField::string("discoveryEndpoint", false),
-                JsonField {
-                    name: "skipDiscovery",
-                    kind: JsonFieldKind::Boolean,
-                    required: false,
-                },
-                JsonField {
-                    name: "pkce",
-                    kind: JsonFieldKind::Boolean,
-                    required: false,
-                },
-                JsonField {
-                    name: "overrideUserInfo",
-                    kind: JsonFieldKind::Boolean,
-                    required: false,
-                },
-            ],
-        )?;
-        for field in super::discovery::ENDPOINT_FIELDS {
-            if let Some(value) = config.get(field).and_then(JsValue::as_str)
-                && url::Url::parse(value).is_err()
-            {
-                return Err(super::super::endpoint::validation(format!(
-                    "[body.oidcConfig.{field}] Invalid URL"
-                )));
-            }
-        }
-        let mut normalized = config
-            .as_object()
-            .cloned()
-            .ok_or_else(|| super::super::endpoint::validation("Invalid OIDC config"))?;
-        if let Some(mapping) = original_mapping {
-            _ = normalized.insert("mapping".into(), super::mapping_schema::oidc(mapping)?);
-        }
-        if let Some(scopes) = output
-            .get("oidcConfig")
-            .and_then(|config| config.get("scopes"))
-        {
-            super::oidc_scopes::validate(scopes)?;
-            _ = normalized.insert("scopes".into(), scopes.clone());
-        }
+        let config = super::oidc_config_schema::validate(config, false)?;
         if let JsValue::Object(object) = &mut output {
-            _ = object.insert("oidcConfig".into(), JsValue::Object(normalized));
+            _ = object.insert("oidcConfig".into(), config);
         }
     }
     if let Some(config) = output.get("samlConfig") {

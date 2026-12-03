@@ -16,6 +16,7 @@ mod idp_metadata_xml;
 mod idp_services;
 mod mapping_schema;
 mod mutation_guard;
+mod oidc_config_schema;
 mod oidc_grant;
 mod oidc_scopes;
 mod user_resolution;
@@ -407,7 +408,7 @@ fn validate(input: Option<&JsValue>) -> AuthResult<JsValue> {
             JsonField::string("domain", true),
             JsonField {
                 name: "oidcConfig",
-                kind: JsonFieldKind::Record,
+                kind: JsonFieldKind::Object,
                 required: false,
             },
             JsonField {
@@ -431,43 +432,9 @@ fn validate(input: Option<&JsValue>) -> AuthResult<JsValue> {
         return Err(super::endpoint::validation("[body.issuer] Invalid URL"));
     }
     if let Some(config) = output.get("oidcConfig") {
-        _ = super::endpoint::validate_fields(
-            Some(config),
-            "body.oidcConfig",
-            &[
-                JsonField::string("clientId", true),
-                JsonField::string("clientSecret", false),
-                JsonField::string("authorizationEndpoint", false),
-                JsonField::string("tokenEndpoint", false),
-                JsonField::string("jwksEndpoint", false),
-                JsonField::string("discoveryEndpoint", false),
-                JsonField::string("userInfoEndpoint", false),
-                JsonField {
-                    name: "skipDiscovery",
-                    kind: JsonFieldKind::Boolean,
-                    required: false,
-                },
-                JsonField {
-                    name: "pkce",
-                    kind: JsonFieldKind::Boolean,
-                    required: false,
-                },
-            ],
-        )?;
-        if let Some(scopes) = config.get("scopes") {
-            oidc_scopes::validate(scopes)?;
-        }
-        if let Some(mapping) = config.get("mapping") {
-            _ = mapping_schema::oidc(mapping)?;
-        }
-        for field in discovery::ENDPOINT_FIELDS {
-            if let Some(value) = config.get(field).and_then(JsValue::as_str)
-                && url::Url::parse(value).is_err()
-            {
-                return Err(super::endpoint::validation(format!(
-                    "[body.oidcConfig.{field}] Invalid URL"
-                )));
-            }
+        let config = oidc_config_schema::validate(config, true)?;
+        if let JsValue::Object(fields) = &mut output {
+            _ = fields.insert("oidcConfig".into(), config);
         }
     }
     if let Some(config) = output.get("samlConfig") {
