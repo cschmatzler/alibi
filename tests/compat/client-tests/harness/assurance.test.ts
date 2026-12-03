@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
 import { createInstrumenter } from "istanbul-lib-instrument";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { serveFixture } from "../../reference-server/http.ts";
 import { command, digest, upstreamPin, writeJSON } from "../support/assurance/common";
@@ -15,6 +15,7 @@ import { CoverageScope } from "../support/assurance/coverage-scope";
 import {
   coverageSchema,
   mergeScenarioCoverage,
+  setAssurancePhase,
   type ScenarioCoverage,
 } from "../support/assurance/evidence";
 import { generateCase, generatedCaseSchema, reduceActions } from "../support/assurance/generated";
@@ -44,6 +45,7 @@ import { referenceScopeDigest, type ReferenceScope } from "../support/assurance/
 import { assuranceReport, assuranceReportForRuns } from "../support/assurance/report";
 import { createAuthClientWitness } from "../support/assurance/sdk-export";
 import { replayPinnedTests } from "../support/assurance/upstream-tests";
+import { mutateTransport, wireMutationId, wireMutationSchema } from "../support/assurance/wire";
 
 test("a grouped replay keeps the first failure and the remaining diagnostics", async () => {
   const assertion = async () => expect("changed value").toBe("original value");
@@ -771,6 +773,74 @@ function exactCookieReceipt(runId: string, dispatch = 0) {
   };
 }
 
+const pendingCookie = {
+  method: "GET",
+  route: statusRoute,
+  scenario: "owner",
+  operator: "drop-cookie",
+  ordinal: 1,
+} as const;
+
+test("redacted cookie discovery preserves distinct obligations without journaled names or replays", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "alibi-pending-cookie-"));
+  const eventsPath = join(directory, "events.jsonl");
+  try {
+    vi.stubEnv("COMPAT_ASSURANCE_EVENTS", eventsPath);
+    vi.stubEnv("COMPAT_ASSURANCE_RUN_ID", "pending-cookie-run");
+    vi.stubEnv("COMPAT_ASSURANCE_DISCOVER_WIRE", "1");
+    const names = ["fixture_multi-first", "fixture_multi-second"];
+    const request = new Request(`http://localhost${statusRoute}`);
+    setAssurancePhase("owner", "TS");
+    for (const name of [names[0]!, names[1]!, names[0]!]) {
+      const response = new Response(null, {
+        headers: { "set-cookie": `${name}=placeholder; HttpOnly` },
+      });
+      await mutateTransport(request, response);
+    }
+    const journal = await readFile(eventsPath, "utf8");
+    for (const name of names) {
+      expect(journal).not.toContain(name);
+      expect(journal).not.toContain(digest(name));
+      const target = { ...pendingCookie, pointer: [name] };
+      const id = wireMutationId(target);
+      expect(journal).not.toContain(id);
+      expect(
+        wireMutationSchema.safeParse({
+          method: target.method,
+          route: target.route,
+          scenario: target.scenario,
+          operator: target.operator,
+          pointer: target.pointer,
+          kind: "wire",
+          id,
+        }).success,
+      ).toBe(false);
+    }
+    expect(journal).not.toContain("placeholder");
+    const events = journal
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.filter(({ event }) => event === "wire-pending-cookie")).toEqual(
+      [1, 2].flatMap((ordinal) =>
+        ["drop-cookie", "drop-http-only"].map((operator) => ({
+          event: "wire-pending-cookie",
+          runId: "pending-cookie-run",
+          target: { ...pendingCookie, operator, ordinal },
+        })),
+      ),
+    );
+    expect(
+      events
+        .filter(({ event }) => event === "wire-candidate")
+        .map(({ candidate }) => candidate.operator),
+    ).toEqual(["change-status"]);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("suite receipts restore streamed journals and reject changed bytes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "alibi-assurance-journal-"));
   try {
@@ -800,6 +870,7 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       exactStatusReceipt(original.runId),
       exactHeaderReceipt(original.runId),
       exactCookieReceipt(original.runId),
+      { event: "wire-pending-cookie", runId: original.runId, target: pendingCookie },
     ];
     const journal = events.map((event) => JSON.stringify(event)).join("\n") + "\n";
     await writeFile(journalPath, journal);
@@ -814,6 +885,7 @@ test("suite receipts restore streamed journals and reject changed bytes", async 
       exactStatusPairs: [exactStatusReceipt(original.runId)],
       exactHeaderPairs: [exactHeaderReceipt(original.runId)],
       exactCookiePairs: [exactCookieReceipt(original.runId)],
+      pendingWireCookies: [pendingCookie],
     });
 
     await writeFile(journalPath, journal + "\n");
@@ -1167,6 +1239,26 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   expect(complete.summary.mutationDetections).toBe(1);
   expect(complete.branches).toEqual({ total: 1, reached: 1, missing: [] });
 
+  expect(complete.summary.pendingCookieMutations).toBe(0);
+  expect(complete.unresolvedMutations).toEqual([]);
+
+  const pendingOnly = fresh();
+  pendingOnly.campaign.baseline.pendingWireCookies = [
+    pendingCookie,
+    { ...pendingCookie, ordinal: 2 },
+  ];
+  const pendingReport = report(pendingOnly);
+  expect(pendingReport.errors).toEqual([]);
+  expect(pendingReport.status).toBe("incomplete");
+  expect(pendingReport.summary.pendingCookieMutations).toBe(2);
+  expect(pendingReport.summary.unresolvedMutations).toBe(2);
+  expect(pendingReport.unresolvedMutations).toEqual(
+    pendingReport.pendingCookieMutations.map(({ id }) => id),
+  );
+  expect(pendingReport.pendingCookieMutations).toMatchObject(
+    pendingOnly.campaign.baseline.pendingWireCookies,
+  );
+
   const scoped = (backend: "sqlx" | "seaorm" = "sqlx") => {
     const { inventory, policy, passing, campaign, controls } = fresh();
     const scope: ReferenceScope = {
@@ -1240,6 +1332,15 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
   expect(attached.summary.mutationDetections).toBe(1);
   expect(attached.summary.provenContracts).toBe(1);
   expect(attached.errors).toEqual([]);
+
+  const scopedPending = scoped();
+  scopedPending.reference.campaign.baseline.pendingWireCookies = [pendingCookie];
+  const pendingAttachment = sharedReport(scopedPending);
+  expect(pendingAttachment.reference).toEqual(attached.reference);
+  expect(pendingAttachment.errors).toEqual([]);
+  expect(pendingAttachment.summary.pendingCookieMutations).toBe(1);
+  expect(pendingAttachment.summary.unresolvedMutations).toBe(1);
+  expect(pendingAttachment.status).toBe("incomplete");
 
   const exactStatusScope = scoped();
   const statusCampaign = exactStatusScope.reference.campaign;

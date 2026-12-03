@@ -23,7 +23,7 @@ import {
 import { type SuiteResult, suiteSchema } from "./processes";
 import { type ReferenceScope, referenceScopeDigest, referenceScopeSchema } from "./reference-scope";
 import { createAuthClientWitness } from "./sdk-export";
-import { wireMutationSchema } from "./wire";
+import { pendingWireCookieSchema, wireMutationSchema, type PendingWireCookie } from "./wire";
 
 const reason = z.string().min(12);
 export const missingRoutesSchema = z.record(
@@ -289,8 +289,22 @@ function validateRun(
     }
   }
 
-  const suiteValid = errors.length === 0;
   const candidates = new Map(sourceCandidates);
+  const pendingCookieMutations = new Map<string, PendingWireCookie>();
+  for (const phase of campaign ? [suite, campaign.baseline] : [suite]) {
+    const registered = new Set(phase.registered);
+    for (const raw of phase.pendingWireCookies ?? []) {
+      const parsed = pendingWireCookieSchema.safeParse(raw);
+      if (!parsed.success || !registered.has(parsed.data.scenario)) {
+        errors.push("Invalid pending cookie mutation evidence");
+        continue;
+      }
+      const { method, route, scenario, occurrence, operator, ordinal } = parsed.data;
+      const id = `pending-cookie:${digest(JSON.stringify([method, route, scenario, occurrence, operator, ordinal])).slice(0, 24)}`;
+      pendingCookieMutations.set(id, parsed.data);
+    }
+  }
+  const suiteValid = errors.length === 0;
 
   // The candidate artifact cannot shrink the independently established denominator.
   if (campaign) {
@@ -458,6 +472,7 @@ function validateRun(
     suiteValid,
     hits,
     candidates,
+    pendingCookieMutations,
     detections,
     exactJsonMutationIds,
     exactStatusMutationIds,
@@ -601,6 +616,7 @@ export function assuranceReportForRuns(
     inventory.mutations.map((mutation) => [mutation.id, { ...mutation, kind: "source" }]),
   );
   const candidates = new Map(sourceCandidates);
+  const pendingCookieMutations = new Map<string, PendingWireCookie>();
   const hits = new Set<string>();
   const detections = new Map<string, Set<string>>();
   const exactJsonMutationIds = new Set<string>();
@@ -638,6 +654,8 @@ export function assuranceReportForRuns(
     }
     validated.errors.forEach(record);
     for (const [id, candidate] of validated.candidates) candidates.set(id, candidate);
+    for (const [id, pending] of validated.pendingCookieMutations)
+      pendingCookieMutations.set(id, pending);
     for (const name of validated.suite.registered) registered.add(name);
     if (!validated.suiteValid) continue;
 
@@ -718,6 +736,8 @@ export function assuranceReportForRuns(
       hasValidCampaign = true;
       reference = { runId: shared.runId, receiptDigest: shared.receiptDigest };
       for (const [id, candidate] of shared.candidates) candidates.set(id, candidate);
+      for (const [id, pending] of shared.pendingCookieMutations)
+        pendingCookieMutations.set(id, pending);
       for (const id of shared.exactJsonMutationIds) exactJsonMutationIds.add(id);
       for (const id of shared.exactStatusMutationIds) exactStatusMutationIds.add(id);
       for (const id of shared.exactHeaderMutationIds) exactHeaderMutationIds.add(id);
@@ -895,6 +915,7 @@ export function assuranceReportForRuns(
         ),
     )
     .map(([id]) => id);
+  unresolvedMutations.push(...pendingCookieMutations.keys());
   const pending = new Set([...unmapped, ...branches.missing, ...functions.missing]);
   const missingRoutes = Object.entries(routeGaps).flatMap(([plugin, routes]) =>
     routes.map((route) => ({ plugin, route })),
@@ -954,6 +975,7 @@ export function assuranceReportForRuns(
       exactHeaderMutationDetections: exactHeaderMutationIds.size,
       exactCookieMutationDetections: exactCookieMutationIds.size,
       unresolvedMutations: unresolvedMutations.length,
+      pendingCookieMutations: pendingCookieMutations.size,
     },
     contracts,
     sdkExportMappings,
@@ -968,6 +990,7 @@ export function assuranceReportForRuns(
     missingRoutes,
     unmapped,
     unresolvedMutations,
+    pendingCookieMutations: [...pendingCookieMutations].map(([id, target]) => ({ id, ...target })),
     exclusions: {
       packages: policy.excludedPackages,
       surfaces: policy.excludedSurfaces,

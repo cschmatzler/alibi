@@ -344,6 +344,7 @@ export type SuiteResult = {
   registered: string[];
   outcomes: ScenarioOutcome[];
   wireCandidates: unknown[];
+  pendingWireCookies?: unknown[];
   wireReceipts: unknown[];
   exactJsonPairs?: unknown[];
   exactStatusPairs?: unknown[];
@@ -402,6 +403,7 @@ export const suiteSchema = z
         .passthrough(),
     ),
     wireCandidates: z.array(z.unknown()),
+    pendingWireCookies: z.array(z.unknown()).optional(),
     wireReceipts: z.array(z.unknown()),
     exactJsonPairs: z.array(z.unknown()).optional(),
     exactStatusPairs: z.array(z.unknown()).optional(),
@@ -415,6 +417,7 @@ const suiteJournalFields = {
   registered: true,
   outcomes: true,
   wireCandidates: true,
+  pendingWireCookies: true,
   wireReceipts: true,
   exactJsonPairs: true,
   exactStatusPairs: true,
@@ -430,6 +433,7 @@ async function readSuiteJournal(path: string, runId: string) {
   const registered: string[] = [];
   const outcomes: ScenarioOutcome[] = [];
   const wireCandidates: unknown[] = [];
+  const pendingWireCookies: unknown[] = [];
   const wireReceipts: unknown[] = [];
   const exactJsonPairs: unknown[] = [];
   const exactStatusPairs: unknown[] = [];
@@ -449,6 +453,9 @@ async function readSuiteJournal(path: string, runId: string) {
         break;
       case "wire-candidate":
         wireCandidates.push(event.candidate);
+        break;
+      case "wire-pending-cookie":
+        pendingWireCookies.push(event.target);
         break;
       case "wire-receipt":
         wireReceipts.push(event);
@@ -492,6 +499,7 @@ async function readSuiteJournal(path: string, runId: string) {
       registered,
       outcomes,
       wireCandidates,
+      ...(pendingWireCookies.length > 0 && { pendingWireCookies }),
       wireReceipts,
       exactJsonPairs,
       ...(exactStatusPairs.length > 0 && { exactStatusPairs }),
@@ -562,6 +570,7 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
   ) {
     errors.push("Baseline shards have different execution fingerprints, test filters or positions");
   }
+  const pendingWireCookies = shards.flatMap((suite) => suite.pendingWireCookies ?? []);
   const exactStatusPairs = shards.flatMap((suite) => suite.exactStatusPairs ?? []);
   const exactHeaderPairs = shards.flatMap((suite) => suite.exactHeaderPairs ?? []);
   const exactCookiePairs = shards.flatMap((suite) => suite.exactCookiePairs ?? []);
@@ -580,6 +589,7 @@ export function mergeBaselineShards(first: SuiteResult, rest: SuiteResult[]): Su
     registered,
     outcomes: shards.flatMap(({ outcomes }) => outcomes),
     wireCandidates: shards.flatMap(({ wireCandidates }) => wireCandidates),
+    ...(pendingWireCookies.length > 0 && { pendingWireCookies }),
     wireReceipts: shards.flatMap(({ wireReceipts }) => wireReceipts),
     exactJsonPairs: shards.flatMap(({ exactJsonPairs }) => exactJsonPairs ?? []),
     ...(exactStatusPairs.length > 0 && { exactStatusPairs }),

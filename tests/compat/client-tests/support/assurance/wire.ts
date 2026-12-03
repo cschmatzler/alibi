@@ -35,6 +35,20 @@ export function wireMutationId({
 }
 
 export const wireOccurrenceSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
+export const cookieRemovalOperators = ["drop-cookie", "drop-http-only"] as const;
+type CookieRemovalOperator = (typeof cookieRemovalOperators)[number];
+
+export const pendingWireCookieSchema = z
+  .object({
+    method: z.string().regex(/^[A-Z]+$/),
+    route: z.string().regex(/^\/(?:__test\/profiles\/[a-z0-9-]+\/)?api\/auth\/[^?#]+$/),
+    scenario: z.string().min(1),
+    occurrence: wireOccurrenceSchema.optional(),
+    operator: z.enum(cookieRemovalOperators),
+    ordinal: z.int().positive(),
+  })
+  .strict();
+export type PendingWireCookie = z.infer<typeof pendingWireCookieSchema>;
 
 export const wireMutationSchema = z
   .object({
@@ -58,6 +72,12 @@ export const wireMutationSchema = z
   .refine(
     (value) => value.id === wireMutationId(value),
     "Wire mutation identity does not match its target",
+  )
+  .refine(
+    ({ operator, pointer }) =>
+      (operator !== "drop-cookie" && operator !== "drop-http-only") ||
+      (pointer.length === 1 && isNamedWireCookie(pointer[0]!)),
+    "Cookie replay requires a stable cookie name",
   );
 
 export type WireMutation = z.infer<typeof wireMutationSchema>;
@@ -69,6 +89,24 @@ const configured = configuredPath
   : undefined;
 
 const discovered = new Set<string>();
+const redactedCookieFingerprints = new Map<string, Set<string>>();
+
+function discoverPendingCookie(target: Omit<PendingWireCookie, "ordinal">, name: string) {
+  const key = JSON.stringify([
+    target.method,
+    target.route,
+    target.scenario,
+    target.occurrence,
+    target.operator,
+  ]);
+  const fingerprint = digest(name);
+  const names = redactedCookieFingerprints.get(key) ?? new Set<string>();
+  if (names.has(fingerprint)) return;
+  names.add(fingerprint);
+  redactedCookieFingerprints.set(key, names);
+  // Ordinals preserve the count without recording an identifier derived from the name.
+  assuranceEvent({ event: "wire-pending-cookie", target: { ...target, ordinal: names.size } });
+}
 
 const boundRequests = new AsyncLocalStorage<{
   actual: string;
@@ -247,10 +285,15 @@ export async function mutateTransport(
 
     for (const raw of response.headers.getSetCookie()) {
       const name = raw.split("=", 1)[0]!;
-      if (!isNamedWireCookie(name)) continue;
-      discover("drop-cookie", [name]);
-      if (/;\s*httponly(?:;|$)/i.test(raw)) {
-        discover("drop-http-only", [name]);
+      const operators = /;\s*httponly(?:;|$)/i.test(raw)
+        ? cookieRemovalOperators
+        : (["drop-cookie"] as const);
+      for (const operator of operators) {
+        if (isNamedWireCookie(name)) {
+          discover(operator, [name]);
+        } else {
+          discoverPendingCookie({ ...target, scenario: phase.name, operator }, name);
+        }
       }
     }
 
@@ -327,9 +370,6 @@ export function isNamedWireCookie(name: string): boolean {
   // Multi-session names embed the issued credential after the marker.
   return /^[a-z0-9!#$%&'*+.^_`|~-]+$/i.test(name) && !name.includes("_multi-");
 }
-
-export const cookieRemovalOperators = ["drop-cookie", "drop-http-only"] as const;
-type CookieRemovalOperator = (typeof cookieRemovalOperators)[number];
 
 function mutateCookies(headers: Headers, operator: CookieRemovalOperator, name: string) {
   let changed = false;
