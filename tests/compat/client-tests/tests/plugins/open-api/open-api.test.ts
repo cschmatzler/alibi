@@ -2,7 +2,9 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import {
+  assertExactJsonModelPayload,
   assertExactJsonResponses,
+  exactJsonResponseOptions,
   openApiReferenceScript,
 } from "../../../support/assurance/exact-json";
 import { fixtureAuthResponseFetch } from "../../../support/fixture-auth-response";
@@ -393,14 +395,20 @@ for (const profile of [
           type: "number",
         });
 
-        for (const [path, method, body] of [
-          ["/__test/server-document", "GET", undefined],
-          ["/documents/fixture-id", "GET", undefined],
-          ["/documents/fixture-id", "POST", ["approved"]],
-          ["/documents/fixture-id", "POST", null],
-          ["/documentation-hidden", "GET", undefined],
-          ["/documentation-server-only", "GET", undefined],
-          ["/documentation-disabled", "GET", undefined],
+        const approvedLabels = ["approved"];
+        for (const [path, method, body, expected] of [
+          ["/__test/server-document", "GET", undefined, { kind: "server-only" }],
+          ["/documents/fixture-id", "GET", undefined, { id: "fixture-id" }],
+          [
+            "/documents/fixture-id",
+            "POST",
+            approvedLabels,
+            { id: "fixture-id", labels: approvedLabels },
+          ],
+          ["/documents/fixture-id", "POST", null, { id: "fixture-id", labels: null }],
+          ["/documentation-hidden", "GET", undefined, { kind: "hidden" }],
+          ["/documentation-server-only", "GET", undefined, ""],
+          ["/documentation-disabled", "GET", undefined, "Not Found"],
         ] as const) {
           const response = await actor.fetch(`${ctx.baseURL}/api/auth${path}`, {
             method,
@@ -408,7 +416,13 @@ for (const profile of [
               ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
               : {}),
           });
-          custom.push({ path, status: response.status, body: await response.text() });
+          const text = await response.text();
+          if (typeof expected === "string") {
+            expect(text).toBe(expected);
+          } else {
+            assertExactJsonModelPayload(response, JSON.parse(text), expected);
+          }
+          custom.push({ path, status: response.status, body: text });
         }
 
         expect(custom.map((result) => result.status)).toEqual([200, 200, 200, 200, 200, 404, 404]);
@@ -417,8 +431,9 @@ for (const profile of [
       const minimal = [];
 
       if (profile === "openapi-minimal") {
-        for (const [path, method, body] of [
-          ["/get-session", "GET", undefined],
+        const unauthorized = { code: "UNAUTHORIZED", message: "Unauthorized" };
+        for (const [path, method, body, expected] of [
+          ["/get-session", "GET", undefined, null],
           [
             "/sign-up/email",
             "POST",
@@ -427,22 +442,29 @@ for (const profile of [
               email: "disabled-openapi@example.test",
               password: "disabled-openapi-password",
             },
+            {
+              code: "EMAIL_PASSWORD_SIGN_UP_DISABLED",
+              message: "Email and password sign up is not enabled",
+            },
           ],
           [
             "/sign-in/email",
             "POST",
             { email: "disabled-openapi@example.test", password: "disabled-openapi-password" },
+            { code: "EMAIL_PASSWORD_DISABLED", message: "Email and password is not enabled" },
           ],
-          ["/list-sessions", "GET", undefined],
-          ["/change-email", "POST", { newEmail: "changed-openapi@example.test" }],
-          ["/delete-user", "POST", {}],
+          ["/list-sessions", "GET", undefined, unauthorized],
+          ["/change-email", "POST", { newEmail: "changed-openapi@example.test" }, unauthorized],
+          ["/delete-user", "POST", {}, unauthorized],
         ] as const) {
           const response = await actor.fetch(`${ctx.baseURL}/api/auth${path}`, {
             method,
             headers: body ? { "content-type": "application/json" } : {},
             ...(body ? { body: JSON.stringify(body) } : {}),
           });
-          minimal.push({ path, status: response.status, body: await response.json() });
+          const actual = await response.json();
+          assertExactJsonModelPayload(response, actual, expected);
+          minimal.push({ path, status: response.status, body: actual });
         }
 
         expect(minimal[0]).toEqual({ path: "/get-session", status: 200, body: null });
@@ -473,10 +495,22 @@ for (const profile of [
           .passthrough()
           .parse(await signup.json());
 
-        for (const [path, method, body, status] of [
-          ["/change-email", "POST", { newEmail: "changed-openapi@example.test" }, 400],
-          ["/delete-user", "POST", {}, 404],
-          ["/delete-user/callback?token=unused", "GET", undefined, 404],
+        for (const [path, method, body, status, expected] of [
+          [
+            "/change-email",
+            "POST",
+            { newEmail: "changed-openapi@example.test" },
+            400,
+            { code: "CHANGE_EMAIL_DISABLED", message: "Change email is disabled" },
+          ],
+          ["/delete-user", "POST", {}, 404, undefined],
+          [
+            "/delete-user/callback?token=unused",
+            "GET",
+            undefined,
+            404,
+            { code: "NOT_FOUND", message: "Not found" },
+          ],
         ] as const) {
           const response = await actor.fetch(`${ctx.baseURL}/api/auth${path}`, {
             method,
@@ -487,7 +521,13 @@ for (const profile of [
           expect(response.status).toBe(status);
 
           const text = await response.text();
-          minimal.push({ path, status: response.status, body: text ? JSON.parse(text) : "" });
+          const actual = text ? JSON.parse(text) : "";
+          if (expected !== undefined) {
+            assertExactJsonModelPayload(response, actual, expected);
+          } else {
+            expect(text).toBe("");
+          }
+          minimal.push({ path, status: response.status, body: actual });
         }
 
         const session = await fixtureFetch(`${ctx.baseURL}/api/auth/get-session`);
@@ -649,16 +689,14 @@ for (const mode of ["explicit", "empty"] as const) {
     `OpenAPI explicit parameter metadata ${mode} replaces inference and deduplicates paths`,
     async (ctx) => {
       const actor = ctx.actor("parameter-docs", "openapi-parameters");
+      const expected = { id: "document-42", inferred: "real-input", documented: "visible" };
       const live = await actor.client.$fetch(`/parameters-${mode}/document-42`, {
         method: "GET",
         query: { inferred: "real-input", documented: "visible" },
+        ...exactJsonResponseOptions(200, expected),
       });
       expect(live.error).toBeNull();
-      expect(live.data).toEqual({
-        id: "document-42",
-        inferred: "real-input",
-        documented: "visible",
-      });
+      expect(live.data).toEqual(expected);
       const generated = await actor.client.$fetch("/open-api/generate-schema", { method: "GET" });
       expect(generated.error).toBeNull();
       const schema = documentSchema.parse(generated.data);
@@ -709,7 +747,10 @@ compatScenario(
     };
     const live = [];
     for (const route of Object.keys(expected)) {
-      const result = await actor.client.$fetch(`/collisions/${route}`, { method: "GET" });
+      const result = await actor.client.$fetch(`/collisions/${route}`, {
+        method: "GET",
+        ...exactJsonResponseOptions(200, { route }),
+      });
       expect(result.error).toBeNull();
       expect(result.data).toEqual({ route });
       live.push(ctx.snapshot(result));
