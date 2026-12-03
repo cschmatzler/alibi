@@ -139,6 +139,32 @@ function exactSession(
   });
 }
 
+function exactSignup(
+  ctx: ScenarioContext,
+  email: string,
+  policy: Parameters<typeof sessionModel>[2],
+  profile?: string,
+) {
+  return {
+    hookOptions: { cloneResponse: false },
+    async onResponse({ response }: { response: Response }) {
+      expect(response.status).toBe(200);
+      const url = new URL("/__test/additional-fields/state", ctx.baseURL);
+      if (profile) url.searchParams.set("profile", profile);
+      const readback = await fetch(url);
+      expect(readback.status).toBe(200);
+      const stored = stateSchema.parse(await readback.json());
+      const users = stored.users.filter((row) => row.email === email);
+      expect(users, "committed signup row for the submitted email").toHaveLength(1);
+      const { user, session } = sessionModel(stored, z.string().parse(users[0]!.id), policy);
+      assertExactJsonModelPayload(response, await response.clone().json(), {
+        token: session.token,
+        user,
+      });
+    },
+  };
+}
+
 async function observedState(value: unknown) {
   const state = stateSchema.parse(value);
   const accounts = await Promise.all(state.accounts.map(observedCredential));
@@ -159,10 +185,12 @@ compatScenario(
   "additional fields preserve application user account defaults and hidden physical storage across public signup and session reads",
   async (ctx) => {
     const foreign = ctx.actor("foreign", "additional-fields");
+    const foreignEmail = ctx.uniqueEmail("foreign");
     const foreignSignup = await foreign.client.signUp.email({
-      email: ctx.uniqueEmail("foreign"),
+      email: foreignEmail,
       name: "Foreign",
       password: "Password123!",
+      fetchOptions: exactSignup(ctx, foreignEmail, "stored"),
     });
     expect(foreignSignup.error).toBeNull();
 
@@ -172,10 +200,12 @@ compatScenario(
     expect(before.status).toBe(200);
 
     const owner = ctx.actor("owner", "additional-fields");
+    const email = ctx.uniqueEmail("owner");
     const signup = await owner.client.signUp.email({
-      email: ctx.uniqueEmail("owner"),
+      email,
       name: "Owner",
       password: "Password123!",
+      fetchOptions: exactSignup(ctx, email, "stored"),
     });
     expect(signup.error).toBeNull();
 
@@ -245,10 +275,12 @@ compatScenario(
   "additional output transforms await real adapter results retain hidden undefined and changed types before committed after hooks and roll back failed signup",
   async (ctx) => {
     const foreign = ctx.actor("foreign-output", "additional-output-fields");
+    const foreignEmail = ctx.uniqueEmail("foreign-output");
     const foreignSignup = await foreign.client.signUp.email({
-      email: ctx.uniqueEmail("foreign-output"),
+      email: foreignEmail,
       name: "Foreign output",
       password: "Password123!",
+      fetchOptions: exactSignup(ctx, foreignEmail, "transformed", "output"),
     });
     expect(foreignSignup.error).toBeNull();
 
@@ -259,10 +291,12 @@ compatScenario(
 
     const original = stateSchema.parse(before.body);
     const owner = ctx.actor("owner-output", "additional-output-fields");
+    const email = ctx.uniqueEmail("owner-output");
     const signup = await owner.client.signUp.email({
-      email: ctx.uniqueEmail("owner-output"),
+      email,
       name: "Owner output",
       password: "Password123!",
+      fetchOptions: exactSignup(ctx, email, "transformed", "output"),
     });
     expect(signup.error).toBeNull();
 
@@ -646,7 +680,10 @@ compatScenario(
       password: "Password123!",
       label: " foreign ",
     };
-    const foreignSignup = await foreign.client.signUp.email(foreignInput);
+    const foreignSignup = await foreign.client.signUp.email(
+      foreignInput,
+      exactSignup(ctx, foreignInput.email, "stored", "policy"),
+    );
     expect(foreignSignup.error).toBeNull();
 
     const foreignId = z
@@ -698,7 +735,10 @@ compatScenario(
       unknown: "discard-me",
       hidden: "overwrite-secret",
     };
-    const signup = await owner.client.signUp.email(input);
+    const signup = await owner.client.signUp.email(
+      input,
+      exactSignup(ctx, input.email, "stored", "policy"),
+    );
     expect(signup.error).toBeNull();
 
     const user = z
@@ -776,10 +816,12 @@ compatScenario(
   "additional async input validation is invoked and rejected before any credential or session write while absent optional input remains usable",
   async (ctx) => {
     const foreign = ctx.actor("async-foreign", "additional-async-validation-fields");
+    const email = ctx.uniqueEmail("async-foreign");
     const foreignSignup = await foreign.client.signUp.email({
-      email: ctx.uniqueEmail("async-foreign"),
+      email,
       name: "Async foreign",
       password: "Password123!",
+      fetchOptions: exactSignup(ctx, email, "stored", "async-validation"),
     });
     expect(foreignSignup.error).toBeNull();
 
@@ -1234,10 +1276,12 @@ compatScenario(
   async (ctx) => {
     const foreign = ctx.actor("plugin-foreign", "additional-plugin-fields");
     const owner = ctx.actor("plugin-owner", "additional-plugin-fields");
+    const foreignEmail = ctx.uniqueEmail("plugin-foreign");
     const foreignSignup = await foreign.client.signUp.email({
-      email: ctx.uniqueEmail("plugin-foreign"),
+      email: foreignEmail,
       name: "Plugin foreign",
       password: "Password123!",
+      fetchOptions: exactSignup(ctx, foreignEmail, "plugin", "plugin"),
     });
     expect(foreignSignup.error).toBeNull();
 
@@ -1253,7 +1297,10 @@ compatScenario(
       password: "Password123!",
       role: "untrusted-overwrite",
     };
-    const signup = await owner.client.signUp.email(input);
+    const signup = await owner.client.signUp.email(
+      input,
+      exactSignup(ctx, input.email, "plugin", "plugin"),
+    );
     expect(signup.error).toBeNull();
 
     const user = z

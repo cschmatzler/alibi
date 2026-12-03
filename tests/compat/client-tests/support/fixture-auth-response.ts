@@ -116,6 +116,33 @@ export async function committedFixtureUserSessions(ctx: Context, userId: string)
     .map(({ activeTeamId: _, ...session }) => session);
 }
 
+function publicSession(row: z.output<typeof sessionFields>, shape: Shape, teams: boolean) {
+  const { activeOrganizationId, activeTeamId, impersonatedBy, ...session } = row;
+  return {
+    ...session,
+    ...(shape === "full" && { activeOrganizationId, impersonatedBy }),
+    ...(teams && { activeTeamId }),
+  };
+}
+
+export async function committedFixtureSession(
+  ctx: Context,
+  email: string,
+  token: string,
+  shape: Shape,
+) {
+  const { user } = await stateByEmail(ctx, email);
+  expect(user, "committed fixture session user").not.toBeNull();
+  const rows = (await committedSessions(ctx)).filter(
+    (session) => session.userId === user!.id && session.token === token,
+  );
+  expect(rows, "committed session for the issued token").toHaveLength(1);
+  return {
+    session: publicSession(rows[0]!, shape, false),
+    user: await publicUser(ctx, { email }, user!, shape),
+  };
+}
+
 async function signupModel(ctx: Context, identity: Identity, shape: Shape) {
   const state = await stateByEmail(ctx, identity.email);
   expect(state.user, "committed fixture signup user").not.toBeNull();
@@ -176,16 +203,12 @@ async function sessionModel(
       (!signedCookie || signedCookie.startsWith(`${session.token}.`)),
   );
   if (sessions.length !== 1) return;
-  const { activeOrganizationId, activeTeamId, impersonatedBy, ...session } = sessions[0]!;
+  const session = sessions[0]!;
   const identity = identities.get(session.userId)!;
   const { user } = await stateByEmail(ctx, identity.email);
   expect(user?.id).toBe(session.userId);
   return {
-    session: {
-      ...session,
-      ...(shape === "full" && { activeOrganizationId, impersonatedBy }),
-      ...(teams && { activeTeamId }),
-    },
+    session: publicSession(session, shape, teams),
     user: await publicUser(ctx, identity, user!, shape),
   };
 }

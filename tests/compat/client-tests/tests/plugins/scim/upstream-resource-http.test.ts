@@ -1,8 +1,9 @@
 import { expect } from "vitest";
 
+import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
-import { assertScimItemResponse } from "./item-response";
+import { assertScimItemResponse, readScimCreatedItem, readScimStoredItem } from "./item-response";
 
 const SCIM_USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User";
 const SCIM_GROUP_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:Group";
@@ -10,6 +11,7 @@ const SCIM_ENTERPRISE_USER_SCHEMA = "urn:ietf:params:scim:schemas:extension:ente
 const patchSchema = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
 const mediaType = "application/scim+json";
 const profilePath = "/__test/profiles/scim/api/auth/scim/v2";
+type JsonModel = Parameters<typeof assertExactJsonModelPayload>[2];
 
 // Matches the fixture data in the pinned null-attribute suites.
 const fullUser = {
@@ -31,13 +33,18 @@ const fullUser = {
   },
 };
 
-function resourceFixture(ctx: ScenarioContext, schemas = [SCIM_USER_SCHEMA], proofMethod?: string) {
+function resourceFixture(
+  ctx: ScenarioContext,
+  schemas = [SCIM_USER_SCHEMA],
+  { itemMethod, verifyCreate = false }: { itemMethod?: string; verifyCreate?: boolean } = {},
+) {
   const { fetch } = ctx.actor("pinned-scim-resource");
   async function send(
     method: "GET" | "PATCH" | "POST" | "PUT",
     path: string,
     body?: unknown,
     token: "group-reader" | "other-reader" = "group-reader",
+    expected?: JsonModel,
   ) {
     const headers = new Headers({ accept: mediaType, authorization: `Bearer ${token}` });
     if (body !== undefined) headers.set("content-type", mediaType);
@@ -49,10 +56,25 @@ function resourceFixture(ctx: ScenarioContext, schemas = [SCIM_USER_SCHEMA], pro
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     const response =
-      method === proofMethod
+      method === itemMethod
         ? await assertScimItemResponse(ctx.baseURL, target, method, headers, request)
         : await request();
-    return { status: response.status, resource: await response.json() };
+    const resource = await response.json();
+    if (expected !== undefined) {
+      expect(response.status).toBe(200);
+      assertExactJsonModelPayload(response, resource, expected);
+    }
+    if (verifyCreate && method === "POST" && (path === "/Users" || path === "/Groups")) {
+      expect(response.status).toBe(201);
+      const stored = await readScimCreatedItem(
+        ctx.baseURL,
+        path === "/Users" ? "Users" : "Groups",
+        token,
+        body as Record<string, unknown>,
+      );
+      assertExactJsonModelPayload(response, resource, stored);
+    }
+    return { status: response.status, resource };
   }
   async function createUser(body: Record<string, unknown>) {
     const { status, resource } = await send("POST", "/Users", { schemas, ...body });
@@ -113,6 +135,11 @@ const itemProofMethods = new Map([
   ["normalizes Microsoft Entra string Booleans sent under a differently cased key", "PATCH"],
   ["applies differently cased keys under pathless alias and qualified paths", "PATCH"],
 ]);
+const createProofCases = new Set([
+  "provisions Microsoft Entra's documented create request with top-level null attributes",
+  "treats null Group attributes as unassigned",
+  "treats null sub-attributes as unassigned",
+]);
 for (const [cases, schemas] of [
   [nullCases, [SCIM_USER_SCHEMA]],
   [casingCases, [SCIM_USER_SCHEMA, SCIM_ENTERPRISE_USER_SCHEMA]],
@@ -121,9 +148,13 @@ for (const [cases, schemas] of [
     compatScenario(
       `pinned ${test.name}`,
       async (ctx) => {
-        const method = itemProofMethods.get(test.name.split(" > ").at(-1)!);
+        const title = test.name.split(" > ").at(-1)!;
         await replayPinnedTests([test], {
-          createFixture: () => resourceFixture(ctx, [...schemas], method),
+          createFixture: () =>
+            resourceFixture(ctx, [...schemas], {
+              itemMethod: itemProofMethods.get(title),
+              verifyCreate: createProofCases.has(title),
+            }),
           expect,
           fullUser,
           SCIM_USER_SCHEMA,
@@ -143,7 +174,7 @@ for (const [cases, schemas] of [
 }
 
 async function filterFixture(ctx: ScenarioContext) {
-  const { createUser, send } = resourceFixture(ctx);
+  const { createUser, send } = resourceFixture(ctx, [SCIM_USER_SCHEMA], { verifyCreate: true });
   const ada = await createUser({
     userName: "ada.login@example.com",
     externalId: "entra-ada",
@@ -181,12 +212,49 @@ async function filterFixture(ctx: ScenarioContext) {
     externalId: "research-and-development-admins",
     displayName: quotedGroupName,
   });
-  async function list(path: string, filter: string, token?: "group-reader" | "other-reader") {
+  const [storedAda, storedGrace, storedPlatform, storedPartner, storedQuoted] = await Promise.all([
+    readScimStoredItem(ctx.baseURL, "Users", ada.id, "group-reader"),
+    readScimStoredItem(ctx.baseURL, "Users", grace.id, "group-reader"),
+    readScimStoredItem(ctx.baseURL, "Groups", platformGroup.id, "group-reader"),
+    readScimStoredItem(ctx.baseURL, "Groups", partnerPlatformGroup.id, "other-reader"),
+    readScimStoredItem(ctx.baseURL, "Groups", quotedGroup.id, "group-reader"),
+  ]).then((receipts) => Promise.all(receipts.map((receipt) => receipt.json())));
+  const userResults = new Map<string, JsonModel[]>([
+    ['userName eq "ada.login@example.com" and externalId eq "entra-ada"', [storedAda]],
+    ['userName eq "ada.login@example.com" and externalId eq "entra-grace"', []],
+    [
+      'urn:ietf:params:scim:schemas:core:2.0:User:userName eq "grace.login@example.com"',
+      [storedGrace],
+    ],
+    ['emails[type eq "work"].value eq "ada.alias@example.com"', [storedAda]],
+  ]);
+  const platformFilter = 'displayName eq "MyPlatform BA SCIM - Admins"';
+  const groupResults = new Map<string, JsonModel[]>([
+    [platformFilter, [storedPlatform]],
+    [
+      `displayName eq ${JSON.stringify(quotedGroupName)} and externalId eq "research-and-development-admins"`,
+      [storedQuoted],
+    ],
+  ]);
+  async function list(
+    path: string,
+    filter: string,
+    resources: JsonModel[] | undefined,
+    token?: "group-reader" | "other-reader",
+  ) {
+    const expected = resources && {
+      schemas: ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
+      totalResults: resources.length,
+      startIndex: 1,
+      itemsPerPage: resources.length,
+      Resources: resources,
+    };
     const { status, resource } = await send(
       "GET",
       `${path}?${new URLSearchParams({ filter })}`,
       undefined,
       token,
+      expected,
     );
     return { status, body: resource };
   }
@@ -197,11 +265,19 @@ async function filterFixture(ctx: ScenarioContext) {
     platformGroup,
     quotedGroup,
     quotedGroupName,
-    listUsers: (filter: string) => list("/Users", filter),
+    listUsers: (filter: string) => list("/Users", filter, userResults.get(filter)),
     listGroups: (
       filter: string,
       token: "test-scim-token" | "partner-scim-token" = "test-scim-token",
-    ) => list("/Groups", filter, token === "partner-scim-token" ? "other-reader" : "group-reader"),
+    ) =>
+      token === "partner-scim-token"
+        ? list(
+            "/Groups",
+            filter,
+            filter === platformFilter ? [storedPartner] : undefined,
+            "other-reader",
+          )
+        : list("/Groups", filter, groupResults.get(filter)),
   };
 }
 

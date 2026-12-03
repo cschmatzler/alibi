@@ -1,9 +1,13 @@
 import { build } from "esbuild";
 import { chromium, type Page } from "playwright";
 import { expect } from "vitest";
+import { z } from "zod";
 
+import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
 import { Authenticator } from "../../../support/authenticator";
 import {
+  committedFixtureSession,
+  committedFixtureUserByEmail,
   exactFixtureSignup,
   fixtureAuthResponseFetch,
 } from "../../../support/fixture-auth-response";
@@ -400,7 +404,25 @@ compatScenario(
       });
       expect(aged.status).toBe(200);
       expect(await aged.json()).toEqual({ updated: 1 });
-      const { browser, page, methods } = await openProbe(ctx, actor, {
+      const readCommitted = () => committedFixtureSession(ctx, email, issued.data!.token!, "full");
+      const before = await readCommitted();
+      const modeledActor: typeof actor = {
+        ...actor,
+        async fetch(input, init) {
+          const response = await actor.fetch(input, init);
+          const url = new URL(input instanceof Request ? input.url : input, ctx.baseURL);
+          if (url.pathname.endsWith("/get-session")) {
+            const expected =
+              init?.method === "POST"
+                ? await readCommitted()
+                : { ...before, needsRefresh: profile === "session-deferred" };
+            expect(response.status).toBe(200);
+            assertExactJsonModelPayload(response, await response.clone().json(), expected);
+          }
+          return response;
+        },
+      };
+      const { browser, page, methods } = await openProbe(ctx, modeledActor, {
         organizations: false,
         jsonContentType,
       });
@@ -447,7 +469,25 @@ compatScenario(
   async (ctx) => {
     const actor = ctx.actor("react-multi", "multi-session");
     let ordinaryReads = true;
-    const { browser, page } = await openProbe(ctx, actor, {
+    let activeResponse: Awaited<ReturnType<typeof committedFixtureSession>> | undefined;
+    const modeledActor: typeof actor = {
+      ...actor,
+      async fetch(input, init) {
+        const url = new URL(input instanceof Request ? input.url : input, ctx.baseURL);
+        const expected = url.pathname.endsWith("/multi-session/set-active")
+          ? activeResponse
+          : url.pathname.endsWith("/multi-session/revoke")
+            ? { status: true }
+            : undefined;
+        const response = await actor.fetch(input, init);
+        if (expected) {
+          expect(response.status).toBe(200);
+          assertExactJsonModelPayload(response, await response.clone().json(), expected);
+        }
+        return response;
+      },
+    };
+    const { browser, page } = await openProbe(ctx, modeledActor, {
       organizations: false,
       fixtureAuth: { shape: "core", sessions: () => ordinaryReads },
     });
@@ -487,10 +527,17 @@ compatScenario(
       );
       expect(rejected.error?.code).toBe("INVALID_SESSION_TOKEN");
       expect(await settledSession(page, { userId: bob.data!.user.id })).toEqual(before);
+      activeResponse = await committedFixtureSession(
+        ctx,
+        alice.data!.user.email,
+        alice.data!.token!,
+        "core",
+      );
       const selected = await page.evaluate(
         (sessionToken) => window.reactClient.multiSession.setActive({ sessionToken }),
         alice.data!.token!,
       );
+      activeResponse = undefined;
       expect(selected.error).toBeNull();
       const switched = await settledSession(page, {
         userId: alice.data!.user.id,
@@ -733,7 +780,66 @@ compatScenario(
   "React passkey-list hook observes signed registration rename rejection and deletion",
   async (ctx) => {
     const actor = ctx.actor("react-passkey");
-    const { browser, page } = await openProbe(ctx, actor, { organizations: false, passkeys: true });
+    const email = ctx.uniqueEmail("react-passkey");
+    let ownerId: string | undefined;
+    async function storedPasskeys() {
+      expect(ownerId, "committed passkey owner").toBeDefined();
+      const url = new URL("/__test/passkey-registration-state", ctx.baseURL);
+      url.searchParams.set("userId", ownerId!);
+      const response = await fetch(url);
+      expect(response.status).toBe(200);
+      return z
+        .object({
+          rows: z.array(
+            z.object({
+              id: z.string(),
+              name: z.string().nullable(),
+              publicKey: z.string(),
+              userId: z.literal(ownerId!),
+              credentialID: z.string(),
+              counter: z.number(),
+              deviceType: z.string(),
+              backedUp: z.union([z.literal(0), z.literal(1)]).transform(Boolean),
+              transports: z.string().nullable(),
+              createdAt: z.string(),
+              aaguid: z.string().nullable(),
+            }),
+          ),
+        })
+        .parse(await response.json()).rows;
+    }
+
+    const modeledActor: typeof actor = {
+      ...actor,
+      async fetch(input, init) {
+        const path = new URL(input instanceof Request ? input.url : input, ctx.baseURL).pathname;
+        const list = path.endsWith("/passkey/list-user-passkeys");
+        const registration = path.endsWith("/passkey/verify-registration");
+        const rename = path.endsWith("/passkey/update-passkey");
+        const before = list ? await storedPasskeys() : undefined;
+        const response = await actor.fetch(input, init);
+        if (path.endsWith("/sign-up/email") && response.status === 200) {
+          ownerId = (await committedFixtureUserByEmail(ctx, email)).id;
+        } else if (list) {
+          expect(response.status).toBe(200);
+          assertExactJsonModelPayload(response, await response.clone().json(), before!);
+        } else if (registration || rename) {
+          expect(response.status).toBe(200);
+          const rows = await storedPasskeys();
+          expect(rows, "one enrolled credential").toHaveLength(1);
+          assertExactJsonModelPayload(
+            response,
+            await response.clone().json(),
+            rename ? { passkey: rows[0]! } : rows[0]!,
+          );
+        }
+        return response;
+      },
+    };
+    const { browser, page } = await openProbe(ctx, modeledActor, {
+      organizations: false,
+      passkeys: true,
+    });
     async function list(count: number, name?: string) {
       await page.waitForFunction(
         ({ count, name }) => {
@@ -761,7 +867,7 @@ compatScenario(
             name: "React Passkey",
             password: "password123",
           }),
-        ctx.uniqueEmail("react-passkey"),
+        email,
       );
       expect(owner.error).toBeNull();
       await settledSession(page, { userId: owner.data!.user.id });
