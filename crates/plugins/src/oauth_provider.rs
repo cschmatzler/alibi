@@ -34,6 +34,7 @@ mod extensions;
 pub use extensions::{
     OAuthExtensionGrantHandler, OAuthExtensionGrantInput, OAuthMetadataContributor,
     OAuthMetadataExtensionInput, OAuthMetadataType, OAuthProviderApi, OAuthProviderExtension,
+    extend_oauth_provider,
 };
 mod id_token;
 mod issuance;
@@ -58,6 +59,8 @@ pub use refresh_format::{
     OAuthDecodedRefreshToken, OAuthRefreshTokenEncryption, OAuthRefreshTokenFormatter,
 };
 mod resource_cache;
+mod resource_metadata;
+pub use resource_metadata::protected_resource_metadata;
 mod resource_policy;
 mod resource_seed;
 pub use resource_seed::{OAuthResourceIdentifierValidator, OAuthResourceSeedMode};
@@ -276,8 +279,8 @@ pub struct OAuthProviderConfig {
     pub client_registration_require_pkce: Option<bool>,
     /// Let confidential `private_key_jwt` clients replace their own inline
     /// `jwks` at `/oauth2/client/rotate-keys`, authenticated by a client
-    /// assertion signed with a current key. Requires a persistent adapter
-    /// and derived IDs for the single-use assertion marker.
+    /// assertion signed with a current key. Requires an adapter that enforces
+    /// unique, caller-supplied IDs for single-use assertion markers.
     pub allow_client_key_rotation: bool,
     /// `application_type` for dynamic registrations that omit it. A sent value
     /// is never overridden; managed clients and metadata documents are unaffected.
@@ -400,6 +403,12 @@ impl OAuthProviderPlugin {
                 .into_iter()
                 .filter(|scope| !scope.is_empty())
                 .collect(),
+        );
+        config.client_discoveries.extend(
+            config
+                .extensions
+                .iter()
+                .flat_map(|extension| extension.client_discoveries.iter().cloned()),
         );
         Self {
             config,
@@ -689,10 +698,12 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         req: &AuthRequest,
         ctx: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
-        if let Some(response) = self.issuer_metadata_request(req, ctx)? {
+        let registered = self.registered_provider(&ctx.extensions);
+        let provider = registered.as_ref().map_or(self, |entry| &entry.0);
+        if let Some(response) = provider.issuer_metadata_request(req, ctx)? {
             return Ok(Some(response));
         }
-        self.mcp_resource_metadata(req, ctx)
+        provider.mcp_resource_metadata(req, ctx)
     }
 
     fn name(&self) -> &'static str {
@@ -1071,65 +1082,68 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         call: &EndpointCall,
         ctx: &AuthContext<S>,
     ) -> AuthResult<EndpointResponse> {
+        let registered = self.registered_provider(&ctx.extensions);
+        let provider = registered.as_ref().map_or(self, |entry| &entry.0);
         if call.operation_id() == "oauth2EndSessionConfirmation" {
-            return Box::pin(self.confirm_logout(call, ctx)).await;
+            return Box::pin(provider.confirm_logout(call, ctx)).await;
         }
         if call.operation_id() == "oauth2EndSession" {
-            return Box::pin(self.end_session(call.query(), call.body(), call, ctx)).await;
+            return Box::pin(provider.end_session(call.query(), call.body(), call, ctx)).await;
         }
         if call.operation_id() == "oauth2UserInfo" {
-            return Box::pin(self.user_info(call.body(), call, ctx)).await;
+            return Box::pin(provider.user_info(call.body(), call, ctx)).await;
         }
         if call.operation_id() == "oauth2Revoke" {
-            return Box::pin(self.revoke(call.body(), call, ctx)).await;
+            return Box::pin(provider.revoke(call.body(), call, ctx)).await;
         }
         if call.operation_id() == "oauth2Introspect" {
-            return Box::pin(self.introspect(call.body(), call, ctx)).await;
+            return Box::pin(provider.introspect(call.body(), call, ctx)).await;
         }
         if call.operation_id() == "oauth2Token" {
-            return Box::pin(self.token(call.body(), call, ctx)).await;
+            return Box::pin(provider.token(call.body(), call, ctx)).await;
         }
         if call.operation_id() == "oauth2Continue" {
-            return Box::pin(self.continue_authorization(call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.continue_authorization(call.body_as()?, call, ctx)).await;
         }
         if call.operation_id() == "adminUnlinkClientResource" {
-            return Box::pin(self.unlink_resource(call.params(), call, ctx)).await;
+            return Box::pin(provider.unlink_resource(call.params(), call, ctx)).await;
         }
         if call.operation_id() == "adminLinkClientResource" {
-            return Box::pin(self.link_resource(call.params(), call, ctx)).await;
+            return Box::pin(provider.link_resource(call.params(), call, ctx)).await;
         }
         if call.operation_id() == "adminDeleteOAuthResource" {
-            return Box::pin(self.delete_resource(call.params(), call, ctx)).await;
+            return Box::pin(provider.delete_resource(call.params(), call, ctx)).await;
         }
         if call.operation_id() == "adminUpdateOAuthResource" {
-            return Box::pin(self.update_resource(call.params(), call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.update_resource(call.params(), call.body_as()?, call, ctx))
+                .await;
         }
         if call.operation_id() == "adminGetOAuthResource" {
-            return Box::pin(self.read_resource(call.params(), call, ctx)).await;
+            return Box::pin(provider.read_resource(call.params(), call, ctx)).await;
         }
         if call.operation_id() == "adminListOAuthResources" {
-            return Box::pin(self.list_resources(call, ctx)).await;
+            return Box::pin(provider.list_resources(call, ctx)).await;
         }
         if call.operation_id() == "adminCreateOAuthResource" {
-            return Box::pin(self.create_resource(call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.create_resource(call.body_as()?, call, ctx)).await;
         }
         if call.operation_id() == "deleteOAuthConsent" {
-            return Box::pin(self.delete_consent(call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.delete_consent(call.body_as()?, call, ctx)).await;
         }
         if call.operation_id() == "updateOAuthConsent" {
-            return Box::pin(self.update_consent(call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.update_consent(call.body_as()?, call, ctx)).await;
         }
         if call.operation_id() == "getOAuthConsent" {
-            return Box::pin(self.read_consent(call.query_as()?, call, ctx)).await;
+            return Box::pin(provider.read_consent(call.query_as()?, call, ctx)).await;
         }
         if call.operation_id() == "getOAuthConsents" {
-            return Box::pin(self.list_consents(call, ctx)).await;
+            return Box::pin(provider.list_consents(call, ctx)).await;
         }
         if call.operation_id() == "oauth2Consent" {
-            return Box::pin(self.consent(call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.consent(call.body_as()?, call, ctx)).await;
         }
         if call.operation_id() == "getOAuthClientPublicPrelogin" {
-            return Box::pin(self.read_prelogin_client(call.body_as()?, ctx)).await;
+            return Box::pin(provider.read_prelogin_client(call.body_as()?, ctx)).await;
         }
         if call.operation_id() == "oauth2Authorize" {
             let value = if call.method() == Some(&HttpMethod::Post) {
@@ -1137,42 +1151,42 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             } else {
                 call.query()
             };
-            return Box::pin(self.authorize(value.cloned(), call, ctx)).await;
+            return Box::pin(provider.authorize(value.cloned(), call, ctx)).await;
         }
         if call.operation_id() == "adminUpdateOAuthClient" {
-            return Box::pin(self.update_client(call.body_as()?, call, ctx, true)).await;
+            return Box::pin(provider.update_client(call.body_as()?, call, ctx, true)).await;
         }
         if call.operation_id() == "adminCreateOAuthClient" {
-            return Box::pin(self.admin_create_client(call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.admin_create_client(call.body_as()?, call, ctx)).await;
         }
         if call.operation_id() == "registerOAuthClient" {
-            return Box::pin(self.register_client(call.body(), call, ctx)).await;
+            return Box::pin(provider.register_client(call.body(), call, ctx)).await;
         }
         if call.operation_id() == "updateOAuthClient" {
-            return Box::pin(self.update_client(call.body_as()?, call, ctx, false)).await;
+            return Box::pin(provider.update_client(call.body_as()?, call, ctx, false)).await;
         }
         if call.operation_id() == "rotateClientSecret" {
-            return Box::pin(self.rotate_client_secret(call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.rotate_client_secret(call.body_as()?, call, ctx)).await;
         }
         if call.operation_id() == "rotateClientKeys" {
-            return Box::pin(self.rotate_client_keys(call.body(), call, ctx)).await;
+            return Box::pin(provider.rotate_client_keys(call.body(), call, ctx)).await;
         }
         if call.operation_id() == "deleteOAuthClient" {
-            return Box::pin(self.delete_client(call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.delete_client(call.body_as()?, call, ctx)).await;
         }
         if call.operation_id() == "getOAuthClients" {
-            return Box::pin(self.list_clients(call, ctx)).await;
+            return Box::pin(provider.list_clients(call, ctx)).await;
         }
         if call.operation_id() == "getOAuthClientPublic" {
-            return Box::pin(self.read_public_client(call.query_as()?, call, ctx)).await;
+            return Box::pin(provider.read_public_client(call.query_as()?, call, ctx)).await;
         }
         if call.operation_id() == "getOAuthClient" {
-            return Box::pin(self.read_client(call.query_as()?, call, ctx)).await;
+            return Box::pin(provider.read_client(call.query_as()?, call, ctx)).await;
         }
         if call.operation_id() == "createOAuthClient" {
-            return Box::pin(self.create_client(call.body_as()?, call, ctx)).await;
+            return Box::pin(provider.create_client(call.body_as()?, call, ctx)).await;
         }
-        if call.operation_id() == "getOpenIdConfig" && !self.supports_openid() {
+        if call.operation_id() == "getOpenIdConfig" && !provider.supports_openid() {
             return Ok(EndpointResponse::error(AuthError::Api {
                 status: 404,
                 code: None,
@@ -1181,13 +1195,15 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             .without_error_body()
             .with_header("Content-Type", "application/json"));
         }
-        EndpointResponse::json(&self.metadata(ctx)?)
+        EndpointResponse::json(&provider.metadata(ctx)?)
     }
     async fn on_request(
         &self,
         req: &AuthRequest,
         ctx: &AuthContext<S>,
     ) -> AuthResult<Option<AuthResponse>> {
+        let registered = self.registered_provider(&ctx.extensions);
+        let provider = registered.as_ref().map_or(self, |entry| &entry.0);
         if req.path() == "/oauth2/end-session/confirm" && *req.method() == HttpMethod::Post {
             let action = url::form_urlencoded::parse(req.body.as_deref().unwrap_or_default())
                 .find(|(key, _)| key == "action")
@@ -1198,7 +1214,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 ));
             }
             return Ok(Some(
-                Box::pin(self.confirm_logout(req, ctx))
+                Box::pin(provider.confirm_logout(req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1219,7 +1235,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 None
             };
             return Ok(Some(
-                Box::pin(self.end_session(Some(&query), body.as_ref(), req, ctx))
+                Box::pin(provider.end_session(Some(&query), body.as_ref(), req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1241,7 +1257,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 )
             });
             return Ok(Some(
-                Box::pin(self.user_info(body.as_ref(), &call, ctx))
+                Box::pin(provider.user_info(body.as_ref(), &call, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1261,7 +1277,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             });
             let call = call.handler_context(Some(body.clone()), call.query().cloned());
             return Ok(Some(
-                Box::pin(self.token(Some(&body), &call, ctx))
+                Box::pin(provider.token(Some(&body), &call, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1288,9 +1304,9 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             });
             let call = call.handler_context(Some(body.clone()), call.query().cloned());
             let response = if revoking {
-                Box::pin(self.revoke(Some(&body), &call, ctx)).await?
+                Box::pin(provider.revoke(Some(&body), &call, ctx)).await?
             } else {
-                Box::pin(self.introspect(Some(&body), &call, ctx)).await?
+                Box::pin(provider.introspect(Some(&body), &call, ctx)).await?
             };
             return Ok(Some(response.to_response()?));
         }
@@ -1315,7 +1331,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             return Ok(Some(
                 alibi_core::endpoint::with_endpoint_call_context(
                     call,
-                    Box::pin(self.authorize(Some(value), req, ctx)),
+                    Box::pin(provider.authorize(Some(value), req, ctx)),
                 )
                 .await?
                 .to_response()?,
@@ -1324,7 +1340,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         if req.path() == "/oauth2/register" && *req.method() == HttpMethod::Post {
             let body: alibi_core::utils::json::JsValue = req.body_as_json()?;
             return Ok(Some(
-                Box::pin(self.register_client(Some(&body), req, ctx))
+                Box::pin(provider.register_client(Some(&body), req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1332,7 +1348,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         if req.path() == "/oauth2/client/rotate-keys" && *req.method() == HttpMethod::Post {
             let body: alibi_core::utils::json::JsValue = req.body_as_json()?;
             return Ok(Some(
-                Box::pin(self.rotate_client_keys(Some(&body), req, ctx))
+                Box::pin(provider.rotate_client_keys(Some(&body), req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1342,7 +1358,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             let input =
                 alibi_core::utils::json::from_value(clients::validate_update(Some(&body))?)?;
             return Ok(Some(
-                Box::pin(self.update_client(input, req, ctx, false))
+                Box::pin(provider.update_client(input, req, ctx, false))
                     .await?
                     .to_response()?,
             ));
@@ -1357,13 +1373,13 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 alibi_core::utils::json::from_value(clients::validate_delete(Some(&body))?)?;
             if req.path() == "/oauth2/client/rotate-secret" {
                 return Ok(Some(
-                    Box::pin(self.rotate_client_secret(input, req, ctx))
+                    Box::pin(provider.rotate_client_secret(input, req, ctx))
                         .await?
                         .to_response()?,
                 ));
             }
             return Ok(Some(
-                Box::pin(self.delete_client(input, req, ctx))
+                Box::pin(provider.delete_client(input, req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1373,7 +1389,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             let input =
                 alibi_core::utils::json::from_value(clients::validate_prelogin(Some(&body))?)?;
             return Ok(Some(
-                Box::pin(self.read_prelogin_client(input, ctx))
+                Box::pin(provider.read_prelogin_client(input, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1382,7 +1398,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             let body = req.body_as_json()?;
             let input = alibi_core::utils::json::from_value(continuation::validate(Some(&body))?)?;
             return Ok(Some(
-                Box::pin(self.continue_authorization(input, req, ctx))
+                Box::pin(provider.continue_authorization(input, req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1391,7 +1407,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             let body = req.body_as_json()?;
             let input = alibi_core::utils::json::from_value(consent::validate(Some(&body))?)?;
             return Ok(Some(
-                Box::pin(self.consent(input, req, ctx))
+                Box::pin(provider.consent(input, req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1401,7 +1417,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             let input =
                 alibi_core::utils::json::from_value(consent::validate_id(Some(&body), "body")?)?;
             return Ok(Some(
-                Box::pin(self.delete_consent(input, req, ctx))
+                Box::pin(provider.delete_consent(input, req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1411,7 +1427,7 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             let input =
                 alibi_core::utils::json::from_value(consent::validate_update(Some(&body))?)?;
             return Ok(Some(
-                Box::pin(self.update_consent(input, req, ctx))
+                Box::pin(provider.update_consent(input, req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1421,21 +1437,23 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             let input =
                 alibi_core::utils::json::from_value(consent::validate_id(Some(&query), "query")?)?;
             return Ok(Some(
-                Box::pin(self.read_consent(input, req, ctx))
+                Box::pin(provider.read_consent(input, req, ctx))
                     .await?
                     .to_response()?,
             ));
         }
         if req.path() == "/oauth2/get-consents" && *req.method() == HttpMethod::Get {
             return Ok(Some(
-                Box::pin(self.list_consents(req, ctx))
+                Box::pin(provider.list_consents(req, ctx))
                     .await?
                     .to_response()?,
             ));
         }
         if req.path() == "/oauth2/get-clients" && *req.method() == HttpMethod::Get {
             return Ok(Some(
-                Box::pin(self.list_clients(req, ctx)).await?.to_response()?,
+                Box::pin(provider.list_clients(req, ctx))
+                    .await?
+                    .to_response()?,
             ));
         }
         if matches!(req.path(), "/oauth2/get-client" | "/oauth2/public-client")
@@ -1445,13 +1463,13 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             let input = alibi_core::utils::json::from_value(clients::validate_read(Some(&query))?)?;
             if req.path() == "/oauth2/public-client" {
                 return Ok(Some(
-                    Box::pin(self.read_public_client(input, req, ctx))
+                    Box::pin(provider.read_public_client(input, req, ctx))
                         .await?
                         .to_response()?,
                 ));
             }
             return Ok(Some(
-                Box::pin(self.read_client(input, req, ctx))
+                Box::pin(provider.read_client(input, req, ctx))
                     .await?
                     .to_response()?,
             ));
@@ -1460,44 +1478,58 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
             let body: alibi_core::utils::json::JsValue = req.body_as_json()?;
             let input = alibi_core::utils::json::from_value(clients::validate(Some(&body))?)?;
             return Ok(Some(
-                Box::pin(self.create_client(input, req, ctx))
+                Box::pin(provider.create_client(input, req, ctx))
                     .await?
                     .to_response()?,
             ));
         }
         Ok(None)
     }
+    fn prepare_init(&self, ctx: &mut alibi_core::AuthInitContext<S>) {
+        if ctx
+            .extensions
+            .get::<extensions::RegisteredOAuthProvider>()
+            .is_none()
+        {
+            ctx.extensions
+                .insert(extensions::RegisteredOAuthProvider(self.clone()));
+        }
+    }
+
     async fn on_init(&self, ctx: &mut alibi_core::AuthInitContext<S>) -> AuthResult<()> {
-        self.validate_extensions()?;
-        for scope in self
+        let registered = self.registered_provider(&ctx.extensions);
+        let provider = registered.as_ref().map_or(self, |entry| &entry.0);
+        provider.validate_extensions()?;
+        for scope in provider
             .config
             .client_registration_allowed_scopes
             .iter()
             .flatten()
             .chain(
-                self.config
+                provider
+                    .config
                     .client_registration_default_scopes
                     .iter()
                     .flatten(),
             )
         {
-            if !self.config.scopes.contains(scope) {
+            if !provider.config.scopes.contains(scope) {
                 return Err(AuthError::config(format!(
                     "clientRegistrationAllowedScope {scope} not found in scopes"
                 )));
             }
         }
-        for scope in self.config.advertised_scopes.iter().flatten() {
-            if !self.config.scopes.contains(scope) {
+        for scope in provider.config.advertised_scopes.iter().flatten() {
+            if !provider.config.scopes.contains(scope) {
                 return Err(AuthError::config(format!(
                     "advertisedMetadata.scopes_supported {scope} not found in scopes"
                 )));
             }
         }
-        if self.config.require_openid && !self.supports_openid() {
+        if provider.config.require_openid && !provider.supports_openid() {
             return Err(AuthError::config("requireOpenId requires openid in scopes"));
         }
-        let configured_resources = self
+        let configured_resources = provider
             .config
             .resources
             .iter()
@@ -1510,11 +1542,11 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         for (option, identifiers) in [
             (
                 "clientRegistrationDefaultResources",
-                &self.config.client_registration_default_resources,
+                &provider.config.client_registration_default_resources,
             ),
             (
                 "clientRegistrationAllowedResources",
-                &self.config.client_registration_allowed_resources,
+                &provider.config.client_registration_allowed_resources,
             ),
         ] {
             for identifier in identifiers.iter().flatten() {
@@ -1525,8 +1557,8 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 }
             }
         }
-        self.validate_advertised_auth_methods_shape()?;
-        if self
+        provider.validate_advertised_auth_methods_shape()?;
+        if provider
             .config
             .pairwise_secret
             .as_ref()
@@ -1536,12 +1568,12 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 "pairwiseSecret must be at least 32 characters long for adequate HMAC-SHA256 security",
             ));
         }
-        if self
+        if provider
             .config
             .grant_types
             .iter()
             .any(|grant| grant == "refresh_token")
-            && !self
+            && !provider
                 .config
                 .grant_types
                 .iter()
@@ -1551,36 +1583,23 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
                 "refresh_token grant requires authorization_code grant",
             ));
         }
-        if self.config.disable_jwt_plugin && self.config.client_secret_hasher.is_some() {
+        if provider.config.disable_jwt_plugin && provider.config.client_secret_hasher.is_some() {
             return Err(AuthError::config(
                 "unable to store hashed secrets because id tokens will be signed with secret",
             ));
         }
-        if !self.config.disable_jwt_plugin && self.config.client_secret_cipher.is_some() {
+        if !provider.config.disable_jwt_plugin && provider.config.client_secret_cipher.is_some() {
             return Err(AuthError::config(
                 "encryption method not recommended, please use 'hashed' or the 'hash' function",
             ));
         }
-        let mut discovery_ids = std::collections::HashSet::new();
-        for discovery in &self.config.client_discoveries {
-            if alibi_core::utils::javascript::trim(discovery.id()).is_empty() {
-                return Err(AuthError::config(
-                    "OAuth Provider extension client discovery id cannot be empty",
-                ));
-            }
-            if !discovery_ids.insert(discovery.id()) {
-                return Err(AuthError::config(format!(
-                    "OAuth Provider extensions register client discovery id \"{}\" more than once. Extension contributions must be disjoint.",
-                    discovery.id()
-                )));
-            }
-        }
+        provider.validate_client_discoveries()?;
         if ctx.config.session.secondary_storage.is_some() && !ctx.config.session.store_in_database {
             return Err(AuthError::config(
                 "OAuth Provider requires `session.storeSessionInDatabase: true` when using secondaryStorage",
             ));
         }
-        if self.config.allow_client_key_rotation {
+        if provider.config.allow_client_key_rotation {
             let gap = if ctx.database.schema_adapter_id() == "memory" {
                 Some("the memory adapter")
             } else if ctx.config.advanced.database.serial_ids() {
@@ -1596,10 +1615,10 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         }
         // A failed startup seed must not reject initialization; the first
         // resource lookup retries it.
-        if let Err(error) = self.seed_resources(ctx.database.as_ref()).await {
+        if let Err(error) = provider.seed_resources(ctx.database.as_ref()).await {
             resource_seed::log_startup_seed_failure(&error);
         }
-        if !self.config.disable_jwt_plugin {
+        if !provider.config.disable_jwt_plugin {
             if !ctx.has_plugin("jwt") {
                 return Err(AuthError::config("jwt_config"));
             }
@@ -1610,22 +1629,22 @@ impl<S: AuthSchema> AuthPlugin<S> for OAuthProviderPlugin {
         }
         ctx.extensions.insert(resource_seed::SeedState::default());
         ctx.extensions.insert(discovery::TrustedClients {
-            ids: self.config.cached_trusted_clients.clone(),
-            cache: self.trusted_clients.clone(),
+            ids: provider.config.cached_trusted_clients.clone(),
+            cache: provider.trusted_clients.clone(),
         });
-        if self
+        if provider
             .config
             .client_discoveries
             .iter()
             .any(|discovery| discovery.id() == "cimd")
         {
-            ctx.extensions.insert(self.clone());
+            ctx.extensions.insert(provider.clone());
         }
         ctx.extensions.insert(discovery::ClientDiscoveries(
-            self.config.client_discoveries.clone(),
+            provider.config.client_discoveries.clone(),
         ));
         ctx.register_session_deletion_hook(std::sync::Arc::new(
-            session_retirement::TokenRetirementHook(self.clone()),
+            session_retirement::TokenRetirementHook(provider.clone()),
         ));
         Ok(())
     }

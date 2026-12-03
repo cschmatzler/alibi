@@ -1,7 +1,11 @@
 use alibi::plugins::jwt::{JwtPlugin, JwtPluginConfig};
+use alibi::plugins::oauth_provider::{OAuthProviderExtension, extend_oauth_provider};
 use alibi::plugins::{OAuthProviderConfig, OAuthProviderPlugin};
 use alibi::seaorm::DatabaseConnection;
-use alibi::{AuthBuilder, AuthConfig, AuthRequest, AuthResult, Headers, HttpMethod};
+use alibi::{
+    AuthBuilder, AuthConfig, AuthContext, AuthInitContext, AuthPlugin, AuthRequest, AuthResponse,
+    AuthResult, AuthRoute, AuthSchema, Headers, HttpMethod,
+};
 use axum::{Json, Router, response::IntoResponse, routing::post};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -163,6 +167,18 @@ fn with_plugins<S: alibi::AuthSchema>(
                 config.key_pair.algorithm = algorithm.parse().unwrap();
             }
             builder.plugin(JwtPlugin::with_config(config))
+        } else if plugin["kind"] == "companion" {
+            let extensions = plugin["extensions"].as_array().unwrap().iter().map(|contribution| {
+                let mut extension = (*super::extension_authentication::extension(
+                    contribution["method"].as_str().unwrap(),
+                    serde_json::from_value(contribution["assertionTypes"].clone()).unwrap(),
+                )).clone();
+                if contribution["discovery"] == true {
+                    extension.client_discoveries.push(Arc::new(CompanionDiscovery));
+                }
+                (Arc::new(extension), contribution["repeated"] == true)
+            }).collect();
+            builder.plugin(MetadataCompanion(extensions))
         } else {
             let strings = |value: &Value| value.as_array().map(|list| list.iter().map(|value| value.as_str().unwrap().to_owned()).collect());
             let mut config = OAuthProviderConfig {
@@ -193,4 +209,61 @@ fn with_plugins<S: alibi::AuthSchema>(
             builder.plugin(OAuthProviderPlugin::with_config(config))
         }
     })
+}
+
+struct MetadataCompanion(Vec<(Arc<OAuthProviderExtension>, bool)>);
+
+#[async_trait::async_trait]
+impl<S: AuthSchema> AuthPlugin<S> for MetadataCompanion {
+    fn name(&self) -> &'static str {
+        "metadata-companion"
+    }
+
+    fn routes(&self) -> Vec<AuthRoute> {
+        Vec::new()
+    }
+
+    async fn on_request(
+        &self,
+        _: &AuthRequest,
+        _: &AuthContext<S>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        Ok(None)
+    }
+
+    async fn on_init(&self, context: &mut AuthInitContext<S>) -> AuthResult<()> {
+        for (extension, repeated) in &self.0 {
+            extend_oauth_provider(context, extension.clone())?;
+            if *repeated {
+                extend_oauth_provider(context, extension.clone())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct CompanionDiscovery;
+
+#[async_trait::async_trait]
+impl alibi::plugins::OAuthClientDiscovery for CompanionDiscovery {
+    fn id(&self) -> &str {
+        "metadata-fixture"
+    }
+    fn matches(&self, _: &str) -> bool {
+        false
+    }
+    fn discovery_metadata(&self) -> serde_json::Map<String, Value> {
+        [("companion_discovery".into(), json!(true))]
+            .into_iter()
+            .collect()
+    }
+    async fn resolve(
+        &self,
+        _: &alibi::CallbackContext,
+        _: &str,
+        _: Option<alibi::store::OAuthClient>,
+    ) -> AuthResult<Option<alibi::store::OAuthClient>> {
+        Ok(None)
+    }
 }

@@ -258,3 +258,143 @@ compatScenario(
     return ctx.snapshot(outcomes);
   },
 );
+
+const [companionCase] = await selectedPinnedTests(
+  source,
+  hash,
+  [suite, "advertisedMetadata.token_endpoint_auth_methods_supported"],
+  ["should accept a method registered by another plugin through extendOAuthProvider"],
+);
+if (!companionCase) throw new Error("Missing pinned OAuth companion metadata case");
+
+type Contribution = {
+  method: string;
+  assertionTypes?: string[];
+  discovery?: boolean;
+  repeated?: boolean;
+};
+const companion = (extensions: Contribution[], id = "metadata-companion") => ({
+  kind: "companion",
+  id,
+  extensions,
+});
+
+compatScenario(companionCase.name, async (ctx) => {
+  const observations: unknown[] = [];
+  await companionCase.run({
+    expect,
+    authServerBaseUrl: ctx.baseURL,
+    oauthProvider: oauth,
+    jwt,
+    extendOAuthProvider(
+      extensions: Contribution[],
+      configuration: { clientAuthentication: Record<string, { assertionTypes?: string[] }> },
+    ) {
+      for (const [method, strategy] of Object.entries(configuration.clientAuthentication)) {
+        extensions.push({ method, assertionTypes: strategy.assertionTypes });
+      }
+    },
+    async getTestInstance(options: {
+      baseURL: string;
+      plugins: { id?: string; init?: (extensions: Contribution[]) => void }[];
+    }) {
+      const plugins = options.plugins.map((plugin) => {
+        if (!plugin.init) return plugin;
+        const extensions: Contribution[] = [];
+        plugin.init(extensions);
+        return companion(extensions, plugin.id);
+      });
+      return {
+        auth: {
+          api: {
+            async getOpenIdConfig() {
+              const startup = { ...options, plugins, probe: "openid" };
+              const response = await ctx.rawRequest({
+                path: control,
+                method: "POST",
+                json: { startup },
+              });
+              expect(response.status).toBe(200);
+              const result = response.body as Result;
+              expect(result.ready, JSON.stringify(result)).toBe(true);
+              if (!result.ready) throw new Error(result.error);
+              observations.push(result.document);
+              return result.document;
+            },
+          },
+        },
+      };
+    },
+  });
+  return ctx.snapshot(observations);
+});
+
+compatScenario(
+  "OAuth Provider registers companion discovery and rejects conflicts in either plugin order",
+  async (ctx) => {
+    const provider = oauth();
+    const jwtPlugin = jwt();
+    const extension = {
+      method: "companion_assertion",
+      assertionTypes: ["urn:fixture:companion"],
+      discovery: true,
+      repeated: true,
+    };
+    const contribution = companion([extension]);
+    const observation = [];
+    for (const plugins of [
+      [contribution, provider, jwtPlugin],
+      [provider, jwtPlugin, contribution],
+    ]) {
+      const response = await ctx.rawRequest({
+        path: control,
+        method: "POST",
+        json: { startup: { plugins, probe: "openid" } },
+      });
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        ready: true,
+        document: {
+          companion_discovery: true,
+          token_endpoint_auth_methods_supported: ["none", ...confidential, "companion_assertion"],
+        },
+      });
+      observation.push(response.body);
+    }
+    const conflicting = oauth({
+      extensions: [
+        {
+          clientAuthentication: {
+            companion_assertion: { assertionTypes: ["urn:fixture:configured"] },
+          },
+        },
+      ],
+    });
+    const error =
+      'OAuth Provider extensions register token_endpoint_auth_method "companion_assertion" more than once. Extension contributions must be disjoint.';
+    for (const plugins of [
+      [contribution, conflicting, jwtPlugin],
+      [conflicting, jwtPlugin, contribution],
+    ]) {
+      const response = await ctx.rawRequest({
+        path: control,
+        method: "POST",
+        json: { startup: { plugins } },
+        expectedJson: { ready: false, error },
+      });
+      expect(response.status).toBe(200);
+      observation.push(response.body);
+    }
+    const missing = await ctx.rawRequest({
+      path: control,
+      method: "POST",
+      json: { startup: { plugins: [contribution] } },
+      expectedJson: {
+        ready: false,
+        error: "extendOAuthProvider requires the oauth-provider plugin.",
+      },
+    });
+    expect(missing.status).toBe(200);
+    return ctx.snapshot(observation);
+  },
+);

@@ -207,6 +207,21 @@ pub(crate) async fn router(config:&AuthConfig,database:DatabaseConnection)->Auth
          Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
      };
  }
+ if input["action"] == "seed-replay-member" {
+     let body = &input["body"];
+     let member = alibi::CreateMember::new(
+         body["organizationId"].as_str().unwrap(),
+         body["userId"].as_str().unwrap(),
+         body["role"].as_str().unwrap(),
+     );
+     let stored = auth.store().create_member_with_id(member, body["id"].as_str().unwrap().to_owned()).await;
+     return Json(stored.is_ok()).into_response();
+ }
+ if input["action"] == "replay-account-providers" {
+     use alibi::AuthAccount as _;
+     let accounts = auth.store().get_user_accounts(input["userId"].as_str().unwrap()).await.unwrap();
+     return Json(accounts.iter().map(|account| serde_json::json!({"providerId":account.provider_id(),"userId":account.user_id()})).collect::<Vec<_>>()).into_response();
+ }
  if input["action"] == "seed-oidc-config" {
      let provider_id = input["providerId"].as_str().unwrap();
      let store = auth.store();

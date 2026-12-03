@@ -10,7 +10,10 @@ use alibi_core::endpoint::{
 use alibi_core::session::SessionRequest;
 use alibi_core::store::OAuthClient;
 use alibi_core::utils::json::JsValue;
-use alibi_core::{AuthContext, AuthError, AuthResult, AuthSchema, CallbackContext, HttpMethod};
+use alibi_core::{
+    AuthContext, AuthError, AuthInitContext, AuthResult, AuthSchema, CallbackContext,
+    ContextExtensions, HttpMethod,
+};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
@@ -23,6 +26,61 @@ pub struct OAuthProviderExtension {
     pub claims: super::OAuthExtensionClaims,
     pub client_authentication:
         indexmap::IndexMap<String, super::OAuthExtensionClientAuthentication>,
+    pub client_discoveries: Vec<Arc<dyn super::OAuthClientDiscovery>>,
+}
+
+#[derive(Clone)]
+pub(super) struct RegisteredOAuthProvider(pub(super) OAuthProviderPlugin);
+
+/// Register a contribution during a companion plugin's initialization.
+/// The provider and companion can be installed in either order. Registering
+/// the same extension again has no effect.
+///
+/// # Errors
+/// Returns a configuration error if the provider is absent or registration
+/// conflicts with an existing contribution.
+pub fn extend_oauth_provider<S: AuthSchema>(
+    context: &mut AuthInitContext<S>,
+    extension: Arc<OAuthProviderExtension>,
+) -> AuthResult<()> {
+    let entry = context
+        .extensions
+        .get::<RegisteredOAuthProvider>()
+        .ok_or_else(|| {
+            AuthError::config("extendOAuthProvider requires the oauth-provider plugin.")
+        })?;
+    if entry
+        .0
+        .config
+        .extensions
+        .iter()
+        .any(|existing| Arc::ptr_eq(existing, &extension))
+    {
+        return Ok(());
+    }
+    let mut provider = entry.0.clone();
+    provider
+        .config
+        .client_discoveries
+        .extend(extension.client_discoveries.iter().cloned());
+    provider.config.extensions.push(extension);
+    provider.validate_extensions()?;
+    provider.validate_client_discoveries()?;
+    context
+        .extensions
+        .insert(super::discovery::ClientDiscoveries(
+            provider.config.client_discoveries.clone(),
+        ));
+    if provider
+        .config
+        .client_discoveries
+        .iter()
+        .any(|source| source.id() == "cimd")
+    {
+        context.extensions.insert(provider.clone());
+    }
+    context.extensions.insert(RegisteredOAuthProvider(provider));
+    Ok(())
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OAuthMetadataType {
@@ -86,28 +144,37 @@ pub trait OAuthProviderApi: Send + Sync {
 }
 struct ProviderApi<'a, S: AuthSchema> {
     provider: &'a OAuthProviderPlugin,
+    registered: Option<Arc<RegisteredOAuthProvider>>,
     context: &'a AuthContext<S>,
     call: &'a EndpointCall,
     grant_type: Option<&'a str>,
 }
+impl<S: AuthSchema> ProviderApi<'_, S> {
+    fn provider(&self) -> &OAuthProviderPlugin {
+        self.registered
+            .as_ref()
+            .map_or(self.provider, |entry| &entry.0)
+    }
+}
+
 #[async_trait]
 impl<S: AuthSchema> OAuthProviderApi for ProviderApi<'_, S> {
     async fn get_client(&self, id: &str) -> AuthResult<Option<OAuthClient>> {
-        self.provider.get_client(self.context, id).await
+        self.provider().get_client(self.context, id).await
     }
     async fn authenticate_client(
         &self,
         options: &OAuthClientAuthenticationOptions,
     ) -> Result<OAuthAuthenticatedClient, EndpointError> {
-        self.provider
+        self.provider()
             .authenticate_client(self.context, self.call, self.grant_type, options)
             .await
     }
     async fn hash_token(&self, token: &str, kind: &str) -> AuthResult<String> {
-        self.provider.hash_token(token, kind).await
+        self.provider().hash_token(token, kind).await
     }
     async fn issue_tokens(&self, params: &OAuthTokenIssueParams) -> Result<Value, EndpointError> {
-        self.provider
+        self.provider()
             .issue_tokens(self.context, self.call, self.grant_type, params)
             .await
     }
@@ -116,7 +183,7 @@ impl<S: AuthSchema> OAuthProviderApi for ProviderApi<'_, S> {
         token: &str,
         id: Option<&str>,
     ) -> Result<Value, EndpointError> {
-        self.provider
+        self.provider()
             .validate_access_token(self.context, token, id)
             .await
     }
@@ -125,12 +192,21 @@ impl<S: AuthSchema> OAuthProviderApi for ProviderApi<'_, S> {
         token: &str,
         id: Option<&str>,
     ) -> Result<Value, EndpointError> {
-        self.provider
+        self.provider()
             .require_active_access_token(self.context, token, id)
             .await
     }
 }
 impl OAuthProviderPlugin {
+    pub(super) fn registered_provider(
+        &self,
+        extensions: &ContextExtensions,
+    ) -> Option<Arc<RegisteredOAuthProvider>> {
+        extensions
+            .get::<RegisteredOAuthProvider>()
+            .filter(|entry| Arc::ptr_eq(&self.client_jwks, &entry.0.client_jwks))
+    }
+
     pub(super) fn apply_metadata_extensions<S: AuthSchema>(
         &self,
         context: &AuthContext<S>,
@@ -174,6 +250,7 @@ impl OAuthProviderPlugin {
     ) -> impl OAuthProviderApi + 'a {
         ProviderApi {
             provider: self,
+            registered: self.registered_provider(&context.extensions),
             context,
             call,
             grant_type,

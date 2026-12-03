@@ -64,6 +64,9 @@ impl<S: AuthSchema> AuthInitContext<S> {
         self.extensions.insert(ConfiguredPlugins(
             plugins.iter().map(|plugin| plugin.name()).collect(),
         ));
+        for plugin in plugins {
+            plugin.prepare_init(self);
+        }
         let result = async {
             for plugin in plugins {
                 self.initialize_plugin(plugin.as_ref()).await?;

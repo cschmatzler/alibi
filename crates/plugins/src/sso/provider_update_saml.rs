@@ -1,5 +1,5 @@
 //! Manual SAML configuration merge and effective authentication authority.
-use super::{AuthResult, SsoProvider, Value, api, json};
+use super::{AuthError, AuthResult, SsoProvider, Value, api, json};
 /// A merged SAML configuration and the boundaries its update crosses.
 pub(super) struct PreparedSamlUpdate {
     pub(super) config: String,
@@ -96,21 +96,18 @@ fn boundary(config: &Value) -> AuthResult<(Value, Vec<String>)> {
         .and_then(|idp| idp.get("cert"))
         .filter(|cert| !cert.is_null())
         .or_else(|| config.get("cert"));
-    let mut anchors = certs.map_or_else(Vec::new, |certs| {
-        certs
-            .as_array()
-            .map_or_else(|| vec![certs], |certs| certs.iter().collect())
-            .into_iter()
-            .filter_map(Value::as_str)
-            .map(|cert| {
-                cert.lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty() && !line.starts_with("-----"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .collect::<Vec<_>>()
-    });
+    let mut anchors = certs.map_or_else(
+        || Ok(Vec::new()),
+        |certs| {
+            certs
+                .as_array()
+                .map_or_else(|| vec![certs], |certs| certs.iter().collect())
+                .into_iter()
+                .filter_map(Value::as_str)
+                .map(certificate_body)
+                .collect::<AuthResult<Vec<_>>>()
+        },
+    )?;
     anchors.sort();
     let sp = config.get("spMetadata");
     let metadata = super::sp_metadata_xml::from_config(config).ok().flatten();
@@ -126,4 +123,25 @@ fn boundary(config: &Value) -> AuthResult<(Value, Vec<String>)> {
         "wantAssertionsSigned":metadata.as_ref().map_or_else(||config.get("wantAssertionsSigned")==Some(&json!(true)),|sp|sp.want_assertions_signed)}),
         anchors,
     ))
+}
+
+fn certificate_body(cert: &str) -> AuthResult<String> {
+    let body: String = cert
+        .replacen("-----BEGIN CERTIFICATE-----", "", 1)
+        .replacen("-----END CERTIFICATE-----", "", 1)
+        .chars()
+        .filter(|character| !alibi_core::utils::javascript::is_whitespace(*character))
+        .collect();
+    let unpadded = body.trim_end_matches('=');
+    if unpadded.is_empty()
+        || body.len() - unpadded.len() > 2
+        || !unpadded
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+    {
+        return Err(AuthError::CallbackFailure(Box::new(AuthError::internal(
+            "ERR_INVALID_CERTIFICATE",
+        ))));
+    }
+    Ok(body)
 }

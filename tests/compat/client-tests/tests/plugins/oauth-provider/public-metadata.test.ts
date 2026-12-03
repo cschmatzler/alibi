@@ -56,6 +56,7 @@ for (const test of pinned) {
               expect(await response.clone().text()).toBe("");
             }
             const text = await response.clone().text();
+            if (response.status === 200 && init?.method === "GET") expect(text).not.toBe("");
             observations.push({
               status: response.status,
               headers,
@@ -83,8 +84,12 @@ compatScenario(
       expect(response.headers.get("cache-control")).toBe(status === 200 ? cacheControl : null);
       expect(response.headers.get("allow")).toBe(status === 405 ? "GET, HEAD" : null);
       if (status === 200) expect(response.headers.get("content-type")).toBe("application/json");
-      if (status === 200 && method === "GET") return response.json();
-      expect(await response.text()).toBe("");
+      const body = await response.text();
+      if (status === 200 && method === "GET") {
+        expect(body).not.toBe("");
+        return JSON.parse(body);
+      }
+      expect(body).toBe("");
     };
 
     const root = await observe("root-issuer", oauthPath, "GET", 200);

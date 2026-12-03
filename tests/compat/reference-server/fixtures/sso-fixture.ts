@@ -1329,6 +1329,24 @@ export async function ssoFixture(base: BetterAuthOptions) {
       });
       return Response.json(Boolean(seeded));
     }
+    if (input.action === "seed-replay-member") {
+      const { adapter } = await auth.$context;
+      const { createdAt, ...body } = input.body;
+      const row = await adapter.create({
+        model: "member",
+        data: { ...body, createdAt: new Date(createdAt) },
+        forceAllowId: true,
+      });
+      return Response.json(Boolean(row));
+    }
+    if (input.action === "replay-account-providers") {
+      const { adapter } = await auth.$context;
+      const rows = await adapter.findMany({
+        model: "account",
+        where: [{ field: "userId", value: input.userId }],
+      });
+      return Response.json(rows.map(({ providerId, userId }) => ({ providerId, userId })));
+    }
     if (input.action === "seed-oidc-config") {
       const { adapter } = await auth.$context;
       const row = await adapter.update({

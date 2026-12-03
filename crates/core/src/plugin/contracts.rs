@@ -197,6 +197,11 @@ pub trait AuthPlugin<S: AuthSchema>: Send + Sync {
         crate::openapi::annotations::route_metadata(&self.routes())
     }
 
+    /// Declare configuration before the ordered setup callbacks run.
+    /// A companion plugin can validate contributions against those declarations
+    /// during its own `on_init` callback.
+    fn prepare_init(&self, _ctx: &mut AuthInitContext<S>) {}
+
     /// Called when the plugin is initialized
     async fn on_init(&self, _ctx: &mut AuthInitContext<S>) -> AuthResult<()> {
         Ok(())

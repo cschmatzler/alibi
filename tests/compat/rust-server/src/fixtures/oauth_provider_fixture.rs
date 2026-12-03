@@ -275,6 +275,8 @@ impl alibi::plugins::OAuthClientDiscovery for MetadataDiscovery {
 mod extension_metadata;
 #[path = "oauth_provider_discovery_control.rs"]
 mod discovery_control;
+#[path = "oauth_resource_metadata_fixture.rs"]
+mod resource_metadata_fixture;
 pub(crate) async fn router(
     config: &AuthConfig,
     database: DatabaseConnection,
@@ -328,7 +330,8 @@ pub(crate) async fn router(
         instances.insert(mode.to_owned(), auth);
     }
     let public_routes = public_metadata_routes(&instances)
-        .merge(discovery_control::router(config, database.clone()).await?);
+        .merge(discovery_control::router(config, database.clone()).await?)
+        .merge(resource_metadata_fixture::router(config).await?);
     let registry_state=Arc::new(RegistryState::default());
     let client_privileges = Arc::new(client_privileges::ClientPrivileges::default());
     let remote_state=Arc::new(RemoteResource{mode:std::sync::Mutex::new("valid".into()),uri:std::sync::Mutex::new("https://client.fixture.test/jwks".into()),document:std::sync::Mutex::new(remote_document("RSA","RS256","first")),fetches:std::sync::Mutex::default()});

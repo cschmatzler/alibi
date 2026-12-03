@@ -103,10 +103,12 @@ impl super::OAuthProviderPlugin {
         ctx: &AuthContext<S>,
         client_id: &str,
     ) -> AuthResult<Option<OAuthClient>> {
+        let registered = self.registered_provider(&ctx.extensions);
+        let provider = registered.as_ref().map_or(self, |entry| &entry.0);
         resolve_configured(
             ctx,
             client_id,
-            &self.config.client_discoveries,
+            &provider.config.client_discoveries,
             Some((
                 &self.config.cached_trusted_clients,
                 self.trusted_clients.as_ref(),
@@ -174,6 +176,24 @@ async fn resolve_configured<S: AuthSchema>(
 }
 
 impl super::OAuthProviderPlugin {
+    pub(super) fn validate_client_discoveries(&self) -> AuthResult<()> {
+        let mut ids = std::collections::HashSet::new();
+        for discovery in &self.config.client_discoveries {
+            let id = discovery.id();
+            if alibi_core::utils::javascript::trim(id).is_empty() {
+                return Err(AuthError::config(
+                    "OAuth Provider extension client discovery id cannot be empty",
+                ));
+            }
+            if !ids.insert(id) {
+                return Err(AuthError::config(format!(
+                    "OAuth Provider extensions register client discovery id \"{id}\" more than once. Extension contributions must be disjoint."
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn client_discovery(&self, id: &str) -> Option<&dyn OAuthClientDiscovery> {
         self.config
             .client_discoveries

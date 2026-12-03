@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 import {
+  extendOAuthProvider,
   oauthProvider,
   oauthProviderAuthServerMetadata,
   oauthProviderOpenIdConfigMetadata,
@@ -15,6 +16,16 @@ type StartupOptions = {
   plugins: (
     | { kind: "jwt"; options?: Parameters<typeof jwt>[0] }
     | { kind: "oauth"; options: Parameters<typeof oauthProvider>[0] }
+    | {
+        kind: "companion";
+        id: string;
+        extensions: {
+          method: string;
+          assertionTypes?: string[];
+          discovery?: boolean;
+          repeated?: boolean;
+        }[];
+      }
   )[];
   probe?: "oauth" | "openid" | "register";
   secondaryStorage?: boolean;
@@ -53,25 +64,58 @@ export function oauthProviderDiscoveryControl(baseURL: string) {
           plugins: opts.plugins.map((plugin) =>
             plugin.kind === "jwt"
               ? jwt(plugin.options)
-              : oauthProvider({
-                  ...plugin.options,
-                  extensions: plugin.options.extensions?.map((extension) => ({
-                    ...extension,
-                    ...(extension.clientDiscovery && {
-                      clientDiscovery: [
-                        { id: "metadata-fixture", matches: () => false, resolve: async () => null },
-                      ],
-                    }),
-                    ...(extension.clientAuthentication && {
-                      clientAuthentication: Object.fromEntries(
-                        Object.entries(extension.clientAuthentication).map(([method, strategy]) => [
-                          method,
-                          { ...strategy, authenticate: async () => ({ clientId: "client" }) },
-                        ]),
-                      ),
-                    }),
-                  })),
-                }),
+              : plugin.kind === "companion"
+                ? {
+                    id: plugin.id,
+                    init(ctx: Parameters<typeof extendOAuthProvider>[0]) {
+                      for (const contribution of plugin.extensions) {
+                        const { method, assertionTypes, discovery, repeated } = contribution;
+                        const extension = {
+                          clientAuthentication: {
+                            [method]: {
+                              assertionTypes,
+                              authenticate: async () => ({ clientId: "client" }),
+                            },
+                          },
+                          ...(discovery && {
+                            clientDiscovery: {
+                              id: "metadata-fixture",
+                              matches: () => false,
+                              resolve: async () => null,
+                              discoveryMetadata: { companion_discovery: true },
+                            },
+                          }),
+                        };
+                        extendOAuthProvider(ctx, extension);
+                        if (repeated) extendOAuthProvider(ctx, extension);
+                      }
+                    },
+                  }
+                : oauthProvider({
+                    ...plugin.options,
+                    extensions: plugin.options.extensions?.map((extension) => ({
+                      ...extension,
+                      ...(extension.clientDiscovery && {
+                        clientDiscovery: [
+                          {
+                            id: "metadata-fixture",
+                            matches: () => false,
+                            resolve: async () => null,
+                          },
+                        ],
+                      }),
+                      ...(extension.clientAuthentication && {
+                        clientAuthentication: Object.fromEntries(
+                          Object.entries(extension.clientAuthentication).map(
+                            ([method, strategy]) => [
+                              method,
+                              { ...strategy, authenticate: async () => ({ clientId: "client" }) },
+                            ],
+                          ),
+                        ),
+                      }),
+                    })),
+                  }),
           ),
           secondaryStorage: opts.secondaryStorage
             ? { get: async () => null, set: async () => {}, delete: async () => {} }

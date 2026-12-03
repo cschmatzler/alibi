@@ -106,6 +106,7 @@ import { secretRotation } from "./fixtures/secret-rotation";
 import { oauthPopupFixture } from "./fixtures/oauth-popup-fixture";
 import { oauthProviderDiscoveryControl } from "./fixtures/oauth-provider-discovery-control";
 import { oauthProviderDiscovery } from "./fixtures/oauth-provider-fixture";
+import { oauthResourceMetadataFixture } from "./fixtures/oauth-resource-metadata-fixture";
 import { oauthProxyFixture } from "./fixtures/oauth-proxy-fixture";
 import { createOneTapProfiles, googleOneTapJwks, oneTapState } from "./fixtures/one-tap-fixture";
 import { openApiProfiles } from "./fixtures/open-api-fixture";
@@ -3295,6 +3296,7 @@ async function oneTimeTokenControl(request: Request, url: URL): Promise<Response
 const openApiInstances = openApiProfiles(PORT, database);
 const oauthProviderMetadata = oauthProviderDiscovery(`http://localhost:${PORT}`);
 const oauthDiscoveryControl = oauthProviderDiscoveryControl(`http://localhost:${PORT}`);
+const oauthResourceMetadata = oauthResourceMetadataFixture(`http://localhost:${PORT}`);
 const mcpResource = "https://mcp.fixture.test/mcp/";
 const createMcpAuth = () =>
   betterAuth({
@@ -4285,6 +4287,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/__test/server-api/sso" && request.method === "POST") {
         return ssoControl(request);
+      }
+      if (url.pathname === "/__test/oauth-provider/resource-metadata" && request.method === "POST") {
+        return oauthResourceMetadata(request);
       }
       if (url.pathname === "/__test/server-api/oauth-provider-discovery" && request.method === "POST") {
         return oauthDiscoveryControl(request);

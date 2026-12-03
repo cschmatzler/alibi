@@ -48,23 +48,22 @@ fn validate_config(input: &JsValue, partial: bool) -> AuthResult<JsValue> {
         }
     }
     let mut value = parsed.to_json_value()?;
+    let mut issues = Vec::new();
     if value
         .get("entryPoint")
         .and_then(Value::as_str)
         .is_some_and(|url| url::Url::parse(url).is_err())
     {
-        return Err(crate::endpoint::validation(
-            "[body.samlConfig.entryPoint] Invalid URL",
-        ));
+        issues.push("[body.samlConfig.entryPoint] Invalid URL".to_owned());
     }
     if value
         .get("callbackUrl")
         .and_then(Value::as_str)
         .is_some_and(|url| url.contains('#'))
     {
-        return Err(crate::endpoint::validation(
-            "callbackUrl must not contain a fragment",
-        ));
+        issues.push(
+            "[body.samlConfig.callbackUrl] callbackUrl must not contain a fragment".to_owned(),
+        );
     }
     if let Some(metadata) = input.get("spMetadata") {
         let metadata = crate::endpoint::validate_fields(
@@ -109,11 +108,19 @@ fn validate_config(input: &JsValue, partial: bool) -> AuthResult<JsValue> {
         _ = object.insert("idpInitiatedCallbackUrl".into(), Value::Null);
     }
     if !partial || input.get("idpMetadata").is_some() {
-        let idp = super::idp_metadata_validation::validate(input.get("idpMetadata"), partial)?;
-        _ = value
-            .as_object_mut()
-            .ok_or_else(|| crate::endpoint::validation("Invalid SAML configuration"))?
-            .insert("idpMetadata".into(), idp.to_json_value()?);
+        match super::idp_metadata_validation::validate(input.get("idpMetadata"), partial) {
+            Ok(idp) => {
+                _ = value
+                    .as_object_mut()
+                    .ok_or_else(|| crate::endpoint::validation("Invalid SAML configuration"))?
+                    .insert("idpMetadata".into(), idp.to_json_value()?);
+            }
+            Err(AuthError::Api { message, .. }) => issues.push(message),
+            Err(error) => return Err(error),
+        }
+    }
+    if !issues.is_empty() {
+        return Err(crate::endpoint::validation(issues.join("; ")));
     }
     Ok(alibi_core::utils::json::parse_value(
         &serde_json::to_string(&value)?,

@@ -207,6 +207,47 @@ compatScenario("SAML updates merge nested credentials and protect linked identit
   const active = new URL(((await restarted.json()) as any).url);
   expect(active.origin).toBe("https://idp.example.test");
   expect(active.pathname).toBe("/sso");
+
+  const replacement = await readFixtureFile(
+    new URL("../../../../fixtures/salesforce-transport/cert.pem", import.meta.url),
+    "utf8",
+  );
+  const updateCert = (samlConfig: object) =>
+    control({
+      action: "update",
+      headers,
+      body: { providerId: "saml-update-provider", samlConfig },
+    });
+  const readProvider = async () =>
+    (await control({ action: "row", providerId: "saml-update-provider" })).json();
+  const beforeRotation = await readProvider();
+  for (const config of [
+    { cert: [cert, "malformed-signing-certificate"] },
+    { idpMetadata: { cert: "malformed-signing-certificate" } },
+  ]) {
+    const invalid = await updateCert(config);
+    expect(invalid.status).toBe(500);
+    expect(await invalid.text()).toBe("");
+    expect(await readProvider()).toEqual(beforeRotation);
+  }
+  for (const [config, expectedCount] of [
+    [{ cert: [cert, replacement] }, 2],
+    [{ cert: replacement }, 1],
+    [{ idpMetadata: { cert } }, 1],
+  ] as const) {
+    const valid = await updateCert(config);
+    expect(valid.status).toBe(200);
+    expect((await valid.json()).samlConfig.certificate).toHaveLength(expectedCount);
+  }
+  expect(
+    await (
+      await control({
+        action: "saml-account-row",
+        providerId: "saml-update-provider",
+        accountId: email,
+      })
+    ).json(),
+  ).not.toBeNull();
   projected.spMetadataUrl =
     new URL(projected.spMetadataUrl).pathname + new URL(projected.spMetadataUrl).search;
   return { projected, preserved: true };
