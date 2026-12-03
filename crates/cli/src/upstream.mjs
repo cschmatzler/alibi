@@ -54,7 +54,16 @@ function resolveCli(directory) {
     if (error?.code === "MODULE_NOT_FOUND" || error?.code === "ERR_PACKAGE_PATH_NOT_EXPORTED") {
       return undefined;
     }
-    throw error;
+    if (error?.code !== "ERR_INVALID_PACKAGE_CONFIG") throw error;
+
+    // Resolving package self-references reads the project's manifest first.
+    // Retry from the dependency lookup boundary so the CLI owns that diagnostic.
+    const dependencyRequire = createRequire(join(directory, "node_modules", ".alibi-cli.cjs"));
+    try {
+      entry = dependencyRequire.resolve("auth/api");
+    } catch {
+      throw error;
+    }
   }
   const root = resolve(dirname(entry), "..");
   const metadata = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));

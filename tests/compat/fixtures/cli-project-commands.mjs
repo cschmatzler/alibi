@@ -160,6 +160,9 @@ export const auth = betterAuth({
   };
   const configured = await info("info-auth.js");
   const missing = await info("missing-auth.js");
+  await writeFile(projectManifest, "{ malformed");
+  const malformed = normalize(await run(project, ["info", "--config", "info-auth.js", "--json"]));
+  const diagnostic = malformed.stderr.split("\n").find((line) => line.startsWith("SyntaxError:"));
   await writeFile(projectManifest, originalManifest);
 
   const mcp = async (...flags) => normalize(await run(project, ["mcp", ...flags]));
@@ -181,7 +184,13 @@ export const auth = betterAuth({
     const retained = (await readFile(path, "utf8")) === invalid;
     configurations[filename] = { created, initial, merged, afterMerge, refused, retained };
   }
-  return { configured, missing, options, configurations };
+  return {
+    configured,
+    missing,
+    malformed: { ...malformed, stderr: diagnostic ?? malformed.stderr },
+    options,
+    configurations,
+  };
 }
 
 export async function observeProjectCommands(run, observeSchemaMatrix) {

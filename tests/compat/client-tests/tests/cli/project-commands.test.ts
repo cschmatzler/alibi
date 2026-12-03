@@ -30,6 +30,7 @@ compatScenario(
       diagnostics: {
         configured: { code: number; stderr: string; data: { betterAuth: unknown } };
         missing: { code: number; stderr: string; data: { betterAuth: unknown } };
+        malformed: Command;
         options: Command;
         configurations: Record<
           string,
@@ -194,6 +195,12 @@ compatScenario(
     expect(output.diagnostics.missing).toMatchObject({
       code: 0,
       data: { betterAuth: { version: UPSTREAM_VERSION, config: null, error: expect.any(String) } },
+    });
+    expect(output.diagnostics.malformed).toEqual({
+      code: 1,
+      stdout: "",
+      stderr:
+        "SyntaxError: <workspace>/project/package.json: Expected property name or '}' in JSON at position 2 (line 1 column 3)",
     });
     expect(output.diagnostics.options.code).toBe(0);
     expect(output.diagnostics.options.stderr).toBe("");
