@@ -874,6 +874,7 @@ compatScenario(
   async (ctx) => {
     const actor = ctx.actor("react-passkey");
     const email = ctx.uniqueEmail("react-passkey");
+    const passkeyName = "React credential";
     let ownerId: string | undefined;
     async function storedPasskeys() {
       expect(ownerId, "committed passkey owner").toBeDefined();
@@ -979,19 +980,45 @@ compatScenario(
       expect(owner.error).toBeNull();
       await settledSession(page, { userId: owner.data!.user.id });
       const empty = await list(0);
-      const options = await page.evaluate(() =>
-        window.reactClient.passkey.generateRegisterOptions({ query: { name: "React credential" } }),
+      const options = await page.evaluate(
+        (name) => window.reactClient.passkey.generateRegisterOptions({ query: { name } }),
+        passkeyName,
       );
       expect(options.error).toBeNull();
+      const { challenge, user, ...configuration } = options.data!;
+      expect(challenge).toBeTypeOf("string");
+      expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(Buffer.from(challenge, "base64url").toString("base64url")).toBe(challenge);
+      expect(user).toBeDefined();
+      const { id, ...labels } = user;
+      expect(id).toBeTypeOf("string");
+      expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      const userHandle = Buffer.from(id, "base64url");
+      expect(userHandle.toString("base64url")).toBe(id);
+      expect(userHandle.toString("latin1")).toMatch(/^[a-z0-9]{32}$/);
+      expect({ ...configuration, user: labels }).toStrictEqual({
+        rp: { id: new URL(ctx.baseURL).hostname, name: "Better Auth" },
+        user: { name: passkeyName, displayName: email },
+        pubKeyCredParams: [-8, -7, -257].map((alg) => ({ type: "public-key", alg })),
+        timeout: 60_000,
+        attestation: "none",
+        excludeCredentials: [],
+        authenticatorSelection: {
+          residentKey: "preferred",
+          requireResidentKey: false,
+          userVerification: "preferred",
+        },
+        extensions: { credProps: true },
+        hints: [],
+      });
       const response = new Authenticator().register(options.data, ctx.baseURL);
       const registered = await page.evaluate(
-        (response) =>
-          window.reactClient.passkey.verifyRegistration({ response, name: "React credential" }),
-        response,
+        ({ response, name }) => window.reactClient.passkey.verifyRegistration({ response, name }),
+        { response, name: passkeyName },
       );
       expect(registered.error).toBeNull();
       expect(registered.data!.userId).toBe(owner.data!.user.id);
-      const added = await list(1, "React credential");
+      const added = await list(1, passkeyName);
       expect(added.data[0].id).toBe(registered.data!.id);
       expect(added.data[0].credentialID).toBe(response.id);
       const renamed = await page.evaluate(
