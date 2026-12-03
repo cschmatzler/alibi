@@ -15,6 +15,14 @@ compatScenario(
       version: Command;
       help: Record<string, Command>;
       generation: Record<"drizzle" | "prisma" | "kysely", Generation[]>;
+      schemaMatrix: {
+        generator: "drizzle" | "prisma";
+        provider: string;
+        id: string;
+        extended: boolean;
+        schema: string;
+        regenerated: string;
+      }[];
       migration: Command;
       repeated: Command;
       tables: string[];
@@ -73,6 +81,27 @@ compatScenario(
         expect(result.schema).toBe(generated[0]?.schema);
       }
     }
+    const cases = output.schemaMatrix.map(
+      ({ generator, provider, id, extended, schema, regenerated }) => {
+        expect(schema).toContain(generator === "drizzle" ? 'from "drizzle-orm' : "model ");
+        expect(regenerated).toContain(generator === "drizzle" ? 'from "drizzle-orm' : "model ");
+        if (generator === "drizzle") expect(regenerated).toBe(schema);
+        return [generator, provider, id, extended];
+      },
+    );
+    const providers = [
+      ["drizzle", ["sqlite", "mysql", "pg"]],
+      ["prisma", ["sqlite", "mysql", "postgresql"]],
+    ] as const;
+    expect(cases).toEqual(
+      providers.flatMap(([generator, dialects]) =>
+        dialects.flatMap((provider) =>
+          ["default", "serial", "uuid"].flatMap((id) =>
+            [false, true].map((extended) => [generator, provider, id, extended]),
+          ),
+        ),
+      ),
+    );
     expect(output.migration.code).toBe(0);
     expect(output.migration.stdout).toContain("The migration will affect the following:");
     expect(output.repeated.code).toBe(0);

@@ -6,10 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
+import { normalizeGeneratedSchema, observeCliSchemaMatrix } from "./cli-schema-matrix.mjs";
+
 const published = new URL("../reference-server/node_modules/", import.meta.url);
 const execute = promisify(execFile);
-const instrumentedDateUpdate =
-  /\.\$onUpdate\(\(\) => \{\s+(cov_[a-z0-9]+)\(\)\.f\[\d+\]\+\+;\s+\1\(\)\.s\[\d+\]\+\+;\s+return \/\* @__PURE__ \*\/ new Date\(\);\s+\}\)/g;
 
 async function observeAdmin(project, database, run) {
   const email = "admin@example.test";
@@ -184,7 +184,7 @@ export const auth = betterAuth({
   return { configured, missing, options, configurations };
 }
 
-export async function observeProjectCommands(run) {
+export async function observeProjectCommands(run, observeSchemaMatrix) {
   const root = await mkdtemp(join(tmpdir(), "alibi-cli-project-"));
   const project = join(root, "project");
   const database = join(project, "storage.sqlite");
@@ -247,10 +247,7 @@ export const auth = betterAuth({
           let schema = result.code === 0 ? await readFile(join(project, output), "utf8") : null;
           if (adapter === "drizzle" && schema !== null) {
             // Drizzle serializes update callbacks into the schema, including the oracle's counters.
-            schema = schema.replaceAll(
-              instrumentedDateUpdate,
-              ".$onUpdate(() => /* @__PURE__ */ new Date())",
-            );
+            schema = normalizeGeneratedSchema(schema);
           }
           return { ...result, schema };
         }),
@@ -274,7 +271,18 @@ export const auth = betterAuth({
       normalize(await run(project, args)),
     );
     const diagnostics = await observeProjectDiagnostics(root, project, run, normalize);
-    return { version, help, generation, migration, repeated, tables, admin, diagnostics };
+    const schemaMatrix = await observeSchemaMatrix(root);
+    return {
+      version,
+      help,
+      generation,
+      migration,
+      repeated,
+      tables,
+      admin,
+      diagnostics,
+      schemaMatrix,
+    };
   } finally {
     await rm(root, { force: true, recursive: true });
   }
@@ -283,7 +291,7 @@ export const auth = betterAuth({
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const executable = process.argv[2];
   if (!executable) throw new Error("Missing candidate CLI");
-  const result = await observeProjectCommands(async (cwd, args) => {
+  const run = async (cwd, args) => {
     try {
       return {
         code: 0,
@@ -297,6 +305,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       if (typeof error?.code !== "number") throw error;
       return { code: error.code, stdout: error.stdout, stderr: error.stderr };
     }
-  });
+  };
+  const result = await observeProjectCommands(run, (root) => observeCliSchemaMatrix(root, run));
   process.stdout.write(JSON.stringify(result));
 }

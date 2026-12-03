@@ -2,16 +2,25 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 
 import { observeProjectCommands } from "../../fixtures/cli-project-commands.mjs";
 import { makeSchemaProjects } from "../../fixtures/cli-schema-project.mjs";
-import { runPinnedCli } from "./cli-runner.ts";
+import { runPinnedCli, runProgram } from "./cli-runner.ts";
 
 const betterAuth = new URL("../node_modules/better-auth/dist/index.mjs", import.meta.url);
 const schema = new URL("../../../../crates/schema-registry/schema/sqlite.sql", import.meta.url);
 
 export async function cliProjectCommandsFixture() {
-  return Response.json(await observeProjectCommands(runPinnedCli));
+  const program = fileURLToPath(new URL("../../fixtures/cli-schema-matrix.mjs", import.meta.url));
+  return Response.json(
+    await observeProjectCommands(runPinnedCli, async (root: string) => {
+      const result = await runProgram(program, root, []);
+      if (result.code !== 0)
+        throw new Error(`Pinned schema matrix exited ${result.code}: ${result.stderr}`);
+      return JSON.parse(result.stdout);
+    }),
+  );
 }
 
 export async function cliConfigCheckFixture() {
