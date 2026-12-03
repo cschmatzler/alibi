@@ -1,8 +1,7 @@
-//! Fallible `JavaScriptCore` array ordering for cached metadata. Its relational
-//! comparator can be cyclic, so comparison order is observable. Binary
-//! insertion, natural runs, Powersort and galloping follow JSC's StableSort.h:
-//! <https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/runtime/StableSort.h>
-//! The behavior is verified against the installed, pinned Bun runtime.
+//! Fallible metadata ordering following the TimSort in the pinned Node 24
+//! runtime. JavaScript's relational comparator can be cyclic for mixed values,
+//! so the formation, trimming and merge order of the runs are observable.
+//! <https://github.com/nodejs/node/blob/v24.20.0/deps/v8/third_party/v8/builtins/array-sort.tq>
 // Copyright (C) 2024-2026 Apple Inc. All rights reserved.
 // Copyright (C) 2018-2026 the V8 project authors. All rights reserved.
 //
@@ -28,27 +27,35 @@
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 //
 // Copyright (c) 2001-2018 Python Software Foundation; All Rights Reserved.
-// Part of JavaScriptCore's galloping merge comes from Python's TimSort.
+// V8's galloping merge is based on Python's TimSort.
 
 use alibi_core::{ApiKey, AuthError, AuthResult};
 use std::slice::SliceIndex;
 
-fn get<I: SliceIndex<[ApiKey]>>(keys: &[ApiKey], index: I) -> AuthResult<&I::Output> {
+fn get<T, I: SliceIndex<[T]>>(keys: &[T], index: I) -> AuthResult<&I::Output> {
     keys.get(index)
         .ok_or_else(|| AuthError::internal("Invalid metadata sort range"))
 }
 
-fn get_mut<I: SliceIndex<[ApiKey]>>(keys: &mut [ApiKey], index: I) -> AuthResult<&mut I::Output> {
+fn get_mut<T, I: SliceIndex<[T]>>(keys: &mut [T], index: I) -> AuthResult<&mut I::Output> {
     keys.get_mut(index)
         .ok_or_else(|| AuthError::internal("Invalid metadata sort range"))
 }
 
-struct Order {
+struct Order<'a> {
+    keys: &'a [ApiKey],
     descending: bool,
 }
 
-impl Order {
-    fn less(&self, left: &ApiKey, right: &ApiKey) -> AuthResult<bool> {
+impl Order<'_> {
+    fn less(&self, left: usize, right: usize, backward: bool) -> AuthResult<bool> {
+        let (left, right) = if backward {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let left = get(self.keys, left)?;
+        let right = get(self.keys, right)?;
         let ordering =
             super::compare_metadata(left.metadata.as_deref(), right.metadata.as_deref())?;
         Ok(if self.descending {
@@ -59,13 +66,13 @@ impl Order {
     }
 }
 
-fn insertion(keys: &mut [ApiKey], header: usize, order: &Order) -> AuthResult<()> {
-    for index in header + 1..keys.len() {
+fn insertion(keys: &mut [usize], start: usize, order: &Order<'_>) -> AuthResult<()> {
+    for index in start..keys.len() {
         let mut left = 0;
         let mut right = index;
         while left < right {
             let middle = left + (right - left) / 2;
-            if order.less(get(keys, index)?, get(keys, middle)?)? {
+            if order.less(*get(keys, index)?, *get(keys, middle)?, false)? {
                 right = middle;
             } else {
                 left = middle + 1;
@@ -76,58 +83,98 @@ fn insertion(keys: &mut [ApiKey], header: usize, order: &Order) -> AuthResult<()
     Ok(())
 }
 
-fn run(keys: &mut [ApiKey], begin: usize, order: &Order) -> AuthResult<usize> {
-    let mut end = begin;
-    if end + 1 < keys.len() {
-        let descending = order.less(get(keys, end + 1)?, get(keys, end)?)?;
-        end += 1;
-        while end + 1 < keys.len() {
-            if order.less(get(keys, end + 1)?, get(keys, end)?)? != descending {
-                break;
-            }
-            end += 1;
+fn count_run(keys: &mut [usize], order: &Order<'_>) -> AuthResult<usize> {
+    if keys.len() < 2 {
+        return Ok(keys.len());
+    }
+    let descending = order.less(*get(keys, 1)?, *get(keys, 0)?, false)?;
+    let mut length = 2;
+    while length < keys.len() {
+        if order.less(*get(keys, length)?, *get(keys, length - 1)?, false)? != descending {
+            break;
         }
-        if descending {
-            get_mut(keys, begin..=end)?.reverse();
-        }
+        length += 1;
     }
-    if end - begin < 8 {
-        let size = 64.min(keys.len() - begin);
-        insertion(get_mut(keys, begin..begin + size)?, end - begin, order)?;
-        end = begin + size - 1;
+    if descending {
+        get_mut(keys, ..length)?.reverse();
     }
-    while end + 1 < keys.len() && !order.less(get(keys, end + 1)?, get(keys, end)?)? {
-        end += 1;
-    }
-    Ok(end)
+    Ok(length)
 }
 
-/// Exponential then binary search, retaining JSC's comparator orientation.
+#[derive(Clone, Copy)]
+struct Run<'a> {
+    keys: &'a [usize],
+    backward: bool,
+}
+
+impl<'a> Run<'a> {
+    fn get(self, index: usize) -> AuthResult<usize> {
+        let index = if self.backward {
+            self.keys.len().checked_sub(index + 1)
+        } else {
+            Some(index)
+        };
+        index
+            .and_then(|index| self.keys.get(index).copied())
+            .ok_or_else(|| AuthError::internal("Invalid metadata sort run"))
+    }
+
+    fn remove(&mut self, length: usize) -> AuthResult<&'a [usize]> {
+        if length > self.keys.len() {
+            return Err(AuthError::internal("Invalid metadata sort width"));
+        }
+        let split = if self.backward {
+            self.keys.len() - length
+        } else {
+            length
+        };
+        let (left, right) = self.keys.split_at(split);
+        let (removed, remaining) = if self.backward {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        self.keys = remaining;
+        Ok(removed)
+    }
+}
+
+/// Search exponentially from the hint, then bisect using V8's operand order.
 fn gallop(
-    key: &ApiKey,
-    keys: &[ApiKey],
+    key: usize,
+    run: Run<'_>,
     hint: usize,
     after_equal: bool,
-    order: &Order,
+    order: &Order<'_>,
 ) -> AuthResult<usize> {
-    let compare = |target: &ApiKey| {
+    // Keep V8's bisection in the original array orientation when merging
+    // backwards. Bisecting a reversed slice can inspect a different midpoint.
+    let length = run.keys.len();
+    let hint = if run.backward {
+        length - 1 - hint
+    } else {
+        hint
+    };
+    let after_equal = after_equal != run.backward;
+    let compare = |index| {
+        let target = *get(run.keys, index)?;
         if after_equal {
-            order.less(key, target)
+            order.less(key, target, false)
         } else {
-            order.less(target, key)
+            order.less(target, key, false)
         }
     };
-    let go_left = compare(get(keys, hint)?)? == after_equal;
+    let go_left = compare(hint)? == after_equal;
     let mut last = 0;
     let mut offset = 1;
-    let limit = if go_left { hint + 1 } else { keys.len() - hint };
+    let limit = if go_left { hint + 1 } else { length - hint };
     while offset < limit {
         let index = if go_left {
             hint - offset
         } else {
             hint + offset
         };
-        if compare(get(keys, index)?)? == (after_equal != go_left) {
+        if compare(index)? == (after_equal != go_left) {
             break;
         }
         last = offset;
@@ -140,173 +187,259 @@ fn gallop(
     };
     while left < right {
         let middle = left + (right - left) / 2;
-        if compare(get(keys, middle)?)? == after_equal {
+        if compare(middle)? == after_equal {
             right = middle;
         } else {
             left = middle + 1;
         }
     }
-    Ok(right)
+    Ok(if run.backward { length - right } else { right })
+}
+
+struct Merge<'a> {
+    first: Run<'a>,
+    second: Run<'a>,
+    remaining: &'a mut [usize],
+}
+
+impl Merge<'_> {
+    fn copy(&mut self, first: bool, length: usize) -> AuthResult<()> {
+        if length > self.remaining.len() {
+            return Err(AuthError::internal("Invalid metadata sort output width"));
+        }
+        let run = if first {
+            &mut self.first
+        } else {
+            &mut self.second
+        };
+        let keys = run.remove(length)?;
+        let split = if run.backward {
+            self.remaining.len() - length
+        } else {
+            length
+        };
+        let (left, right) = std::mem::take(&mut self.remaining).split_at_mut(split);
+        let (destination, remaining) = if run.backward {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        destination.copy_from_slice(keys);
+        self.remaining = remaining;
+        Ok(())
+    }
+
+    fn can_compare(&self) -> bool {
+        self.first.keys.len() > 1 && !self.second.keys.is_empty()
+    }
+
+    fn combine(&mut self, min_gallop: &mut usize, order: &Order<'_>) -> AuthResult<()> {
+        const MIN_GALLOP_WINS: usize = 7;
+
+        // After trimming, V8 always takes the head of the second run first.
+        // When merging from the end, the original right run becomes the first.
+        self.copy(false, 1)?;
+        'competing: while self.can_compare() {
+            let mut first_wins = 0;
+            let mut second_wins = 0;
+            while first_wins < *min_gallop && second_wins < *min_gallop {
+                if order.less(self.second.get(0)?, self.first.get(0)?, self.first.backward)? {
+                    self.copy(false, 1)?;
+                    first_wins = 0;
+                    second_wins += 1;
+                } else {
+                    self.copy(true, 1)?;
+                    first_wins += 1;
+                    second_wins = 0;
+                }
+                if !self.can_compare() {
+                    break 'competing;
+                }
+            }
+
+            // V8 only retains a changed threshold after a gallop step begins.
+            let mut threshold = *min_gallop + 1;
+            loop {
+                threshold = (threshold - 1).max(1);
+                *min_gallop = threshold;
+                let mut keep_galloping = false;
+                // V8 searches the original left run first in both directions.
+                for take_first in [!self.first.backward, self.first.backward] {
+                    let (run, next) = if take_first {
+                        (self.first, self.second)
+                    } else {
+                        (self.second, self.first)
+                    };
+                    let wins = gallop(next.get(0)?, run, 0, take_first, order)?;
+                    self.copy(take_first, wins)?;
+                    if !self.can_compare() {
+                        break 'competing;
+                    }
+                    self.copy(!take_first, 1)?;
+                    if !self.can_compare() {
+                        break 'competing;
+                    }
+                    keep_galloping |= wins >= MIN_GALLOP_WINS;
+                }
+                if !keep_galloping {
+                    break;
+                }
+            }
+            *min_gallop = threshold + 1;
+        }
+
+        // If the first run has one element left, it belongs at the far end.
+        self.copy(false, self.second.keys.len())?;
+        self.copy(true, self.first.keys.len())
+    }
 }
 
 fn merge(
-    keys: &mut [ApiKey],
-    working: &mut [ApiKey],
-    begin: usize,
+    keys: &mut [usize],
+    working: &mut [usize],
     middle: usize,
-    end: usize,
     min_gallop: &mut usize,
-    order: &Order,
+    order: &Order<'_>,
 ) -> AuthResult<()> {
-    let source = get(keys, begin..end)?;
-    let destination = get_mut(working, begin..end)?;
-    destination.clone_from_slice(source);
-    let middle = middle - begin;
-    let mut left = gallop(get(source, middle)?, get(source, ..middle)?, 0, true, order)?;
-    if left == middle {
+    let (left, right) = keys.split_at(middle);
+    let forward = |keys| Run {
+        keys,
+        backward: false,
+    };
+    let begin = gallop(*get(right, 0)?, forward(left), 0, true, order)?;
+    if begin == left.len() {
         return Ok(());
     }
-    let right_end = middle
-        + gallop(
-            get(source, middle - 1)?,
-            get(source, middle..)?,
-            source.len() - middle - 1,
-            false,
+    let right_length = gallop(
+        *get(left, left.len() - 1)?,
+        forward(right),
+        right.len() - 1,
+        false,
+        order,
+    )?;
+    if right_length == 0 {
+        return Ok(());
+    }
+    let end = middle + right_length;
+    let left = get(left, begin..)?;
+    let right = get(right, ..right_length)?;
+    let backward = left.len() > right.len();
+    let (first, second) = if backward {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    let output = get_mut(working, begin..end)?;
+    Merge {
+        first: Run {
+            keys: first,
+            backward,
+        },
+        second: Run {
+            keys: second,
+            backward,
+        },
+        remaining: output,
+    }
+    .combine(min_gallop, order)?;
+    get_mut(keys, begin..end)?.copy_from_slice(output);
+    Ok(())
+}
+
+fn minimum_run_length(mut length: usize) -> usize {
+    let mut remainder = 0;
+    while length >= 64 {
+        remainder |= length & 1;
+        length >>= 1;
+    }
+    length + remainder
+}
+
+fn collapse(
+    keys: &mut [usize],
+    working: &mut [usize],
+    runs: &mut Vec<(usize, usize)>,
+    min_gallop: &mut usize,
+    order: &Order<'_>,
+    force: bool,
+) -> AuthResult<()> {
+    let length = |runs: &[(usize, usize)], index| get(runs, index).map(|&(_, length)| length);
+    let invariant_broken = |runs: &[(usize, usize)], index| {
+        Ok::<_, AuthError>(
+            index >= 2
+                && length(runs, index - 2)? <= length(runs, index - 1)? + length(runs, index)?,
+        )
+    };
+    while runs.len() > 1 {
+        let mut index = runs.len() - 2;
+        if force || invariant_broken(runs, index + 1)? || invariant_broken(runs, index)? {
+            if index > 0 && length(runs, index - 1)? < length(runs, index + 1)? {
+                index -= 1;
+            }
+        } else if length(runs, index)? > length(runs, index + 1)? {
+            break;
+        }
+        let (start, left) = *get(runs, index)?;
+        let (_, right) = runs.remove(index + 1);
+        let range = start..start + left + right;
+        merge(
+            get_mut(keys, range.clone())?,
+            get_mut(working, range)?,
+            left,
+            min_gallop,
             order,
         )?;
-    let mut right = middle;
-    let mut output = left;
-    'merging: while left < middle && right < right_end {
-        let mut left_wins = 0;
-        let mut right_wins = 0;
-        while left_wins < *min_gallop && right_wins < *min_gallop {
-            if left == middle || right == right_end {
-                break 'merging;
-            }
-            let index = if order.less(get(source, right)?, get(source, left)?)? {
-                right_wins += 1;
-                left_wins = 0;
-                let index = right;
-                right += 1;
-                index
-            } else {
-                left_wins += 1;
-                right_wins = 0;
-                let index = left;
-                left += 1;
-                index
-            };
-            get_mut(destination, output)?.clone_from(get(source, index)?);
-            output += 1;
-        }
-        *min_gallop += 1;
-        loop {
-            *min_gallop = min_gallop.saturating_sub(1).max(1);
-            if left == middle || right == right_end {
-                break 'merging;
-            }
-            left_wins = gallop(
-                get(source, right)?,
-                get(source, left..middle)?,
-                0,
-                true,
-                order,
-            )?;
-            get_mut(destination, output..output + left_wins)?
-                .clone_from_slice(get(source, left..left + left_wins)?);
-            output += left_wins;
-            left += left_wins;
-            get_mut(destination, output)?.clone_from(get(source, right)?);
-            output += 1;
-            right += 1;
-            if left == middle || right == right_end {
-                break 'merging;
-            }
-            right_wins = gallop(
-                get(source, left)?,
-                get(source, right..right_end)?,
-                0,
-                false,
-                order,
-            )?;
-            get_mut(destination, output..output + right_wins)?
-                .clone_from_slice(get(source, right..right + right_wins)?);
-            output += right_wins;
-            right += right_wins;
-            get_mut(destination, output)?.clone_from(get(source, left)?);
-            output += 1;
-            left += 1;
-            if left == middle || right == right_end {
-                break 'merging;
-            }
-            if left_wins < 7 && right_wins < 7 {
-                break;
-            }
-        }
-        *min_gallop += 1;
+        *get_mut(runs, index)? = (start, left + right);
     }
-    for index in (left..middle).chain(right..right_end) {
-        get_mut(destination, output)?.clone_from(get(source, index)?);
-        output += 1;
-    }
-    get_mut(keys, begin..end)?.clone_from_slice(destination);
     Ok(())
 }
 
 pub(super) fn sort(keys: &mut [ApiKey], direction: Option<&str>) -> AuthResult<()> {
-    let order = Order {
-        descending: direction == Some("desc"),
-    };
     if keys.len() < 2 {
         return Ok(());
     }
-    if keys.len() < 8 {
-        // The reference detects and preserves a natural run before inserting
-        // the rest. With cyclic mixed values, reversing a whole descending run
-        // can differ from comparing the third value to the first directly.
-        return run(keys, 0, &order).map(|_| ());
-    }
-    let mut working = keys.to_vec();
+    let order = Order {
+        keys,
+        descending: direction == Some("desc"),
+    };
+    let mut indices = (0..keys.len()).collect::<Vec<_>>();
+    let mut working = vec![0; keys.len()];
+    let mut runs = Vec::new();
     let mut min_gallop = 7;
-    let mut stack: Vec<(usize, u32)> = Vec::new();
-    let mut begin = 0;
-    let mut end = run(keys, begin, &order)?;
-    while end + 1 < keys.len() {
-        let next_begin = end + 1;
-        let next_end = run(keys, next_begin, &order)?;
-        // Scaled adjacent run midpoints determine their Powersort tree depth.
-        let first = ((begin as u128 + next_begin as u128) << 62) / keys.len() as u128;
-        let second = ((next_begin as u128 + next_end as u128 + 1) << 62) / keys.len() as u128;
-        let power = (first ^ second).leading_zeros();
-        while stack.last().is_some_and(|(_, previous)| *previous > power) {
-            if let Some((previous, _)) = stack.pop() {
-                merge(
-                    keys,
-                    &mut working,
-                    previous,
-                    begin,
-                    end + 1,
-                    &mut min_gallop,
-                    &order,
-                )?;
-                begin = previous;
-            }
+    let minimum = minimum_run_length(indices.len());
+    let mut start = 0;
+    while start < indices.len() {
+        let remaining = get_mut(&mut indices, start..)?;
+        let natural = count_run(remaining, &order)?;
+        let length = natural.max(minimum.min(remaining.len()));
+        if length > natural {
+            insertion(get_mut(remaining, ..length)?, natural, &order)?;
         }
-        stack.push((begin, power));
-        begin = next_begin;
-        end = next_end;
-    }
-    while let Some((previous, _)) = stack.pop() {
-        merge(
-            keys,
+        runs.push((start, length));
+        collapse(
+            &mut indices,
             &mut working,
-            previous,
-            begin,
-            end + 1,
+            &mut runs,
             &mut min_gallop,
             &order,
+            false,
         )?;
-        begin = previous;
+        start += length;
+    }
+    collapse(
+        &mut indices,
+        &mut working,
+        &mut runs,
+        &mut min_gallop,
+        &order,
+        true,
+    )?;
+    let sorted = indices
+        .into_iter()
+        .map(|index| get(keys, index).cloned())
+        .collect::<AuthResult<Vec<_>>>()?;
+    for (target, key) in keys.iter_mut().zip(sorted) {
+        *target = key;
     }
     Ok(())
 }
@@ -397,6 +530,22 @@ mod tests {
 
     fn ids(keys: &[ApiKey]) -> Vec<String> {
         keys.iter().map(|key| key.id.clone()).collect()
+    }
+
+    #[test]
+    fn cyclic_metadata_uses_node_24_merge_order() {
+        let metadata = [Some("3"), Some(r#""2""#), Some(r#""10""#), None];
+        let mut keys = (0..64)
+            .zip(metadata.into_iter().cycle())
+            .map(|(index, metadata)| key(index, metadata))
+            .collect::<Vec<_>>();
+        sort(&mut keys, Some("desc")).unwrap();
+        let expected = [
+            0, 32, 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61, 2, 6, 10, 14, 18,
+            22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62, 4, 8, 12, 16, 20, 24, 28, 36, 40, 44, 48,
+            52, 56, 60, 3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43, 47, 51, 55, 59, 63,
+        ];
+        assert_eq!(ids(&keys), expected.map(|index| index.to_string()));
     }
 
     #[test]
