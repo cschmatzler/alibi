@@ -423,7 +423,11 @@ async function observe(root, row, run) {
     const rows = Object.fromEntries(
       ["user", "account"]
         .filter((name) => schema.some((entry) => entry.type === "table" && entry.name === name))
-        .map((name) => [name, db.prepare(`select * from "${name}" order by id`).all()]),
+        // Compare physical column names and values, including SQLite date-only text.
+        .map((name) => [
+          name,
+          db.prepare(`select * from "${name}" order by id`).all().map(Object.entries),
+        ]),
     );
     return { name: row.name, ...result, files, database: { schema, rows } };
   } finally {
