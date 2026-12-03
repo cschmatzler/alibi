@@ -6,7 +6,7 @@ use alibi::plugins::EmailPasswordPlugin;
 use alibi::plugins::api_key::{
     ApiKeyConfig, ApiKeyPlugin, ApiKeyVerificationInput, CreateKeyRequest, UpdateKeyRequest,
 };
-use alibi::store::ConsumeApiKeyResult;
+use alibi::store::{ConsumeApiKeyResult, SchemaMigrator};
 use alibi::{Alibi, AuthBuilder, AuthConfig, AuthSchema};
 use alibi::{AuthRequest, AuthResponse, HttpMethod, UpdateApiKey};
 use chrono::{Duration, Utc};
@@ -18,7 +18,10 @@ use tokio::task::JoinSet;
 const SECRET: &str = "native-apikey-172-secret-at-least-32-characters";
 const ORIGIN: &str = "http://localhost:43175";
 backend_tests!(native_api_key_workflow);
-postgres_tests!(native_api_key_workflow);
+postgres_tests!(
+    native_api_key_workflow,
+    mapped_api_keys_in_postgres_namespace
+);
 
 fn plugins<S: AuthSchema>(builder: AuthBuilder<S>) -> AuthBuilder<S> {
     builder.plugin(EmailPasswordPlugin::new()).plugin(
@@ -96,6 +99,130 @@ async fn native_api_key_workflow<B: Backend>(db: Db) -> TestResult {
     assert_eq!(db.count("apikey").await?, 0);
     B::close(connection).await
 }
+
+fn api_key_mapping_config() -> AuthConfig {
+    let mut config = AuthConfig::new(SECRET).base_url(ORIGIN);
+    config.session = config.session.stateless();
+    config.advanced.database.api_key = Some(alibi::config::ApiKeyDatabaseConfig {
+        table_name: "credential_records".into(),
+        columns: [
+            ("name", "credential label"),
+            ("key", "credential_digest"),
+            ("referenceId", "credential_owner"),
+            ("metadata", "credential_metadata"),
+            ("remaining", "uses_left"),
+            ("lastRequest", "last_used_at"),
+        ]
+        .into_iter()
+        .map(|(field, name)| (field.into(), name.into()))
+        .collect(),
+    });
+    config
+}
+
+async fn mapped_api_keys_in_postgres_namespace<B: Backend>(db: Db) -> TestResult {
+    let original_namespace = db.text("SELECT current_schema()", &[]).await?.unwrap();
+    let namespace = format!("{original_namespace}_keys");
+    let mut config = api_key_mapping_config();
+    config.advanced.database.schema_name = Some(namespace.clone());
+    let connection = B::connect(&db.url, None).await?;
+    let store = B::store(Arc::new(config.clone()), &connection);
+    store.migrate().await?;
+    store.migrate().await?;
+    let catalog_sql = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name = $2";
+    assert_eq!(
+        db.count_where(catalog_sql, &[&namespace, "credential_records"])
+            .await?,
+        1
+    );
+    assert_eq!(
+        db.count_where(catalog_sql, &[&namespace, "apikey"]).await?,
+        0
+    );
+    assert_eq!(
+        db.count_where(catalog_sql, &[&original_namespace, "credential_records"])
+            .await?,
+        0
+    );
+
+    let auth = plugins(AuthBuilder::new(config).store(store))
+        .rate_limit(alibi::middleware::RateLimitConfig::new().enabled(false))
+        .build()
+        .await?;
+    let backend = std::any::type_name::<B>().rsplit("::").next().unwrap();
+    workflow(&auth, &format!("{backend}-mapped-postgres")).await?;
+    let remaining = format!(r#"SELECT COUNT(*) FROM "{namespace}"."credential_records""#);
+    assert_eq!(db.count_where(&remaining, &[]).await?, 0);
+    drop(auth);
+    B::close(connection).await
+}
+
+#[cfg(feature = "seaorm-mysql")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires BETTER_AUTH_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mapped_api_keys_in_mysql() -> TestResult {
+    use super::SeaOrm;
+    use alibi::seaorm::sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let base = std::env::var("BETTER_AUTH_TEST_MYSQL_URL")?;
+    let admin = SeaOrm::connect(&base, None).await?;
+    let database = format!("alibi_mapped_apikey_{}", uuid::Uuid::new_v4().simple());
+    _ = admin
+        .execute_unprepared(&format!(
+            "CREATE DATABASE `{database}` CHARACTER SET utf8mb4"
+        ))
+        .await?;
+    let mut url = url::Url::parse(&base)?;
+    url.set_path(&format!("/{database}"));
+    let connection = SeaOrm::connect(url.as_str(), None).await?;
+    let config = api_key_mapping_config();
+    let store = SeaOrm::store(Arc::new(config.clone()), &connection);
+    store.migrate().await?;
+    store.migrate().await?;
+
+    let columns = connection
+        .query_all_raw(Statement::from_string(
+            DbBackend::MySql,
+            "SELECT table_name, column_name FROM information_schema.columns \
+             WHERE table_schema = DATABASE() AND table_name IN ('apikey', 'credential_records')",
+        ))
+        .await?;
+    let mut actual_columns = std::collections::BTreeSet::new();
+    for row in columns {
+        assert_eq!(
+            row.try_get::<String>("", "TABLE_NAME")?,
+            "credential_records"
+        );
+        _ = actual_columns.insert(row.try_get::<String>("", "COLUMN_NAME")?);
+    }
+    let mapping = config.advanced.database.api_key.as_ref().unwrap();
+    for (logical, physical) in &mapping.columns {
+        assert!(actual_columns.contains(physical), "missing {physical}");
+        assert!(!actual_columns.contains(logical), "unexpected {logical}");
+    }
+
+    let auth = plugins(AuthBuilder::new(config).store(store))
+        .rate_limit(alibi::middleware::RateLimitConfig::new().enabled(false))
+        .build()
+        .await?;
+    workflow(&auth, "seaorm-mapped-mysql").await?;
+    let remaining = connection
+        .query_one_raw(Statement::from_string(
+            DbBackend::MySql,
+            "SELECT COUNT(*) AS remaining FROM credential_records",
+        ))
+        .await?
+        .unwrap()
+        .try_get::<i64>("", "remaining")?;
+    assert_eq!(remaining, 0);
+    drop(auth);
+    SeaOrm::close(connection).await?;
+    _ = admin
+        .execute_unprepared(&format!("DROP DATABASE `{database}`"))
+        .await?;
+    SeaOrm::close(admin).await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_database_native_api_key_workflow() -> TestResult {
     let config = AuthConfig::new(SECRET).base_url(ORIGIN);
