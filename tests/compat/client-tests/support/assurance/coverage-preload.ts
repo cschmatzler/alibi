@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { registerHooks } from "node:module";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -344,48 +345,53 @@ async function startBridge(path: string) {
     if (!scope.accepts()) return collectCliExit(execute(process.execPath, args, options));
     const receiptToken = crypto.randomUUID();
     const probe = options.vitestReceiptDirectory;
-    const receiptPath = join(probe ?? options.cwd, `coverage-${receiptToken}.json`);
+    // Keep assurance metadata out of the project whose files the CLI fixture observes.
+    const receiptPath = join(probe ?? dirname(path), `coverage-${receiptToken}.json`);
     const preload = `--import=${fileURLToPath(import.meta.url)}`;
     const command = probe
       ? [...args, `--execArgv=${preload}`]
       : [preload, fileURLToPath(new URL("./cli-program.ts", import.meta.url)), ...args];
-    const result = await collectCliExit(
-      execute(process.execPath, command, {
-        ...options,
-        timeout: 25_000,
-        env: {
-          ...options.env,
-          COMPAT_ASSURANCE_RUN_ID: runId,
-          COMPAT_ASSURANCE_INVENTORY: inventoryPath,
-          COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: mutationPath,
-          COMPAT_ASSURANCE_MUTATION_COUNTERS_ONLY: mutationCountersOnly ? "1" : undefined,
-          COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
-          COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
-          COMPAT_ASSURANCE_VITEST_WORKER: probe ? "1" : undefined,
-        },
-      }),
-    );
-    const observation = coverageSchema.parse(await readJSON(receiptPath));
-    if (
-      observation.runId !== runId ||
-      observation.version !== upstreamPin.version ||
-      observation.inventoryDigest !== inventory.digest ||
-      observation.scenario !== receiptToken ||
-      observation.mutation !== (mutation?.id ?? null) ||
-      Boolean(observation.mutationCountersOnly) !== mutationCountersOnly ||
-      !observation.loaded.length ||
-      observation.loaded.some((id) => !expected.has(id))
-    ) {
-      throw new Error("Subprocess coverage has mismatched provenance");
-    }
-    if (scope.accepts()) {
-      for (const source of observation.loaded) loaded.add(source);
-      for (const [id, count] of Object.entries(observation.hits)) {
-        programHits[id] = (programHits[id] ?? 0) + count;
+    try {
+      const result = await collectCliExit(
+        execute(process.execPath, command, {
+          ...options,
+          timeout: 25_000,
+          env: {
+            ...options.env,
+            COMPAT_ASSURANCE_RUN_ID: runId,
+            COMPAT_ASSURANCE_INVENTORY: inventoryPath,
+            COMPAT_ASSURANCE_SOURCE_MUTATION_PATH: mutationPath,
+            COMPAT_ASSURANCE_MUTATION_COUNTERS_ONLY: mutationCountersOnly ? "1" : undefined,
+            COMPAT_ASSURANCE_PROGRAM_COVERAGE: receiptPath,
+            COMPAT_ASSURANCE_PROGRAM_TOKEN: receiptToken,
+            COMPAT_ASSURANCE_VITEST_WORKER: probe ? "1" : undefined,
+          },
+        }),
+      );
+      const observation = coverageSchema.parse(await readJSON(receiptPath));
+      if (
+        observation.runId !== runId ||
+        observation.version !== upstreamPin.version ||
+        observation.inventoryDigest !== inventory.digest ||
+        observation.scenario !== receiptToken ||
+        observation.mutation !== (mutation?.id ?? null) ||
+        Boolean(observation.mutationCountersOnly) !== mutationCountersOnly ||
+        !observation.loaded.length ||
+        observation.loaded.some((id) => !expected.has(id))
+      ) {
+        throw new Error("Subprocess coverage has mismatched provenance");
       }
-      mutationHits += observation.mutationHits;
+      if (scope.accepts()) {
+        for (const source of observation.loaded) loaded.add(source);
+        for (const [id, count] of Object.entries(observation.hits)) {
+          programHits[id] = (programHits[id] ?? 0) + count;
+        }
+        mutationHits += observation.mutationHits;
+      }
+      return result;
+    } finally {
+      if (!probe) await rm(receiptPath, { force: true });
     }
-    return result;
   });
 
   const bridge = await serveFixture({
