@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 
+import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import { compatScenario } from "../../../support/scenario";
 
@@ -80,13 +81,16 @@ compatScenario(
               : api === "getSCIMResourceType"
                 ? `ResourceTypes/${params!.resourceTypeId}`
                 : `Schemas/${encodeURIComponent(params!.schemaId!)}`;
-      const http = await ctx
-        .actor("http-discovery")
-        .fetch(`${ctx.baseURL}/__test/profiles/scim/api/auth/scim/v2/${resource}`);
-      expect(http.status).toBe(200);
-      expect(http.headers.get("content-type")).toBe("application/scim+json");
-      expect(http.headers.has("x-better-auth-scim-response")).toBe(false);
-      expect(await http.json()).toEqual(body);
+      // Capture the complete logical endpoint result before reading the HTTP route.
+      await assertExactJsonModel(body, async () => {
+        const http = await ctx
+          .actor("http-discovery")
+          .fetch(`${ctx.baseURL}/__test/profiles/scim/api/auth/scim/v2/${resource}`);
+        expect(http.status).toBe(200);
+        expect(http.headers.get("content-type")).toBe("application/scim+json");
+        expect(http.headers.has("x-better-auth-scim-response")).toBe(false);
+        return http;
+      });
       results.push({ api, headers, body });
     }
     for (const [api, params] of [
