@@ -18,6 +18,92 @@ const patchSchema = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
 const mediaType = "application/scim+json";
 const profilePath = "/__test/profiles/scim/api/auth/scim/v2";
 type JsonModel = Parameters<typeof assertExactJsonModelPayload>[2];
+type ResourceMethod = "GET" | "PATCH" | "POST" | "PUT";
+type ErrorCase = "null-create" | "null-user-patch" | "case-duplicates";
+type ErrorProof = { scimType: string; detail: string; step?: string };
+const invalidActive = "[body.active] Invalid input: expected boolean, received null";
+
+function pinnedResourceError(
+  errorCase: ErrorCase | undefined,
+  method: ResourceMethod,
+  path: string,
+  body: Record<string, unknown> | undefined,
+): ErrorProof | undefined {
+  if (errorCase === "null-create" && method === "POST") {
+    if (path === "/Groups") {
+      expect(body?.displayName).toBeNull();
+      return {
+        scimType: "invalidValue",
+        detail: "[body.displayName] Invalid input: expected string, received undefined",
+      };
+    }
+    return {
+      scimType: "invalidValue",
+      detail:
+        body?.userName === null
+          ? "[body.userName] Invalid input: expected string, received undefined"
+          : "[body.emails.0] Invalid input: expected object, received null",
+    };
+  }
+  if (errorCase === "case-duplicates" && method === "PUT") {
+    if (body?.Active === null) {
+      return { step: "reject-cased-null-active", scimType: "invalidValue", detail: invalidActive };
+    }
+    expect(body).toMatchObject({ active: false, Active: true });
+    return {
+      step: "reject-duplicate-active-keys",
+      scimType: "invalidSyntax",
+      detail: "active appears more than once with different letter case",
+    };
+  }
+  if (method !== "PATCH") return;
+  const operations = body?.Operations as { path?: string; value?: unknown }[] | undefined;
+  const operation = operations?.[0];
+  if (errorCase === "case-duplicates") {
+    expect(operations).toEqual([
+      { op: "Replace", value: { title: "Countess", Title: "Engineer" } },
+    ]);
+    return {
+      step: "reject-duplicate-title-keys",
+      scimType: "invalidSyntax",
+      detail: "title appears more than once with different letter case",
+    };
+  }
+  if (errorCase === "null-user-patch") {
+    expect(operations).toHaveLength(1);
+    if (operation?.path === undefined) {
+      expect(operation?.value).toEqual({ title: null, active: null });
+      return {
+        step: "reject-pathless-null-active",
+        scimType: "invalidValue",
+        detail: "active cannot be null",
+      };
+    }
+    expect(operation.value).toBeNull();
+    switch (operation.path) {
+      case "active":
+        return {
+          step: "reject-null-active",
+          scimType: "invalidValue",
+          detail: "active cannot be null",
+        };
+      case "userName":
+        return {
+          step: "reject-null-user-name",
+          scimType: "mutability",
+          detail: "userName is read-only",
+        };
+      case "emails":
+        return {
+          step: "reject-null-emails",
+          scimType: "invalidValue",
+          detail: "emails cannot be removed",
+        };
+      default:
+        throw new Error(`Unexpected pinned SCIM PATCH path: ${operation.path}`);
+    }
+  }
+}
 
 // Matches the fixture data in the pinned null-attribute suites.
 const fullUser = {
@@ -47,23 +133,33 @@ function resourceFixture(
     verifyCreate = false,
     verifyNullActive = false,
     verifyGroupPatch = false,
+    errorCase,
   }: {
     itemMethod?: string;
     verifyCreate?: boolean;
     verifyNullActive?: boolean;
     verifyGroupPatch?: boolean;
+    errorCase?: ErrorCase;
   } = {},
 ) {
   const { fetch } = ctx.actor("pinned-scim-resource");
   let createdUserId: string | undefined;
   let createdGroupId: string | undefined;
   async function send(
-    method: "GET" | "PATCH" | "POST" | "PUT",
+    method: ResourceMethod,
     path: string,
     body?: Record<string, unknown>,
-    token: "group-reader" | "other-reader" = "group-reader",
-    expected?: JsonModel,
-    itemStep?: "clear-group-attributes" | "reject-null-group-name",
+    {
+      token = "group-reader",
+      expected,
+      itemStep,
+      error,
+    }: {
+      token?: "group-reader" | "other-reader";
+      expected?: JsonModel;
+      itemStep?: "clear-group-attributes" | "reject-null-group-name";
+      error?: ErrorProof;
+    } = {},
   ) {
     const headers = new Headers({ accept: mediaType, authorization: `Bearer ${token}` });
     if (body !== undefined) headers.set("content-type", mediaType);
@@ -79,23 +175,34 @@ function resourceFixture(
       body?.active === null &&
       ((method === "POST" && path === "/Users") ||
         (method === "PUT" && createdUserId !== undefined && path === `/Users/${createdUserId}`));
-    const rejectionDetail = rejectsNullActive
-      ? "[body.active] Invalid input: expected boolean, received null"
-      : itemStep === "reject-null-group-name"
-        ? "displayName is required and cannot be removed"
-        : undefined;
-    const rejectedItemStep =
-      itemStep === "reject-null-group-name"
-        ? itemStep
-        : rejectsNullActive && method === "PUT"
-          ? "reject-null-active"
-          : undefined;
+    const rejection =
+      error ??
+      (rejectsNullActive
+        ? {
+            scimType: "invalidValue",
+            detail: invalidActive,
+            step: method === "PUT" ? "reject-null-active" : undefined,
+          }
+        : itemStep === "reject-null-group-name"
+          ? {
+              step: itemStep,
+              scimType: "mutability",
+              detail: "displayName is required and cannot be removed",
+            }
+          : pinnedResourceError(errorCase, method, path, body));
     let response: Response;
-    if (rejectedItemStep) {
+    if (rejection?.step) {
+      if (path.startsWith("/Users/")) {
+        expect(createdUserId).toBeDefined();
+        expect(path).toBe(`/Users/${createdUserId}`);
+      } else {
+        expect(createdGroupId).toBeDefined();
+        expect(path).toBe(`/Groups/${createdGroupId}`);
+      }
       response = await withScimItemOccurrence(
         new URL(target, ctx.baseURL),
         method,
-        rejectedItemStep,
+        rejection.step,
         request,
       );
     } else if (method === itemMethod || itemStep === "clear-group-attributes") {
@@ -115,14 +222,8 @@ function resourceFixture(
       expect(response.status).toBe(200);
       assertExactJsonModelPayload(response, resource, expected);
     }
-    if (rejectionDetail !== undefined) {
-      assertScimErrorPayload(
-        response,
-        resource,
-        400,
-        itemStep === "reject-null-group-name" ? "mutability" : "invalidValue",
-        rejectionDetail,
-      );
+    if (rejection) {
+      assertScimErrorPayload(response, resource, 400, rejection.scimType, rejection.detail);
     } else if (
       method === "POST" &&
       ((path === "/Users" && (verifyCreate || verifyNullActive)) ||
@@ -137,7 +238,7 @@ function resourceFixture(
         body,
       );
       assertExactJsonModelPayload(response, resource, stored);
-      if (path === "/Users" && verifyNullActive) createdUserId = stored.id;
+      if (path === "/Users") createdUserId = stored.id;
       if (path === "/Groups" && verifyGroupPatch) createdGroupId = stored.id;
     }
     return { status: response.status, resource };
@@ -155,14 +256,7 @@ function resourceFixture(
       itemStep =
         operations[0]?.path === "displayName" ? "reject-null-group-name" : "clear-group-attributes";
     }
-    return send(
-      "PATCH",
-      path,
-      { schemas: [patchSchema], Operations: operations },
-      undefined,
-      undefined,
-      itemStep,
-    );
+    return send("PATCH", path, { schemas: [patchSchema], Operations: operations }, { itemStep });
   }
   return { send, createUser, patch };
 }
@@ -221,6 +315,13 @@ const createProofCases = new Set([
   "treats null sub-attributes as unassigned",
   "clears attributes a PUT sends as null",
   "clears null sub-attributes of selected and replaced multi-valued entries",
+  "rejects null for active and required attributes without applying the PATCH",
+  "rejects Active: null and keys that differ only by letter case",
+]);
+const errorProofCases = new Map<string, ErrorCase>([
+  ["rejects null required attributes and null array entries", "null-create"],
+  ["rejects null for active and required attributes without applying the PATCH", "null-user-patch"],
+  ["rejects Active: null and keys that differ only by letter case", "case-duplicates"],
 ]);
 for (const [cases, schemas] of [
   [nullCases, [SCIM_USER_SCHEMA]],
@@ -238,6 +339,7 @@ for (const [cases, schemas] of [
               verifyCreate: createProofCases.has(title),
               verifyNullActive: title === "still rejects a null active value",
               verifyGroupPatch: title === "clears Group attributes a PATCH sets to null",
+              errorCase: errorProofCases.get(title),
             }),
           expect,
           fullUser,
@@ -281,7 +383,7 @@ async function filterFixture(ctx: ScenarioContext) {
       "POST",
       "/Groups",
       { schemas: [SCIM_GROUP_SCHEMA], ...body },
-      token,
+      { token },
     );
     expect(response.status, JSON.stringify(response.resource)).toBe(201);
     return response.resource;
@@ -320,6 +422,10 @@ async function filterFixture(ctx: ScenarioContext) {
       [storedQuoted],
     ],
   ]);
+  const invalidGroupFilters = new Map([
+    ['displayName ne "MyPlatform BA SCIM - Admins"', "filter operator ne is not supported"],
+    ["displayName eq MyPlatform", "filter equality value must be a valid quoted JSON string"],
+  ]);
   async function list(
     path: string,
     filter: string,
@@ -333,12 +439,12 @@ async function filterFixture(ctx: ScenarioContext) {
       itemsPerPage: resources.length,
       Resources: resources,
     };
+    const detail = path === "/Groups" ? invalidGroupFilters.get(filter) : undefined;
     const { status, resource } = await send(
       "GET",
       `${path}?${new URLSearchParams({ filter })}`,
       undefined,
-      token,
-      expected,
+      { token, expected, ...(detail && { error: { scimType: "invalidFilter", detail } }) },
     );
     return { status, body: resource };
   }

@@ -47,7 +47,21 @@ type Dispatch = {
   query?: Record<string, string>;
 };
 
-type HttpProof = "duplicate-user" | "duplicate-complex-replace" | "pathless-group-remove";
+type HttpProof =
+  | "created-user"
+  | "duplicate-user"
+  | "duplicate-complex-replace"
+  | "pathless-group-remove"
+  | "pathless-user-remove"
+  | "legacy-entra-group"
+  | "unsupported-group-schema";
+
+const groupSchema = "urn:ietf:params:scim:schemas:core:2.0:Group";
+const patchSchema = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
+const legacyGroupMarker =
+  "http://schemas.microsoft.com/2006/11/ResourceManagement/ADSCIM/2.0/Group";
+const invalidGroupSchemas = `[body.schemas.1] Invalid input: expected "${groupSchema}"; [body.schemas] schemas must contain only the core SCIM Group schema`;
+const invalidPatchSchemas = `[body.schemas.1] Invalid input: expected "${patchSchema}"; [body.schemas] schemas must contain only the PatchOp schema`;
 
 function scimBoundary(
   ctx: ScenarioContext,
@@ -132,11 +146,15 @@ function scimBoundary(
             credentials: "omit",
             redirect: "manual",
           });
-        if (
-          request.method === "POST" &&
+        const proveUserCreate =
           url.pathname === "/api/auth/scim/v2/Users" &&
-          (httpProof === "duplicate-complex-replace" || httpProof === "duplicate-user")
-        ) {
+          (httpProof === "created-user" ||
+            httpProof === "duplicate-complex-replace" ||
+            httpProof === "duplicate-user" ||
+            httpProof === "pathless-user-remove");
+        const proveGroupCreate =
+          url.pathname === "/api/auth/scim/v2/Groups" && httpProof === "legacy-entra-group";
+        if (request.method === "POST" && (proveUserCreate || proveGroupCreate)) {
           const input = (await request.clone().json()) as Record<string, unknown>;
           const response = await send();
           const payload = await response.clone().json();
@@ -150,16 +168,69 @@ function scimBoundary(
             );
           } else {
             expect(response.status).toBe(201);
-            const stored = await readScimCreatedItem(ctx.baseURL, "Users", "group-reader", input);
+            const stored = await readScimCreatedItem(
+              ctx.baseURL,
+              proveUserCreate ? "Users" : "Groups",
+              "group-reader",
+              input,
+            );
             assertExactJsonModelPayload(response, payload, stored);
             expect(typeof stored.id).toBe("string");
             createdId = stored.id;
           }
           return response;
         }
-        if (httpProof === "duplicate-complex-replace" || httpProof === "pathless-group-remove") {
+        if (httpProof === "unsupported-group-schema") {
+          expect(request.method).toBe("POST");
+          expect(url.pathname).toBe("/api/auth/scim/v2/Groups");
+          const response = await send();
+          assertScimErrorPayload(
+            response,
+            await response.clone().json(),
+            400,
+            "invalidValue",
+            invalidGroupSchemas,
+          );
+          return response;
+        }
+        if (
+          httpProof === "legacy-entra-group" &&
+          (request.method === "PUT" || request.method === "PATCH")
+        ) {
           expect(createdId).toBeDefined();
-          const collection = httpProof === "duplicate-complex-replace" ? "Users" : "Groups";
+          expect(url.pathname).toBe(`/api/auth/scim/v2/Groups/${encodeURIComponent(createdId!)}`);
+          expect(requestHeaders.get("authorization")).toBe("Bearer group-reader");
+          const input = (await request.clone().json()) as Record<string, unknown>;
+          const attributed = Object.hasOwn(input, legacyGroupMarker);
+          const schema = request.method === "PUT" ? groupSchema : patchSchema;
+          expect(input.schemas).toEqual(attributed ? [schema] : [schema, legacyGroupMarker]);
+          const response = await withScimItemOccurrence(
+            new URL(path, ctx.baseURL),
+            request.method,
+            attributed ? "reject-legacy-group-attributes" : "reject-legacy-group-marker",
+            send,
+          );
+          assertScimErrorPayload(
+            response,
+            await response.clone().json(),
+            400,
+            "invalidValue",
+            attributed
+              ? "The Microsoft Entra Group compatibility schema cannot contain attributes"
+              : request.method === "PUT"
+                ? invalidGroupSchemas
+                : invalidPatchSchemas,
+          );
+          return response;
+        }
+        if (
+          httpProof === "duplicate-complex-replace" ||
+          httpProof === "pathless-group-remove" ||
+          httpProof === "pathless-user-remove"
+        ) {
+          expect(createdId).toBeDefined();
+          const group = httpProof === "pathless-group-remove";
+          const collection = group ? "Groups" : "Users";
           expect(url.pathname).toBe(
             `/api/auth/scim/v2/${collection}/${encodeURIComponent(createdId!)}`,
           );
@@ -189,7 +260,9 @@ function scimBoundary(
             replace ? "invalidValue" : "noTarget",
             replace
               ? "[body.phoneNumbers] phoneNumbers cannot contain duplicate defined types"
-              : "A pathless remove operation has no target",
+              : group
+                ? "A pathless remove operation has no target"
+                : "A remove User PATCH operation requires a path",
           );
           rejectedReplacement = replace;
           return response;
@@ -215,8 +288,16 @@ const entraItemProofs = new Set([
 ]);
 for (const test of entra.cases) {
   compatScenario(`pinned ${test.name}`, async (ctx) => {
-    const proveItem = entraItemProofs.has(test.name.split(" > ").at(-1)!);
-    const { createAuth } = scimBoundary(ctx, "entra-token", proveItem ? "PATCH" : undefined);
+    const title = test.name.split(" > ").at(-1)!;
+    const proveItem = entraItemProofs.has(title);
+    const proof =
+      title === "rejects a remove operation without a path"
+        ? "pathless-user-remove"
+        : title === "creates a single primary value for a quoted primary filter" ||
+            title === "updates a populated filtered phone number in place"
+          ? "created-user"
+          : undefined;
+    const { createAuth } = scimBoundary(ctx, "entra-token", proveItem ? "PATCH" : undefined, proof);
     await replayPinnedTests([test], { expect, createEntraFixture: () => ({ auth: createAuth() }) });
   });
 }
@@ -245,6 +326,12 @@ const httpProofs = new Map<string, HttpProof>([
     "duplicate-complex-replace",
   ],
   ["returns noTarget for a pathless Group remove", "pathless-group-remove"],
+  [
+    "accepts the exact classic Entra Group marker only on enabled POST ingress",
+    "legacy-entra-group",
+  ],
+  ["accepts the standard Enterprise User extension schema", "created-user"],
+  ["rejects an unsupported Group extension schema", "unsupported-group-schema"],
 ]);
 for (const test of http.cases) {
   compatScenario(`pinned ${test.name}`, async (ctx) => {
