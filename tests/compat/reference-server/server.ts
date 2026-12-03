@@ -147,6 +147,7 @@ import {
   releaseConventionalHeaderFixture,
 } from "./fixtures/release-classification-fixture";
 import {
+  pinnedReleaseChecksFixture,
   pinnedReleaseCollectionFixture,
   releaseCollectionFixture,
 } from "./fixtures/release-collection-fixture";
@@ -3601,6 +3602,12 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/release-collection" && request.method === "GET") {
         return releaseCollectionFixture();
+      }
+      if (
+        url.pathname === "/api/auth/__test/release-collection/pinned-checks" &&
+        request.method === "GET"
+      ) {
+        return pinnedReleaseChecksFixture();
       }
       if (
         url.pathname === "/api/auth/__test/release-collection/pinned-history" &&
