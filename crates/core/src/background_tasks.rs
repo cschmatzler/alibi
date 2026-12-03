@@ -48,8 +48,9 @@ pub(crate) async fn start_owned_task_for<T: Send + 'static>(
     operation: impl Future<Output = AuthResult<T>> + Send + 'static,
 ) -> AuthResult<OwnedTask<T>> {
     use tracing::{Instrument, instrument::WithSubscriber};
+    let state = crate::request_state::current_request_state();
     let mut work: OwnedTask<T> = Box::pin(
-        operation
+        crate::request_state::run_with_optional_request_state(state, operation)
             .instrument(tracing::Span::current())
             .with_current_subscriber(),
     );

@@ -31,6 +31,7 @@ pub mod instrumentation;
 pub mod middleware;
 pub mod openapi;
 pub mod plugin;
+pub mod request_state;
 pub mod schema;
 pub mod session;
 pub mod store;

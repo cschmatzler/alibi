@@ -2828,6 +2828,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(fixtures::oauth_authorization_urls_fixture::router())
         .merge(fixtures::oauth_request_values_fixture::router())
         .merge(fixtures::secret_rotation_fixture::router())
+        .merge(fixtures::request_state_fixture::router(config.clone()))
         .merge(fixtures::startup_diagnostics_fixture::router(config.clone()))
         .merge(fixtures::context_defaults_fixture::router(secret))
         .merge(server_endpoint_cache_router)

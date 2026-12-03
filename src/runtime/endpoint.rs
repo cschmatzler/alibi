@@ -24,6 +24,17 @@ impl<S: AuthSchema> Alibi<S> {
         endpoint: ServerEndpoint<T>,
         options: EndpointOptions,
     ) -> Result<EndpointOutput<T>, EndpointError> {
+        alibi_core::request_state::run_with_request_state_if_missing(Box::pin(
+            self.dispatch_with_request_state(endpoint, options),
+        ))
+        .await
+    }
+
+    async fn dispatch_with_request_state<T>(
+        &self,
+        endpoint: ServerEndpoint<T>,
+        options: EndpointOptions,
+    ) -> Result<EndpointOutput<T>, EndpointError> {
         self.check_runtime_schema().await?;
         let builtin = alibi_plugins::user_management::BuiltinUserEndpoints;
         let builtin = &builtin as &dyn alibi_core::AuthPlugin<S>;

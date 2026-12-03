@@ -163,6 +163,7 @@ import { socialProviderFixture } from "./fixtures/social-provider-fixture";
 import { ssoDateFixture } from "./fixtures/sso-date-fixture";
 import { ssoFixture } from "./fixtures/sso-fixture";
 import { ssoMemoryFixture } from "./fixtures/sso-memory-fixture";
+import { requestStateFixture } from "./fixtures/request-state-fixture.ts";
 import { startupDiagnosticsFixture } from "./fixtures/startup-diagnostics-fixture.ts";
 import { contextDefaultsFixture } from "./fixtures/context-defaults-fixture.ts";
 import { stripeFixture } from "./fixtures/stripe-fixture";
@@ -3642,6 +3643,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/schema-validation" && request.method === "GET") {
         return schemaValidationFixture(authOptions);
+      }
+      if (url.pathname === "/api/auth/__test/request-state" && request.method === "GET") {
+        return requestStateFixture(authOptions, url.origin);
       }
       if (url.pathname === "/api/auth/__test/startup-diagnostics" && request.method === "GET") {
         return startupDiagnosticsFixture(authOptions);

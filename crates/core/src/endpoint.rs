@@ -197,6 +197,7 @@ pub struct EndpointCall {
     phase: EndpointPhase,
     extensions: RequestExtensions,
     state: Arc<Mutex<EndpointState>>,
+    request_state: crate::request_state::RequestStateStore,
 }
 
 impl EndpointCall {
@@ -228,6 +229,7 @@ impl EndpointCall {
             phase: EndpointPhase::Raw,
             extensions: RequestExtensions::default(),
             state: Arc::new(Mutex::new(EndpointState::default())),
+            request_state: crate::request_state::current_request_state().unwrap_or_default(),
         }
     }
 
@@ -1057,9 +1059,13 @@ pub async fn with_endpoint_call_context<T>(
     let request = call
         .request()
         .map(crate::hooks::RequestHookContext::from_request);
+    let state = call.request_state.clone();
     crate::hooks::with_optional_request_hook_context(
         request,
-        ENDPOINT_CALL_CONTEXT.scope(Some(call), future),
+        ENDPOINT_CALL_CONTEXT.scope(
+            Some(call),
+            crate::request_state::run_with_request_state(state, future),
+        ),
     )
     .await
 }
