@@ -7,7 +7,7 @@ type Command = { code: number; stdout: string; stderr: string };
 type Generation = Command & { schema: string | null };
 
 compatScenario(
-  "the Alibi project CLI retains pinned command help and migrates a SQLite project",
+  "the Alibi project CLI retains pinned commands and creates the initial SQLite admin",
   async (ctx) => {
     const response = await ctx.rawRequest({ path: "/api/auth/__test/cli-project-commands" });
     expect(response.status).toBe(200);

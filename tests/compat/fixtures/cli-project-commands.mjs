@@ -43,7 +43,6 @@ export const auth = betterAuth({ ...base.options, plugins: [admin()] });
     "--data",
     '{"emailVerified":true}',
     "--no-email-verified",
-    "--yes",
   ]);
   const refused = await create(["--email", "second@example.test", "--password", credential[3]]);
   const duplicate = await create([...credential, "--yes"]);
