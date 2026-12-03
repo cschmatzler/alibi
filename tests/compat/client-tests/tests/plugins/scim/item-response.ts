@@ -4,6 +4,7 @@ import {
   assertExactJsonResponses,
   rememberExactJsonResponse,
 } from "../../../support/assurance/exact-json";
+import { withWireOccurrence } from "../../../support/assurance/wire";
 
 export async function assertScimItemResponse(
   baseURL: string,
@@ -43,7 +44,8 @@ export async function assertScimItemResponse(
   // Reads use the independently observed pre-request state. A successful
   // write is read back once so its committed fields and timestamps are exact.
   const before = method === "GET" ? await readStoredItem() : undefined;
-  const response = await send();
+  const route = `/__test/profiles/scim/api/auth/scim/v2/${item[1]}/{${user ? "userId" : "groupId"}}`;
+  const response = await withWireOccurrence(url, method, route, "pinned-item", send);
   expect(response.status).toBe(200);
   await assertExactJsonResponses(response, before ?? (await readStoredItem()));
   return response;

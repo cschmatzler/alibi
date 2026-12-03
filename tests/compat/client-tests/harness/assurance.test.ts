@@ -1749,3 +1749,65 @@ test("response mutation preserves fetch metadata independently of its changed he
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("a named wire request follows a fresh resource ID and applies only to its scenario", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "compat-wire-occurrence-"));
+  try {
+    const path = join(directory, "mutation.json");
+    const route = "/api/auth/items/{id}";
+    const pointer = ["label"];
+    const occurrence = "item-read";
+    const operator = "drop-field";
+    const id = `wire:${digest(JSON.stringify(["GET", route, operator, pointer, "owner", occurrence])).slice(0, 24)}`;
+    await writeJSON(path, {
+      id,
+      kind: "wire",
+      route,
+      method: "GET",
+      operator,
+      pointer,
+      scenario: "owner",
+      occurrence,
+    });
+    const result = await command(
+      [
+        "nub",
+        "-e",
+        `
+      import assert from "node:assert/strict";
+      import { setAssurancePhase } from "./support/assurance/evidence.ts";
+      import { mutateTransport, withWireOccurrence } from "./support/assurance/wire.ts";
+      const actual = new URL("http://127.0.0.1/api/auth/items/new-id");
+      const different = new URL("http://127.0.0.1/api/auth/items/unrelated-id");
+      const route = "/api/auth/items/{id}";
+      const exchange = (url = actual) =>
+        mutateTransport(new Request(url), Response.json({ id: "new-id", label: "sample" }));
+      const scoped = (slot, send = exchange) => withWireOccurrence(actual, "GET", route, slot, send);
+      setAssurancePhase("other", "Rust");
+      assert.deepEqual(await (await scoped("item-read")).json(), { id: "new-id", label: "sample" });
+      setAssurancePhase("owner", "Rust");
+      assert.deepEqual(await (await exchange()).json(), { id: "new-id", label: "sample" });
+      assert.deepEqual(await (await scoped("other-read")).json(), { id: "new-id", label: "sample" });
+      assert.deepEqual(await (await scoped("item-read")).json(), { id: "new-id" });
+      await assert.rejects(scoped("item-read"), /bound more than once/);
+      await assert.rejects(scoped("wrong-request", () => exchange(different)), /witnessed request/);
+      await assert.rejects(scoped("missing-request", async () => {}), /did not issue/);
+      await assert.rejects(scoped("two-requests", async () => {
+        await exchange();
+        await exchange();
+      }), /witnessed request/);
+    `,
+      ],
+      {
+        env: {
+          COMPAT_ASSURANCE_WIRE_MUTATION: path,
+          COMPAT_ASSURANCE_EVENTS: undefined,
+          COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
+        },
+      },
+    );
+    expect(result.code, result.stderr).toBe(0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 
 import { z } from "zod";
@@ -6,6 +7,22 @@ import { digest } from "./common";
 import { assuranceEvent, assurancePhase } from "./evidence";
 import { rememberExactJsonResponse } from "./exact-json";
 import { mutateJsonBody } from "./json-wire";
+
+type WireTarget = {
+  method: string;
+  route: string;
+  operator: string;
+  pointer: string[];
+  scenario: string;
+  occurrence?: string;
+};
+
+function wireMutationId({ method, route, operator, pointer, scenario, occurrence }: WireTarget) {
+  const identity = occurrence
+    ? [method, route, operator, pointer, scenario, occurrence]
+    : [method, route, operator, pointer];
+  return `wire:${digest(JSON.stringify(identity)).slice(0, 24)}`;
+}
 
 export const wireMutationSchema = z
   .object({
@@ -23,12 +40,14 @@ export const wireMutationSchema = z
     ]),
     pointer: z.array(z.string()),
     scenario: z.string(),
+    occurrence: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]*$/)
+      .optional(),
   })
   .strict()
   .refine(
-    (value) =>
-      value.id ===
-      `wire:${digest(JSON.stringify([value.method, value.route, value.operator, value.pointer])).slice(0, 24)}`,
+    (value) => value.id === wireMutationId(value),
     "Wire mutation identity does not match its target",
   );
 
@@ -41,6 +60,36 @@ const configured = configuredPath
   : undefined;
 
 const discovered = new Set<string>();
+
+const boundRequests = new AsyncLocalStorage<{
+  actual: string;
+  method: string;
+  route: string;
+  occurrence: string;
+  observed: boolean;
+}>();
+const observedOccurrences = new Set<string>();
+
+/** Give one witnessed request a stable target when a fixture creates a fresh resource ID. */
+export async function withWireOccurrence<T>(
+  actual: URL,
+  method: string,
+  route: string,
+  occurrence: string,
+  send: () => Promise<T>,
+) {
+  const phase = assurancePhase();
+  if (!phase) return send();
+  const key = JSON.stringify([phase.name, phase.label, method, route, occurrence]);
+  if (observedOccurrences.has(key) || boundRequests.getStore()) {
+    throw new Error("Wire occurrence was bound more than once in the same scenario");
+  }
+  observedOccurrences.add(key);
+  const binding = { actual: actual.href, method, route, occurrence, observed: false };
+  const response = await boundRequests.run(binding, send);
+  if (!binding.observed) throw new Error("Bound wire occurrence did not issue its request");
+  return response;
+}
 
 const routes = (
   JSON.parse(readFileSync(new URL("../../../capabilities.json", import.meta.url), "utf8")) as {
@@ -90,8 +139,31 @@ const transportHeaders = new Set([
 /** Discover mutation targets from actual oracle responses, never from assertions. */
 export async function mutateTransport(request: Request, response: Response): Promise<Response> {
   const phase = assurancePhase();
-  const route = routeFor(request);
-  if (route) rememberExactJsonResponse(response, request.method, route);
+  const binding = boundRequests.getStore();
+  if (binding) {
+    if (binding.observed || request.method !== binding.method || request.url !== binding.actual) {
+      throw new Error("Bound wire occurrence must issue exactly its witnessed request");
+    }
+    binding.observed = true;
+    if (
+      phase &&
+      (process.env.COMPAT_ASSURANCE_DISCOVER_WIRE === "1" ||
+        process.env.COMPAT_ASSURANCE_EXACT_JSON === "1")
+    ) {
+      assuranceEvent({
+        event: "wire-occurrence",
+        scenario: phase.name,
+        phase: phase.label,
+        method: binding.method,
+        route: binding.route,
+        occurrence: binding.occurrence,
+        concretePath: new URL(request.url).pathname,
+      });
+    }
+  }
+  const route = binding?.route ?? routeFor(request);
+  const occurrence = binding?.occurrence;
+  if (route) rememberExactJsonResponse(response, request.method, route, occurrence);
 
   if (!phase || !route || (!configured && process.env.COMPAT_ASSURANCE_DISCOVER_WIRE !== "1")) {
     return response;
@@ -102,7 +174,9 @@ export async function mutateTransport(request: Request, response: Response): Pro
     configured &&
     phase.label === "Rust" &&
     configured.route === route &&
-    configured.method === request.method;
+    configured.method === request.method &&
+    configured.occurrence === occurrence &&
+    (!occurrence || configured.scenario === phase.name);
 
   if (!isDiscovery && !active) {
     return response;
@@ -120,7 +194,15 @@ export async function mutateTransport(request: Request, response: Response): Pro
   }
 
   function discover(operator: WireMutation["operator"], pointer: string[]) {
-    const id = `wire:${digest(JSON.stringify([request.method, route, operator, pointer])).slice(0, 24)}`;
+    const target = {
+      route: route!,
+      method: request.method,
+      operator,
+      pointer,
+      scenario: phase!.name,
+      ...(occurrence && { occurrence }),
+    };
+    const id = wireMutationId(target);
 
     if (discovered.has(id)) {
       return;
@@ -128,13 +210,9 @@ export async function mutateTransport(request: Request, response: Response): Pro
 
     discovered.add(id);
     const candidate: WireMutation = {
+      ...target,
       id,
       kind: "wire",
-      route: route!,
-      method: request.method,
-      operator,
-      pointer,
-      scenario: phase!.name,
     };
     assuranceEvent({ event: "wire-candidate", candidate });
   }
