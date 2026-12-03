@@ -38,32 +38,33 @@ async function openProbe(
   });
   const methods: string[] = [];
   let previousDispatch = Promise.resolve();
-  const organizationFetch: typeof actor.fetch = options.exactOrganizationResponses
+  let releaseDispatch: (() => void) | undefined;
+  const dispatch: typeof actor.fetch = (...args) => {
+    const response = actor.fetch(...args);
+    releaseDispatch?.();
+    return response;
+  };
+  const organizationFetch = options.exactOrganizationResponses
+    ? organizationResponseFetch(ctx, dispatch, { teams: false })
+    : actor.fetch;
+  const modeledFetch = options.fixtureAuth
+    ? fixtureAuthResponseFetch(ctx, organizationFetch, options.fixtureAuth)
+    : organizationFetch;
+  const fetch: typeof actor.fetch = options.exactOrganizationResponses
     ? async (input, init) => {
         const previous = previousDispatch;
         const dispatched = Promise.withResolvers<void>();
         previousDispatch = dispatched.promise;
         await previous;
+        // Keep both models' pre-reads in bridge order up to the real dispatch.
+        releaseDispatch = dispatched.resolve;
         try {
-          const fetchWithModel = organizationResponseFetch(
-            ctx,
-            (...args) => {
-              // Reserve each real trace in bridge order after its independent pre-read.
-              const response = actor.fetch(...args);
-              dispatched.resolve();
-              return response;
-            },
-            { teams: false },
-          );
-          return await fetchWithModel(input, init);
+          return await modeledFetch(input, init);
         } finally {
           dispatched.resolve();
         }
       }
-    : actor.fetch;
-  const fetch = options.fixtureAuth
-    ? fixtureAuthResponseFetch(ctx, organizationFetch, options.fixtureAuth)
-    : organizationFetch;
+    : modeledFetch;
   try {
     const page = await browser.newPage();
     await page.exposeFunction("reactFetch", async (input: FetchInput) => {
@@ -149,7 +150,10 @@ compatScenario(
   "Official React hooks observe auth and organization lifecycle mutations",
   async (ctx) => {
     const actor = ctx.actor("react");
-    const { browser, page } = await openProbe(ctx, actor, { exactOrganizationResponses: true });
+    const { browser, page } = await openProbe(ctx, actor, {
+      exactOrganizationResponses: true,
+      fixtureAuth: { shape: "full", sessions: true },
+    });
     try {
       const session = async () => JSON.parse((await page.locator("#session").textContent())!);
       const organizations = async () =>
