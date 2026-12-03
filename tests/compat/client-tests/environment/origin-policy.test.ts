@@ -3,7 +3,7 @@ import { expect } from "vitest";
 import { compatScenario } from "../support/scenario";
 
 const environment = process.env.COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT;
-const testDefaults = environment === "test" || environment === "test-flag";
+const testDefaults = ["test", "test-flag", "trusted-origins"].some((mode) => mode === environment);
 
 compatScenario(
   `origin defaults follow the host environment (${environment ?? "production"})`,
@@ -23,8 +23,18 @@ compatScenario(
         allowed: testDefaults,
         code: "CROSS_SITE_NAVIGATION_LOGIN_BLOCKED",
       },
-      { profile: "dispatch-origin-required", callbackURL, allowed: false, code: "INVALID_CALLBACK_URL" },
-      { profile: "dispatch-origin-path", callbackURL, allowed: false, code: "INVALID_CALLBACK_URL" },
+      {
+        profile: "dispatch-origin-required",
+        callbackURL,
+        allowed: false,
+        code: "INVALID_CALLBACK_URL",
+      },
+      {
+        profile: "dispatch-origin-path",
+        callbackURL,
+        allowed: false,
+        code: "INVALID_CALLBACK_URL",
+      },
       {
         profile: "dispatch-origin-off-explicit-csrf",
         headers: browserForm,

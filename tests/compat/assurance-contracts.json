@@ -35,7 +35,10 @@
         { "source": "git:packages/core/src/types/init-options.ts", "kind": "option", "name": "BetterAuthOptions.session.cookieCache.refreshCache.updateAge" },
         { "source": "npm:@better-auth/core/dist/types/init-options.d.mts", "kind": "option", "name": "BetterAuthOptions.session.cookieCache.refreshCache.updateAge" }
       ],
-      "scenarios": ["stateless compact cache renews only below configured remaining lifetime without extending the session"],
+      "scenarios": [
+        "stateless compact cache renews only below configured remaining lifetime without extending the session",
+        "pinned context assertions cover session defaults and renewal"
+      ],
       "mutations": ["npm:better-auth/dist/context/create-context.mjs#negate-condition:8915:8948"]
     },
     {
@@ -2295,6 +2298,19 @@
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:13596:13636",
         "npm:@better-auth/cimd/dist/index.mjs#negate-condition:15699:15712"
       ]
+    },
+    {
+      "id": "trusted-origin-environment",
+      "claim": "Startup and HTTP callback validation include nonempty comma-separated environment origins. They preserve whitespace and combine environment entries with configured origins.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/context/helpers.ts", "kind": "export", "name": "getTrustedOrigins" },
+        { "id": "npm:better-auth/dist/context/helpers.mjs#export:7385:7402:getTrustedOrigins" }
+      ],
+      "scenarios": [
+        "startup appends environment origins after configured origins",
+        "HTTP callback checks use environment trusted origins"
+      ],
+      "mutations": ["npm:better-auth/dist/context/helpers.mjs#negate-condition:3852:3869"]
     },
     {
       "id": "trusted-origin-pattern-admission",

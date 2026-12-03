@@ -127,6 +127,7 @@ pub(crate) mod secret_rotation_fixture;
 pub(crate) mod sso_fixture;
 pub(crate) mod sso_memory_fixture;
 pub(crate) mod startup_diagnostics_fixture;
+pub(crate) mod context_defaults_fixture;
 pub(crate) mod stripe_fixture;
 
 #[path = "../../../../support/sso_dns.rs"]

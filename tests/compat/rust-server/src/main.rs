@@ -929,6 +929,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "server-dispatch-dynamic-fallback",
         "server-dispatch-dynamic-path",
         "server-dispatch-api-key",
+        "server-dispatch-api-key-multi",
     ] {
         server_endpoint_dynamic_router = server_endpoint_dynamic_router.merge(
             server_endpoint_fixture::router(
@@ -2827,6 +2828,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(fixtures::oauth_request_values_fixture::router())
         .merge(fixtures::secret_rotation_fixture::router())
         .merge(fixtures::startup_diagnostics_fixture::router(config.clone()))
+        .merge(fixtures::context_defaults_fixture::router(secret))
         .merge(server_endpoint_cache_router)
         .merge(server_endpoint_version_router)
         .merge(server_endpoint_dynamic_router)

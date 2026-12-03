@@ -136,13 +136,11 @@ pub(crate) async fn renew_cache<S: AuthSchema>(
             .cookie_cache
             .as_ref()
             .ok_or_else(|| AuthError::internal("Missing stateless cache configuration"))?;
-        let update_age = match ctx.config.session.cookie_refresh_cache {
-            crate::CookieRefreshCache::Disabled => None,
-            crate::CookieRefreshCache::Automatic => {
-                Some((cache::effective_max_age(config.max_age) * 0.2).floor())
-            }
-            crate::CookieRefreshCache::UpdateAge(age) => Some(age),
-        };
+        let update_age = ctx
+            .config
+            .session
+            .cookie_refresh_cache
+            .renewal_age(config.max_age);
         // Source's cache-hit branch precedes disableRefresh, dontRemember,
         // disableSessionRefresh, and deferSessionRefresh. None of these
         // suppress envelope renewal or extend the embedded session expiry.

@@ -192,7 +192,7 @@ impl Default for AuthConfig {
         Self {
             secret: String::new(),
             managed_secrets: None,
-            app_name: "Better Auth".to_owned(),
+            app_name: Self::DEFAULT_APP_NAME.to_owned(),
             base_url: "http://localhost:3000".to_owned(),
             dynamic_base_url: None,
             trusted_origins_resolver: None,
@@ -219,6 +219,9 @@ impl Default for AuthConfig {
 }
 
 impl AuthConfig {
+    /// Application name used when no name is configured.
+    pub const DEFAULT_APP_NAME: &str = "Better Auth";
+
     /// Choose whether awaited lifecycle email delivery failures fail the request.
     #[must_use]
     pub const fn awaited_notification_errors(

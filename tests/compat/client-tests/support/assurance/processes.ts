@@ -24,7 +24,13 @@ import {
 import { coverageSchema, pinnedTestSchema, type ScenarioOutcome } from "./evidence";
 import type { Inventory, RuntimeMutation } from "./inventory";
 
-export const fixtureEnvironmentSchema = z.enum(["dev", "development", "test", "test-flag"]);
+export const fixtureEnvironmentSchema = z.enum([
+  "dev",
+  "development",
+  "test",
+  "test-flag",
+  "trusted-origins",
+]);
 export type FixtureEnvironment = z.infer<typeof fixtureEnvironmentSchema> | "oauth-proxy";
 
 export type ManagedFixture = {
@@ -92,10 +98,10 @@ export async function startFixture(options: {
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const proxyEnvironment = options.fixtureEnvironment === "oauth-proxy";
+  const trustedOriginEnvironment = options.fixtureEnvironment === "trusted-origins";
+  const testFlag = options.fixtureEnvironment === "test-flag" || trustedOriginEnvironment;
   const nodeEnvironment =
-    proxyEnvironment || options.fixtureEnvironment === "test-flag"
-      ? "production"
-      : (options.fixtureEnvironment ?? "production");
+    proxyEnvironment || testFlag ? "production" : (options.fixtureEnvironment ?? "production");
   const bridge = options.instrument
     ? join(options.directory, `${options.role}-bridge.json`)
     : undefined;
@@ -129,7 +135,10 @@ export async function startFixture(options: {
           NETLIFY_URL: url,
           BETTER_AUTH_URL: `http://127.0.0.1:${port}`,
         }),
-        TEST: options.fixtureEnvironment === "test-flag" ? "0" : "false",
+        BETTER_AUTH_TRUSTED_ORIGINS: trustedOriginEnvironment
+          ? "http://app1.com,,http://app2.com, https://spaced.example.test,https://*.trusted.example.test,,"
+          : undefined,
+        TEST: testFlag ? "0" : "false",
         NO_PROXY: "localhost,127.0.0.1",
         no_proxy: "localhost,127.0.0.1",
         ...(salesforceProxy

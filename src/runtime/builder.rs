@@ -99,10 +99,17 @@ impl<S: AuthSchema> AuthBuilder<S> {
 
     /// Build the `Alibi` instance.
     ///
+    /// Appends nonempty, comma-separated entries from
+    /// `BETTER_AUTH_TRUSTED_ORIGINS` to the configured origins.
+    ///
     /// # Errors
     ///
     /// Returns an error if configuration validation or plugin initialization fails.
     pub async fn build(mut self) -> AuthResult<Alibi<S>> {
+        if self.config.app_name.is_empty() {
+            self.config.app_name.push_str(AuthConfig::DEFAULT_APP_NAME);
+        }
+        self.config.session.expires_in = self.config.session.effective_expires_in();
         resolve_static_mount(&mut self.config);
         self.config.resolve_origin_check_defaults();
         self.resolve_oauth_state_strategy();
@@ -174,12 +181,16 @@ impl<S: AuthSchema> AuthBuilder<S> {
             .secondary_storage
             .take()
             .map(alibi_core::store::redact_cache_errors);
+        let origin_start = self.config.trusted_origins.len();
+        super::append_environment_origins(&mut self.config);
+        let startup_environment_origins = origin_start..self.config.trusted_origins.len();
         let config = Arc::new(self.config);
         let store = self
             .store
             .ok_or_else(|| AuthError::config("Auth store not configured"))?;
 
-        if config.verification.uses_database() && !config.verification.additional_fields.is_empty() {
+        if config.verification.uses_database() && !config.verification.additional_fields.is_empty()
+        {
             store.install_verification_field_indexes(&config.verification.additional_fields);
         }
         let mut init_context = AuthInitContext::new(Arc::clone(&config), Arc::clone(&store));
@@ -266,6 +277,7 @@ impl<S: AuthSchema> AuthBuilder<S> {
         Ok(Alibi {
             telemetry: self.telemetry,
             config,
+            startup_environment_origins,
             schema_tables: self
                 .plugins
                 .iter()

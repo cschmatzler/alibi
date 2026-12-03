@@ -468,7 +468,7 @@ pub(crate) async fn router(
 ) -> AuthResult<Router> {
     let path = format!("/__test/profiles/{profile}/api/auth");
     let control_path = format!("/__test/{profile}");
-    let api_key_profile = profile == "server-dispatch-api-key";
+    let api_key_profile = profile.starts_with("server-dispatch-api-key");
     let app = Application::default();
     let mut configured =
         base.clone()
@@ -533,14 +533,31 @@ pub(crate) async fn router(
         .await?,
     );
     *app.other.lock().unwrap() = Some(other);
-    let api_key_config = if api_key_profile {
-        ApiKeyConfig {
+    let api_key = match profile {
+        "server-dispatch-api-key" => ApiKeyPlugin::with_config(ApiKeyConfig {
             enable_metadata: true,
             default_permissions: Some([("files".into(), vec!["read".into()])].into_iter().collect()),
             ..Default::default()
+        }),
+        "server-dispatch-api-key-multi" => {
+            let named = |config_id: &str, prefix: &str, max_requests: f64| ApiKeyConfig {
+                config_id: config_id.to_owned(),
+                prefix: Some(prefix.to_owned()),
+                rate_limit: RateLimitDefaults {
+                    enabled: true,
+                    max_requests,
+                    time_window: 60_000.0,
+                },
+                ..Default::default()
+            };
+            ApiKeyPlugin::with_config(named("public-api", "pub_", 100.0))
+                .configuration(named("internal-api", "int_", 1000.0))
+                .configuration(ApiKeyConfig {
+                    prefix: Some("def_".into()),
+                    ..Default::default()
+                })
         }
-    } else {
-        ApiKeyConfig {
+        _ => ApiKeyPlugin::with_config(ApiKeyConfig {
             config_id: "dispatch".into(),
             enable_session_for_api_keys: true,
             enable_metadata: true,
@@ -553,7 +570,7 @@ pub(crate) async fn router(
                 ..Default::default()
             },
             ..Default::default()
-        }
+        }),
     };
     let auth = Arc::new(
         AuthBuilder::<TestSchema>::new(configured.clone())
@@ -597,7 +614,7 @@ pub(crate) async fn router(
                 generate_otp: Some(Arc::new(app.clone())),
                 ..Default::default()
             }))
-            .plugin(ApiKeyPlugin::with_config(api_key_config))
+            .plugin(api_key)
             .plugin(Observer {
                 id: "second",
                 app: app.clone(),

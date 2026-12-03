@@ -316,6 +316,7 @@ export const FIXTURE_PROFILES = [
   ] as const),
   "server-dispatch",
   "server-dispatch-api-key",
+  "server-dispatch-api-key-multi",
   "server-dispatch-cache",
   "server-dispatch-cache-version",
   "framework-next",

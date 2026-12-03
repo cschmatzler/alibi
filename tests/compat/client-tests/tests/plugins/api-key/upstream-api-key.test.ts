@@ -12,7 +12,31 @@ import { compatScenario, type ScenarioContext } from "../../../support/scenario"
 
 const path = "packages/api-key/src/api-key.test.ts";
 const digest = "14ea12c1cb57e87fba1bb3ae78592eb6033f9a035078b83828a4c8bb921adc8f";
-const profile = "server-dispatch-api-key";
+type Profile = "server-dispatch-api-key" | "server-dispatch-api-key-multi";
+const multipleConfigurations = await selectedPinnedTests(
+  path,
+  digest,
+  ["api-key", "multiple configurations"],
+  [
+    "should create API key with specific configId",
+    "should use default config when no configId is provided",
+    "should list keys filtered by configId",
+    "should verify key and apply correct config rate limits",
+    "should get key and resolve correct config",
+    "should update key while preserving configId",
+    "should delete key from specific config",
+  ],
+);
+const verificationScopes = await selectedPinnedTests(
+  path,
+  digest,
+  ["api-key", "multiple configurations", "verify scoping by configId"],
+  [
+    "should verify a non-default key when configId is omitted",
+    "should still verify a default key when configId is omitted",
+    "should reject a key when scoped to a different configId",
+  ],
+);
 const creation = await selectedPinnedTests(path, digest, "api-key", [
   "should successfully create API keys from client with headers",
   "should fail to create API Keys from server without headers and userId",
@@ -120,7 +144,11 @@ function restoreKeyDates(value: unknown): unknown {
   );
 }
 
-async function setup(ctx: ScenarioContext) {
+async function setup(
+  ctx: ScenarioContext,
+  profile: Profile = "server-dispatch-api-key",
+  issuedKeys?: unknown[],
+) {
   const actor = ctx.actor("pinned-api-key", profile);
   const client = createAuthClient({
     baseURL: ctx.baseURL + authProfilePath(profile),
@@ -155,8 +183,11 @@ async function setup(ctx: ScenarioContext) {
   const auth = {
     api: {
       signUpEmail: (options: Parameters<typeof direct>[1]) => direct("signUpEmail", options),
-      createApiKey: async (options: Parameters<typeof direct>[1]) =>
-        restoreKeyDates(await direct("createApiKey", options)),
+      async createApiKey(options: Parameters<typeof direct>[1]) {
+        const issued = await direct("createApiKey", options);
+        issuedKeys?.push(issued);
+        return restoreKeyDates(issued);
+      },
       updateApiKey: async (options: Parameters<typeof direct>[1]) =>
         restoreKeyDates(await direct("updateApiKey", options)),
       getApiKey: async (options: Parameters<typeof direct>[1]) =>
@@ -199,3 +230,12 @@ compatScenario(
     );
   },
 );
+
+compatScenario("pinned API key configurations retain their scope and quotas", async (ctx) => {
+  const issuedKeys: unknown[] = [];
+  await replayPinnedTests(
+    [...multipleConfigurations, ...verificationScopes],
+    await setup(ctx, "server-dispatch-api-key-multi", issuedKeys),
+  );
+  return issuedKeys;
+});

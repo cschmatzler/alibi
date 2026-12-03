@@ -125,8 +125,7 @@ impl<S: AuthSchema> Alibi<S> {
             });
         }
         let config = self
-            .config
-            .resolve_request(source.unwrap_or(&logical))
+            .resolve_request_config(source.unwrap_or(&logical))
             .await
             .map_err(|error| match error {
                 AuthError::Config(message) => AuthError::Api {

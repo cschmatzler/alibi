@@ -46,6 +46,13 @@ export function recordPinnedTest(proof: PinnedTestEvidence) {
   pinnedTestExecutions.getStore()?.push(proof);
 }
 
+/** Preserve the first failure in a stateful replay and retain later diagnostics. */
+export class PinnedTestReplayError extends AggregateError {
+  constructor(failures: readonly Error[], message: string) {
+    super(failures, message, { cause: failures[0]?.cause });
+  }
+}
+
 export type ScenarioOutcome = {
   name: string;
   file?: string;

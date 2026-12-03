@@ -161,6 +161,7 @@ import { ssoDateFixture } from "./fixtures/sso-date-fixture";
 import { ssoFixture } from "./fixtures/sso-fixture";
 import { ssoMemoryFixture } from "./fixtures/sso-memory-fixture";
 import { startupDiagnosticsFixture } from "./fixtures/startup-diagnostics-fixture.ts";
+import { contextDefaultsFixture } from "./fixtures/context-defaults-fixture.ts";
 import { stripeFixture } from "./fixtures/stripe-fixture";
 import {
   TEAM_CONFIG_PROFILES,
@@ -1536,6 +1537,7 @@ const serverEndpointDynamicFixtures = await Promise.all(
     "server-dispatch-dynamic-fallback",
     "server-dispatch-dynamic-path",
     "server-dispatch-api-key",
+    "server-dispatch-api-key-multi",
   ].map((profile) =>
     createServerEndpointFixture(database, authOptions, profile),
   ),
@@ -3609,6 +3611,9 @@ const server = await serveFixture({
       }
       if (url.pathname === "/api/auth/__test/startup-diagnostics" && request.method === "GET") {
         return startupDiagnosticsFixture(authOptions);
+      }
+      if (url.pathname === "/api/auth/__test/context-defaults" && request.method === "POST") {
+        return contextDefaultsFixture(request, authOptions.secret);
       }
       if (url.pathname === "/api/auth/__test/i18n/direct" && request.method === "POST") {
         const { callbackLocale, ...options } = (await request.json()) as Parameters<

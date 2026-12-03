@@ -39,6 +39,7 @@ import {
   assuranceEvent,
   collectPinnedTests,
   mergeScenarioCoverage,
+  PinnedTestReplayError,
   type ScenarioCoverage,
   type ScenarioOutcome,
   type PinnedTestEvidence,
@@ -547,17 +548,18 @@ export function compatScenario(
         await recordCoverage(scenarioName, ts.traces, stateTransitions, TS_BASE_URL);
         outcome.status = "passed";
       } catch (error) {
+        const cause = error instanceof PinnedTestReplayError ? error.cause : error;
         outcome.failure =
           failure === "comparison" || failure === "infrastructure"
             ? failure
-            : error instanceof Error && error.name === "InvalidSequence"
+            : cause instanceof Error && cause.name === "InvalidSequence"
               ? "invalid-sequence"
-              : error instanceof Error && error.name === "ModelViolation"
+              : cause instanceof Error && cause.name === "ModelViolation"
                 ? "model"
-                : error instanceof Error &&
-                    (error.name === "AssertionError" ||
-                      error.message.startsWith("expect(") ||
-                      error.name === "ZodError")
+                : cause instanceof Error &&
+                    (cause.name === "AssertionError" ||
+                      cause.message.startsWith("expect(") ||
+                      cause.name === "ZodError")
                   ? "assertion"
                   : "scenario";
         outcome.phase = phase;
@@ -572,12 +574,12 @@ export function compatScenario(
               : String(error)
         }`;
 
-        if (outcome.failure === "assertion" && error instanceof Error) {
-          outcome.signature += `:${error.stack?.split("\n").find((line) => line.includes("/tests/") && !line.includes("/support/")) ?? "unknown-assertion-site"}`;
+        if (outcome.failure === "assertion" && cause instanceof Error) {
+          outcome.signature += `:${cause.stack?.split("\n").find((line) => line.includes("/tests/") && !line.includes("/support/")) ?? "unknown-assertion-site"}`;
         }
 
-        if (error instanceof ZodError) {
-          outcome.signature = `${phase}:assertion:validation:${JSON.stringify(error.issues.map((issue) => ({ code: issue.code, path: issue.path })))}`;
+        if (cause instanceof ZodError) {
+          outcome.signature = `${phase}:assertion:validation:${JSON.stringify(cause.issues.map((issue) => ({ code: issue.code, path: issue.path })))}`;
         }
 
         outcome.reproduction = reproduction;

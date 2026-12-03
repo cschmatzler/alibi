@@ -1,0 +1,135 @@
+import { DatabaseSync } from "node:sqlite";
+
+import type { BetterAuthOptions } from "better-auth";
+import { expect, vi } from "vitest";
+
+import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
+import { compatScenario, type ScenarioContext } from "../../../support/scenario";
+
+const path = "packages/better-auth/src/context/create-context.test.ts";
+const digest = "ab989b8691952baaf36468a387164b8e591066eb604ae61e9c15aa3fbdf180ca";
+const groups = [
+  {
+    name: "base URL and mount path",
+    suite: ["base context creation"],
+    titles: [
+      "should respect base path",
+      "should work with custom path",
+      "handles empty basePath",
+      "handles root basePath",
+      "normalizes trailing slashes with default path",
+    ],
+  },
+  {
+    name: "session defaults and renewal",
+    suite: ["base context creation", "session configuration"],
+    titles: [
+      "should use default session values",
+      "should allow freshAge = 0",
+      "should return false for cookieRefreshCache when undefined",
+      "should set a value for cookieRefreshCache when database isn't provided",
+      "should return false for cookieRefreshCache when explicitly false",
+      "should calculate updateAge as 20% of maxAge when refreshCache is true",
+      "should use default maxAge (7 days) for 20% calculation in stateless mode",
+      "should use custom updateAge in cookieRefreshCache",
+      "should allow custom session timeouts",
+    ],
+  },
+  {
+    name: "origin and CSRF policy",
+    suite: ["base context creation", "security checks"],
+    titles: [
+      "should respect explicit disableOriginCheck setting",
+      "should respect disableCSRFCheck setting",
+      "should not skip CSRF check by default",
+    ],
+  },
+  {
+    name: "static trusted origins",
+    suite: ["base context creation", "trusted origins"],
+    titles: ["should include baseURL in trusted origins", "should include custom trusted origins"],
+  },
+  {
+    name: "OAuth state and account cookies",
+    suite: ["base context creation", "oauth configuration"],
+    titles: [
+      "should use cookie strategy as default storeStateStrategy if database is not provided",
+      "should allow cookie storeStateStrategy",
+      "should respect skipStateCookieCheck setting",
+      "should default storeStateStrategy to 'database' when only secondaryStorage is configured",
+      "should keep storeAccountCookie enabled when only secondaryStorage is configured",
+    ],
+  },
+  {
+    name: "application name",
+    suite: ["base context creation", "app name"],
+    titles: ["should use default app name", "should allow custom app name"],
+  },
+] as const;
+
+async function initialize(ctx: ScenarioContext, probes: readonly unknown[]) {
+  const result = await ctx.rawRequest({
+    method: "POST",
+    path: "/api/auth/__test/context-defaults",
+    json: probes,
+  });
+  expect(result.status).toBe(200);
+  expect(result.body).toBeInstanceOf(Array);
+  expect(result.body).toHaveLength(probes.length);
+  return result.body as unknown[];
+}
+
+for (const { name, suite, titles } of groups) {
+  const cases = await selectedPinnedTests(path, digest, suite, titles);
+  compatScenario(`pinned context assertions cover ${name}`, async (ctx) => {
+    async function initBase({ database, secondaryStorage, ...options }: BetterAuthOptions = {}) {
+      try {
+        const [result] = await initialize(ctx, [
+          {
+            ...options,
+            database: database !== undefined,
+            secondaryStorage: secondaryStorage !== undefined,
+          },
+        ]);
+        return result;
+      } finally {
+        if (database instanceof DatabaseSync) database.close();
+      }
+    }
+    await replayPinnedTests(cases, { initBase, DatabaseSync, vi, expect });
+  });
+}
+
+compatScenario(
+  "startup config matches session and application option combinations",
+  async (ctx) => {
+    const probes = [];
+    for (const database of [false, true]) {
+      for (const secondaryStorage of [false, true]) {
+        for (const refreshCache of [undefined, false, true, { updateAge: 0 }, { updateAge: 500 }]) {
+          for (const expiresIn of [undefined, 0, 60, 10_000]) {
+            for (const maxAge of [undefined, 0, 12.5, 1000]) {
+              for (const appName of [undefined, "", "Configured App"]) {
+                probes.push({
+                  database,
+                  secondaryStorage,
+                  appName,
+                  session: { expiresIn, cookieCache: { maxAge, refreshCache } },
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+    const results = await initialize(ctx, probes);
+    for (const [index, probe] of probes.entries()) {
+      expect(results[index]).toMatchObject({
+        appName: probe.appName || "Better Auth",
+        sessionConfig: { expiresIn: probe.session.expiresIn || 604_800 },
+      });
+    }
+  },
+  [],
+  60_000,
+);

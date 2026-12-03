@@ -35,7 +35,10 @@ type EndpointResult =
 /** Call the existing direct-dispatch fixture with genuine logical endpoint options. */
 export function pinnedServerApi(
   ctx: ScenarioContext,
-  profile: "server-dispatch" | "server-dispatch-api-key" = "server-dispatch",
+  profile:
+    | "server-dispatch"
+    | "server-dispatch-api-key"
+    | "server-dispatch-api-key-multi" = "server-dispatch",
 ) {
   const fetch = ctx.actor("upstream-direct", profile).fetch;
   return async (operation: string, options: ApiOptions = {}) => {

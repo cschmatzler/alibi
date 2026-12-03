@@ -270,9 +270,10 @@ pristine campaign phase's shard directory. The runner builds the Rust fixture
 once and combines the shard receipts in its report. Use `--skip-mutations` for a
 baseline-only batch. `--jobs` controls concurrent mutation replays.
 
-Run client IP environment scenarios in their own campaign with `--tests environment`.
-Choose `--fixture-env dev`, `development`, `test`, or `test-flag`. The default
+Run environment scenarios in their own campaign with `--tests environment`.
+Choose `--fixture-env dev`, `development`, `test`, `test-flag`, or `trusted-origins`. The default
 `test-flag` mode starts the fixtures with `NODE_ENV=production` and `TEST=0`.
+The `trusted-origins` mode also sets `BETTER_AUTH_TRUSTED_ORIGINS`.
 The mutation baseline, variants, and confirmation use the same environment.
 
 The runner records published SDK code executed in Vitest and merges it with the

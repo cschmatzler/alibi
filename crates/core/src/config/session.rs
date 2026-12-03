@@ -121,7 +121,33 @@ pub enum CookieRefreshCache {
     UpdateAge(f64),
 }
 
+impl CookieRefreshCache {
+    /// Return the remaining lifetime threshold, in seconds, for cache renewal.
+    #[must_use]
+    pub fn renewal_age(self, max_age: f64) -> Option<f64> {
+        match self {
+            Self::Disabled => None,
+            Self::Automatic => {
+                Some((crate::session::cookie_cache::effective_max_age(max_age) * 0.2).floor())
+            }
+            Self::UpdateAge(age) => Some(age),
+        }
+    }
+}
+
 impl SessionConfig {
+    const DEFAULT_EXPIRY: Duration = Duration::days(7);
+
+    /// Resolve a zero lifetime to the default session lifetime.
+    #[must_use]
+    pub const fn effective_expires_in(&self) -> Duration {
+        if self.expires_in.is_zero() {
+            Self::DEFAULT_EXPIRY
+        } else {
+            self.expires_in
+        }
+    }
+
     /// Select cookie-only sessions, installing the pinned no-store defaults.
     /// Configure `cookie_cache` afterwards to override strategy, lifetime,
     /// version, or renewal. Existing database defaults are unchanged.
@@ -135,7 +161,7 @@ impl SessionConfig {
             self.cookie_cache = Some(CookieCacheConfig {
                 enabled: true,
                 strategy: CookieCacheStrategy::Jwe,
-                max_age: number_from_i64(self.expires_in.num_seconds()),
+                max_age: number_from_i64(self.effective_expires_in().num_seconds()),
                 ..CookieCacheConfig::default()
             });
         }
@@ -180,7 +206,7 @@ impl Default for SessionConfig {
             store_in_database: false,
             preserve_in_database: false,
             additional_fields: indexmap::IndexMap::default(),
-            expires_in: Duration::hours(24 * 7),   // 7 days
+            expires_in: Self::DEFAULT_EXPIRY,
             update_age: Some(Duration::hours(24)), // refresh once per day
             disable_session_refresh: false,
             defer_session_refresh: false,

@@ -34,6 +34,38 @@ import {
   type SuiteResult,
 } from "../support/assurance/processes";
 import { assuranceReport, assuranceReportForRuns } from "../support/assurance/report";
+import { replayPinnedTests } from "../support/assurance/upstream-tests";
+
+test("a grouped replay keeps the first failure and the remaining diagnostics", async () => {
+  const assertion = async () => expect("changed value").toBe("original value");
+  const setup = async () => {
+    throw new Error("Fixture setup failed");
+  };
+  await expect(
+    replayPinnedTests(
+      [
+        { name: "first assertion", run: assertion },
+        { name: "later setup", run: setup },
+      ],
+      { expect },
+    ),
+  ).rejects.toMatchObject({
+    cause: { name: "AssertionError" },
+    errors: [{ message: "first assertion" }, { message: "later setup" }],
+  });
+  await expect(
+    replayPinnedTests(
+      [
+        { name: "first setup", run: setup },
+        { name: "later assertion", run: assertion },
+      ],
+      { expect },
+    ),
+  ).rejects.toMatchObject({
+    cause: { name: "Error", message: "Fixture setup failed" },
+    errors: [{ message: "first setup" }, { message: "later assertion" }],
+  });
+});
 
 test("upstream inventory discovers undeclared options, test templates and unmeasured decisions", () => {
   const text = `import { test as check, describe } from "vitest";

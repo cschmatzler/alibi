@@ -6,7 +6,7 @@ import { transform } from "esbuild";
 import type { expect } from "vitest";
 
 import { digest } from "./common";
-import { recordPinnedTest } from "./evidence";
+import { PinnedTestReplayError, recordPinnedTest } from "./evidence";
 import { readPinnedSourceFile } from "./source";
 
 type TestBindings = {
@@ -308,7 +308,7 @@ export async function replayPinnedTests<Bindings extends Record<string, unknown>
       ({ message, cause }) =>
         `${message}: ${cause instanceof Error ? cause.message : String(cause)}`,
     );
-    throw new AggregateError(failures, details.join("\n"));
+    throw new PinnedTestReplayError(failures, details.join("\n"));
   }
 }
 

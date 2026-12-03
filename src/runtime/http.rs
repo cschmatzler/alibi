@@ -39,7 +39,7 @@ impl<S: AuthSchema> Alibi<S> {
         req.extensions()
             .insert(self.config.advanced.ip_address.clone());
 
-        let context = match self.config.resolve_request(&req).await {
+        let context = match self.resolve_request_config(&req).await {
             Ok(config) => {
                 let mut context = self.context.clone();
                 context.config = Arc::new(config);

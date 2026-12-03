@@ -89,7 +89,7 @@ const verb = positionals[0] ?? "run";
 if (values.help) {
   console.log(`Usage: nub run assurance [run|inventory|mutate|generate|replay|shrink|report] [options]
   --tests PATH             Repeat to select paths within tests, environment or process-proofs
-  --fixture-env MODE       Environment suite mode: dev, development, test or test-flag (default)
+  --fixture-env MODE       Environment mode: dev, development, test, test-flag (default), trusted-origins
   --scenario NAME         With --tests, repeat to run exact scenario names
   --budget N              Mutation/reduction budget; untested work stays unresolved
   --jobs N                Independent mutation workers (default: 1)

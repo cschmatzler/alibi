@@ -20,10 +20,11 @@ use alibi_core::{
         CsrfMiddleware, Middleware, RateLimitConfig, RateLimitMiddleware,
     },
 };
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 pub struct Alibi<S: AuthSchema> {
     config: Arc<AuthConfig>,
+    startup_environment_origins: Range<usize>,
     telemetry: crate::telemetry::TelemetryConfig,
     pub(super) plugins: Vec<Box<dyn AuthPlugin<S>>>,
     transport_middlewares: Vec<Box<dyn Middleware>>,
@@ -94,6 +95,16 @@ impl<S: AuthSchema> AuthBuilder<S> {
 }
 
 impl<S: AuthSchema> Alibi<S> {
+    async fn resolve_request_config(&self, request: &AuthRequest) -> AuthResult<AuthConfig> {
+        let mut config = self.config.resolve_request(request).await?;
+        // HTTP and dynamic direct calls rebuild trust from the current environment.
+        config
+            .trusted_origins
+            .drain(self.startup_environment_origins.clone());
+        append_environment_origins(&mut config);
+        Ok(config)
+    }
+
     /// Check the attached adapter's live schema explicitly.
     ///
     /// # Errors
@@ -196,5 +207,16 @@ impl<S: AuthSchema> Alibi<S> {
     #[must_use]
     pub fn openapi_spec_with_native_extensions(&self) -> OpenApiSpec {
         OpenApiBuilder::registered_with_native_extensions(&self.config, &self.openapi, true).build()
+    }
+}
+
+fn append_environment_origins(config: &mut AuthConfig) {
+    if let Ok(value) = std::env::var("BETTER_AUTH_TRUSTED_ORIGINS") {
+        config.trusted_origins.extend(
+            value
+                .split(',')
+                .filter(|origin| !origin.is_empty())
+                .map(str::to_owned),
+        );
     }
 }
