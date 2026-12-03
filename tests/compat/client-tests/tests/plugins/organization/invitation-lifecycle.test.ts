@@ -13,6 +13,12 @@ import { createTracingFetch, type TraceEntry } from "../../../support/trace";
 function date(value: unknown) {
   return value instanceof Date ? value.getTime() : new Date(value as string | number).getTime();
 }
+function invitationClock(profile: FixtureProfile, lifetimeMs = 7_200_000) {
+  return {
+    organizationInvitationAuthPath: authProfilePath(profile),
+    organizationInvitationLifetimeMs: lifetimeMs,
+  };
+}
 const row = z.object({ id: z.string() }).passthrough();
 const snapshotSchema = z.object({
   invitations: z.array(row),
@@ -468,7 +474,7 @@ for (const mode of ["record", "delivery-start-error", "delivery-end-internal"] a
     },
     [],
     30_000,
-    { organizationInvitationLifetimeMs: 7_200_000 },
+    invitationClock("org-invite-life"),
   );
 }
 
@@ -534,25 +540,32 @@ for (const [suffix, maximum] of [
   ["nan", 3],
   ["infinity", 3],
 ] as const) {
-  compatScenario(`invitation lifecycle raw ${suffix} quota`, async (ctx) => {
-    const s = await setup(ctx, `org-invite-limit-${suffix}`);
-    await configure(ctx, "record");
-    const before = await state(ctx);
-    const results = [];
-    for (let i = 0; i < 3; i++) {
-      const result = await s.owner.client.organization.inviteMember({
-        ...invitationBody(s),
-        email: ctx.uniqueEmail(`raw-${i}`),
-      });
-      expect(result.error?.status ?? 200).toBe(i < maximum ? 200 : 403);
-      results.push(result);
-    }
-    const after = await state(ctx);
-    untouched(before, after);
-    expect(after.snapshot.invitations).toHaveLength(maximum);
-    expect(after.receipts.filter((r) => r.phase === "before-create")).toHaveLength(maximum);
-    return ctx.snapshot({ before, results, after, observations: await observed(s) });
-  });
+  const profile = `org-invite-limit-${suffix}` as const;
+  compatScenario(
+    `invitation lifecycle raw ${suffix} quota`,
+    async (ctx) => {
+      const s = await setup(ctx, profile);
+      await configure(ctx, "record");
+      const before = await state(ctx);
+      const results = [];
+      for (let i = 0; i < 3; i++) {
+        const result = await s.owner.client.organization.inviteMember({
+          ...invitationBody(s),
+          email: ctx.uniqueEmail(`raw-${i}`),
+        });
+        expect(result.error?.status ?? 200).toBe(i < maximum ? 200 : 403);
+        results.push(result);
+      }
+      const after = await state(ctx);
+      untouched(before, after);
+      expect(after.snapshot.invitations).toHaveLength(maximum);
+      expect(after.receipts.filter((r) => r.phase === "before-create")).toHaveLength(maximum);
+      return ctx.snapshot({ before, results, after, observations: await observed(s) });
+    },
+    [],
+    undefined,
+    invitationClock(profile),
+  );
 }
 for (const limit of [0, -0.5, 1.5, "nan", "infinity"] as const) {
   compatScenario(`invitation lifecycle resolver ${limit} raw result`, async (ctx) => {
@@ -604,53 +617,61 @@ for (const profile of ["org-invite-life", "org-invite-background"] as const) {
     "hold-delivery-end-internal",
     "hold-delivery-observer-error",
   ] as const) {
-    compatScenario(`invitation lifecycle ${profile} actual ${mode} completion`, async (ctx) => {
-      const s = await setup(ctx, profile);
-      await configure(ctx, mode);
-      const before = await state(ctx);
-      let completed = false;
-      const pending = s.owner.client.organization.inviteMember(invitationBody(s)).then((result) => {
-        completed = true;
-        return result;
-      });
-      const held = await state(ctx, true);
-      expect(held.waiting).toBe(1);
-      untouched(before, held);
-      expect(held.receipts.map((r) => r.phase)).toEqual(
-        profile === "org-invite-background"
-          ? ["before-create", "delivery-start", "after-create"]
-          : ["before-create", "delivery-start"],
-      );
-      if (profile === "org-invite-background") await pending;
-      expect(completed).toBe(profile === "org-invite-background");
-      const releaseTraces: TraceEntry[] = [];
-      const response = await createTracingFetch(
-        ctx.baseURL,
-        "invitation-delivery-release",
-        releaseTraces,
-      )("/__test/organization-invitation-life/release", { method: "POST" });
-      expect(response.status).toBe(200);
-      const release = { status: response.status, body: (await response.json()) as unknown };
-      expect(release.body).toEqual({ released: true });
-      const result = await pending;
-      ctx.recordTransport(releaseTraces);
-      expect(result.error).toBeNull();
-      const after = await state(ctx);
-      expect(after.waiting).toBe(0);
-      expect(after.receipts.map((r) => r.phase)).toEqual(
-        profile === "org-invite-background"
-          ? ["before-create", "delivery-start", "after-create", "delivery-end"]
-          : ["before-create", "delivery-start", "delivery-end", "after-create"],
-      );
-      return ctx.snapshot({
-        before,
-        held,
-        release,
-        result,
-        after,
-        observations: await observed(s),
-      });
-    });
+    compatScenario(
+      `invitation lifecycle ${profile} actual ${mode} completion`,
+      async (ctx) => {
+        const s = await setup(ctx, profile);
+        await configure(ctx, mode);
+        const before = await state(ctx);
+        let completed = false;
+        const pending = s.owner.client.organization
+          .inviteMember(invitationBody(s))
+          .then((result) => {
+            completed = true;
+            return result;
+          });
+        const held = await state(ctx, true);
+        expect(held.waiting).toBe(1);
+        untouched(before, held);
+        expect(held.receipts.map((r) => r.phase)).toEqual(
+          profile === "org-invite-background"
+            ? ["before-create", "delivery-start", "after-create"]
+            : ["before-create", "delivery-start"],
+        );
+        if (profile === "org-invite-background") await pending;
+        expect(completed).toBe(profile === "org-invite-background");
+        const releaseTraces: TraceEntry[] = [];
+        const response = await createTracingFetch(
+          ctx.baseURL,
+          "invitation-delivery-release",
+          releaseTraces,
+        )("/__test/organization-invitation-life/release", { method: "POST" });
+        expect(response.status).toBe(200);
+        const release = { status: response.status, body: (await response.json()) as unknown };
+        expect(release.body).toEqual({ released: true });
+        const result = await pending;
+        ctx.recordTransport(releaseTraces);
+        expect(result.error).toBeNull();
+        const after = await state(ctx);
+        expect(after.waiting).toBe(0);
+        expect(after.receipts.map((r) => r.phase)).toEqual(
+          profile === "org-invite-background"
+            ? ["before-create", "delivery-start", "after-create", "delivery-end"]
+            : ["before-create", "delivery-start", "delivery-end", "after-create"],
+        );
+        return ctx.snapshot({
+          before,
+          held,
+          release,
+          result,
+          after,
+          observations: await observed(s),
+        });
+      },
+      [],
+      undefined,
+      invitationClock(profile),
+    );
   }
 }
 
@@ -876,6 +897,9 @@ compatScenario(
     expect(after).toEqual(before);
     return ctx.snapshot({ results, before, result, after, observations: await observed(s) });
   },
+  [],
+  undefined,
+  invitationClock("org-invite-limit-none"),
 );
 
 compatScenario(
@@ -1010,4 +1034,6 @@ compatScenario(
     });
   },
   ["POST /organization/reject-invitation"],
+  undefined,
+  invitationClock("org-invite-expiry-negative", -500),
 );

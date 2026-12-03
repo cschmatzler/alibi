@@ -99,25 +99,31 @@ async function settledSession(
     role?: string;
     twoFactorEnabled?: boolean;
     readsAfter?: number;
+    activeOrganizationId?: string | null;
   },
 ) {
   await page
-    .waitForFunction(({ userId, token, role, twoFactorEnabled, readsAfter }) => {
-      const node = document.querySelector("#session");
-      if (!node) return false;
-      const state = JSON.parse(node.textContent!);
-      return (
-        !state.isPending &&
-        !state.isRefetching &&
-        state.error === null &&
-        (state.data?.user.id ?? null) === userId &&
-        (token === undefined || state.data?.session.token === token) &&
-        (role === undefined || state.data?.user.role === role) &&
-        (twoFactorEnabled === undefined ||
-          state.data?.user.twoFactorEnabled === twoFactorEnabled) &&
-        (readsAfter === undefined || window.reactSessionReads > readsAfter)
-      );
-    }, expected)
+    .waitForFunction(
+      ({ userId, token, role, twoFactorEnabled, readsAfter, activeOrganizationId }) => {
+        const node = document.querySelector("#session");
+        if (!node) return false;
+        const state = JSON.parse(node.textContent!);
+        return (
+          !state.isPending &&
+          !state.isRefetching &&
+          state.error === null &&
+          (state.data?.user.id ?? null) === userId &&
+          (token === undefined || state.data?.session.token === token) &&
+          (role === undefined || state.data?.user.role === role) &&
+          (twoFactorEnabled === undefined ||
+            state.data?.user.twoFactorEnabled === twoFactorEnabled) &&
+          (activeOrganizationId === undefined ||
+            state.data?.session.activeOrganizationId === activeOrganizationId) &&
+          (readsAfter === undefined || window.reactSessionReads > readsAfter)
+        );
+      },
+      expected,
+    )
     .catch(async (error: unknown) => {
       throw new Error(
         `Expected mounted session ${JSON.stringify(expected)}; observed ${await page.locator("#session").textContent()}`,
@@ -192,6 +198,7 @@ compatScenario(
       );
       const afterUpdate = await session();
       expect(afterUpdate.error).toBeNull();
+      const readsBeforeCreate = await page.evaluate(() => window.reactSessionReads);
       const organization = await page.evaluate(
         async (slug) =>
           window.reactClient.organization.create({ name: "React Organization", slug }),
@@ -211,6 +218,11 @@ compatScenario(
           Object.values(state).every((entry: any) => !entry.isPending && !entry.isRefetching)
         );
       }, organizationId);
+      await settledSession(page, {
+        userId,
+        activeOrganizationId: organizationId,
+        readsAfter: readsBeforeCreate,
+      });
       const afterCreate = await organizations();
       const roleRefreshes = [];
       for (const [query, role] of [
@@ -283,6 +295,7 @@ compatScenario(
         );
       });
       const afterOrganizationUpdate = await organizations();
+      const readsBeforeDelete = await page.evaluate(() => window.reactSessionReads);
       const deleted = await page.evaluate(
         (organizationId) => window.reactClient.organization.delete({ organizationId }),
         organizationId,
@@ -297,6 +310,12 @@ compatScenario(
         );
       });
       const afterDelete = await organizations();
+      // The organization hooks can settle before the delete-triggered session read.
+      await settledSession(page, {
+        userId,
+        activeOrganizationId: null,
+        readsAfter: readsBeforeDelete,
+      });
       const signedOut = await page.evaluate(() => window.reactClient.signOut());
       expect(signedOut.error).toBeNull();
       await page.waitForFunction(
