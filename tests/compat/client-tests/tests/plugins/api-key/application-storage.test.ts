@@ -6,6 +6,7 @@ import { organizationClient } from "better-auth/client/plugins";
 import { expect } from "vitest";
 
 import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
+import { fixtureAuthResponseFetch } from "../../../support/fixture-auth-response";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { createTracingFetch, type TraceEntry } from "../../../support/trace";
 import { exactOrganizationCreate } from "../organization/response-models";
@@ -170,14 +171,20 @@ function indexes(
   }
   expect(state.database.some((row) => row.id === key.id)).toBe(fallback);
 }
-async function setup(ctx: ScenarioContext, profile: Profile) {
+async function setup(ctx: ScenarioContext, profile: Profile, exactSignup = false) {
   await control(ctx, { action: "reset" });
-  const client = (actor: string) =>
-    createAuthClient({
+  const client = (actor: string) => {
+    const fetch = ctx.actor(actor, profile).fetch;
+    return createAuthClient({
       baseURL: `${ctx.baseURL}/__test/profiles/${profile}/api/auth`,
       plugins: [apiKeyClient(), organizationClient()],
-      fetchOptions: { customFetchImpl: ctx.actor(actor, profile).fetch },
+      fetchOptions: {
+        customFetchImpl: exactSignup
+          ? fixtureAuthResponseFetch(ctx, fetch, { shape: "username" })
+          : fetch,
+      },
     });
+  };
   const owner = client("storage-owner");
   const foreign = client("storage-foreign");
   const signup = await owner.signUp.email({
@@ -314,7 +321,7 @@ for (const profile of profiles) {
   compatScenario(
     `api-key ${profile} application indexes preserve authority, TTL, fallback, SDK deletion, refill, exhaustion and expiry`,
     async (ctx) => {
-      const s = await setup(ctx, profile);
+      const s = await setup(ctx, profile, true);
       const observations: Data[] = [];
       const target = await s.owner.apiKey.create({
         name: "a-target",
@@ -1223,7 +1230,7 @@ compatScenario(
   "api-key api-key-storage-many-groups a later failing group rejects while the first of 32 groups remains held",
   async (ctx) => {
     const profile = "api-key-storage-many-groups";
-    const s = await setup(ctx, profile);
+    const s = await setup(ctx, profile, true);
     const created = await s.owner.apiKey.create({ name: "first-group", configId: "group-0" });
     const later = await s.owner.apiKey.create({ name: "last-group", configId: "group-31" });
     expect(created.error).toBeNull();

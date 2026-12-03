@@ -3,6 +3,10 @@ import { chromium, type Page } from "playwright";
 import { expect } from "vitest";
 
 import { Authenticator } from "../../../support/authenticator";
+import {
+  exactFixtureSignup,
+  fixtureAuthResponseFetch,
+} from "../../../support/fixture-auth-response";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { generateCurrentTotp, redactTwoFactorPayload } from "../../../support/totp";
 import { organizationResponseFetch } from "../../plugins/organization/response-models";
@@ -22,6 +26,7 @@ type ProbeOptions = {
   jsonContentType?: boolean;
   passkeys?: boolean;
   exactOrganizationResponses?: boolean;
+  fixtureAuth?: Parameters<typeof fixtureAuthResponseFetch>[2];
 };
 async function openProbe(
   ctx: ScenarioContext,
@@ -32,9 +37,12 @@ async function openProbe(
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   });
   const methods: string[] = [];
-  const fetch = options.exactOrganizationResponses
+  const organizationFetch = options.exactOrganizationResponses
     ? organizationResponseFetch(ctx, actor.fetch, { teams: false })
     : actor.fetch;
+  const fetch = options.fixtureAuth
+    ? fixtureAuthResponseFetch(ctx, organizationFetch, options.fixtureAuth)
+    : organizationFetch;
   try {
     const page = await browser.newPage();
     await page.exposeFunction("reactFetch", async (input: FetchInput) => {
@@ -324,10 +332,12 @@ compatScenario(
       ["session-deferred-no-refresh", false],
     ] as const) {
       const actor = ctx.actor(`${profile}-${jsonContentType}`, profile);
+      const email = ctx.uniqueEmail(`${profile}-${jsonContentType}`);
       const issued = await actor.client.signUp.email({
-        email: ctx.uniqueEmail(`${profile}-${jsonContentType}`),
+        email,
         name: "React Refresh Owner",
         password: "password123",
+        fetchOptions: exactFixtureSignup(ctx, email, "full"),
       });
       expect(issued.error).toBeNull();
       const expiry = new Date(Date.now() + 3_600_000).toISOString();
@@ -384,7 +394,11 @@ compatScenario(
   "React multi-session actions switch mounted identity and explicitly recover revoked fallback",
   async (ctx) => {
     const actor = ctx.actor("react-multi", "multi-session");
-    const { browser, page } = await openProbe(ctx, actor, { organizations: false });
+    let ordinaryReads = true;
+    const { browser, page } = await openProbe(ctx, actor, {
+      organizations: false,
+      fixtureAuth: { shape: "core", sessions: () => ordinaryReads },
+    });
     try {
       await settledSession(page, { userId: null });
       const alice = await page.evaluate(
@@ -404,6 +418,7 @@ compatScenario(
         userId: bob.data!.user.id,
         token: bob.data!.token!,
       });
+      ordinaryReads = false;
       const aliceBefore = await ctx.readUserState({ userId: alice.data!.user.id });
       const bobBefore = await ctx.readUserState({ userId: bob.data!.user.id });
       expect(aliceBefore).toMatchObject({ sessions: [{ token: alice.data!.token }] });

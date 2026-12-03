@@ -9,6 +9,7 @@ import { z } from "zod";
 import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { pinnedServerApi } from "../../../support/assurance/upstream-server-api";
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
+import { fixtureAuthResponseFetch } from "../../../support/fixture-auth-response";
 import { authProfilePath, type FixtureProfile } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { joinedMember, wireTimestamp } from "./helpers";
@@ -129,9 +130,21 @@ const memberReads = await selectedPinnedTests(
 
 async function setup(ctx: ScenarioContext, profile?: FixtureProfile, teamsEnabled = true) {
   const actor = ctx.actor("pinned-organization", profile);
-  const fetch = organizationResponseFetch(ctx, actor.fetch, {
-    teams: profile !== undefined && profile !== "server-dispatch",
-  });
+  const teams = profile !== undefined && profile !== "server-dispatch";
+  const fetch = fixtureAuthResponseFetch(
+    ctx,
+    organizationResponseFetch(ctx, actor.fetch, { teams }),
+    {
+      shape:
+        profile === "server-dispatch"
+          ? "two-factor"
+          : profile === undefined || profile === "org-teams"
+            ? "full"
+            : "core",
+      sessions: profile === undefined || profile === "org-teams",
+      teams,
+    },
+  );
   const client = createAuthClient({
     baseURL: `${ctx.baseURL}${profile ? authProfilePath(profile) : "/api/auth"}`,
     plugins: [organizationClient({ teams: { enabled: teamsEnabled } })],

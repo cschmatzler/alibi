@@ -4,6 +4,7 @@ import {
   assertExactJsonModel,
   assertExactJsonResponses,
 } from "../../../support/assurance/exact-json";
+import { exactFixtureSession, exactFixtureSignup } from "../../../support/fixture-auth-response";
 import { authProfilePath } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
@@ -26,7 +27,12 @@ compatScenario("i18n detects locales and preserves the original coded error", as
   const email = ctx.uniqueEmail("translated-errors");
   const owner = ctx.actor("owner", profile);
   const visitor = ctx.actor("visitor", profile);
-  const signup = await owner.client.signUp.email({ email, name: "fr", password: "password123" });
+  const signup = await owner.client.signUp.email({
+    email,
+    name: "fr",
+    password: "password123",
+    fetchOptions: exactFixtureSignup(ctx, email, "full"),
+  });
   expect(signup.error).toBeNull();
   expect(signup.data?.user?.name).toBe("fr");
 
@@ -152,9 +158,11 @@ compatScenario("i18n detects locales and preserves the original coded error", as
     },
   );
 
+  const sessionModel = await exactFixtureSession(ctx, email, "full");
   const localized = await owner.fetch(`${ctx.baseURL}${auth}/get-session`, {
     headers: { "accept-language": "de" },
   });
+  await sessionModel.onResponse({ response: localized });
   const ordinary = await owner.fetch(`${ctx.baseURL}/api/auth/get-session`);
   for (const response of [localized, ordinary]) {
     expect(response.status).toBe(200);

@@ -5,6 +5,7 @@ import {
   assertExactJsonResponses,
   openApiReferenceScript,
 } from "../../../support/assurance/exact-json";
+import { fixtureAuthResponseFetch } from "../../../support/fixture-auth-response";
 import type { FixtureProfile } from "../../../support/profiles";
 import { compatScenario } from "../../../support/scenario";
 
@@ -449,7 +450,11 @@ for (const profile of [
         expect(minimal[2]?.status).toBe(400);
         expect(minimal[3]?.status).toBe(401);
 
-        const signup = await actor.fetch(
+        const fixtureFetch = fixtureAuthResponseFetch(ctx, actor.fetch, {
+          shape: "core",
+          sessions: true,
+        });
+        const signup = await fixtureFetch(
           `${ctx.baseURL}/__test/profiles/openapi-default/api/auth/sign-up/email`,
           {
             method: "POST",
@@ -485,7 +490,7 @@ for (const profile of [
           minimal.push({ path, status: response.status, body: text ? JSON.parse(text) : "" });
         }
 
-        const session = await actor.fetch(`${ctx.baseURL}/api/auth/get-session`);
+        const session = await fixtureFetch(`${ctx.baseURL}/api/auth/get-session`);
         const retained = z
           .object({ user: z.object({ id: z.string(), email: z.string() }) })
           .passthrough()
