@@ -1,19 +1,27 @@
 import { expect } from "vitest";
 
+import { createAuthClientWitness } from "../../../support/assurance/sdk-export";
 import { compatScenario } from "../../../support/scenario";
 
-compatScenario("sign out after sign-in invalidates session", async (ctx) => {
+compatScenario(createAuthClientWitness.scenario, async (ctx) => {
   const primary = ctx.actor();
   const email = ctx.uniqueEmail("core-signout");
-  await primary.client.signUp.email({
+  const signup = await primary.client.signUp.email({
     email,
     password: "password123",
     name: "Signout User",
   });
-
+  expect(signup.error).toBeNull();
+  expect(signup.data?.user.email).toBe(email);
   const before = await primary.client.getSession();
+  expect(before.error).toBeNull();
+  expect(before.data?.session.userId).toBe(signup.data?.user.id);
   const signout = await primary.client.signOut();
+  expect(signout.error).toBeNull();
+  expect(signout.data?.success).toBe(true);
   const after = await primary.client.getSession();
+  expect(after.error).toBeNull();
+  expect(after.data).toBeNull();
 
   return {
     before: ctx.snapshot(before),

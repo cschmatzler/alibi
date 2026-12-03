@@ -35,6 +35,7 @@ import {
   type SuiteResult,
 } from "../support/assurance/processes";
 import { assuranceReport, assuranceReportForRuns } from "../support/assurance/report";
+import { createAuthClientWitness } from "../support/assurance/sdk-export";
 import { replayPinnedTests } from "../support/assurance/upstream-tests";
 
 test("a grouped replay keeps the first failure and the remaining diagnostics", async () => {
@@ -535,6 +536,146 @@ function suite(): SuiteResult {
     errors: [],
   };
 }
+
+test("SDK export witnesses require the exact called binding and candidate-backed workflow", () => {
+  const pilot = createAuthClientWitness;
+  const entrypoint = {
+    id: pilot.source,
+    package: "better-auth",
+    path: "dist/client/index.mjs",
+    origin: "published" as const,
+    sha256: digest("public entrypoint"),
+  };
+  const binding = {
+    ...entrypoint,
+    id: pilot.bindingSource,
+    path: "dist/client/vanilla.mjs",
+    sha256: digest("resolved binding"),
+  };
+  const unrelatedExport = "other export";
+  const inventory: Inventory = {
+    schemaVersion: 1,
+    version: upstreamPin.version,
+    commit: upstreamPin.commit,
+    digest: "inventory",
+    sources: [
+      entrypoint,
+      binding,
+      {
+        ...entrypoint,
+        id: "npm:better-auth/package.json",
+        path: "package.json",
+        entrypoints: { "./client": { runtime: [entrypoint.path], types: [] } },
+      },
+    ],
+    surfaces: [
+      {
+        id: pilot.id,
+        source: entrypoint.id,
+        kind: "export",
+        name: "createAuthClient",
+        line: 1,
+        reexport: { specifier: "./vanilla.mjs", name: "createAuthClient" },
+      },
+      { id: pilot.binding, source: binding.id, kind: "export", name: "createAuthClient", line: 1 },
+      {
+        id: pilot.invocation,
+        source: binding.id,
+        kind: "function",
+        name: "createAuthClient",
+        line: 1,
+      },
+      { id: unrelatedExport, source: entrypoint.id, kind: "export", name: "other", line: 1 },
+    ],
+    mutations: [],
+  };
+  const policy = {
+    schemaVersion: 1,
+    upstreamVersion: upstreamPin.version,
+    commit: upstreamPin.commit,
+    excludedPackages: [],
+    excludedSurfaces: [],
+    equivalentMutations: [],
+    contracts: [],
+  };
+  const execution = suite();
+  execution.registered = [pilot.scenario];
+  execution.paths = [pilot.file];
+  const outcome = execution.outcomes[0]!;
+  outcome.name = pilot.scenario;
+  outcome.file = pilot.file;
+  const coverage = {
+    ...outcome.coverage.TS!,
+    scenario: pilot.scenario,
+    hits: { [pilot.invocation]: 1 },
+    loaded: [entrypoint.id, binding.id],
+  };
+  outcome.coverage = { TS: structuredClone(coverage), Rust: structuredClone(coverage) };
+  outcome.sdkExport = {
+    id: pilot.id,
+    sourceSha256: entrypoint.sha256,
+    binding: pilot.binding,
+    bindingSha256: binding.sha256,
+    requests: pilot.requests.map(([method, path, status]) => [method, path, status]),
+  };
+  const report = (
+    variant = execution,
+    mode: "parity" | "reference-only" = "parity",
+    candidateBuiltByRun = true,
+  ) =>
+    assuranceReport(inventory, policy, variant, undefined, mode, {
+      controls: {
+        runId: execution.runId,
+        harnessDigest: execution.harnessDigest,
+        code: 0,
+        timedOut: false,
+      },
+      candidateBuiltByRun,
+    });
+
+  const proved = report();
+  expect(proved.errors).toEqual([]);
+  expect(proved.sdkExportMappings).toEqual([{ id: pilot.id, scenarios: [pilot.scenario] }]);
+  expect(proved.derivedExportMappings).toEqual([{ id: pilot.binding, from: pilot.id }]);
+  expect(proved.unmapped).toEqual([unrelatedExport]);
+
+  expect(report(execution, "reference-only").sdkExportMappings).toEqual([]);
+  expect(report(execution, "parity", false).sdkExportMappings).toEqual([]);
+  const corruptions: Array<(variant: SuiteResult["outcomes"][number]) => void> = [
+    (variant) => {
+      variant.coverage.Rust!.hits[pilot.invocation] = 0;
+    },
+    (variant) => {
+      variant.coverage.Rust!.runId = "stale";
+    },
+    (variant) => {
+      variant.coverage.Rust = undefined;
+    },
+    (variant) => {
+      variant.sdkExport!.sourceSha256 = digest("wrong source");
+    },
+    (variant) => {
+      variant.sdkExport!.bindingSha256 = digest("wrong binding");
+    },
+    (variant) => {
+      variant.sdkExport!.id = unrelatedExport;
+    },
+    (variant) => {
+      variant.sdkExport!.binding = unrelatedExport;
+    },
+    (variant) => {
+      variant.sdkExport!.requests.pop();
+    },
+  ];
+  for (const corrupt of corruptions) {
+    const variant = structuredClone(execution);
+    corrupt(variant.outcomes[0]!);
+    const rejected = report(variant);
+    expect(rejected.errors).toContain(`${pilot.scenario}: invalid SDK export witness`);
+    expect(rejected.sdkExportMappings).toEqual([]);
+    expect(rejected.derivedExportMappings).toEqual([]);
+  }
+});
 
 test("baseline shards preserve scenario evidence and reject duplicate or stale receipts", () => {
   const first = { ...suite(), shard: "1/2" };

@@ -20,6 +20,7 @@ import {
   planMutationScenarios,
 } from "./mutations";
 import { type SuiteResult, suiteSchema } from "./processes";
+import { createAuthClientWitness } from "./sdk-export";
 import { wireMutationSchema } from "./wire";
 
 const reason = z.string().min(12);
@@ -150,6 +151,59 @@ type EvidenceRun = {
   controls?: z.infer<typeof controlsSchema>;
   candidateBuiltByRun?: boolean;
 };
+
+function validSdkExport(
+  inventory: Inventory,
+  suite: SuiteResult,
+  outcome: SuiteResult["outcomes"][number],
+  sources: ReadonlyMap<string, Source>,
+  surfaces: ReadonlyMap<string, Surface>,
+  aliases: ReadonlyMap<string, Set<string>>,
+) {
+  const expected = createAuthClientWitness;
+  const receipt = outcome.sdkExport;
+  if (!receipt || outcome.name !== expected.scenario || outcome.file !== expected.file)
+    return false;
+
+  const entrypoint = sources.get(expected.source);
+  const binding = sources.get(expected.bindingSource);
+  const declaration = surfaces.get(expected.id);
+  const invocation = surfaces.get(expected.invocation);
+  const manifest = sources.get("npm:better-auth/package.json");
+  if (
+    receipt.id !== expected.id ||
+    receipt.binding !== expected.binding ||
+    entrypoint?.origin !== "published" ||
+    binding?.origin !== "published" ||
+    !manifest?.entrypoints?.["./client"]?.runtime.includes(entrypoint.path) ||
+    receipt.sourceSha256 !== entrypoint.sha256 ||
+    receipt.bindingSha256 !== binding.sha256 ||
+    declaration?.kind !== "export" ||
+    declaration.source !== entrypoint.id ||
+    !aliases.get(receipt.id)?.has(receipt.binding) ||
+    invocation?.kind !== "function" ||
+    invocation.name !== declaration.name ||
+    invocation.source !== binding.id ||
+    JSON.stringify(receipt.requests) !== JSON.stringify(expected.requests)
+  ) {
+    return false;
+  }
+
+  return [outcome.coverage.TS, outcome.coverage.Rust].every(
+    (coverage) =>
+      coverage?.runId === suite.runId &&
+      coverage.inventoryDigest === inventory.digest &&
+      coverage.version === inventory.version &&
+      coverage.scenario === outcome.name &&
+      coverage.mutation === null &&
+      coverage.mutationHits === 0 &&
+      coverage.loaded.includes(entrypoint.id) &&
+      coverage.loaded.includes(binding.id) &&
+      coverage.loaded.every((id) => sources.has(id)) &&
+      Object.keys(coverage.hits).every((id) => surfaces.has(id)) &&
+      (coverage.hits[invocation.id] ?? 0) > 0,
+  );
+}
 
 function validateRun(
   inventory: Inventory,
@@ -405,6 +459,8 @@ export function assuranceReportForRuns(
   const registered = new Set<string>();
   const passed = new Set<string>();
   const pinnedTests = new Map<string, Set<string>>();
+  const sdkExports = new Map<string, Set<string>>();
+  const aliases = exportAliasEdges(inventory);
   const runIds = new Set<string>();
   let hasValidCampaign = false;
 
@@ -439,6 +495,20 @@ export function assuranceReportForRuns(
     for (const outcome of validated.suite.outcomes) {
       if (outcome.status !== "passed") continue;
       passed.add(outcome.name);
+      if (
+        run.mode === "parity" &&
+        run.candidateBuiltByRun &&
+        (outcome.sdkExport || outcome.name === createAuthClientWitness.scenario)
+      ) {
+        if (validSdkExport(inventory, validated.suite, outcome, sources, surfaces, aliases)) {
+          const id = outcome.sdkExport!.id;
+          const owners = sdkExports.get(id) ?? new Set<string>();
+          owners.add(outcome.name);
+          sdkExports.set(id, owners);
+        } else {
+          record(`${outcome.name}: invalid SDK export witness`);
+        }
+      }
       const proofs = outcome.pinnedTests;
       if (!proofs || run.mode === "reference-only" || !run.candidateBuiltByRun) continue;
       const unique = new Set(proofs.map(({ id }) => id));
@@ -560,7 +630,13 @@ export function assuranceReportForRuns(
       gaps,
     };
   });
-  const aliases = exportAliasEdges(inventory);
+  const sdkExportMappings = [...sdkExports]
+    .filter(([id]) => !excludedIds.has(id))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([id, scenarios]) => {
+      mapped.add(id);
+      return { id, scenarios: [...scenarios].sort() };
+    });
   const pendingAliases = [...mapped].filter((id) => !excludedIds.has(id));
   const derivedExportMappings: { id: string; from: string }[] = [];
   for (const from of pendingAliases) {
@@ -691,6 +767,7 @@ export function assuranceReportForRuns(
       unresolvedMutations: unresolvedMutations.length,
     },
     contracts,
+    sdkExportMappings,
     derivedExportMappings,
     derivedOptionMappings,
     pinnedTestMappings,

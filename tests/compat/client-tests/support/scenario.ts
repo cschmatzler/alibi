@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { createAuthClient } from "better-auth/client";
 import {
@@ -14,7 +15,7 @@ import { ZodError } from "zod";
 
 import { writeArtifact } from "../../support/files.ts";
 import { hashLabel } from "../../support/files.ts";
-import { CLIENT_ROOT } from "./assurance/common";
+import { CLIENT_ROOT, fileDigest } from "./assurance/common";
 import {
   type ComparisonContext,
   compareValues,
@@ -48,6 +49,7 @@ import {
   withClientCoverage,
 } from "./assurance/evidence";
 import { assertExactJsonModelPayload } from "./assurance/exact-json";
+import { createAuthClientWitness, type SdkExportReceipt } from "./assurance/sdk-export";
 import { RUST_BASE_URL, requireHealthy, TS_BASE_URL } from "./config";
 import {
   expireDevice,
@@ -164,7 +166,31 @@ type ScenarioRun = {
   traces: TraceEntry[];
   physicalObservations: PhysicalObservation[];
   pinnedTests?: PinnedTestEvidence[];
+  sdkExport?: SdkExportReceipt;
 };
+
+async function observeCreateAuthClient(traces: TraceEntry[]): Promise<SdkExportReceipt> {
+  const { specifier, id, binding, requests } = createAuthClientWitness;
+  const entrypoint = import.meta.resolve(specifier);
+  const target = new URL("./vanilla.mjs", entrypoint);
+  const [implementation, sourceSha256, bindingSha256] = await Promise.all([
+    import(target.href),
+    fileDigest(fileURLToPath(entrypoint)),
+    fileDigest(fileURLToPath(target)),
+  ]);
+  if (implementation.createAuthClient !== createAuthClient) {
+    throw new Error("The scenario used a different createAuthClient binding");
+  }
+  const actual: SdkExportReceipt["requests"] = traces.map(({ method, path, responseStatus }) => [
+    method,
+    path,
+    responseStatus,
+  ]);
+  if (JSON.stringify(actual) !== JSON.stringify(requests)) {
+    throw new Error("The SDK export witness did not exercise the complete session workflow");
+  }
+  return { id, sourceSha256, binding, bindingSha256, requests: actual };
+}
 
 async function runScenario(
   label: "TS" | "Rust",
@@ -350,6 +376,11 @@ async function runScenario(
 
   await scenarioCoverage("begin", label, scenarioName);
 
+  const candidateSdkWorkflow =
+    label === "Rust" &&
+    scenarioName === createAuthClientWitness.scenario &&
+    process.env.COMPAT_ASSURANCE_CLIENT_WORKER === "1" &&
+    !process.env.COMPAT_ASSURANCE_RIGHT_BRIDGE;
   let clientCoverage: ScenarioCoverage | undefined;
   try {
     const execution = await withClientCoverage(
@@ -359,6 +390,7 @@ async function runScenario(
       (coverage) => {
         clientCoverage = coverage;
       },
+      candidateSdkWorkflow,
     );
     return {
       oauthURL: health.oauthBaseURL ?? baseURL.replace("localhost", "127.0.0.1"),
@@ -368,11 +400,14 @@ async function runScenario(
       traces,
       physicalObservations,
       pinnedTests: execution.proofs,
+      ...(candidateSdkWorkflow && { sdkExport: await observeCreateAuthClient(traces) }),
     };
   } finally {
     const coverage = await scenarioCoverage("end", label, scenarioName);
     if (coverage) {
       onCoverage(clientCoverage ? mergeScenarioCoverage(coverage, clientCoverage) : coverage);
+    } else if (candidateSdkWorkflow && clientCoverage) {
+      onCoverage(clientCoverage);
     }
   }
 }
@@ -546,6 +581,7 @@ export function compatScenario(
 
         failure = "infrastructure";
         await recordCoverage(scenarioName, ts.traces, stateTransitions, TS_BASE_URL);
+        if (rust.sdkExport) outcome.sdkExport = rust.sdkExport;
         outcome.status = "passed";
       } catch (error) {
         const cause = error instanceof PinnedTestReplayError ? error.cause : error;

@@ -4,6 +4,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { z } from "zod";
 
 import { localURL } from "./common.ts";
+import type { SdkExportReceipt } from "./sdk-export.ts";
 
 export const coverageSchema = z
   .object({
@@ -69,6 +70,7 @@ export type ScenarioOutcome = {
   phase?: "TS" | "Rust";
   reproduction?: unknown;
   pinnedTests?: PinnedTestEvidence[];
+  sdkExport?: SdkExportReceipt;
   coverage: Partial<Record<"TS" | "Rust", ScenarioCoverage>>;
 };
 
@@ -94,10 +96,11 @@ export function withClientCoverage<T>(
   scenario: string,
   work: () => Promise<T>,
   observe: (coverage: ScenarioCoverage) => void,
+  captureCandidateSdk = false,
 ): Promise<T> {
   if (
     process.env.COMPAT_ASSURANCE_CLIENT_WORKER !== "1" ||
-    (role === "Rust" && !process.env.COMPAT_ASSURANCE_RIGHT_BRIDGE)
+    (role === "Rust" && !process.env.COMPAT_ASSURANCE_RIGHT_BRIDGE && !captureCandidateSdk)
   ) {
     return work();
   }

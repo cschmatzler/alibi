@@ -25,6 +25,7 @@ import {
 } from "./common";
 import { coverageSchema, pinnedTestSchema, type ScenarioOutcome } from "./evidence";
 import type { Inventory, RuntimeMutation } from "./inventory";
+import { sdkExportReceiptSchema } from "./sdk-export";
 
 export const fixtureEnvironmentSchema = z.enum([
   "dev",
@@ -374,6 +375,7 @@ export const suiteSchema = z
           phase: z.enum(["TS", "Rust"]).optional(),
           reproduction: z.unknown().optional(),
           pinnedTests: z.array(pinnedTestSchema).min(1).optional(),
+          sdkExport: sdkExportReceiptSchema.optional(),
           coverage: z
             .object({
               TS: coverageSchema.optional(),
@@ -633,7 +635,8 @@ export async function runSuite(options: {
 
   for (const outcome of outcomes) {
     for (const role of ["TS", "Rust"] as const) {
-      const enabled = role === "TS" ? !!options.left.bridge : !!options.right.bridge;
+      const enabled =
+        role === "TS" ? !!options.left.bridge : !!(options.right.bridge || outcome.sdkExport);
 
       if (!enabled) {
         continue;
