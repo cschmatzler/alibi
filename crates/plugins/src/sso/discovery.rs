@@ -95,7 +95,7 @@ pub(super) async fn outbound_client<S: AuthSchema>(
         field,
         endpoint,
         &|url| ctx.config.is_redirect_target_trusted(url),
-        DEFAULT_DISCOVERY_TIMEOUT,
+        Some(DEFAULT_DISCOVERY_TIMEOUT),
     )
     .await
     .map_err(Into::into)
@@ -105,7 +105,7 @@ async fn pinned_client(
     field: &str,
     endpoint: &str,
     is_trusted: &impl Fn(&str) -> bool,
-    timeout: Duration,
+    timeout: Option<Duration>,
 ) -> Result<(reqwest::Client, url::Url), DiscoveryFailure> {
     let (url, addresses) = server_endpoint(field, endpoint, is_trusted, false).await?;
     if !url.username().is_empty() || url.password().is_some() {
@@ -113,8 +113,13 @@ async fn pinned_client(
     }
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(timeout)
+        // Node Fetch uses a transport inactivity timeout even after Better Fetch
+        // clears its application deadline when it receives the response headers.
+        .read_timeout(Duration::from_secs(300))
         .no_proxy();
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
     if let Some(host) = url.host_str().filter(|_| !addresses.is_empty()) {
         builder = builder.resolve_to_addrs(host, &addresses);
     }
@@ -173,7 +178,7 @@ pub async fn fetch_discovery_document(
     timeout: Duration,
     is_trusted: impl Fn(&str) -> bool,
 ) -> Result<JsValue, DiscoveryFailure> {
-    let (client, url) = pinned_client("discoveryEndpoint", endpoint, &is_trusted, timeout)
+    let (client, url) = pinned_client("discoveryEndpoint", endpoint, &is_trusted, None)
         .await
         .map_err(|error| match error {
             DiscoveryFailure::Discovery(_) => error,
@@ -181,11 +186,15 @@ pub async fn fetch_discovery_document(
                 failed_discovery_request(endpoint, "fetch failed", cause).into()
             }
         })?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| discovery_fetch_error(error, endpoint, timeout, "fetch failed"))?;
+    let request = client.get(url).send();
+    let response = if timeout.is_zero() {
+        request.await
+    } else {
+        tokio::time::timeout(timeout, request)
+            .await
+            .map_err(|_| discovery_timeout(endpoint, timeout))?
+    }
+    .map_err(|error| failed_discovery_request(endpoint, "fetch failed", error))?;
     let status = response.status();
     if !status.is_success() {
         let redirect = endpoint_redirect_error(&response, "discoveryEndpoint", endpoint);
@@ -193,7 +202,7 @@ pub async fn fetch_discovery_document(
         let body = response
             .bytes()
             .await
-            .map_err(|error| discovery_fetch_error(error, endpoint, timeout, "terminated"))?;
+            .map_err(|error| failed_discovery_request(endpoint, "terminated", error))?;
         if let Some(redirect) = redirect {
             return Err(redirect.into());
         }
@@ -228,7 +237,7 @@ pub async fn fetch_discovery_document(
     }
     let document = crate::better_fetch::read_body(response)
         .await
-        .map_err(|error| discovery_fetch_error(error, endpoint, timeout, "terminated"))?;
+        .map_err(|error| failed_discovery_request(endpoint, "terminated", error))?;
     if !document.is_truthy() || document.is_string() {
         let reason = if document.is_truthy() {
             "invalid JSON"
@@ -521,18 +530,6 @@ fn endpoint_redirect_error(
     ))
 }
 
-fn discovery_fetch_error(
-    error: reqwest::Error,
-    endpoint: &str,
-    timeout: Duration,
-    failure: &str,
-) -> DiscoveryError {
-    if error.is_timeout() {
-        return discovery_timeout(endpoint, timeout);
-    }
-    failed_discovery_request(endpoint, failure, error)
-}
-
 fn failed_discovery_request(
     endpoint: &str,
     failure: &str,
@@ -673,7 +670,7 @@ mod tests {
         net::TcpListener,
     };
 
-    async fn observe_wire_failure(response: Vec<u8>) -> (String, DiscoveryError) {
+    async fn wire_peer(chunks: Vec<(Duration, Vec<u8>)>) -> (String, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}/discovery", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -683,9 +680,19 @@ mod tests {
             while stream.read_until(b'\n', &mut line).await.unwrap() != 0 && line != b"\r\n" {
                 line.clear();
             }
-            stream.get_mut().write_all(&response).await.unwrap();
+            for (delay, chunk) in chunks {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                stream.get_mut().write_all(&chunk).await.unwrap();
+            }
             stream.get_mut().shutdown().await.unwrap();
         });
+        (endpoint, server)
+    }
+
+    async fn observe_wire_failure(response: Vec<u8>) -> (String, DiscoveryError) {
+        let (endpoint, server) = wire_peer(vec![(Duration::ZERO, response)]).await;
         let result = fetch_discovery_document(&endpoint, Duration::from_secs(2), |_| true)
             .await
             .unwrap_err();
@@ -737,5 +744,45 @@ mod tests {
             error.details,
             json!({"endpoint":"discoveryEndpoint","url":endpoint,"status":302,"location":"/café, /next"})
         );
+    }
+
+    #[tokio::test]
+    async fn discovery_deadline_expires_only_while_waiting_for_headers() {
+        let headers = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n";
+        let deadline = Duration::from_millis(150);
+        let delay = Duration::from_millis(350);
+        let (endpoint, server) = wire_peer(vec![
+            (Duration::ZERO, headers.to_vec()),
+            (delay, b"{}".to_vec()),
+        ])
+        .await;
+        assert_eq!(
+            fetch_discovery_document(&endpoint, deadline, |_| true)
+                .await
+                .unwrap(),
+            json!({}),
+        );
+        server.await.unwrap();
+
+        let response = [headers.as_slice(), b"{}"].concat();
+        let (endpoint, server) = wire_peer(vec![(delay, response.clone())]).await;
+        let failure = fetch_discovery_document(&endpoint, deadline, |_| true)
+            .await
+            .unwrap_err();
+        let DiscoveryFailure::Discovery(error) = failure else {
+            panic!("expected a discovery diagnostic, received {failure}");
+        };
+        assert_eq!(error.code, "discovery_timeout");
+        assert_eq!(error.details, json!({"url": endpoint, "timeout": 150.0}));
+        server.abort();
+
+        let (endpoint, server) = wire_peer(vec![(delay, response)]).await;
+        assert_eq!(
+            fetch_discovery_document(&endpoint, Duration::ZERO, |_| true)
+                .await
+                .unwrap(),
+            json!({}),
+        );
+        server.await.unwrap();
     }
 }
