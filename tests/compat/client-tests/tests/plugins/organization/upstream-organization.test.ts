@@ -6,7 +6,10 @@ import { parseSetCookieHeader, setCookieToHeader } from "better-auth/cookies";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { assertExactJsonModel } from "../../../support/assurance/exact-json";
+import {
+  assertExactJsonModel,
+  exactJsonResponseOptions,
+} from "../../../support/assurance/exact-json";
 import { pinnedServerApi } from "../../../support/assurance/upstream-server-api";
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
 import {
@@ -16,7 +19,11 @@ import {
 import { authProfilePath, type FixtureProfile } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { joinedMember, wireTimestamp } from "./helpers";
-import { organizationResponseFetch } from "./response-models";
+import {
+  organizationResponseFetch,
+  pinnedOrganizationResponseFetch,
+  type PinnedOrganizationProof,
+} from "./response-models";
 
 const path = "packages/better-auth/src/plugins/organization/organization.test.ts";
 const digest = "7c1d173e360fe618cc25600640deece73b4a85a8e0ba3b8f35e7e29b05967f0a";
@@ -131,7 +138,12 @@ const memberReads = await selectedPinnedTests(
   ],
 );
 
-async function setup(ctx: ScenarioContext, profile?: FixtureProfile, teamsEnabled = true) {
+async function setup(
+  ctx: ScenarioContext,
+  profile?: FixtureProfile,
+  teamsEnabled = true,
+  proof?: PinnedOrganizationProof,
+) {
   const actor = ctx.actor("pinned-organization", profile);
   const teams = profile !== undefined && profile !== "server-dispatch";
   const shape =
@@ -142,7 +154,11 @@ async function setup(ctx: ScenarioContext, profile?: FixtureProfile, teamsEnable
         : "core";
   const fetch = fixtureAuthResponseFetch(
     ctx,
-    organizationResponseFetch(ctx, actor.fetch, { teams }),
+    pinnedOrganizationResponseFetch(
+      ctx,
+      organizationResponseFetch(ctx, actor.fetch, { teams }),
+      proof,
+    ),
     {
       shape,
       sessions: profile === undefined || profile === "org-teams",
@@ -161,14 +177,32 @@ async function setup(ctx: ScenarioContext, profile?: FixtureProfile, teamsEnable
   const verified = new Set<string>();
   const signInWithUser = async (email: string, password: string) => {
     if (profile === undefined && !verified.has(email)) {
-      expect((await client.sendVerificationEmail({ email })).error).toBeNull();
+      expect(
+        (
+          await client.sendVerificationEmail({
+            email,
+            fetchOptions:
+              proof === "lifecycle" ? exactJsonResponseOptions(200, { status: true }) : undefined,
+          })
+        ).error,
+      ).toBeNull();
       const outbox = await ctx.rawRequest({
         actor: "pinned-organization",
         path: `/__test/verification-email?email=${encodeURIComponent(email)}`,
       });
       expect(outbox.status).toBe(200);
       const { token } = z.object({ token: z.string() }).parse(outbox.body);
-      expect((await client.verifyEmail({ query: { token } })).error).toBeNull();
+      expect(
+        (
+          await client.verifyEmail({
+            query: { token },
+            fetchOptions:
+              proof === "lifecycle"
+                ? exactJsonResponseOptions(200, { status: true, user: null })
+                : undefined,
+          })
+        ).error,
+      ).toBeNull();
       verified.add(email);
     }
     const headers = new Headers();
@@ -207,8 +241,9 @@ async function setupOrganizationReads(
   ctx: ScenarioContext,
   primary: { name: string; slug: string; metadata: Record<string, string> },
   secondary: { name: string; slug: string; metadata: Record<string, string> },
+  proof?: PinnedOrganizationProof,
 ) {
-  const bindings = await setup(ctx, "server-dispatch", false);
+  const bindings = await setup(ctx, "server-dispatch", false, proof);
   const fetchOptions = { headers: bindings.headers };
   const org = await bindings.client.organization.create({ ...primary, fetchOptions });
   const secondOrg = await bindings.client.organization.create({ ...secondary, fetchOptions });
@@ -241,6 +276,7 @@ compatScenario("pinned organization metadata reads use the published client", as
     ctx,
     { name: "meta-org", slug: "meta-org", metadata: { plan: "pro" } },
     { name: "meta-org-second", slug: "meta-org-second", metadata: { plan: "free" } },
+    "metadata",
   );
   await replayPinnedTests(metadataReads, bindings);
 });
@@ -354,7 +390,7 @@ compatScenario("pinned organization member reads use the published client", asyn
 compatScenario(
   "pinned organization lifecycle assertions use the published client",
   async (ctx) => {
-    const bindings = await setup(ctx);
+    const bindings = await setup(ctx, undefined, true, "lifecycle");
     const createdOrganization = await bindings.client.organization.create({
       name: "test",
       slug: "test",
@@ -398,7 +434,14 @@ for (const { profile, suite, titles } of invitationSuites) {
   const cases = await selectedPinnedTests(path, digest, suite, titles);
   for (const test of cases) {
     compatScenario(`pinned organization invitations: ${test.name}`, async (ctx) => {
-      const bindings = await setup(ctx, profile);
+      const bindings = await setup(
+        ctx,
+        profile,
+        true,
+        suite === "re-invite without cancelPendingInvitationsOnReInvite still throws"
+          ? "duplicate-invite"
+          : undefined,
+      );
       const org = await bindings.client.organization.create(
         { name: "test", slug: "test" },
         { headers: bindings.headers },

@@ -1,3 +1,4 @@
+import { ORGANIZATION_ERROR_CODES } from "better-auth/client/plugins";
 import { parseCookies } from "better-auth/cookies";
 import { expect } from "vitest";
 import { z } from "zod";
@@ -70,6 +71,8 @@ type Rows = z.output<typeof snapshot>;
 type Context = Pick<ScenarioContext, "baseURL">;
 type Fetch = ReturnType<ScenarioContext["actor"]>["fetch"];
 type Model = Parameters<typeof assertExactJsonModelPayload>[2];
+export type PinnedOrganizationProof = "lifecycle" | "metadata" | "duplicate-invite";
+type ExpectedResponse = { status: number; body: Model };
 
 async function rows(ctx: Context) {
   const response = await fetch(new URL("/__test/organization-invitation-stage/state", ctx.baseURL));
@@ -124,6 +127,138 @@ function team({ memberCount: _, ...row }: z.output<typeof teamRow>) {
 
 async function assertModel(response: Response, expected: Model) {
   assertExactJsonModelPayload(response, await response.clone().json(), expected);
+}
+
+function pinnedRejection(name: keyof typeof ORGANIZATION_ERROR_CODES): ExpectedResponse {
+  const { code, message } = ORGANIZATION_ERROR_CODES[name];
+  return { status: 400, body: { code, message } };
+}
+
+async function pinnedInviteRejection(
+  ctx: Context,
+  body: Record<string, unknown>,
+): Promise<ExpectedResponse | undefined> {
+  if (typeof body.email !== "string" || typeof body.organizationId !== "string") return;
+  const email = body.email.toLowerCase();
+  const state = await rows(ctx);
+  const invitations = state.invitations.filter(
+    (row) => row.organizationId === body.organizationId && row.email === email,
+  );
+  if (invitations.some((row) => row.status === "accepted")) {
+    const members = state.members.filter((row) => row.organizationId === body.organizationId);
+    for (const { userId } of members) {
+      if ((await principal(ctx, userId)).email.toLowerCase() === email) {
+        return pinnedRejection("USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION");
+      }
+    }
+  }
+  if (!body.resend && invitations.some((row) => row.status === "pending")) {
+    return pinnedRejection("USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION");
+  }
+}
+
+async function pinnedWriteExpectation(
+  ctx: Context,
+  operation: string,
+  body: Record<string, unknown>,
+  headers: Headers,
+): Promise<ExpectedResponse | undefined> {
+  switch (operation) {
+    case "check-slug":
+      return (await rows(ctx)).organizations.some((row) => row.slug === body.slug)
+        ? pinnedRejection("ORGANIZATION_SLUG_ALREADY_TAKEN")
+        : { status: 200, body: { status: true } };
+    case "create":
+    case "update": {
+      const update = operation === "update";
+      const fields = update ? z.record(z.string(), z.unknown()).parse(body.data) : body;
+      const missing = fields.name === "" ? "name" : fields.slug === "" ? "slug" : undefined;
+      if (missing) {
+        return {
+          status: 400,
+          body: {
+            code: "VALIDATION_ERROR",
+            message: `[body.${update ? "data." : ""}${missing}] Too small: expected string to have >=1 characters`,
+          },
+        };
+      }
+      if (
+        update &&
+        typeof fields.slug === "string" &&
+        (await rows(ctx)).organizations.some(
+          (row) => row.slug === fields.slug && row.id !== body.organizationId,
+        )
+      ) {
+        return pinnedRejection("ORGANIZATION_SLUG_ALREADY_TAKEN");
+      }
+      return;
+    }
+    case "delete": {
+      const state = await rows(ctx);
+      const signed = parseCookies(headers.get("cookie") ?? "").get("better-auth.session_token");
+      const session =
+        signed &&
+        state.sessions.find(({ token }) => decodeURIComponent(signed).startsWith(`${token}.`));
+      if (
+        session &&
+        !state.members.some(
+          (row) => row.userId === session.userId && row.organizationId === body.organizationId,
+        )
+      ) {
+        return pinnedRejection("USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION");
+      }
+      return;
+    }
+    case "has-permission":
+      return { status: 200, body: { error: null, success: true } };
+  }
+}
+
+/** Expected rejections and permission results for the pinned organization workflows. */
+export function pinnedOrganizationResponseFetch(
+  ctx: Context,
+  send: Fetch,
+  proof: PinnedOrganizationProof | undefined,
+): Fetch {
+  if (!proof) return send;
+  return async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, ctx.baseURL);
+    const operation = /\/api\/auth\/organization\/([^/]+)$/.exec(url.pathname)?.[1];
+    if (!operation) return send(input, init);
+    let expected: ExpectedResponse | undefined;
+    if (proof === "metadata") {
+      if (
+        operation === "get-organization" &&
+        url.searchParams.get("organizationId") === "non-existent-org-id"
+      ) {
+        expected = pinnedRejection("ORGANIZATION_NOT_FOUND");
+      }
+    } else if ((init?.method ?? (input instanceof Request && input.method)) === "POST") {
+      const body = z
+        .record(z.string(), z.unknown())
+        .parse(
+          typeof init?.body === "string"
+            ? JSON.parse(init.body)
+            : input instanceof Request
+              ? await input.clone().json()
+              : {},
+        );
+      if (operation === "invite-member") {
+        expected = await pinnedInviteRejection(ctx, body);
+      } else if (proof === "lifecycle") {
+        const headers = new Headers(
+          init?.headers ?? (input instanceof Request ? input.headers : undefined),
+        );
+        expected = await pinnedWriteExpectation(ctx, operation, body, headers);
+      }
+    }
+    const response = await send(input, init);
+    if (expected) {
+      expect(response.status).toBe(expected.status);
+      await assertModel(response, expected.body);
+    }
+    return response;
+  };
 }
 
 export function exactOrganizationCreate(ctx: Context, slug: string) {
