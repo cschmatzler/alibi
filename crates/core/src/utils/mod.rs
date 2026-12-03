@@ -1,5 +1,6 @@
 //! Shared utility modules for `alibi-core`.
 
+pub mod concurrent;
 pub mod cookie_utils;
 pub mod datetime;
 pub mod email;

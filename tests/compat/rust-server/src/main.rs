@@ -928,6 +928,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "server-dispatch-dynamic",
         "server-dispatch-dynamic-fallback",
         "server-dispatch-dynamic-path",
+        "server-dispatch-api-key",
     ] {
         server_endpoint_dynamic_router = server_endpoint_dynamic_router.merge(
             server_endpoint_fixture::router(

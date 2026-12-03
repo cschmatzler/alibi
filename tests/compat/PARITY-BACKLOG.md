@@ -36,6 +36,8 @@ The reference is Better Auth **1.7.29**, including its published companion packa
 
 ## Targeted verification
 
+- The grouped SQLx run passed the 57 pinned admin cases, 80 API-key cases, 18 device-authorization cases, and 45 standalone OIDC discovery cases. Admin ID filtering accepts `_id`. Direct API-key get, list, and delete record the authenticated session for after-hooks. Secondary-storage callbacks retain request context while in-flight operations keep their launch order, and three native tests cover concurrency limits, rejection, and cancellation. The OIDC matrix checks 1,000 discovery decisions against JavaScript truthiness. [Admin cases](client-tests/tests/plugins/admin/upstream-admin.test.ts) · [API-key cases](client-tests/tests/plugins/api-key/upstream-api-key.test.ts) · [Device cases](client-tests/tests/plugins/device-authorization/upstream-device.test.ts) · [OIDC utilities](client-tests/tests/plugins/sso/discovery-utilities.test.ts)
+
 - SeaORM on MySQL moved the SSO provider table and swapped its mapped columns in one DDL statement. The live test ran two migrations concurrently for both the original and a renamed table and verified that typed reads and physical columns retained the original record. [MySQL mapping scenario](../mysql_sso_migrations.rs)
 
 - The SeaORM MySQL SSO migration retained an existing provider, installed a required boolean with its backfill and added mapped JSON and millisecond timestamp columns. Both Alibi and the published Kysely adapter rejected a required column without a backfill and returned MySQL’s error for a literal text default. Two successive migrations preserved the row. [MySQL SSO migration scenario](../mysql_sso_migrations.rs)

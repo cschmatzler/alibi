@@ -204,6 +204,21 @@
       ]
     },
     {
+      "id": "sso-oidc-standalone-url-and-discovery-decision",
+      "claim": "Standalone OIDC discovery resolves endpoint paths against the issuer origin and uses JavaScript truthiness to decide whether required endpoints already exist.",
+      "upstream": [
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "normalizeUrl" },
+        { "source": "git:packages/sso/src/oidc/discovery.ts", "kind": "export", "name": "needsRuntimeDiscovery" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "export", "name": "normalizeUrl" },
+        { "source": "npm:@better-auth/sso/dist/index.mjs", "kind": "export", "name": "needsRuntimeDiscovery" }
+      ],
+      "scenarios": ["OIDC discovery utilities match endpoint normalization and truthiness"],
+      "mutations": [
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:28764:28833",
+        "npm:@better-auth/sso/dist/index.mjs#negate-condition:30522:30529"
+      ]
+    },
+    {
       "id": "sso-oidc-runtime-endpoints",
       "claim": "OIDC sign-in validates stored token, user-info and JWKS endpoint URLs in that order before writing authorization state. A trusted origin can host server endpoints and the browser authorization endpoint keeps its own policy.",
       "upstream": [

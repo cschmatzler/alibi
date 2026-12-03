@@ -626,6 +626,10 @@ pub(crate) async fn list_users_core(
     query: &ListUsersQueryParams,
     ctx: &AuthContext<impl alibi_core::AuthSchema>,
 ) -> AuthResult<ListUsersResponse<AdminUserView>> {
+    let adapter_field = |field: &str| match field {
+        "_id" => "id".to_owned(),
+        field => field.to_owned(),
+    };
     let params = alibi_core::ListUsersParams {
         source_limit: query.source_limit,
         source_offset: query.source_offset,
@@ -634,9 +638,9 @@ pub(crate) async fn list_users_core(
         search_field: query.search_field.clone(),
         search_value: query.search_value.clone(),
         search_operator: query.search_operator.clone(),
-        sort_by: query.sort_by.clone(),
+        sort_by: query.sort_by.as_deref().map(adapter_field),
         sort_direction: query.sort_direction.clone(),
-        filter_field: query.filter_field.clone(),
+        filter_field: query.filter_field.as_deref().map(adapter_field),
         filter_value: query.filter_value.clone(),
         filter_operator: query.filter_operator.clone(),
     };

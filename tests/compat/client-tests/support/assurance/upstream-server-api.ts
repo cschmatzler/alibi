@@ -26,17 +26,21 @@ type EndpointResult =
       ok: false;
       name: string;
       status: number | null;
+      statusName?: ConstructorParameters<typeof APIError>[0];
       body: Record<string, unknown> | null;
       message: string;
       headers: Record<string, string> | null;
     };
 
 /** Call the existing direct-dispatch fixture with genuine logical endpoint options. */
-export function pinnedServerApi(ctx: ScenarioContext) {
-  const fetch = ctx.actor("upstream-direct", "server-dispatch").fetch;
+export function pinnedServerApi(
+  ctx: ScenarioContext,
+  profile: "server-dispatch" | "server-dispatch-api-key" = "server-dispatch",
+) {
+  const fetch = ctx.actor("upstream-direct", profile).fetch;
   return async (operation: string, options: ApiOptions = {}) => {
     const { headers, asResponse, returnHeaders, returnStatus, ...input } = options;
-    const receipt = await fetch(`${ctx.baseURL}/__test/server-dispatch/call`, {
+    const receipt = await fetch(`${ctx.baseURL}/__test/${profile}/call`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -57,9 +61,10 @@ export function pinnedServerApi(ctx: ScenarioContext) {
         });
       }
       throw new APIError(
-        result.status as ConstructorParameters<typeof APIError>[0],
+        result.statusName ?? (result.status as ConstructorParameters<typeof APIError>[0]),
         result.body ?? undefined,
         responseHeaders,
+        result.status,
       );
     }
 

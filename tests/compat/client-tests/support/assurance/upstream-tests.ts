@@ -14,6 +14,24 @@ type TestBindings = {
   expect: typeof expect;
 };
 
+const pinnedModules = new Map<
+  string,
+  Promise<{ text: string; statements: ReturnType<typeof parse>["program"]["body"] }>
+>();
+
+function pinnedModule(path: string, sha256: string) {
+  const key = JSON.stringify([path, sha256]);
+  const cached = pinnedModules.get(key);
+  if (cached) return cached;
+
+  const loaded = readPinnedSourceFile(path, sha256).then((text) => ({
+    text,
+    statements: parse(text, { sourceType: "module", plugins: ["typescript"] }).program.body,
+  }));
+  pinnedModules.set(key, loaded);
+  return loaded;
+}
+
 function proofFor(
   path: string,
   sourceSha256: string,
@@ -34,8 +52,7 @@ function proofFor(
  * The body of each upstream test executes unchanged against the supplied client.
  */
 export async function pinnedClientTests(path: string, sha256: string) {
-  const text = await readPinnedSourceFile(path, sha256);
-  const statements = parse(text, { sourceType: "module", plugins: ["typescript"] }).program.body;
+  const { text, statements } = await pinnedModule(path, sha256);
   const testInstance = "packages/better-auth/src/test-utils/test-instance";
   const unsupported = (part: string): never => {
     throw new Error(`Unsupported upstream client test ${part} in ${path}`);
@@ -167,8 +184,7 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
   suiteName: string | readonly string[],
   titles: readonly string[],
 ) {
-  const text = await readPinnedSourceFile(path, sha256);
-  const statements = parse(text, { sourceType: "module", plugins: ["typescript"] }).program.body;
+  const { text, statements } = await pinnedModule(path, sha256);
   const segments = typeof suiteName === "string" ? [suiteName] : suiteName;
   const qualifiedName = segments.join(" > ");
   let suite: readonly (typeof statements)[number][] = statements;
@@ -243,18 +259,57 @@ export async function selectedPinnedTests<Bindings extends Record<string, unknow
       const proof = proofFor(path, sha256, text, name, caseNode);
       return {
         name,
-        async run(bindings: Bindings, options: { record?: boolean } = {}) {
+        async run(
+          bindings: Bindings,
+          options: { record?: boolean; sharedBindings?: readonly (keyof Bindings & string)[] } = {},
+        ) {
           const values = Object.entries(bindings);
+          const names = values.map(([key]) => key);
+          const shared = options.sharedBindings ?? [];
+          for (const key of shared) {
+            if (!names.includes(key)) throw new Error(`Missing shared upstream binding: ${key}`);
+          }
           const invoke = new Function(
-            ...values.map(([key]) => key),
-            `"use strict"; ${code}\nreturn runPinned();`,
-          );
-          await invoke(...values.map(([, value]) => value));
+            ...names,
+            `"use strict"; ${code}\nreturn (async () => {
+              await runPinned();
+              return [${shared.join(",")}];
+            })();`,
+          ) as (...values: unknown[]) => Promise<unknown[]>;
+          const updated = await invoke(...values.map(([, value]) => value));
+          for (const [index, key] of shared.entries()) {
+            bindings[key] = updated[index] as Bindings[typeof key];
+          }
           if (options.record !== false) recordPinnedTest(proof);
         },
       };
     }),
   );
+}
+
+/** Replay cases in source order while carrying the named suite variables between them. */
+export async function replayPinnedTests<Bindings extends Record<string, unknown>>(
+  cases: Awaited<ReturnType<typeof selectedPinnedTests>>,
+  bindings: Bindings & { expect: typeof expect },
+  sharedBindings: readonly (keyof Bindings & string)[] = [],
+) {
+  const failures: Error[] = [];
+  for (const test of cases) {
+    const calls = bindings.expect.getState().assertionCalls;
+    try {
+      await test.run(bindings, { sharedBindings });
+      bindings.expect(bindings.expect.getState().assertionCalls, test.name).toBeGreaterThan(calls);
+    } catch (error) {
+      failures.push(new Error(test.name, { cause: error }));
+    }
+  }
+  if (failures.length) {
+    const details = failures.map(
+      ({ message, cause }) =>
+        `${message}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+    throw new AggregateError(failures, details.join("\n"));
+  }
 }
 
 function literalStrings(node: unknown, values: Set<string>) {
@@ -329,9 +384,8 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
   select: (parts: readonly string[]) => boolean = () => true,
   fixtureHelpers: readonly string[] = [],
 ) {
-  const text = await readPinnedSourceFile(path, sha256);
-  const parsed = parse(text, { sourceType: "module", plugins: ["typescript"] });
-  type Statement = (typeof parsed.program.body)[number];
+  const { text, statements } = await pinnedModule(path, sha256);
+  type Statement = (typeof statements)[number];
   const inputs = new Set<string>();
   const names = new Set<string>();
   const cases: {
@@ -497,7 +551,7 @@ export async function pinnedPureTests<Bindings extends Record<string, unknown>>(
     }
   }
 
-  collect(parsed.program.body, []);
+  collect(statements, []);
   if (!cases.length) throw new Error(`Empty pure suite in ${path}`);
   const definitions = cases.map(
     ({ callback, setup, rows }) =>

@@ -1441,6 +1441,10 @@ test("actual admin ID filter URLs retain observed user identities and every lite
     mutate(url);
     return { ...value, path: url.href };
   }
+  const alias = (value: typeof right) =>
+    changed(value, (url) => url.searchParams.set("filterField", "_id"));
+  expect(compareValues(alias(left), alias(right), context)).toEqual([]);
+  expect(compareValues(alias(left), right, context).length).toBeGreaterThan(0);
 
   for (const operands of [
     [right.users[1]!.id, right.users[0]!.id, right.users[0]!.id],

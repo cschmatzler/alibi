@@ -381,28 +381,30 @@ export async function createServerEndpointFixture(
           return "591307";
         },
       }),
-      apiKey({
-        configId: "dispatch",
-        enableSessionForAPIKeys: true,
-        rateLimit: { enabled: false },
-        defaultKeyLength: 16,
-        enableMetadata: true,
-        customAPIKeyGetter(ctx) {
-          events.push({ stage: "api-key-getter", ...snapshot(ctx) });
-          return ctx.headers?.get("x-api-key") ?? null;
-        },
-        customAPIKeyValidator({ ctx, key }) {
-          events.push({ stage: "api-key-validator", key, ...snapshot(ctx) });
-          return true;
-        },
-        customKeyGenerator(input) {
-          events.push({
-            stage: "api-key-generator",
-            input: { length: input.length, prefix: input.prefix ?? null },
-          });
-          return `server-dispatch-actual-key-${String(++serial).padStart(6, "0")}`;
-        },
-      }),
+      profile === "server-dispatch-api-key"
+        ? apiKey({ enableMetadata: true, permissions: { defaultPermissions: { files: ["read"] } } })
+        : apiKey({
+            configId: "dispatch",
+            enableSessionForAPIKeys: true,
+            rateLimit: { enabled: false },
+            defaultKeyLength: 16,
+            enableMetadata: true,
+            customAPIKeyGetter(ctx) {
+              events.push({ stage: "api-key-getter", ...snapshot(ctx) });
+              return ctx.headers?.get("x-api-key") ?? null;
+            },
+            customAPIKeyValidator({ ctx, key }) {
+              events.push({ stage: "api-key-validator", key, ...snapshot(ctx) });
+              return true;
+            },
+            customKeyGenerator(input) {
+              events.push({
+                stage: "api-key-generator",
+                input: { length: input.length, prefix: input.prefix ?? null },
+              });
+              return `server-dispatch-actual-key-${String(++serial).padStart(6, "0")}`;
+            },
+          }),
       observer("second"),
       oneTimeToken(),
       jwt(),
@@ -523,6 +525,7 @@ export async function createServerEndpointFixture(
         };
       } catch (error) {
         const failure = error as Error & {
+          status?: string | number;
           statusCode?: number;
           body?: unknown;
           [kAPIErrorHeaderSymbol]?: Headers;
@@ -532,6 +535,7 @@ export async function createServerEndpointFixture(
           ok: false,
           name: failure.name,
           status: failure.statusCode ?? null,
+          ...(profile === "server-dispatch-api-key" && { statusName: failure.status }),
           body: failure.body ?? null,
           message: failure.message,
           headers: headers

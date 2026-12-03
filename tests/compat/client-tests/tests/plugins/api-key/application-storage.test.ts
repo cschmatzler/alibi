@@ -1177,10 +1177,19 @@ compatScenario(
     const before = await snapshot(ctx);
     await control(ctx, { action: "configure", store: "custom", holdOperation: "get-id" });
     let finished = false;
-    const pending = s.owner.apiKey.list({ query: { configId: "default" } }).then((result) => {
-      finished = true;
-      return result;
-    });
+    const marker = "ordered-storage-read";
+    const pending = s.owner.apiKey
+      .list({
+        query: { configId: "default" },
+        fetchOptions: { headers: { "x-storage-observer": marker } },
+      })
+      .then((result) => {
+        finished = true;
+        return result;
+      });
+    const heldKeys = issuedIds.slice(0, 10).map((id) => "api-key:by-id:" + id);
+    const contexts = (count: number) =>
+      Array.from({ length: count }, () => ({ path: "/api-key/list", marker }));
     let barrier;
     let paused;
     try {
@@ -1197,7 +1206,8 @@ compatScenario(
       expect(barrier).toEqual({ entered: 10, pending: 10 });
       expect(finished).toBe(false);
       expect(await control(ctx, { action: "held-key-order" })).toEqual({
-        keys: issuedIds.slice(0, 10).map((id) => "api-key:by-id:" + id),
+        keys: heldKeys,
+        contexts: contexts(10),
       });
       paused = await snapshot(ctx);
       expect(paused).toEqual(before);
@@ -1210,6 +1220,10 @@ compatScenario(
       Array.from({ length: 12 }, (_, index) => `bounded-${String(index).padStart(2, "0")}`),
     );
     await control(ctx, { action: "drain" });
+    expect(await control(ctx, { action: "held-key-order" })).toEqual({
+      keys: heldKeys,
+      contexts: contexts(20),
+    });
     const after = await snapshot(ctx);
     expect(after).toEqual(before);
     return {

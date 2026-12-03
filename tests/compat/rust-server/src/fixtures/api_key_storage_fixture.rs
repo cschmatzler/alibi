@@ -47,6 +47,7 @@ struct State {
     hold_key: Option<String>,
     entered: usize,
     held_keys: Vec<String>,
+    held_contexts: Vec<Value>,
     blocked: Vec<oneshot::Sender<()>>,
     active: usize,
 }
@@ -232,6 +233,14 @@ impl Store {
         StorageActivity(self.app.clone())
     }
     async fn hold(&self, operation: &str, key: &str) {
+        let context = || {
+            let call = alibi::endpoint::current_endpoint_call_context();
+            json!({
+                "path": call.as_ref().and_then(|call| call.path()),
+                "marker": call.as_ref().and_then(|call| call.headers())
+                    .and_then(|headers| headers.get("x-storage-observer")),
+            })
+        };
         let receiver = {
             let mut state = self.app.state.lock().unwrap();
             if state.hold_operation == operation
@@ -241,6 +250,7 @@ impl Store {
                 let (sender, receiver) = oneshot::channel();
                 state.blocked.push(sender);
                 state.held_keys.push(key.to_owned());
+                state.held_contexts.push(context());
                 state.entered += 1;
                 Some(receiver)
             } else {
@@ -250,6 +260,7 @@ impl Store {
         if let Some(receiver) = receiver {
             self.app.notify();
             let _ = receiver.await;
+            self.app.state.lock().unwrap().held_contexts.push(context());
         }
     }
     fn kind(key: &str) -> &'static str {
@@ -705,6 +716,7 @@ pub(crate) async fn router(
                         state.hash_reads = 0;
                         state.entered = 0;
                         state.held_keys.clear();
+                        state.held_contexts.clear();
                     }
                     "wait" => {
                         let wait =
@@ -721,7 +733,7 @@ pub(crate) async fn router(
                     }
                     "held-key-order" => {
                         let state = app.state.lock().unwrap();
-                        return Json(json!({"keys":state.held_keys}));
+                        return Json(json!({"keys":state.held_keys,"contexts":state.held_contexts}));
                     }
                     "wait-for-key-index" => {
                         let mut changed = app.changed.subscribe();

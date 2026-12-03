@@ -1,5 +1,8 @@
 use super::{ApiKeyConfig, ApiKeyPlugin};
 use alibi_core::store::{ApiKeyStore, CacheAdapter};
+use alibi_core::utils::concurrent::{
+    MapConcurrentOptions, OwnedTask, map_concurrent, start_context_task_for,
+};
 use alibi_core::utils::json::{self, JsString, JsValue, parse_value};
 use alibi_core::wire::ApiKeyView;
 use alibi_core::{
@@ -9,6 +12,8 @@ use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
+
+const STORAGE_CONCURRENCY: f64 = 10.0;
 
 fn legacy_metadata(key: &ApiKey, view: &ApiKeyView) -> Option<(String, String)> {
     let encoded = key.metadata.as_ref()?;
@@ -342,13 +347,17 @@ impl ApiKeyConfig {
             let raw = reference_value(storage.as_ref(), reference).await?;
             if let Some(ids) = reference_slots(raw, self.fallback_to_database)? {
                 let storage = Arc::clone(storage);
-                let keys = storage_map(ids, move |id| {
-                    let storage = Arc::clone(&storage);
-                    async move {
-                        let id = id.coerce_js_string().map_err(reference_shape_error)?;
-                        read_storage(storage.as_ref(), &id.to_utf8_binding(), false).await
-                    }
-                })
+                let keys = map_concurrent(
+                    ids,
+                    move |id, _| {
+                        let storage = Arc::clone(&storage);
+                        async move {
+                            let id = id.coerce_js_string().map_err(reference_shape_error)?;
+                            read_storage(storage.as_ref(), &id.to_utf8_binding(), false).await
+                        }
+                    },
+                    MapConcurrentOptions::new(STORAGE_CONCURRENCY),
+                )
                 .await?;
                 return sorted(keys.into_iter().flatten().collect(), false);
             }
@@ -361,10 +370,14 @@ impl ApiKeyConfig {
             && !keys.is_empty()
         {
             let cache = Arc::clone(&storage);
-            _ = storage_map(keys.clone().into_iter(), move |key| {
-                let storage = Arc::clone(&cache);
-                async move { write_storage(storage, &key, true).await }
-            })
+            _ = map_concurrent(
+                keys.clone().into_iter(),
+                move |key, _| {
+                    let storage = Arc::clone(&cache);
+                    async move { write_storage(storage, &key, true).await }
+                },
+                MapConcurrentOptions::new(STORAGE_CONCURRENCY),
+            )
             .await?;
             let ids: Vec<_> = keys.iter().map(|key| &key.id).collect();
             storage
@@ -424,7 +437,7 @@ impl ApiKeyPlugin {
                             )
                             .await
                     })
-                    .await,
+                    .await?,
                 );
             }
         }
@@ -564,11 +577,11 @@ pub(super) async fn write_storage(
     let hash = hash_index(&key.key_hash);
     let id = id_index(&key.id);
     let mut operations = vec![
-        spawn_set(Arc::clone(&storage), hash, data.clone(), ttl).await,
-        spawn_set(Arc::clone(&storage), id, data, ttl).await,
+        spawn_set(Arc::clone(&storage), hash, data.clone(), ttl).await?,
+        spawn_set(Arc::clone(&storage), id, data, ttl).await?,
     ];
     if fallback {
-        operations.push(spawn_delete(Arc::clone(&storage), ref_index(&key.reference_id)).await);
+        operations.push(spawn_delete(Arc::clone(&storage), ref_index(&key.reference_id)).await?);
     }
     _ = storage_results(operations).await?;
     if fallback {
@@ -578,56 +591,32 @@ pub(super) async fn write_storage(
     }
 }
 
-type StorageTask<T> = tokio::task::JoinHandle<AuthResult<T>>;
-
 async fn start_storage_task<T: Send + 'static>(
     operation: impl std::future::Future<Output = AuthResult<T>> + Send + 'static,
-) -> StorageTask<T> {
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    let handle = tokio::spawn(async move {
-        let mut operation = Box::pin(operation);
-        let mut sender = Some(sender);
-        std::future::poll_fn(|context| {
-            let result = operation.as_mut().poll(context);
-            if let Some(sender) = sender.take() {
-                let _ = sender.send(());
-            }
-            result
-        })
-        .await
-    });
-    // Calling a JavaScript async storage operation enters it before the next
-    // operation starts. A first-poll acknowledgement preserves that order
-    // without waiting for any pending I/O to finish.
-    _ = receiver.await;
-    handle
+) -> AuthResult<OwnedTask<T>> {
+    start_context_task_for("API key storage operation", operation).await
 }
 async fn spawn_set(
     storage: Arc<dyn ApiKeyStorage>,
     index: String,
     value: String,
     ttl: Option<Duration>,
-) -> StorageTask<()> {
+) -> AuthResult<OwnedTask<()>> {
     start_storage_task(async move { storage.set(&index, &value, ttl).await }).await
 }
-async fn spawn_delete(storage: Arc<dyn ApiKeyStorage>, index: String) -> StorageTask<()> {
+async fn spawn_delete(storage: Arc<dyn ApiKeyStorage>, index: String) -> AuthResult<OwnedTask<()>> {
     start_storage_task(async move { storage.delete(&index).await }).await
 }
-async fn storage_results<T: Send + 'static>(operations: Vec<StorageTask<T>>) -> AuthResult<Vec<T>> {
+async fn storage_results<T: Send + 'static>(operations: Vec<OwnedTask<T>>) -> AuthResult<Vec<T>> {
     use futures_util::StreamExt as _;
     // Reject on the first failure while other initiated operations continue.
-    // Dropping their JoinHandles detaches them from the aggregate.
+    // Dropping their completion futures detaches them from the aggregate.
     let mut results: Vec<Option<T>> = std::iter::repeat_with(|| None)
         .take(operations.len())
         .collect();
     let pending = futures_util::stream::FuturesUnordered::new();
     for (index, handle) in operations.into_iter().enumerate() {
-        pending.push(async move {
-            handle
-                .await
-                .map_err(|error| AuthError::internal(error.to_string()))?
-                .map(|value| (index, value))
-        });
+        pending.push(async move { handle.await.map(|value| (index, value)) });
     }
     let mut pending = pending;
     while let Some(result) = pending.next().await {
@@ -635,53 +624,6 @@ async fn storage_results<T: Send + 'static>(operations: Vec<StorageTask<T>>) -> 
         *results
             .get_mut(index)
             .ok_or_else(|| AuthError::internal("Invalid storage result index"))? = Some(value);
-    }
-    Ok(results.into_iter().flatten().collect())
-}
-async fn storage_map<T, R, F, Fut>(
-    items: impl Iterator<Item = T> + Send,
-    mapper: F,
-) -> AuthResult<Vec<R>>
-where
-    T: Send + 'static,
-    R: Send + 'static,
-    F: Fn(T) -> Fut + Send + Sync + 'static,
-    Fut: std::future::Future<Output = AuthResult<R>> + Send + 'static,
-{
-    use futures_util::StreamExt as _;
-    let mut items = items.enumerate();
-    let mapper = Arc::new(mapper);
-    let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let launch = |(index, item)| {
-        let mapper = Arc::clone(&mapper);
-        let failed = Arc::clone(&failed);
-        start_storage_task(async move {
-            match mapper(item).await {
-                Ok(value) => Ok((index, value)),
-                Err(error) => {
-                    failed.store(true, std::sync::atomic::Ordering::SeqCst);
-                    Err(error)
-                }
-            }
-        })
-    };
-    let mut pending = futures_util::stream::FuturesUnordered::new();
-    let mut results = Vec::new();
-    for item in items.by_ref().take(10) {
-        pending.push(launch(item).await);
-        results.push(None);
-    }
-    while let Some(result) = pending.next().await {
-        let (index, value) = result.map_err(|error| AuthError::internal(error.to_string()))??;
-        *results
-            .get_mut(index)
-            .ok_or_else(|| AuthError::internal("Invalid storage result index"))? = Some(value);
-        if !failed.load(std::sync::atomic::Ordering::SeqCst)
-            && let Some(item) = items.next()
-        {
-            pending.push(launch(item).await);
-            results.push(None);
-        }
     }
     Ok(results.into_iter().flatten().collect())
 }
@@ -837,11 +779,11 @@ pub(super) async fn remove_storage(
     let id = id_index(&key.id);
     let reference = ref_index(&key.reference_id);
     let mut operations = vec![
-        spawn_delete(Arc::clone(&storage), hash).await,
-        spawn_delete(Arc::clone(&storage), id).await,
+        spawn_delete(Arc::clone(&storage), hash).await?,
+        spawn_delete(Arc::clone(&storage), id).await?,
     ];
     if fallback {
-        operations.push(spawn_delete(storage, reference).await);
+        operations.push(spawn_delete(storage, reference).await?);
     } else {
         let reference = key.reference_id.clone();
         let id = key.id.clone();
@@ -849,7 +791,7 @@ pub(super) async fn remove_storage(
             start_storage_task(async move {
                 modify_reference(storage.as_ref(), &reference, &id, false).await
             })
-            .await,
+            .await?,
         );
     }
     storage_results(operations).await.map(|_| ())

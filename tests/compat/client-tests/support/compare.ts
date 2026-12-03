@@ -6812,10 +6812,10 @@ export function compareValues(
           childKey === "filterValue" &&
           Array.isArray(a.filterField) &&
           a.filterField.length === 1 &&
-          a.filterField[0] === "id" &&
+          (a.filterField[0] === "id" || a.filterField[0] === "_id") &&
           Array.isArray(b.filterField) &&
           b.filterField.length === 1 &&
-          b.filterField[0] === "id" &&
+          b.filterField[0] === a.filterField[0] &&
           Array.isArray(a.filterValue) &&
           a.filterValue.every((value) => typeof value === "string" && leftEntities.has(value)) &&
           Array.isArray(b.filterValue) &&

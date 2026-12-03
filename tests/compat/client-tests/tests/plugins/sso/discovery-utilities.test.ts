@@ -9,7 +9,7 @@ import {
 } from "../../../../reference-server/fixtures/sso-discovery-utilities";
 import { assertExactJsonModel } from "../../../support/assurance/exact-json";
 import { selectedPinnedTests } from "../../../support/assurance/upstream-tests";
-import { compatScenario } from "../../../support/scenario";
+import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 
 const path = "packages/sso/src/oidc/discovery.test.ts";
 const digest = "4a386042ad3aec744864c58d10d78027e914013962cbecd7d27af699a32a8f05";
@@ -175,25 +175,32 @@ beforeAll(async () => {
   for (const test of cases) await test.run(collect, { record: false });
 });
 
+async function compareProbes(
+  ctx: ScenarioContext,
+  inputs: { probe: DiscoveryProbe; expected: DiscoveryObservation }[],
+) {
+  return (await assertExactJsonModel(
+    z.json().parse(inputs.map(({ expected }) => expected)),
+    async () => {
+      const response = await ctx.actor().fetch("/__test/server-api/sso", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "discovery-utilities",
+          probes: inputs.map(({ probe }) => probe),
+        }),
+      });
+      expect(response.status).toBe(200);
+      return response;
+    },
+  )) as DiscoveryObservation[];
+}
+
 compatScenario(
   "the pinned OIDC discovery utility assertions pass for both runtimes",
   async (ctx) => {
     const inputs = [...probes.values()];
-    const values = (await assertExactJsonModel(
-      z.json().parse(inputs.map(({ expected }) => expected)),
-      async () => {
-        const response = await ctx.actor().fetch("/__test/server-api/sso", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            action: "discovery-utilities",
-            probes: inputs.map(({ probe }) => probe),
-          }),
-        });
-        expect(response.status).toBe(200);
-        return response;
-      },
-    )) as DiscoveryObservation[];
+    const values = await compareProbes(ctx, inputs);
     const observed = new Map(
       inputs.map(({ probe }, index) => [JSON.stringify(probe), values[index]!]),
     );
@@ -203,6 +210,68 @@ compatScenario(
       return value;
     });
     for (const test of cases) await test.run(bound);
+  },
+);
+
+compatScenario(
+  "OIDC discovery utilities match endpoint normalization and truthiness",
+  async (ctx) => {
+    const inputs: DiscoveryProbe[] = [];
+    const values = [undefined, null, false, true, 0, 1, "", "https://idp.example.test", [], {}];
+    for (const tokenEndpoint of values) {
+      for (const authorizationEndpoint of values) {
+        for (const jwksEndpoint of values) {
+          inputs.push({
+            operation: "needs",
+            config: { tokenEndpoint, authorizationEndpoint, jwksEndpoint } as Config,
+          });
+        }
+      }
+    }
+    const issuers = [
+      "https://idp.example.test",
+      "https://idp.example.test/",
+      "https://idp.example.test/base",
+      "https://idp.example.test/base/",
+      "https://idp.example.test/base///",
+      "http://idp.example.test:8080/a?query#fragment",
+      "https://bücher.example.test/base",
+      "https://name@idp.example.test/base",
+      "https://[2001:db8::1]/base",
+      "invalid issuer",
+      "ftp://idp.example.test",
+    ];
+    const endpoints = [
+      "/token",
+      "token",
+      "./token",
+      "../token",
+      "%2e%2e/token",
+      "",
+      "?#fragment",
+      "https://another.example.test/path",
+      "http:another.example.test",
+      "ftp://another.example.test",
+      "//another.example.test/path",
+      "\\another.example.test/path",
+      "/\\another.example.test:bad/path",
+      "/path with spaces",
+      "/café",
+      "  /token  ",
+      "#fragment",
+      "?x=1",
+      "/../../token",
+      "\t/token\n",
+    ];
+    for (const issuer of issuers) {
+      for (const endpoint of endpoints) {
+        inputs.push({ operation: "normalize", field: "token_endpoint", issuer, endpoint });
+      }
+    }
+    await compareProbes(
+      ctx,
+      inputs.map((probe) => ({ probe, expected: observeDiscoveryUtility(probe) })),
+    );
   },
 );
 

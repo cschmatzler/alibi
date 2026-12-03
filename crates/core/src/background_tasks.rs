@@ -5,7 +5,8 @@ use std::{future::Future, pin::Pin};
 /// Completion of an already started owned task.
 /// Dropping this observation does not cancel its underlying work. Applications
 /// may retain and await it to keep their executor alive until work completes.
-pub type BackgroundTaskCompletion = Pin<Box<dyn Future<Output = AuthResult<()>> + Send + 'static>>;
+pub type BackgroundTaskCompletion = OwnedTask<()>;
+pub type OwnedTask<T> = Pin<Box<dyn Future<Output = AuthResult<T>> + Send + 'static>>;
 
 /// Application integration for deferred operations, such as platform waitUntil.
 ///
@@ -34,12 +35,24 @@ pub async fn start_background_task_for(
     name: &'static str,
     operation: impl Future<Output = AuthResult<()>> + Send + 'static,
 ) -> AuthResult<BackgroundTaskCompletion> {
-    use tracing::{Instrument, instrument::WithSubscriber};
     let request_context = crate::hooks::current_request_hook_context();
-    let work = crate::hooks::with_optional_request_hook_context(request_context, operation)
-        .instrument(tracing::Span::current())
-        .with_current_subscriber();
-    let mut work: BackgroundTaskCompletion = Box::pin(work);
+    start_owned_task_for(
+        name,
+        crate::hooks::with_optional_request_hook_context(request_context, operation),
+    )
+    .await
+}
+
+pub(crate) async fn start_owned_task_for<T: Send + 'static>(
+    name: &'static str,
+    operation: impl Future<Output = AuthResult<T>> + Send + 'static,
+) -> AuthResult<OwnedTask<T>> {
+    use tracing::{Instrument, instrument::WithSubscriber};
+    let mut work: OwnedTask<T> = Box::pin(
+        operation
+            .instrument(tracing::Span::current())
+            .with_current_subscriber(),
+    );
     match std::future::poll_fn(|context| std::task::Poll::Ready(work.as_mut().poll(context))).await
     {
         std::task::Poll::Ready(result) => Ok(Box::pin(async move { result })),

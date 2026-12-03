@@ -543,7 +543,15 @@ fn failed_discovery_request(
     .caused_by(cause)
 }
 fn absolute(name: &str, value: &str) -> Result<url::Url, DiscoveryError> {
-    match url::Url::parse(value) {
+    parse_http_url(name, value, None)
+}
+
+fn parse_http_url(
+    name: &str,
+    value: &str,
+    base: Option<&url::Url>,
+) -> Result<url::Url, DiscoveryError> {
+    match url::Url::options().base_url(base).parse(value) {
         Ok(url) if matches!(url.scheme(), "http" | "https") => Ok(url),
         Ok(url) => Err(DiscoveryError::new(
             "discovery_invalid_url",
@@ -564,15 +572,13 @@ fn normalize_relative_url(
     issuer: &str,
 ) -> Result<url::Url, DiscoveryError> {
     let base = absolute(name, issuer)?;
-    absolute(
-        name,
-        &format!(
-            "{}{}/{}",
-            base.origin().ascii_serialization(),
-            base.path().trim_end_matches('/'),
-            value.trim_start_matches('/')
-        ),
-    )
+    let path = format!(
+        "{}/{}",
+        base.path().trim_end_matches('/'),
+        value.trim_start_matches('/')
+    );
+    let origin = absolute(name, &base.origin().ascii_serialization())?;
+    parse_http_url(name, &path, Some(&origin))
 }
 fn trusted(
     url: &url::Url,
@@ -599,11 +605,11 @@ fn trusted(
 pub fn needs_runtime_discovery(input: Option<&Value>) -> bool {
     ["authorizationEndpoint", "tokenEndpoint", "jwksEndpoint"]
         .into_iter()
-        .any(|field| {
-            input
-                .and_then(|input| input.get(field))
-                .and_then(Value::as_str)
-                .is_none_or(str::is_empty)
+        .any(|field| match input.and_then(|input| input.get(field)) {
+            None | Some(Value::Null | Value::Bool(false)) => true,
+            Some(Value::Number(value)) => value.as_f64() == Some(0.0),
+            Some(Value::String(value)) => value.is_empty(),
+            Some(Value::Bool(true) | Value::Array(_) | Value::Object(_)) => false,
         })
 }
 

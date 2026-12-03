@@ -48,12 +48,15 @@ async fn read_cache<S: AuthSchema>(
     let name = related_cookie_name(&ctx.config, "session_data");
     let values = cookies(request.session_headers());
     let chunks = cookie_values(request.session_headers(), true);
+    let value = cache_value(&values, &chunks, &name).filter(|value| !value.is_empty());
     if enabled.is_none() {
-        for old in existing_names(&chunks, &name) {
-            request.queue_response_header(
-                "Set-Cookie",
-                cache::cookie_header(&old, "", Some(0.0), &ctx.config)?,
-            );
+        if value.is_some() {
+            for old in existing_names(&chunks, &name) {
+                request.queue_response_header(
+                    "Set-Cookie",
+                    cache::cookie_header(&old, "", Some(0.0), &ctx.config)?,
+                );
+            }
         }
         return Ok(None);
     }
@@ -63,7 +66,7 @@ async fn read_cache<S: AuthSchema>(
     let Some(token) = token else {
         return Ok(None);
     };
-    let Some(value) = cache_value(&values, &chunks, &name) else {
+    let Some(value) = value else {
         return Ok(None);
     };
     let config =

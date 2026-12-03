@@ -1532,6 +1532,7 @@ const serverEndpointDynamicFixtures = await Promise.all(
     "server-dispatch-dynamic",
     "server-dispatch-dynamic-fallback",
     "server-dispatch-dynamic-path",
+    "server-dispatch-api-key",
   ].map((profile) =>
     createServerEndpointFixture(database, authOptions, profile),
   ),

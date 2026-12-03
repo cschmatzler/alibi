@@ -315,6 +315,7 @@ export const FIXTURE_PROFILES = [
     "cookie-off",
   ] as const),
   "server-dispatch",
+  "server-dispatch-api-key",
   "server-dispatch-cache",
   "server-dispatch-cache-version",
   "framework-next",

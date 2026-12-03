@@ -14,7 +14,10 @@ use alibi_core::error::codes;
 use alibi_core::session::SessionRequest;
 use alibi_core::utils::json::JsValue;
 use alibi_core::wire::ApiKeyView;
-use alibi_core::{AuthContext, AuthError, AuthResult, AuthSchema, AuthUser, HttpMethod};
+use alibi_core::{
+    AuthContext, AuthError, AuthResult, AuthSchema, AuthUser, AuthenticatedUser, HttpMethod,
+    SessionView,
+};
 use serde::{Deserialize, Serialize};
 
 /// Input to the registered server-only verification operation.
@@ -47,6 +50,42 @@ pub struct GetKeyQuery {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DeleteKeyResponse {
     pub success: bool,
+}
+
+fn record_session<S: AuthSchema>(
+    call: &EndpointCall,
+    ctx: &AuthContext<S>,
+    user: &AuthenticatedUser<S>,
+    session: SessionView,
+) -> AuthResult<()> {
+    let user = match user {
+        AuthenticatedUser::Stored(user) => ctx.user_view(user)?,
+        AuthenticatedUser::Cached(user) => (**user).clone(),
+    };
+    call.record_authenticated_session(user, session);
+    Ok(())
+}
+
+async fn require_session<S: AuthSchema>(
+    call: &EndpointCall,
+    ctx: &AuthContext<S>,
+) -> AuthResult<AuthenticatedUser<S>> {
+    let (user, session) = ctx.require_cached_session(call).await.map_err(|error| {
+        if matches!(
+            error,
+            AuthError::Unauthenticated | AuthError::SessionNotFound
+        ) {
+            AuthError::Api {
+                status: 401,
+                code: Some(codes::UNAUTHORIZED.into()),
+                message: "Unauthorized".into(),
+            }
+        } else {
+            error
+        }
+    })?;
+    record_session(call, ctx, &user, session)?;
+    Ok(user)
 }
 
 pub(super) fn definitions() -> Vec<EndpointDefinition> {
@@ -437,40 +476,14 @@ impl ApiKeyPlugin {
                 } else {
                     ListKeysQuery::default()
                 };
-                let (user, _) = ctx.require_cached_session(call).await.map_err(|error| {
-                    if matches!(
-                        error,
-                        AuthError::Unauthenticated | AuthError::SessionNotFound
-                    ) {
-                        AuthError::Api {
-                            status: 401,
-                            code: Some(codes::UNAUTHORIZED.into()),
-                            message: "Unauthorized".into(),
-                        }
-                    } else {
-                        error
-                    }
-                })?;
+                let user = require_session(call, ctx).await?;
                 EndpointResponse::json(
                     &super::handlers::list_keys_core(user.id(), &query, self, ctx).await?,
                 )
             }
             "deleteApiKey" => {
                 let body: DeleteKeyRequest = call.body_as()?;
-                let (user, _) = ctx.require_cached_session(call).await.map_err(|error| {
-                    if matches!(
-                        error,
-                        AuthError::Unauthenticated | AuthError::SessionNotFound
-                    ) {
-                        AuthError::Api {
-                            status: 401,
-                            code: Some(codes::UNAUTHORIZED.into()),
-                            message: "Unauthorized".into(),
-                        }
-                    } else {
-                        error
-                    }
-                })?;
+                let user = require_session(call, ctx).await?;
                 if user.banned() {
                     return Err(AuthError::authentication_failed("User is banned"));
                 }
@@ -480,20 +493,7 @@ impl ApiKeyPlugin {
             }
             "getApiKey" => {
                 let query: GetKeyQuery = call.query_as()?;
-                let (user, _) = ctx.require_cached_session(call).await.map_err(|error| {
-                    if matches!(
-                        error,
-                        AuthError::Unauthenticated | AuthError::SessionNotFound
-                    ) {
-                        AuthError::Api {
-                            status: 401,
-                            code: Some(codes::UNAUTHORIZED.into()),
-                            message: "Unauthorized".into(),
-                        }
-                    } else {
-                        error
-                    }
-                })?;
+                let user = require_session(call, ctx).await?;
                 EndpointResponse::json(
                     &super::handlers::get_key_core(
                         &query.id,
@@ -556,13 +556,7 @@ impl ApiKeyPlugin {
                 .apply(&mut resolution);
                 let session = ctx.require_cached_session(&resolution).await.ok();
                 if let Some((user, session)) = &session {
-                    call.record_authenticated_session(
-                        match user {
-                            alibi_core::AuthenticatedUser::Stored(user) => ctx.user_view(user)?,
-                            alibi_core::AuthenticatedUser::Cached(user) => (**user).clone(),
-                        },
-                        session.clone(),
-                    );
+                    record_session(call, ctx, user, session.clone())?;
                 }
                 let is_client = call.request().is_some() || call.headers().is_some();
                 if is_client
@@ -627,13 +621,7 @@ impl ApiKeyPlugin {
                 .apply(&mut resolution);
                 let session = ctx.require_cached_session(&resolution).await.ok();
                 if let Some((user, session)) = &session {
-                    call.record_authenticated_session(
-                        match user {
-                            alibi_core::AuthenticatedUser::Stored(user) => ctx.user_view(user)?,
-                            alibi_core::AuthenticatedUser::Cached(user) => (**user).clone(),
-                        },
-                        session.clone(),
-                    );
+                    record_session(call, ctx, user, session.clone())?;
                 }
                 let is_client = call.request().is_some() || call.headers().is_some();
                 let user_id = session

@@ -468,6 +468,7 @@ pub(crate) async fn router(
 ) -> AuthResult<Router> {
     let path = format!("/__test/profiles/{profile}/api/auth");
     let control_path = format!("/__test/{profile}");
+    let api_key_profile = profile == "server-dispatch-api-key";
     let app = Application::default();
     let mut configured =
         base.clone()
@@ -532,6 +533,28 @@ pub(crate) async fn router(
         .await?,
     );
     *app.other.lock().unwrap() = Some(other);
+    let api_key_config = if api_key_profile {
+        ApiKeyConfig {
+            enable_metadata: true,
+            default_permissions: Some([("files".into(), vec!["read".into()])].into_iter().collect()),
+            ..Default::default()
+        }
+    } else {
+        ApiKeyConfig {
+            config_id: "dispatch".into(),
+            enable_session_for_api_keys: true,
+            enable_metadata: true,
+            key_length: 16.0,
+            custom_key_generator: Some(Arc::new(app.clone())),
+            custom_api_key_getter: Some(Arc::new(app.clone())),
+            custom_api_key_validator: Some(Arc::new(app.clone())),
+            rate_limit: RateLimitDefaults {
+                enabled: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    };
     let auth = Arc::new(
         AuthBuilder::<TestSchema>::new(configured.clone())
             .store(crate::backend::store(configured, database.clone()))
@@ -574,20 +597,7 @@ pub(crate) async fn router(
                 generate_otp: Some(Arc::new(app.clone())),
                 ..Default::default()
             }))
-            .plugin(ApiKeyPlugin::with_config(ApiKeyConfig {
-                config_id: "dispatch".into(),
-                enable_session_for_api_keys: true,
-                enable_metadata: true,
-                key_length: 16.0,
-                custom_key_generator: Some(Arc::new(app.clone())),
-                custom_api_key_getter: Some(Arc::new(app.clone())),
-                custom_api_key_validator: Some(Arc::new(app.clone())),
-                rate_limit: RateLimitDefaults {
-                    enabled: false,
-                    ..Default::default()
-                },
-                ..Default::default()
-            }))
+            .plugin(ApiKeyPlugin::with_config(api_key_config))
             .plugin(Observer {
                 id: "second",
                 app: app.clone(),
@@ -686,7 +696,10 @@ pub(crate) async fn router(
                     "generateTOTP" => "generateTOTP",
                     "viewBackupCodes" => "viewBackupCodes",
                     "createApiKey" => "createApiKey",
+                    "getApiKey" => "getApiKey",
+                    "listApiKeys" => "listApiKeys",
                     "updateApiKey" => "updateApiKey",
+                    "deleteApiKey" => "deleteApiKey",
                     "verifyApiKey" => "verifyApiKey",
                     "deleteAllExpiredApiKeys" => "deleteAllExpiredApiKeys",
                     _ => "unknown",
@@ -737,7 +750,7 @@ pub(crate) async fn router(
                 } else {
                     None
                 };
-                let result = outcome(
+                let mut result = outcome(
                     auth.dispatch_endpoint(
                         endpoint,
                         EndpointOptions {
@@ -748,6 +761,16 @@ pub(crate) async fn router(
                     )
                     .await,
                 );
+                if api_key_profile && result["ok"] == false {
+                    let reason = result["status"]
+                        .as_u64()
+                        .and_then(|status| u16::try_from(status).ok())
+                        .and_then(|status| axum::http::StatusCode::from_u16(status).ok())
+                        .and_then(|status| status.canonical_reason());
+                    if let Some(reason) = reason {
+                        result["statusName"] = value!(reason.to_ascii_uppercase().replace(' ', "_"));
+                    }
+                }
                 *app.mode.lock().unwrap() = "normal".into();
                 Json(value!({"events":app.events.lock().unwrap().clone(),"ranges":app.ranges.lock().unwrap().clone(),"result":result}))
             }

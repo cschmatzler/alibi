@@ -1,4 +1,5 @@
 import { apiKey } from "@better-auth/api-key";
+import { getCurrentAuthEndpointContext } from "@better-auth/core/context";
 import { generateId } from "@better-auth/core/utils/id";
 import { betterAuth } from "better-auth";
 import { organization, username } from "better-auth/plugins";
@@ -30,6 +31,7 @@ export async function apiKeyStorageFixture(
   let activeStorage = 0;
   let entered = 0;
   const heldKeys: string[] = [];
+  const heldContexts: { path: string | null; marker: string | null }[] = [];
   const blocked = new Set<() => void>();
   const listeners = new Set<() => void>();
   const completions = new Set<Promise<unknown>>();
@@ -42,6 +44,17 @@ export async function apiKeyStorageFixture(
     for (const sender of blocked) sender();
     blocked.clear();
   }
+  function recordHeldContext() {
+    try {
+      const context = getCurrentAuthEndpointContext();
+      heldContexts.push({
+        path: context.path ?? null,
+        marker: context.headers?.get("x-storage-observer") ?? null,
+      });
+    } catch {
+      heldContexts.push({ path: null, marker: null });
+    }
+  }
   async function hold(operation: string, name: string, key: string) {
     if (
       holdOperation === operation &&
@@ -50,9 +63,11 @@ export async function apiKeyStorageFixture(
     ) {
       const wait = new Promise<void>((resolve) => blocked.add(resolve));
       heldKeys.push(key);
+      recordHeldContext();
       entered++;
       notify();
       await wait;
+      recordHeldContext();
     }
   }
   const storage = (name: string) => ({
@@ -312,6 +327,7 @@ export async function apiKeyStorageFixture(
     hashReads = 0;
     entered = 0;
     heldKeys.length = 0;
+    heldContexts.length = 0;
     captureBeforeWait = false;
   }
   return {
@@ -361,6 +377,7 @@ export async function apiKeyStorageFixture(
           hashReads = 0;
           entered = 0;
           heldKeys.length = 0;
+          heldContexts.length = 0;
           break;
         case "wait":
           await new Promise<void>((resolve) => {
@@ -379,7 +396,7 @@ export async function apiKeyStorageFixture(
           });
           break;
         case "held-key-order":
-          return Response.json({ keys: heldKeys });
+          return Response.json({ keys: heldKeys, contexts: heldContexts });
         case "wait-for-key-index":
           await new Promise<void>((resolve) => {
             const listener = () => {
