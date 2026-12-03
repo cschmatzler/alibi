@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { apiKey } from "@better-auth/api-key";
 import { createKyselyAdapter } from "@better-auth/kysely-adapter";
 import { betterAuth } from "better-auth";
 import { organization } from "better-auth/plugins";
@@ -80,6 +81,56 @@ async function observeAuth() {
     signedOut: (await after.json()) === null,
   };
 }
+
+async function observeMappedApiKey() {
+  const reference = await worker.getD1Database("REFERENCE");
+  const auth = betterAuth({
+    baseURL,
+    secret: "local-d1-parity-signing-secret-for-both-runtimes",
+    database: reference,
+    emailAndPassword: { enabled: true },
+    rateLimit: { enabled: false },
+    logger: { disabled: true },
+    plugins: [apiKey({ enableMetadata: true }, { schema: { apikey: {
+      modelName: "credential_records",
+      fields: { name: "credential label", key: "credential_digest", referenceId: "credential_owner", metadata: "credential_metadata" },
+    } } })],
+  });
+  const context = await auth.$context;
+  await context.runMigrations();
+  await context.runMigrations();
+  const signup = await auth.api.signUpEmail({
+    body: { email: "worker@example.test", name: "D1 User", password: "local-password-12345" },
+    returnHeaders: true,
+  });
+  const sessionCookie = signup.headers.getSetCookie().find((entry) => entry.startsWith("better-auth.session_token="));
+  if (!sessionCookie) throw new Error("Missing session cookie for mapped D1 key");
+  const headers = { origin: baseURL, cookie: sessionCookie.split(";", 1)[0] };
+  const created = await auth.api.createApiKey({ headers, body: { name: "Mapped key", metadata: { scope: "native" } } });
+  const admitted = await auth.api.verifyApiKey({ body: { key: created.key } });
+  await auth.api.updateApiKey({ headers, body: { keyId: created.id, name: "Renamed key" } });
+  const { apiKeys } = await auth.api.listApiKeys({ headers });
+  const stored = await reference.prepare(
+    'SELECT "credential label" AS name, credential_digest AS digest, credential_owner AS owner, credential_metadata AS metadata FROM credential_records WHERE id = ?',
+  ).bind(created.id).first();
+  const tables = await reference.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('apikey', 'credential_records') ORDER BY name",
+  ).all();
+  const deleted = await auth.api.deleteApiKey({ headers, body: { keyId: created.id } });
+  const remaining = await reference.prepare("SELECT COUNT(*) AS count FROM credential_records").first();
+  return {
+    tables: tables.results.map(({ name }) => name),
+    createdName: created.name,
+    admitted: admitted.valid && admitted.key?.referenceId === signup.response.user.id,
+    listedNames: apiKeys.map(({ name }) => name),
+    storedName: stored.name,
+    ownerMatches: stored.owner === signup.response.user.id,
+    digestStored: typeof stored.digest === "string" && stored.digest !== created.key,
+    metadata: JSON.parse(stored.metadata),
+    deleted: deleted.success,
+    remaining: remaining.count,
+  };
+}
 try {
   for await (const line of lines) {
     try {
@@ -101,6 +152,9 @@ try {
           break;
         case "auth-reference":
           output = await observeAuth();
+          break;
+        case "mapped-api-key-reference":
+          output = await observeMappedApiKey();
           break;
         case "organization-request":
           output = await organizationRequest(request);

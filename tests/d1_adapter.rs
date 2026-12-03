@@ -12,6 +12,10 @@ use tokio::{
 };
 
 #[cfg(feature = "sqlx-d1")]
+#[path = "d1_adapter/api_key.rs"]
+mod api_key;
+
+#[cfg(feature = "sqlx-d1")]
 #[path = "d1_adapter/organization.rs"]
 mod organization;
 
