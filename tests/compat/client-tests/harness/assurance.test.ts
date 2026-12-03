@@ -1930,65 +1930,77 @@ test("SDK coverage combines only with its matching server phase", () => {
   );
 });
 
-test("response mutation preserves fetch metadata independently of its changed header", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "compat-wire-"));
-  const server = await serveFixture({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => Response.json({ ok: true }, { headers: { "x-probe": "present" } }),
-  });
-  try {
-    const path = join(directory, "mutation.json");
-    const pointer = ["x-probe"];
-    const id = `wire:${digest(JSON.stringify(["GET", "/api/auth/ok", "drop-header", pointer])).slice(0, 24)}`;
-    await writeJSON(path, {
-      id,
-      kind: "wire",
-      route: "/api/auth/ok",
-      method: "GET",
-      operator: "drop-header",
-      pointer,
-      scenario: "probe",
+test.each(["x-probe", "content-type", "x-absent"])(
+  "response mutation preserves fetch metadata when removing %s",
+  async (header) => {
+    const directory = await mkdtemp(join(tmpdir(), "compat-wire-"));
+    const server = await serveFixture({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => Response.json({ ok: true }, { headers: { "x-probe": "present" } }),
     });
-    const url = new URL("/api/auth/ok", server.url).href;
-    const result = await command(
-      [
-        "nub",
-        "-e",
-        `
+    try {
+      const path = join(directory, "mutation.json");
+      const eventsPath = join(directory, "events.jsonl");
+      const pointer = [header];
+      const id = `wire:${digest(JSON.stringify(["GET", "/api/auth/ok", "drop-header", pointer])).slice(0, 24)}`;
+      await writeJSON(path, {
+        id,
+        kind: "wire",
+        route: "/api/auth/ok",
+        method: "GET",
+        operator: "drop-header",
+        pointer,
+        scenario: "probe",
+      });
+      const url = new URL("/api/auth/ok", server.url).href;
+      const result = await command(
+        [
+          "nub",
+          "-e",
+          `
       import { setAssurancePhase } from "./support/assurance/evidence.ts";
       import { mutateTransport } from "./support/assurance/wire.ts";
       setAssurancePhase("probe", "Rust");
       const request = new Request(process.env.COMPAT_PROBE_URL);
       const response = await mutateTransport(request, await fetch(request));
-      console.log(JSON.stringify({url:response.url,cloneURL:response.clone().url,statusText:response.statusText,type:response.type,header:response.headers.get("x-probe"),body:await response.json()}));
+      console.log(JSON.stringify({url:response.url,cloneURL:response.clone().url,statusText:response.statusText,type:response.type,redirected:response.redirected,header:response.headers.get(process.env.COMPAT_PROBE_HEADER),body:await response.json()}));
     `,
-      ],
-      {
-        env: {
-          COMPAT_ASSURANCE_WIRE_MUTATION: path,
-          COMPAT_PROBE_URL: url,
-          COMPAT_ASSURANCE_EVENTS: undefined,
-          COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
+        ],
+        {
+          env: {
+            COMPAT_ASSURANCE_WIRE_MUTATION: path,
+            COMPAT_PROBE_URL: url,
+            COMPAT_PROBE_HEADER: header,
+            COMPAT_ASSURANCE_EVENTS: eventsPath,
+            COMPAT_ASSURANCE_RUN_ID: "header-probe",
+            COMPAT_ASSURANCE_DISCOVER_WIRE: undefined,
+          },
         },
-      },
-    );
-    expect(result.code, result.stderr).toBe(0);
+      );
+      expect(result.code, result.stderr).toBe(0);
+      expect(JSON.parse(await readFile(eventsPath, "utf8"))).toMatchObject({
+        event: "wire-receipt",
+        id,
+        changed: header !== "x-absent",
+      });
 
-    const native = await fetch(url);
-    expect(JSON.parse(result.stdout)).toEqual({
-      url,
-      cloneURL: url,
-      statusText: native.statusText,
-      type: native.type,
-      header: null,
-      body: { ok: true },
-    });
-  } finally {
-    server.stop(true);
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+      const native = await fetch(url);
+      expect(JSON.parse(result.stdout)).toEqual({
+        url,
+        cloneURL: url,
+        statusText: native.statusText,
+        type: native.type,
+        redirected: native.redirected,
+        header: null,
+        body: { ok: true },
+      });
+    } finally {
+      server.stop(true);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test("a named wire request follows a fresh resource ID and applies only to its scenario", async () => {
   const directory = await mkdtemp(join(tmpdir(), "compat-wire-occurrence-"));

@@ -535,7 +535,7 @@ export function createTracingFetch(
       }
 
       if (transportTarget && response === observedResponse) {
-        rememberTracedTransport(
+        await rememberTracedTransport(
           entry,
           { ...transportTarget, actor, dispatch: order, redirectHop: redirects },
           response,

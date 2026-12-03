@@ -6,11 +6,11 @@ import { projectResponseCookies } from "../response-cookies";
 import { assurancePhase } from "./evidence";
 import type { SuiteResult } from "./processes";
 import {
-  contentTypeAfterRemoval,
   cookieRemovalOperators,
   cookiesAfterRemoval,
   isApplicationWireHeader,
   isNamedWireCookie,
+  responseWithoutHeader,
   wireMutationId,
   wireOccurrenceSchema,
   type WireMutation,
@@ -78,7 +78,7 @@ const traced = new WeakMap<
   }
 >();
 
-export function rememberTracedTransport(
+export async function rememberTracedTransport(
   trace: object,
   request: Occurrence,
   response: Response,
@@ -93,12 +93,12 @@ export function rememberTracedTransport(
   let removableHeaders: Map<string, string> | undefined;
   if (process.env.COMPAT_ASSURANCE_EXACT_HEADERS === "1" && response.status >= 200) {
     removableHeaders = new Map(
-      [...response.headers].filter(
-        ([name, value]) =>
-          isApplicationWireHeader(name) &&
-          (name !== "content-type" || contentTypeAfterRemoval(response, body) !== value),
-      ),
+      [...response.headers].filter(([name]) => isApplicationWireHeader(name)),
     );
+    if (removableHeaders.has("content-type")) {
+      const replacement = await responseWithoutHeader(response, "content-type");
+      if (replacement.headers.has("content-type")) removableHeaders.delete("content-type");
+    }
   }
   const cookiePolicy =
     process.env.COMPAT_ASSURANCE_EXACT_COOKIES === "1" && response.status >= 200
@@ -181,13 +181,16 @@ export function pairedTracedHeader(
   header: string,
   comparedReference: string,
   comparedCandidate: string,
+  presenceOnly?: true,
 ): z.infer<typeof headerPair> | undefined {
   const pair = pairedTraces(scenario, referenceTrace, candidateTrace);
   if (
     !pair ||
     pair.reference.removableHeaders?.get(header) !== comparedReference ||
     pair.candidate.removableHeaders?.get(header) !== comparedCandidate ||
-    comparedReference !== comparedCandidate
+    (presenceOnly
+      ? header !== "location" && header !== "content-location"
+      : comparedReference !== comparedCandidate)
   ) {
     return;
   }
