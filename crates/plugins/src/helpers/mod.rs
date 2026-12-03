@@ -106,13 +106,7 @@ pub(crate) fn request_meta(
 
 /// Join the configured auth origin and mount path for links sent to users.
 pub(crate) fn auth_base_url(config: &alibi_core::AuthConfig) -> String {
-    let origin = config.base_url.trim_end_matches('/');
-    let path = config.base_path.trim_matches('/');
-    if path.is_empty() {
-        origin.to_owned()
-    } else {
-        format!("{origin}/{path}")
-    }
+    config.auth_url()
 }
 
 /// Wrap an ordinary application callback failure as an empty HTTP 500; explicit

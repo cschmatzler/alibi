@@ -91,6 +91,15 @@ impl Default for InstrumentationConfig {
     }
 }
 
+/// A resolved URL together with the origin and route mount it describes.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct ResolvedAuthUrl {
+    url: String,
+    origin: String,
+    mount: String,
+}
+
 /// Main configuration for `Alibi`
 #[derive(Clone)]
 pub struct AuthConfig {
@@ -108,6 +117,9 @@ pub struct AuthConfig {
 
     /// Base URL for the authentication service (e.g. `"http://localhost:3000"`).
     pub base_url: String,
+
+    #[doc(hidden)]
+    pub resolved_auth_url: Option<ResolvedAuthUrl>,
 
     /// Request-dependent host allowlist. Static `base_url` remains the default.
     pub dynamic_base_url: Option<DynamicBaseUrl>,
@@ -194,6 +206,7 @@ impl Default for AuthConfig {
             managed_secrets: None,
             app_name: Self::DEFAULT_APP_NAME.to_owned(),
             base_url: "http://localhost:3000".to_owned(),
+            resolved_auth_url: None,
             dynamic_base_url: None,
             trusted_origins_resolver: None,
             base_path: "/api/auth".to_owned(),
@@ -264,6 +277,7 @@ impl AuthConfig {
     #[must_use]
     pub fn base_url(mut self, url: impl Into<String>) -> Self {
         self.base_url = url.into();
+        self.resolved_auth_url = None;
         self.session.cookie_secure =
             url::Url::parse(&self.base_url).is_ok_and(|parsed| parsed.scheme() == "https");
         self
@@ -287,7 +301,35 @@ impl AuthConfig {
     #[must_use]
     pub fn base_path(mut self, path: impl Into<String>) -> Self {
         self.base_path = path.into();
+        self.resolved_auth_url = None;
         self
+    }
+
+    /// Full authentication URL, including the configured mount and any query or fragment.
+    #[must_use]
+    pub fn auth_url(&self) -> String {
+        if let Some(resolved) = &self.resolved_auth_url
+            && resolved.origin == self.base_url
+            && resolved.mount == self.base_path
+        {
+            return resolved.url.clone();
+        }
+        let origin = self.base_url.trim_end_matches('/');
+        let path = self.base_path.trim_matches('/');
+        if origin.is_empty() || path.is_empty() {
+            origin.to_owned()
+        } else {
+            format!("{origin}/{path}")
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn set_resolved_auth_url(&mut self, url: String) {
+        self.resolved_auth_url = Some(ResolvedAuthUrl {
+            url,
+            origin: self.base_url.clone(),
+            mount: self.base_path.clone(),
+        });
     }
 
     /// Add a trusted origin. Supports glob patterns (e.g. `"https://*.example.com"`).

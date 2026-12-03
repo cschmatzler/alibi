@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 import { apiKey } from "@better-auth/api-key";
-import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
 
@@ -19,8 +19,15 @@ type Probe = Options & {
   resolvedTrustedProviders?: string[];
   apiKeyConfigurationIds?: (string | null)[];
   reportBaseUrlError?: boolean;
+  reportSessionCache?: boolean;
   resolvedTrustedOrigins?: { initial: string[]; request: string[] };
-  request?: { url: string; headers?: Record<string, string>; checkOrigins?: string[] };
+  request?: {
+    url: string;
+    headers?: Record<string, string>;
+    checkOrigins?: string[];
+    includeAppName?: boolean;
+  };
+  pluginAppNames?: (string | null)[];
   jwtCacheStartup?: {
     database?: boolean;
     sessionCookieCache?: boolean;
@@ -189,6 +196,8 @@ async function observe(
     secondaryStorage,
     secretSetup,
     request,
+    pluginAppNames = [],
+    reportSessionCache,
     resolvedTrustedOrigins,
     resolvedTrustedProviders,
     ...options
@@ -205,6 +214,36 @@ async function observe(
           : fixtureSecret;
   const sqlite = database ? new DatabaseSync(":memory:") : undefined;
   const cache = new Map<string, string>();
+  const initAppNames: string[] = [];
+  const plugins: BetterAuthPlugin[] = pluginAppNames.map((name, index) => ({
+    id: `app-name-initializer-${index}`,
+    init(context) {
+      initAppNames.push(context.appName);
+      if (name !== null) return { context: { appName: name } };
+    },
+  }));
+  if (request) {
+    plugins.push({
+      id: "context-origin",
+      endpoints: {
+        contextOrigin: createAuthEndpoint("/observed-origin", { method: "GET" }, async (ctx) => {
+          const transportOrigin = new URL(request.url).origin;
+          return ctx.json({
+            baseURL: ctx.context.baseURL,
+            cookieName: ctx.context.authCookies.sessionToken.name,
+            transportTrusted: ctx.context.isTrustedOrigin(transportOrigin),
+            configuredTrusted: ctx.context.isTrustedOrigin("https://app.example.test"),
+            ...(request.checkOrigins?.length && {
+              originVerdicts: request.checkOrigins.map((value) =>
+                ctx.context.isTrustedOrigin(value),
+              ),
+            }),
+            ...(request.includeAppName && { appName: ctx.context.appName }),
+          });
+        }),
+      },
+    });
+  }
   try {
     const auth = betterAuth({
       secret,
@@ -213,6 +252,7 @@ async function observe(
       }),
       baseURL: "http://localhost:3000",
       ...options,
+      rateLimit: { enabled: false },
       ...(resolvedTrustedOrigins && {
         trustedOrigins: async (request?: Request) => [
           ...(Array.isArray(options.trustedOrigins) ? options.trustedOrigins : []),
@@ -252,33 +292,7 @@ async function observe(
           },
         },
       }),
-      ...(request && {
-        plugins: [
-          {
-            id: "context-origin",
-            endpoints: {
-              contextOrigin: createAuthEndpoint(
-                "/observed-origin",
-                { method: "GET" },
-                async (ctx) => {
-                  const transportOrigin = new URL(request.url).origin;
-                  return ctx.json({
-                    baseURL: ctx.context.baseURL,
-                    cookieName: ctx.context.authCookies.sessionToken.name,
-                    transportTrusted: ctx.context.isTrustedOrigin(transportOrigin),
-                    configuredTrusted: ctx.context.isTrustedOrigin("https://app.example.test"),
-                    ...(request.checkOrigins?.length && {
-                      originVerdicts: request.checkOrigins.map((value) =>
-                        ctx.context.isTrustedOrigin(value),
-                      ),
-                    }),
-                  });
-                },
-              ),
-            },
-          },
-        ],
-      }),
+      ...(plugins.length > 0 && { plugins }),
       logger: { level: "error" },
       telemetry: { enabled: false },
     });
@@ -289,6 +303,7 @@ async function observe(
       : undefined;
     return {
       ...(request && { resolvedRequest }),
+      ...(initAppNames.length > 0 && { initAppNames }),
       ...(secretSetup && {
         secrets: {
           current: keyName(context.secret),
@@ -313,6 +328,10 @@ async function observe(
       options: {
         baseURL: context.options.baseURL,
         account: { storeAccountCookie: context.options.account?.storeAccountCookie === true },
+        ...(reportSessionCache && {
+          session: { cookieCache: context.options.session?.cookieCache },
+          ...(context.options.database && { database: true }),
+        }),
       },
     };
   } finally {
@@ -336,7 +355,7 @@ export async function contextDefaultsFixture(request: Request, secret: string) {
       try {
         results.push(await observeDirectContext(directContext, secret));
       } catch (error) {
-        if (!reportBaseUrlError || !(error instanceof Error) || error.name !== "BetterAuthError") {
+        if (!(error instanceof Error) || error.name !== "BetterAuthError") {
           throw error;
         }
         results.push({ error: error.message });

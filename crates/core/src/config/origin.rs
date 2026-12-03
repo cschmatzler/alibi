@@ -235,8 +235,9 @@ impl AuthConfig {
             let base =
                 dynamic.resolve_source(source.request(), self.advanced.trust_forwarded_host)?;
             let parsed = validate_base_url(&base)?;
+            let auth_url = base_url_with_path(&base, &self.base_path)?;
             if let RequestSource::Headers(mut request) = source {
-                let url = validate_base_url(&base_url_with_path(&base, &self.base_path)?)?;
+                let url = validate_base_url(&auth_url)?;
                 url.path().clone_into(&mut request.path);
                 source = RequestSource::Headers(request.with_url(url));
             }
@@ -246,6 +247,7 @@ impl AuthConfig {
                 parsed.path().clone_into(&mut config.base_path);
                 parsed.origin().ascii_serialization()
             };
+            config.set_resolved_auth_url(auth_url);
             config.session.cookie_secure =
                 url::Url::parse(&config.base_url).is_ok_and(|url| url.scheme() == "https");
             if self.advanced.cross_sub_domain_cookies.is_some()
@@ -269,6 +271,7 @@ impl AuthConfig {
             )?
         {
             config.base_url = validate_base_url(&base)?.origin().ascii_serialization();
+            config.set_resolved_auth_url(base);
         }
         if let Some(resolver) = &self.trusted_origins_resolver {
             let origins = match source.request() {

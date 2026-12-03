@@ -198,13 +198,11 @@ impl<S: AuthSchema> AuthBuilder<S> {
             Vec::new,
             alibi_core::config::DynamicBaseUrl::trusted_origins,
         );
-        let dynamic_count = dynamic_origins.len();
+        let mut dynamic_count = dynamic_origins.len();
         let origin_start = self.config.trusted_origins.len();
         super::append_environment_origins(&mut self.config);
-        // Request resolution prepends the dynamic policy before the configured list.
-        let startup_environment_origins =
-            origin_start + dynamic_count..self.config.trusted_origins.len() + dynamic_count;
-        let request_config = Arc::new(self.config);
+        let environment_origins = origin_start..self.config.trusted_origins.len();
+        let mut request_config = Arc::new(self.config);
         let mut config = Arc::clone(&request_config);
         if !startup_origins.is_empty() || config.dynamic_base_url.is_some() {
             // HTTP and dynamic direct dispatch resolve from the unmodified request config.
@@ -229,6 +227,26 @@ impl<S: AuthSchema> AuthBuilder<S> {
         for plugin in &self.plugins {
             init_context.initialize_plugin(plugin.as_ref()).await?;
         }
+        if !Arc::ptr_eq(&config, &init_context.config) {
+            let mut request = (*init_context.config).clone();
+            // HTTP dispatch rebuilds the origins from the configured sources.
+            // Edits to the computed startup origins belong to the initial context.
+            request
+                .trusted_origins
+                .clone_from(&request_config.trusted_origins);
+            if request.dynamic_base_url.is_some() && request.base_url == config.base_url {
+                request.base_url.clone_from(&request_config.base_url);
+            }
+            dynamic_count = request
+                .dynamic_base_url
+                .as_ref()
+                .map_or(0, |dynamic| dynamic.trusted_origins().len());
+            request_config = Arc::new(request);
+            config = Arc::clone(&init_context.config);
+        }
+        // Request resolution prepends the dynamic policy before the configured list.
+        let startup_environment_origins =
+            environment_origins.start + dynamic_count..environment_origins.end + dynamic_count;
         register_field_policies(&mut init_context, &config, &self.plugins);
         register_openapi(&mut init_context, &config, &self.plugins);
         let openapi = init_context
@@ -413,6 +431,7 @@ fn resolve_environment_secrets(config: &mut AuthConfig) -> AuthResult<()> {
 }
 
 fn resolve_static_mount(config: &mut AuthConfig) -> AuthResult<()> {
+    config.resolved_auth_url = None;
     if config.dynamic_base_url.is_some() {
         return Ok(());
     }
@@ -436,6 +455,13 @@ fn resolve_static_mount(config: &mut AuthConfig) -> AuthResult<()> {
         config.advanced.use_secure_cookies.get_or_insert(secure);
         return Ok(());
     };
+    let auth_url = alibi_core::config::resolve_static_base_url(
+        Some(&base),
+        &config.base_path,
+        None,
+        false,
+        false,
+    )?;
     let url = url::Url::parse(&base).map_err(|error| AuthError::config(error.to_string()))?;
     if configured.is_none() {
         config.session.cookie_secure = url.scheme() == "https";
@@ -445,6 +471,9 @@ fn resolve_static_mount(config: &mut AuthConfig) -> AuthResult<()> {
         mount.clone_into(&mut config.base_path);
     }
     config.base_url = url.origin().ascii_serialization();
+    if let Some(auth_url) = auth_url {
+        config.set_resolved_auth_url(auth_url);
+    }
     Ok(())
 }
 

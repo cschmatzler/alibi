@@ -134,9 +134,7 @@ impl OpenApiBuilder {
             "bearerAuth":{"type":"http","scheme":"bearer","description":"Bearer token authentication"}
         }}));
         builder.spec.security = vec![json!({"apiKeyCookie":[],"bearerAuth":[]})];
-        builder.spec.servers = vec![
-            json!({"url":format!("{}{}",config.base_url.trim_end_matches('/'),config.base_path)}),
-        ];
+        builder.spec.servers = vec![json!({"url":config.auth_url()})];
         builder.spec.tags = vec![
             json!({"name":"Default","description":"Default endpoints that are included with Better Auth by default. These endpoints are not part of any plugin."}),
         ];

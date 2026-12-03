@@ -16,6 +16,9 @@ pub struct AuthInitParts {
 
 /// Initialization context passed to plugin setup.
 pub struct AuthInitContext<S: AuthSchema> {
+    /// Settings visible to the next plugin and retained by the initialized instance.
+    /// The initial `trusted_origins` list belongs to this context. Request
+    /// policies rebuild their lists from the configured origin sources.
     pub config: Arc<AuthConfig>,
     pub database: Arc<dyn AuthStore<S>>,
     pub email_provider: Option<Arc<dyn EmailProvider>>,

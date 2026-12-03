@@ -2437,6 +2437,26 @@
       ]
     },
     {
+      "id": "startup-full-auth-url",
+      "claim": "The initialized auth context retains the full mounted URL including query and fragment details. Its base URL option exposes the canonical origin separately.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/utils/url.ts", "kind": "export", "name": "getBaseURL" },
+        { "id": "npm:better-auth/dist/utils/url.mjs#export:10398:10408:getBaseURL" }
+      ],
+      "scenarios": ["pinned context assertions cover canonical base origin", "startup preserves the full auth URL separately from its canonical origin"],
+      "mutations": ["npm:better-auth/dist/utils/url.mjs#negate-condition:1960:1977"]
+    },
+    {
+      "id": "plugin-init-context-settings",
+      "claim": "Later plugin initializers and HTTP dispatch observe app name changes in plugin initialization order.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/context/helpers.ts", "kind": "export", "name": "runPluginInit" },
+        { "id": "npm:better-auth/dist/context/helpers.mjs#export:7495:7508:runPluginInit" }
+      ],
+      "scenarios": ["plugin initialization changes reach later plugins and HTTP dispatch in order"],
+      "mutations": ["npm:better-auth/dist/context/helpers.mjs#negate-condition:1341:1355"]
+    },
+    {
       "id": "trusted-origin-pattern-admission",
       "claim": "Trusted origins distinguish exact authorities, host and scheme wildcards, Unicode custom-scheme authorities, and normalized path boundaries. Relative paths require an explicit opt-in and retain separator checks.",
       "upstream": [

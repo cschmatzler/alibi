@@ -26,6 +26,7 @@ struct Options {
     base_url: Option<String>,
     base_path: Option<String>,
     app_name: Option<String>,
+    plugin_app_names: Vec<Option<String>>,
     secret_setup: Option<SecretSetup>,
     resolved_trusted_providers: Option<Vec<String>>,
     resolved_trusted_origins: Option<FixtureTrustedOrigins>,
@@ -34,6 +35,7 @@ struct Options {
     jwt_cache_startup: Option<super::startup_diagnostics_fixture::JwtCacheStartup>,
     api_key_configuration_ids: Option<Vec<Option<String>>>,
     report_base_url_error: bool,
+    report_session_cache: bool,
     trusted_origins: Vec<String>,
     database: bool,
     secondary_storage: bool,
@@ -49,6 +51,8 @@ struct Request {
     headers: BTreeMap<String, String>,
     #[serde(default, rename = "checkOrigins")]
     check_origins: Vec<String>,
+    #[serde(default, rename = "includeAppName")]
+    include_app_name: bool,
 }
 
 #[derive(Deserialize)]
@@ -180,7 +184,7 @@ impl AuthPlugin<alibi::store::StatelessSchema> for DirectContextEndpoint {
         let config = &ctx.config;
         let cookie = session_token_cookie_attributes(config);
         EndpointResponse::json(&json!({
-            "baseURL": format!("{}{}", config.base_url, config.base_path),
+            "baseURL": config.auth_url(),
             "cookieName": related_cookie_name(config, "session_token"),
             "cookieSecure": cookie.secure.unwrap_or(false),
             "cookieDomain": cookie.domain,
@@ -294,7 +298,45 @@ impl alibi::config::TrustedOriginsResolver for FixtureTrustedOrigins {
     }
 }
 
-struct ContextOrigin(Vec<String>);
+struct ContextOrigin(Vec<String>, bool);
+
+struct AppNameInitializer {
+    name: Option<String>,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait::async_trait]
+impl AuthPlugin<alibi::store::StatelessSchema> for AppNameInitializer {
+    fn name(&self) -> &'static str {
+        "app-name-initializer"
+    }
+
+    fn routes(&self) -> Vec<AuthRoute> {
+        Vec::new()
+    }
+
+    async fn on_request(
+        &self,
+        _: &AuthRequest,
+        _: &AuthContext<alibi::store::StatelessSchema>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        Ok(None)
+    }
+
+    async fn on_init(
+        &self,
+        ctx: &mut alibi::AuthInitContext<alibi::store::StatelessSchema>,
+    ) -> AuthResult<()> {
+        self.seen
+            .lock()
+            .expect("fixture recorder is available")
+            .push(ctx.config.app_name.clone());
+        if let Some(name) = &self.name {
+            Arc::make_mut(&mut ctx.config).app_name.clone_from(name);
+        }
+        Ok(())
+    }
+}
 
 #[async_trait::async_trait]
 impl AuthPlugin<alibi::store::StatelessSchema> for ContextOrigin {
@@ -319,7 +361,7 @@ impl AuthPlugin<alibi::store::StatelessSchema> for ContextOrigin {
             .expect("fixture transport has an absolute URL");
         let config = &ctx.config;
         let mut observation = json!({
-            "baseURL": format!("{}{}", config.base_url, config.base_path),
+            "baseURL": config.auth_url(),
             "cookieName": related_cookie_name(config, "session_token"),
             "transportTrusted": config.is_origin_trusted(&transport.origin().ascii_serialization()),
             "configuredTrusted": config.is_origin_trusted("https://app.example.test"),
@@ -331,6 +373,9 @@ impl AuthPlugin<alibi::store::StatelessSchema> for ContextOrigin {
                     .map(|value| config.is_origin_trusted(value))
                     .collect::<Vec<_>>()
             );
+        }
+        if self.1 {
+            observation["appName"] = json!(config.app_name);
         }
         Ok(Some(AuthResponse::json(200, &observation)?))
     }
@@ -357,6 +402,7 @@ struct Session {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Cache {
+    enabled: Option<bool>,
     max_age: Option<f64>,
     refresh_cache: Option<Refresh>,
 }
@@ -425,9 +471,6 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     if let Some(jwt) = options.jwt_cache_startup {
         return super::startup_diagnostics_fixture::observe_jwt_cache_startup(secret, jwt).await;
     }
-    if let Some(direct) = options.direct_context {
-        return observe_direct_context(secret, direct).await;
-    }
     if let Some(ids) = options.api_key_configuration_ids {
         return observe_api_key_configurations(secret, ids).await;
     }
@@ -489,15 +532,21 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     }
     let stateful = options.database || options.secondary_storage;
     if let Some(cache) = options.session.cookie_cache {
-        if let Some(max_age) = cache.max_age {
+        if cache.enabled.is_some() || cache.max_age.is_some() {
             config.session.cookie_cache = Some(CookieCacheConfig {
-                enabled: !stateful,
+                enabled: cache.enabled.unwrap_or(!stateful),
                 strategy: if stateful {
                     CookieCacheStrategy::Compact
                 } else {
                     CookieCacheStrategy::Jwe
                 },
-                max_age,
+                max_age: cache.max_age.unwrap_or_else(|| {
+                    if stateful {
+                        300.0
+                    } else {
+                        config.session.effective_expires_in().num_seconds() as f64
+                    }
+                }),
                 ..Default::default()
             });
         }
@@ -530,12 +579,23 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
         AuthBuilder::in_memory(config)
     } else {
         AuthBuilder::without_database(config)
-    };
+    }
+    .rate_limit(alibi::middleware::RateLimitConfig::new().enabled(false));
     if let Some(store) = options.account.store_account_cookie {
         builder = builder.store_account_cookie(store);
     }
+    let seen_app_names = Arc::new(Mutex::new(Vec::new()));
+    for name in options.plugin_app_names {
+        builder = builder.plugin(AppNameInitializer {
+            name,
+            seen: Arc::clone(&seen_app_names),
+        });
+    }
     if let Some(request) = &options.request {
-        builder = builder.plugin(ContextOrigin(request.check_origins.clone()));
+        builder = builder.plugin(ContextOrigin(
+            request.check_origins.clone(),
+            request.include_app_name,
+        ));
     }
     let auth = builder.build().await?;
     let config = auth.context().config.as_ref();
@@ -554,11 +614,7 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     );
     let mut result = json!({
         "appName": config.app_name,
-        "baseURL": if config.base_url.is_empty() {
-            String::new()
-        } else {
-            format!("{}{}", config.base_url.trim_end_matches('/'), config.base_path.trim_end_matches('/'))
-        },
+        "baseURL": config.auth_url(),
         "trustedOrigins": trusted_origins,
         "trustedProviders": config.account.account_linking.trusted_providers,
         "cookieSecure": session_token_cookie_attributes(config).secure.unwrap_or(false),
@@ -584,6 +640,35 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
             "account": { "storeAccountCookie": config.account.store_account_cookie },
         },
     });
+    if options.report_session_cache {
+        if options.database {
+            result["options"]["database"] = json!(true);
+        }
+        if let Some(cache) = &session.cookie_cache {
+            result["options"]["session"]["cookieCache"] = json!({
+                "enabled": cache.enabled,
+                "strategy": match cache.strategy {
+                    CookieCacheStrategy::Compact => "compact",
+                    CookieCacheStrategy::Jwt => "jwt",
+                    CookieCacheStrategy::Jwe => "jwe",
+                },
+                "maxAge": cache.max_age,
+                "refreshCache": match session.cookie_refresh_cache {
+                    CookieRefreshCache::Disabled => json!(false),
+                    CookieRefreshCache::Automatic => json!(true),
+                    CookieRefreshCache::UpdateAge(age) => json!({"updateAge": age}),
+                },
+            });
+        }
+    }
+    let init_app_names = std::mem::take(
+        &mut *seen_app_names
+            .lock()
+            .expect("fixture recorder is available"),
+    );
+    if !init_app_names.is_empty() {
+        result["initAppNames"] = json!(init_app_names);
+    }
     if let Some(keys) = &fixture_keys {
         let name = |secret: &str| {
             keys.iter()
@@ -646,7 +731,15 @@ pub(crate) fn router(secret: &'static str) -> Router {
         "/api/auth/__test/context-defaults",
         post(move |Json(probes): Json<Vec<Options>>| async move {
             let mut results = Vec::with_capacity(probes.len());
-            for probe in probes {
+            for mut probe in probes {
+                if let Some(direct) = probe.direct_context.take() {
+                    results.push(match observe_direct_context(secret, direct).await {
+                        Ok(observation) => observation,
+                        Err(alibi::AuthError::Config(message)) => json!({ "error": message }),
+                        Err(error) => return Err(error),
+                    });
+                    continue;
+                }
                 let report_error = probe.report_base_url_error;
                 let observation = observe(secret, probe).await;
                 results.push(if report_error {

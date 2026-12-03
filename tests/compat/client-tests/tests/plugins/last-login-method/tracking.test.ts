@@ -201,6 +201,7 @@ for (const mode of [
       if (mode === "denied" || mode === "cookie-error") {
         expect(cookie).toBeUndefined();
       } else {
+        expect(cookie).toBeDefined();
         expect(decodeURIComponent(cookie!.value)).toBe(method);
         expect(cookie!.httpOnly).toBe(false);
         expect(cookie!.maxAge).toBe(

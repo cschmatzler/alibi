@@ -24,11 +24,7 @@ pub(in crate::oauth::handlers) fn redirect_error_response(
 pub(in crate::oauth::handlers) fn auth_base_url(
     ctx: &AuthContext<impl alibi_core::AuthSchema>,
 ) -> String {
-    format!(
-        "{}{}",
-        ctx.config.base_url.trim_end_matches('/'),
-        ctx.config.base_path
-    )
+    ctx.config.auth_url()
 }
 
 pub(in crate::oauth::handlers) fn build_default_error_url(

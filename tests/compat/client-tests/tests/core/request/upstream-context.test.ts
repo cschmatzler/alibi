@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 import type { BetterAuthOptions } from "better-auth";
-import { jwt } from "better-auth/plugins";
+import type { jwt } from "better-auth/plugins";
 import { expect, vi } from "vitest";
 
 import { publishedBaseUrlUtilities } from "../../../../reference-server/fixtures/base-url-utilities";
@@ -20,6 +20,16 @@ const groups = [
       "handles empty basePath",
       "handles root basePath",
       "normalizes trailing slashes with default path",
+    ],
+  },
+  {
+    name: "canonical base origin",
+    suite: ["base context creation", "base URL origin extraction"],
+    titles: [
+      "should extract only origin from baseURL with path",
+      "should extract origin from baseURL with query params",
+      "should handle baseURL with port",
+      "should handle https URLs",
     ],
   },
   {
@@ -132,9 +142,73 @@ const jwtCacheAssertions = await selectedPinnedTests(path, digest, jwtCacheSuite
   "should warn when cookie-cache maxAge exceeds the JWKS grace period",
 ]);
 
+const statelessAssertions = await selectedPinnedTests(
+  path,
+  digest,
+  ["base context creation", "stateless mode"],
+  [
+    "should enable stateless mode by default",
+    "should set stateless cookieCache maxAge to match custom session expiresIn",
+    "should allow overriding stateless mode",
+  ],
+);
+
+compatScenario(
+  "pinned stateless initialization exposes configured cookie cache defaults",
+  async (ctx) => {
+    async function initBase(options: BetterAuthOptions = {}) {
+      const [context] = await initialize(ctx, [{ ...options, reportSessionCache: true }]);
+      return context;
+    }
+    await replayPinnedTests(statelessAssertions, { initBase, expect });
+  },
+);
+
+compatScenario(
+  "stateless startup retains explicit cache settings and derives omitted lifetimes",
+  async (ctx) => {
+    const cases = [];
+    const expected = [];
+    for (const expiresIn of [undefined, -1, 0, 1, 59, 60, 300, 3600, 86400, 604_800]) {
+      for (const maxAge of [undefined, -2, -1, 0, 0.125, 1, 59, 60, 299, 300, 301, 604_800]) {
+        for (const enabled of [undefined, false, true]) {
+          for (const refreshCache of [undefined, false, true, { updateAge: 0 }]) {
+            cases.push({
+              reportSessionCache: true,
+              session: { expiresIn, cookieCache: { maxAge, enabled, refreshCache } },
+            });
+            expected.push({
+              strategy: "jwe",
+              enabled: enabled ?? true,
+              maxAge: maxAge ?? (expiresIn || 604_800),
+              refreshCache: refreshCache ?? true,
+            });
+          }
+        }
+      }
+    }
+    const results = await initialize(ctx, cases);
+    expect(
+      results.map(
+        (result) =>
+          (result as { options: { session: { cookieCache: unknown } } }).options.session
+            .cookieCache,
+      ),
+    ).toEqual(expected);
+  },
+  [],
+  60_000,
+);
+
 compatScenario("pinned JWT session-cache initialization assertions", async (ctx) => {
+  // The fixture constructs the plugin so constructor errors are observed there.
+  function configureJwt(options: Parameters<typeof jwt>[0]) {
+    return { id: "jwt", options };
+  }
   async function initBase(options: BetterAuthOptions) {
-    const plugin = options.plugins?.find((plugin) => plugin.id === "jwt") as ReturnType<typeof jwt>;
+    const plugin = options.plugins?.find((plugin) => plugin.id === "jwt") as ReturnType<
+      typeof configureJwt
+    >;
     const cookie = options.session?.cookieCache;
     const [result] = await initialize(ctx, [
       {
@@ -153,7 +227,7 @@ compatScenario("pinned JWT session-cache initialization assertions", async (ctx)
     if (error) throw new Error(error);
     for (const { message } of logs) options.logger?.log?.("warn", message);
   }
-  await replayPinnedTests(jwtCacheAssertions, { initBase, jwt, vi, expect });
+  await replayPinnedTests(jwtCacheAssertions, { initBase, jwt: configureJwt, vi, expect });
 });
 
 const invalidCookieStrategy =
@@ -473,6 +547,98 @@ compatScenario(
       inputs.map((baseURL) => ({ baseURL, reportBaseUrlError: true })),
       expected,
     );
+  },
+  [],
+  60_000,
+);
+
+compatScenario(
+  "startup preserves the full auth URL separately from its canonical origin",
+  async (ctx) => {
+    const published = await publishedBaseUrlUtilities();
+    const probes = [
+      "http://localhost:3000",
+      "HTTPS://EXAMPLE.test:443",
+      "https://[::1]:8080",
+    ].flatMap((origin) =>
+      ["", "/", "/mount", "/mount/", "/relative/../mount"].flatMap((path) =>
+        ["", "?fixture=value", "#fragment", "?fixture=value#fragment"].flatMap((tail) =>
+          ["/api/auth", "/other", "/"].map((basePath) => ({
+            baseURL: `${origin}${path}${tail}`,
+            basePath,
+          })),
+        ),
+      ),
+    );
+    const outputs = await initialize(ctx, probes);
+    expect(
+      outputs.map((output) => {
+        const observed = output as { baseURL: string; options: { baseURL: string } };
+        return [observed.baseURL, observed.options.baseURL];
+      }),
+    ).toEqual(
+      probes.map(({ baseURL, basePath }) => {
+        const resolved = published({
+          operation: "static",
+          config: baseURL,
+          path: basePath,
+          trustProxy: false,
+          loadEnv: false,
+        });
+        if (typeof resolved !== "string") throw new Error("Missing published startup URL");
+        return [resolved, new URL(resolved).origin];
+      }),
+    );
+  },
+  [],
+  60_000,
+);
+
+compatScenario(
+  "plugin initialization changes reach later plugins and HTTP dispatch in order",
+  async (ctx) => {
+    const probes = [];
+    const expected = [];
+    const names = [null, "", "Setup A", "Setup B", "Setup 🙂", "Setup 例"];
+    for (const appName of [undefined, "", "Application", "Another App", "App 🙂"]) {
+      for (const first of names) {
+        for (const second of names) {
+          for (const third of names) {
+            const pluginAppNames = [first, second, third];
+            probes.push({
+              appName,
+              pluginAppNames,
+              request: {
+                url: "http://localhost:3000/api/auth/observed-origin",
+                includeAppName: true,
+              },
+            });
+            let selected = appName || "Better Auth";
+            const initAppNames = pluginAppNames.map((name) => {
+              const before = selected;
+              selected = name ?? before;
+              return before;
+            });
+            expected.push({ appName: selected, initAppNames, requestAppName: selected });
+          }
+        }
+      }
+    }
+    const results = await initialize(ctx, probes);
+    expect(
+      results.map((result) => {
+        const observed = result as {
+          appName: string;
+          initAppNames: string[];
+          resolvedRequest: { appName: string };
+        };
+        return {
+          appName: observed.appName,
+          initAppNames: observed.initAppNames,
+          requestAppName: observed.resolvedRequest.appName,
+        };
+      }),
+    ).toEqual(expected);
   },
   [],
   60_000,
