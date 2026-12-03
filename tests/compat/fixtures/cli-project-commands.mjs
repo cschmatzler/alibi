@@ -11,6 +11,7 @@ import {
   observeCliChecks,
   observeCliGenerationMatrix,
 } from "./cli-offline-matrix.mjs";
+import { observePinnedGeneration } from "./cli-pinned-generate.mjs";
 import { normalizeGeneratedSchema, schemaMatrixProviders } from "./cli-schema-matrix.mjs";
 
 const published = new URL("../reference-server/node_modules/", import.meta.url);
@@ -275,6 +276,7 @@ const areas = new Map([
   ["mcp-configuration", observeMcpConfiguration],
   ["sqlite-generation", observeSqliteGeneration],
   ["sqlite-setup", observeSqliteSetup],
+  ["pinned-generate", ({ root, run }) => observePinnedGeneration(root, run)],
 ]);
 for (const area of cliCheckAreas) {
   areas.set(area, ({ root, run }) => observeCliChecks(root, run, area));
