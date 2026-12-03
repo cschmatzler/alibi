@@ -101,6 +101,8 @@ impl<S: AuthSchema> AuthBuilder<S> {
     ///
     /// Appends nonempty, comma-separated entries from
     /// `BETTER_AUTH_TRUSTED_ORIGINS` to the configured origins.
+    /// Reads `BETTER_AUTH_SECRET` and `AUTH_SECRET` when no signing key is
+    /// supplied, and `BETTER_AUTH_SECRETS` when no managed ring is supplied.
     ///
     /// # Errors
     ///
@@ -110,9 +112,10 @@ impl<S: AuthSchema> AuthBuilder<S> {
             self.config.app_name.push_str(AuthConfig::DEFAULT_APP_NAME);
         }
         self.config.session.expires_in = self.config.session.effective_expires_in();
-        resolve_static_mount(&mut self.config);
+        resolve_static_mount(&mut self.config)?;
         self.config.resolve_origin_check_defaults();
         self.resolve_oauth_state_strategy();
+        resolve_environment_secrets(&mut self.config)?;
         self.config.validate()?;
         self.resolve_trusted_providers().await?;
         normalize_session_cookie_name(&mut self.config);
@@ -354,18 +357,49 @@ impl<S: AuthSchema> AuthBuilder<S> {
     }
 }
 
-fn resolve_static_mount(config: &mut AuthConfig) {
+fn resolve_environment_secrets(config: &mut AuthConfig) -> AuthResult<()> {
+    use alibi_core::ManagedSecrets;
+
+    if config.managed_secrets.is_some() {
+        return Ok(());
+    }
+
+    if config.secret.is_empty() {
+        config.secret = ["BETTER_AUTH_SECRET", "AUTH_SECRET"]
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+            .unwrap_or_default();
+    }
+
+    let managed = std::env::var("BETTER_AUTH_SECRETS").ok();
+    if let Some(entries) = ManagedSecrets::parse_env_entries(managed.as_deref())? {
+        config.managed_secrets =
+            Some(ManagedSecrets::from_ordered_entries(entries)?.with_legacy_secret(&config.secret));
+    }
+    Ok(())
+}
+
+fn resolve_static_mount(config: &mut AuthConfig) -> AuthResult<()> {
     if config.dynamic_base_url.is_some() {
-        return;
+        return Ok(());
+    }
+    let infer = config.base_url.is_empty();
+    if infer {
+        config.base_url = alibi_core::config::resolve_static_base_url(None, "", None, true, false)?
+            .unwrap_or_default();
     }
     let Ok(url) = url::Url::parse(&config.base_url) else {
-        return;
+        return Ok(());
     };
+    if infer {
+        config.session.cookie_secure = url.scheme() == "https";
+    }
     let mount = url.path().trim_end_matches('/');
     if matches!(url.scheme(), "http" | "https") && !mount.is_empty() {
         mount.clone_into(&mut config.base_path);
         config.base_url = url.origin().ascii_serialization();
     }
+    Ok(())
 }
 
 fn log_endpoint_conflicts<S: AuthSchema>(plugins: &[Box<dyn AuthPlugin<S>>]) {

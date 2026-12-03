@@ -274,6 +274,10 @@ Run environment scenarios in their own campaign with `--tests environment`.
 Choose `--fixture-env dev`, `development`, `test`, `test-flag`, or `trusted-origins`. The default
 `test-flag` mode starts the fixtures with `NODE_ENV=production` and `TEST=0`.
 The `trusted-origins` mode also sets `BETTER_AUTH_TRUSTED_ORIGINS`.
+The `base-url` mode supplies both `BETTER_AUTH_URL` and `BASE_URL` to check precedence.
+Use `secret-primary`, `secret-legacy`, and `secret-rotation` with
+`environment/secret-configuration.test.ts` to cover the signing key environment
+variables. Each process receives its own fixture keys.
 The mutation baseline, variants, and confirmation use the same environment.
 
 The runner records published SDK code executed in Vitest and merges it with the

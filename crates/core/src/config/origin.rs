@@ -171,6 +171,16 @@ impl AuthConfig {
             {
                 config.trusted_origins.push(origin);
             }
+        } else if config.base_url.is_empty()
+            && let Some(base) = resolve_static_base_url(
+                None,
+                &config.base_path,
+                Some(request),
+                true,
+                self.advanced.trust_forwarded_host,
+            )?
+        {
+            config.base_url = validate_base_url(&base)?.origin().ascii_serialization();
         }
         if let Some(resolver) = &self.trusted_origins_resolver {
             config.trusted_origins.extend(

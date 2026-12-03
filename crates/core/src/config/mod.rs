@@ -257,6 +257,7 @@ impl AuthConfig {
     /// Set the base URL (e.g. `"https://myapp.com"`).
     ///
     /// An HTTP(S) URL with a path selects that path as the auth mount.
+    /// An empty URL enables environment or incoming HTTP request resolution.
     ///
     /// Also updates `session.cookie_secure` to match the URL scheme:
     /// HTTPS URLs set `Secure=true`, HTTP URLs set `Secure=false`.
@@ -404,8 +405,16 @@ impl AuthConfig {
 
     /// Keys eligible to read encrypted data, including an explicit legacy fallback.
     pub fn encryption_readers(&self) -> impl Iterator<Item = &str> {
-        self.managed_secrets.as_ref().map(ManagedSecrets::encryption_readers)
-            .into_iter().flatten().chain(self.managed_secrets.is_none().then_some(self.secret.as_str()))
+        self.managed_secrets
+            .as_ref()
+            .map(ManagedSecrets::encryption_readers)
+            .into_iter()
+            .flatten()
+            .chain(
+                self.managed_secrets
+                    .is_none()
+                    .then_some(self.secret.as_str()),
+            )
     }
 
     /// Enable managed encryption with an explicit current version and readers.

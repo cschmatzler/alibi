@@ -1,12 +1,13 @@
 //! Observe the initialized auth options through the ordinary builder.
 use alibi::{
-    AuthBuilder, AuthConfig, AuthResult, CookieCacheConfig, CookieCacheStrategy,
-    CookieRefreshCache, MemoryCacheAdapter, OAuthStateStrategy,
+    AuthBuilder, AuthConfig, AuthContext, AuthPlugin, AuthRequest, AuthResponse, AuthResult,
+    AuthRoute, CookieCacheConfig, CookieCacheStrategy, CookieRefreshCache, HttpMethod,
+    MemoryCacheAdapter, OAuthStateStrategy,
 };
 use axum::{Json, Router, routing::post};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -15,12 +16,65 @@ struct Options {
     base_url: Option<String>,
     base_path: Option<String>,
     app_name: Option<String>,
+    secret_setup: Option<SecretSetup>,
+    request: Option<Request>,
     trusted_origins: Vec<String>,
     database: bool,
     secondary_storage: bool,
     session: Session,
     account: Account,
     advanced: Advanced,
+}
+
+#[derive(Deserialize)]
+struct Request {
+    url: String,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+}
+
+struct ContextOrigin;
+
+#[async_trait::async_trait]
+impl AuthPlugin<alibi::store::StatelessSchema> for ContextOrigin {
+    fn name(&self) -> &'static str {
+        "context-origin"
+    }
+
+    fn routes(&self) -> Vec<AuthRoute> {
+        vec![AuthRoute::get("/observed-origin", "contextOrigin")]
+    }
+
+    async fn on_request(
+        &self,
+        request: &AuthRequest,
+        ctx: &AuthContext<alibi::store::StatelessSchema>,
+    ) -> AuthResult<Option<AuthResponse>> {
+        if request.path() != "/observed-origin" {
+            return Ok(None);
+        }
+        let transport = request
+            .url()
+            .expect("fixture transport has an absolute URL");
+        let config = &ctx.config;
+        Ok(Some(AuthResponse::json(
+            200,
+            &json!({
+                "baseURL": format!("{}{}", config.base_url, config.base_path),
+                "transportTrusted": config.is_origin_trusted(&transport.origin().ascii_serialization()),
+                "configuredTrusted": config.is_origin_trusted("https://app.example.test"),
+            }),
+        )?))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum SecretSetup {
+    Ambient,
+    Empty,
+    Explicit,
+    Managed,
 }
 
 #[derive(Default, Deserialize)]
@@ -68,6 +122,8 @@ enum Strategy {
 #[serde(default, rename_all = "camelCase")]
 struct Advanced {
     disable_origin_check: Option<bool>,
+    #[serde(rename = "trustedProxyHeaders")]
+    trusted_proxy_headers: bool,
     #[serde(rename = "disableCSRFCheck")]
     disable_csrf_check: Option<bool>,
 }
@@ -75,7 +131,22 @@ struct Advanced {
 async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     use chrono::Duration;
 
-    let mut config = AuthConfig::new(secret);
+    let fixture_keys = options.secret_setup.as_ref().map(|_| {
+        serde_json::from_str::<BTreeMap<String, String>>(include_str!(
+            "../../../fixtures/context-secrets.json"
+        ))
+        .expect("static fixture key configuration")
+    });
+    let mut config = match (&options.secret_setup, &fixture_keys) {
+        (Some(SecretSetup::Ambient | SecretSetup::Empty), _) => AuthConfig::default(),
+        (Some(SecretSetup::Explicit), Some(keys)) => AuthConfig::new(&keys["explicit"]),
+        (Some(SecretSetup::Managed), Some(keys)) => AuthConfig::new(&keys["explicit"])
+            .managed_secrets(
+                alibi::ManagedSecrets::new(8, &keys["configured"])
+                    .with_legacy_secret(&keys["explicit"]),
+            ),
+        _ => AuthConfig::new(secret),
+    };
     if let Some(base_url) = options.base_url {
         config = config.base_url(base_url);
     }
@@ -90,6 +161,7 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
         .into_iter()
         .filter(|origin| !origin.is_empty())
         .collect();
+    config.advanced.trust_forwarded_host = options.advanced.trusted_proxy_headers;
     if let Some(disabled) = options.advanced.disable_origin_check {
         config = config.disable_origin_check(disabled);
     }
@@ -150,6 +222,9 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     if let Some(store) = options.account.store_account_cookie {
         builder = builder.store_account_cookie(store);
     }
+    if options.request.is_some() {
+        builder = builder.plugin(ContextOrigin);
+    }
     let auth = builder.build().await?;
     let config = auth.config();
     let trusted_origins: Vec<_> = url::Url::parse(&config.base_url)
@@ -165,9 +240,13 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
             .as_ref()
             .map_or(300.0, |cache| cache.max_age),
     );
-    Ok(json!({
+    let mut result = json!({
         "appName": config.app_name,
-        "baseURL": format!("{}{}", config.base_url.trim_end_matches('/'), config.base_path.trim_end_matches('/')),
+        "baseURL": if config.base_url.is_empty() {
+            String::new()
+        } else {
+            format!("{}{}", config.base_url.trim_end_matches('/'), config.base_path.trim_end_matches('/'))
+        },
         "trustedOrigins": trusted_origins,
         "sessionConfig": {
             "expiresIn": session.expires_in.num_seconds(),
@@ -186,7 +265,34 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
             "skipStateCookieCheck": config.account.skip_state_cookie_check,
         },
         "options": { "account": { "storeAccountCookie": config.account.store_account_cookie } },
-    }))
+    });
+    if let Some(keys) = &fixture_keys {
+        let name = |secret: &str| {
+            keys.iter()
+                .find(|(_, value)| *value == secret)
+                .map(|(key, _)| key.as_str())
+        };
+        let managed = config.managed_secrets.as_ref();
+        result["secrets"] = json!({
+            "current": name(config.current_secret()),
+            "version": managed.map(alibi::ManagedSecrets::current_version),
+            "retained": managed.into_iter().flat_map(alibi::ManagedSecrets::verification_secrets).map(name).collect::<Vec<_>>(),
+            "legacy": managed.and_then(alibi::ManagedSecrets::legacy_secret).and_then(name),
+        });
+    }
+    if let Some(input) = options.request {
+        let url = url::Url::parse(&input.url)
+            .map_err(|error| alibi::AuthError::internal(error.to_string()))?;
+        let path = url.path().to_owned();
+        let mut request = AuthRequest::new(HttpMethod::Get, path).with_url(url);
+        for (name, value) in input.headers {
+            _ = request.headers.insert(name, value);
+        }
+        let response = auth.handle_request(request).await?;
+        result["resolvedRequest"] = serde_json::from_slice(&response.body)
+            .map_err(|error| alibi::AuthError::internal(error.to_string()))?;
+    }
+    Ok(result)
 }
 
 pub(crate) fn router(secret: &'static str) -> Router {

@@ -6,6 +6,7 @@ import { setTimeout } from "node:timers/promises";
 
 import { z } from "zod";
 
+import contextSecrets from "../../../fixtures/context-secrets.json" with { type: "json" };
 import { serveFixture } from "../../../reference-server/http.ts";
 import { writeArtifact } from "../../../support/files.ts";
 import {
@@ -30,6 +31,10 @@ export const fixtureEnvironmentSchema = z.enum([
   "test",
   "test-flag",
   "trusted-origins",
+  "base-url",
+  "secret-primary",
+  "secret-legacy",
+  "secret-rotation",
 ]);
 export type FixtureEnvironment = z.infer<typeof fixtureEnvironmentSchema> | "oauth-proxy";
 
@@ -100,8 +105,15 @@ export async function startFixture(options: {
   const proxyEnvironment = options.fixtureEnvironment === "oauth-proxy";
   const trustedOriginEnvironment = options.fixtureEnvironment === "trusted-origins";
   const testFlag = options.fixtureEnvironment === "test-flag" || trustedOriginEnvironment;
+  const legacySecret = options.fixtureEnvironment === "secret-legacy";
+  const rotatingSecret = options.fixtureEnvironment === "secret-rotation";
+  const primarySecret = options.fixtureEnvironment === "secret-primary" || rotatingSecret;
+  const secretEnvironment = primarySecret || legacySecret;
+  const baseUrlEnvironment = options.fixtureEnvironment === "base-url";
   const nodeEnvironment =
-    proxyEnvironment || testFlag ? "production" : (options.fixtureEnvironment ?? "production");
+    proxyEnvironment || testFlag || secretEnvironment || baseUrlEnvironment
+      ? "production"
+      : (options.fixtureEnvironment ?? "production");
   const bridge = options.instrument
     ? join(options.directory, `${options.role}-bridge.json`)
     : undefined;
@@ -130,6 +142,12 @@ export async function startFixture(options: {
         ...process.env,
         PORT: String(port),
         NODE_ENV: nodeEnvironment,
+        BETTER_AUTH_URL: baseUrlEnvironment ? "http://localhost:5147" : undefined,
+        NEXT_PUBLIC_BETTER_AUTH_URL: undefined,
+        PUBLIC_BETTER_AUTH_URL: undefined,
+        NUXT_PUBLIC_BETTER_AUTH_URL: undefined,
+        NUXT_PUBLIC_AUTH_URL: undefined,
+        BASE_URL: baseUrlEnvironment ? "https://configured.example.test/backend/auth" : undefined,
         ...(proxyEnvironment && {
           VERCEL_URL: undefined,
           NETLIFY_URL: url,
@@ -137,6 +155,11 @@ export async function startFixture(options: {
         }),
         BETTER_AUTH_TRUSTED_ORIGINS: trustedOriginEnvironment
           ? "http://app1.com,,http://app2.com, https://spaced.example.test,https://*.trusted.example.test,,"
+          : undefined,
+        BETTER_AUTH_SECRET: primarySecret ? contextSecrets.primary : legacySecret ? "" : undefined,
+        AUTH_SECRET: secretEnvironment ? contextSecrets.fallback : undefined,
+        BETTER_AUTH_SECRETS: rotatingSecret
+          ? `3:${contextSecrets.rotated},1:${contextSecrets.previous}`
           : undefined,
         TEST: testFlag ? "0" : "false",
         NO_PROXY: "localhost,127.0.0.1",

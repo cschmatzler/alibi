@@ -133,3 +133,43 @@ compatScenario(
   [],
   60_000,
 );
+
+compatScenario(
+  "blank static base URL follows the original HTTP request and trusted proxy setting",
+  async (ctx) => {
+    const request = {
+      url: "http://transport.example.test/api/auth/observed-origin",
+      headers: {
+        "x-forwarded-host": "service.example.test",
+        "x-forwarded-proto": "https",
+      },
+    };
+    const observations = await initialize(
+      ctx,
+      [false, true].map((trustedProxyHeaders) => ({
+        baseURL: "",
+        trustedOrigins: ["https://app.example.test"],
+        advanced: { trustedProxyHeaders },
+        request,
+      })),
+    );
+    expect(observations).toMatchObject([
+      {
+        baseURL: "",
+        resolvedRequest: {
+          baseURL: "http://transport.example.test/api/auth",
+          transportTrusted: true,
+          configuredTrusted: true,
+        },
+      },
+      {
+        baseURL: "",
+        resolvedRequest: {
+          baseURL: "https://service.example.test/api/auth",
+          transportTrusted: false,
+          configuredTrusted: true,
+        },
+      },
+    ]);
+  },
+);

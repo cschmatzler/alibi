@@ -45,7 +45,9 @@ impl<S: AuthSchema> Alibi<S> {
                 context.config = Arc::new(config);
                 context
             }
-            Err(error @ AuthError::Config(_)) if self.config.dynamic_base_url.is_some() => {
+            Err(error @ AuthError::Config(_))
+                if self.config.dynamic_base_url.is_some() || self.config.base_url.is_empty() =>
+            {
                 // Authority resolution fails outside the API router in the pinned host.
                 return Ok(AuthError::CallbackFailure(Box::new(error)).to_auth_response());
             }

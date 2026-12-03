@@ -1,19 +1,46 @@
 import { DatabaseSync } from "node:sqlite";
 
 import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { createAuthEndpoint } from "better-auth/api";
+
+import contextSecrets from "../../fixtures/context-secrets.json" with { type: "json" };
 
 type Options = Pick<
   BetterAuthOptions,
   "baseURL" | "basePath" | "appName" | "session" | "account" | "advanced" | "trustedOrigins"
 >;
-type Probe = Options & { database?: boolean; secondaryStorage?: boolean };
+type SecretSetup = "ambient" | "empty" | "explicit" | "managed";
+type Probe = Options & {
+  database?: boolean;
+  secondaryStorage?: boolean;
+  secretSetup?: SecretSetup;
+  request?: { url: string; headers?: Record<string, string> };
+};
 
-async function observe({ database, secondaryStorage, ...options }: Probe, secret: string) {
+function keyName(key: string | undefined) {
+  return Object.entries(contextSecrets).find(([, candidate]) => key === candidate)?.[0] ?? null;
+}
+
+async function observe(
+  { database, secondaryStorage, secretSetup, request, ...options }: Probe,
+  fixtureSecret: string,
+) {
+  const secret =
+    secretSetup === "ambient"
+      ? undefined
+      : secretSetup === "empty"
+        ? ""
+        : secretSetup
+          ? contextSecrets.explicit
+          : fixtureSecret;
   const sqlite = database ? new DatabaseSync(":memory:") : undefined;
   const cache = new Map<string, string>();
   try {
     const auth = betterAuth({
       secret,
+      ...(secretSetup === "managed" && {
+        secrets: [{ version: 8, value: contextSecrets.configured }],
+      }),
       baseURL: "http://localhost:3000",
       ...options,
       ...(sqlite && { database: sqlite }),
@@ -40,11 +67,45 @@ async function observe({ database, secondaryStorage, ...options }: Probe, secret
           },
         },
       }),
+      ...(request && {
+        plugins: [
+          {
+            id: "context-origin",
+            endpoints: {
+              contextOrigin: createAuthEndpoint(
+                "/observed-origin",
+                { method: "GET" },
+                async (ctx) => {
+                  const transportOrigin = new URL(request.url).origin;
+                  return ctx.json({
+                    baseURL: ctx.context.baseURL,
+                    transportTrusted: ctx.context.isTrustedOrigin(transportOrigin),
+                    configuredTrusted: ctx.context.isTrustedOrigin("https://app.example.test"),
+                  });
+                },
+              ),
+            },
+          },
+        ],
+      }),
       logger: { level: "error" },
       telemetry: { enabled: false },
     });
     const context = await auth.$context;
+    const managed = typeof context.secretConfig === "object" ? context.secretConfig : undefined;
+    const resolvedRequest = request
+      ? await (await auth.handler(new Request(request.url, { headers: request.headers }))).json()
+      : undefined;
     return {
+      ...(request && { resolvedRequest }),
+      ...(secretSetup && {
+        secrets: {
+          current: keyName(context.secret),
+          version: managed?.currentVersion ?? null,
+          retained: [...(managed?.keys.values() ?? [])].map(keyName),
+          legacy: keyName(managed?.legacySecret),
+        },
+      }),
       appName: context.appName,
       baseURL: context.baseURL,
       trustedOrigins: context.trustedOrigins,

@@ -2300,6 +2300,32 @@
       ]
     },
     {
+      "id": "blank-static-base-url",
+      "claim": "An empty static auth URL is resolved from the environment or the original HTTP request. Explicit URLs take precedence and forwarded authority requires explicit proxy trust.",
+      "upstream": [
+        { "id": "git:packages/better-auth/src/utils/url.ts#export:3950:5219:getBaseURL" },
+        { "id": "npm:better-auth/dist/utils/url.mjs#export:10398:10408:getBaseURL" }
+      ],
+      "scenarios": [
+        "blank base URL selects the configured environment and keeps explicit URLs first",
+        "blank static base URL follows the original HTTP request and trusted proxy setting"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:3191:3198",
+        "npm:better-auth/dist/utils/url.mjs#negate-condition:3372:3426"
+      ]
+    },
+    {
+      "id": "managed-secret-environment",
+      "claim": "Startup reads an ordered environment key ring when no explicit ring is configured. The first entry writes, later entries read, and a single explicit key or the environment fallback can remain a legacy reader.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/context/secret-utils.ts", "kind": "export", "name": "parseSecretsEnv" },
+        { "source": "npm:better-auth/dist/context/secret-utils.mjs", "kind": "export", "name": "parseSecretsEnv" }
+      ],
+      "scenarios": ["environment key rings select a writer and retain ordered readers"],
+      "mutations": ["npm:better-auth/dist/context/secret-utils.mjs#negate-condition:436:445"]
+    },
+    {
       "id": "trusted-origin-environment",
       "claim": "Startup and HTTP callback validation include nonempty comma-separated environment origins. They preserve whitespace and combine environment entries with configured origins.",
       "upstream": [

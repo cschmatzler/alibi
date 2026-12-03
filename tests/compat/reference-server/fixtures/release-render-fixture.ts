@@ -210,7 +210,7 @@ export async function releaseHistoryFixture() {
   });
 }
 
-export async function withReleaseSource(run: (checkout: string) => Promise<Response>) {
+export async function withReleaseSource<T>(run: (checkout: string) => Promise<T>) {
   const { upstreamSource } = await import("../../client-tests/support/assurance/source");
   const checkout = await upstreamSource();
   try {

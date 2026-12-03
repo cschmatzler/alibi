@@ -355,6 +355,12 @@ function pureData(value: unknown, constants: ReadonlySet<string>): boolean {
       return true;
     case "Identifier":
       return "name" in value && typeof value.name === "string" && constants.has(value.name);
+    case "TemplateLiteral":
+      return (
+        "expressions" in value &&
+        Array.isArray(value.expressions) &&
+        value.expressions.every((expression) => pureData(expression, constants))
+      );
     case "ArrayExpression":
       return (
         "elements" in value &&
