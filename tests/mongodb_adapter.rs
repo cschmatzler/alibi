@@ -50,6 +50,8 @@ use tracing::{
 };
 use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
+#[path = "mongodb_adapter/api_key.rs"]
+mod api_key;
 #[path = "mongodb_adapter/transaction.rs"]
 mod transaction;
 #[path = "mongodb_adapter/verification.rs"]

@@ -274,6 +274,38 @@ impl MongoModel {
         model
     }
 
+    /// Register the bundled API Key model with the application’s collection and field names.
+    ///
+    /// # Errors
+    /// Rejects mappings that cannot address a top-level collection and its fields.
+    pub fn api_key_with_mapping(
+        layout: &alibi_core::config::ApiKeyDatabaseConfig,
+    ) -> alibi_core::AuthResult<Self> {
+        use alibi_core::AuthError;
+
+        layout.validate()?;
+        if layout.table_name.starts_with("system.")
+            || layout.table_name.contains('$')
+            || layout
+                .columns
+                .values()
+                .any(|name| name == "_id" || name.starts_with('$') || name.contains('.'))
+        {
+            return Err(AuthError::config("Invalid MongoDB API key storage mapping"));
+        }
+
+        let mut model = Self::api_key_default();
+        model.collection = Some(layout.table_name.clone());
+        for (logical, physical) in &layout.columns {
+            _ = model
+                .fields
+                .entry(logical.clone())
+                .and_modify(|field| field.name.clone_from(physical))
+                .or_insert_with(|| MongoField::new(physical));
+        }
+        Ok(model)
+    }
+
     pub(super) fn collection_name(&self, plural: bool) -> String {
         let name = self.collection.as_deref().unwrap_or(&self.name);
         if plural {
