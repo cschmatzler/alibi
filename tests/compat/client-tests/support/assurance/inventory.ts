@@ -185,7 +185,7 @@ function surface(
   };
 }
 
-function literalRowCount(call: Node): number | undefined {
+function literalRowCount(call: Node, vitest: boolean): number | undefined {
   const { callee, arguments: args } = call;
   if (!node(callee) || callee.type !== "CallExpression" || !Array.isArray(args)) return;
   const member = callee.callee;
@@ -224,7 +224,9 @@ function literalRowCount(call: Node): number | undefined {
   ) {
     return;
   }
-  const width = callback.params.length;
+  // Vitest .for passes the row and also makes its optional test context available.
+  const width =
+    vitest && method === "for" && callback.params.length === 2 ? 1 : callback.params.length;
   if (
     matrix.elements.every((row: unknown) => {
       if (!node(row) || row.type === "SpreadElement") return false;
@@ -244,7 +246,8 @@ function literalRowCount(call: Node): number | undefined {
 export function sourceSurfaces(source: Source, text: string): Surface[] {
   const root = ast(text, /\.[cm]?tsx?$/.test(source.path));
   const result: Surface[] = [];
-  const bindings = new Map<string, "suite" | "case">();
+  type TestBinding = "suite" | "case" | "vitest-case";
+  const bindings = new Map<string, TestBinding>();
   const modifiers = new Set([
     "each",
     "for",
@@ -260,8 +263,8 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
 
   function testRoot(
     value: unknown,
-    scope: ReadonlyMap<string, "suite" | "case">,
-  ): "suite" | "case" | undefined {
+    scope: ReadonlyMap<string, TestBinding>,
+  ): TestBinding | undefined {
     if (!node(value)) {
       return;
     }
@@ -305,7 +308,14 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
         ["vitest", "bun:test", "node:test"].includes(from) &&
         ["test", "it", "describe", "suite"].includes(imported)
       ) {
-        bindings.set(local, ["describe", "suite"].includes(imported) ? "suite" : "case");
+        bindings.set(
+          local,
+          ["describe", "suite"].includes(imported)
+            ? "suite"
+            : from === "vitest"
+              ? "vitest-case"
+              : "case",
+        );
       }
     }
   }
@@ -339,7 +349,7 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
     }
   }
 
-  function visit(value: Node, scope: Map<string, "suite" | "case">, suites: string[]) {
+  function visit(value: Node, scope: Map<string, TestBinding>, suites: string[]) {
     let nested = suites;
 
     if (
@@ -395,8 +405,8 @@ export function sourceSurfaces(source: Source, text: string): Surface[] {
       ) {
         const name =
           title.type === "StringLiteral" ? String(title.value) : text.slice(title.start, title.end);
-        if (kind === "case") {
-          const literalRows = literalRowCount(value);
+        if (kind !== "suite") {
+          const literalRows = literalRowCount(value, kind === "vitest-case");
           result.push({
             ...surface(source, text, value, "upstream-test", [...suites, name].join(" > ")),
             dynamic: title.type !== "StringLiteral" || (value.callee as Node).type !== "Identifier",

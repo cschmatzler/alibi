@@ -1480,6 +1480,8 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
     'it.each(["a", "b", "c"])("scalar %s", (argument) => {});',
     'it.each([new URLSearchParams({error: "one"}), new URLSearchParams()])("params %s", (argument) => {});',
     'it.for([["a", true], ["b", false]] as const)("row %s", async ([label, value]) => {});',
+    'const withTmpdir = it.extend({ tmpdir: async ({}, use) => use("workspace") });',
+    'withTmpdir.for([{ ext: ".ts" }, { ext: ".mjs" }])("fixture row $ext", async ({ ext }, { tmpdir, expect }) => {});',
     'const label = "fixed";',
     'it.each([{ label }, { label: "literal" }])("object $label", ({ label }) => {});',
   ].join("\n");
@@ -1519,6 +1521,7 @@ test("coverage reports retain unloaded branches and new upstream obligations, an
     ["params %s", 2],
     ["object $label", 2],
     ["row %s", 2],
+    ["fixture row $ext", 2],
   ] as const) {
     const proof = nativeSuite.outcomes[0]!.pinnedTests.find((proof) => proof.id.endsWith(title))!;
     expect(proof.rows).toBe(rows);
