@@ -571,11 +571,11 @@ impl<S: AuthSchema> OAuthClientStore for SeaOrmStore<S> {
             return Ok(None);
         };
         let mut active = model.into_active_model();
-        super::entities::oauth_resource::Model::columns_from_metadata(
+        super::entities::oauth_resource::Model::stage_patch(
             metadata,
             self.scoped_connection().get_database_backend(),
-        )?
-        .stage_metadata(&mut active);
+            &mut active,
+        )?;
         active.updated_at = Set(Some(updated_at));
         active
             .update(self.scoped_connection())

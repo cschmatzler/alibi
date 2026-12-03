@@ -370,26 +370,22 @@ impl OAuthProviderPlugin {
         {
             return Ok(response);
         }
-        let Some(row) = ctx.database.get_oauth_resource(&identifier).await? else {
+        if ctx
+            .database
+            .get_oauth_resource(&identifier)
+            .await?
+            .is_none()
+        {
             return super::clients::status_protocol_error(
                 404,
                 "not_found",
                 &format!("resource {identifier} not found"),
             );
-        };
-        let mut metadata = row
-            .metadata
-            .as_object()
-            .cloned()
-            .ok_or_else(|| AuthError::internal("Invalid resource metadata"))?;
-        for (name, value) in input
-            .as_object()
-            .ok_or_else(|| AuthError::internal("Invalid resource update"))?
-        {
-            if name != "identifier" {
-                _ = metadata.insert(name.clone(), value.clone());
-            }
         }
+        let Value::Object(mut metadata) = input else {
+            return Err(AuthError::internal("Invalid resource update"));
+        };
+        _ = metadata.remove("identifier");
         let now = chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis())
             .ok_or_else(|| AuthError::internal("Invalid resource update timestamp"))?;
         _ = ctx

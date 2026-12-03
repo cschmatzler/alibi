@@ -2549,6 +2549,17 @@ export async function oauthClientFixture(base: BetterAuthOptions) {
       if (input.failNext) seedIdentifiers.failNext = true;
       return Response.json({ calls: seedIdentifiers.calls });
     }
+    if (input.action === "resource-refresh-ttl-guard") {
+      const database = base.database as import("better-sqlite3").Database;
+      database.exec(
+        input.enabled
+          ? `CREATE TRIGGER resource_refresh_ttl_guard
+             BEFORE UPDATE OF "refreshTokenTtl" ON "oauthResource"
+             BEGIN SELECT RAISE(ABORT, 'unexpected resource refresh TTL write'); END`
+          : "DROP TRIGGER resource_refresh_ttl_guard",
+      );
+      return Response.json({ enabled: input.enabled });
+    }
     if (input.action === "resource-seed-row") {
       const context = await auth.$context;
       return Response.json(

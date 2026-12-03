@@ -253,6 +253,8 @@ pub trait OAuthClientStore: Send + Sync {
             "OAuth resource persistence is not supported by this store",
         ))
     }
+    /// Apply the supplied resource policy fields and refresh the update timestamp.
+    /// An omitted field retains its stored value. An explicit null is a write.
     async fn update_oauth_resource(
         &self,
         _identifier: &str,

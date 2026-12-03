@@ -78,7 +78,9 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
         use super::entities::oauth_client_resource::Model as Link;
         use alibi_core::store::oauth_clients::OAuthClientRegistrationWriteError as WriteError;
         // The pinned D1 adapter runs this callback as a sequence of writes.
-        let tx = self.begin(self.pool().supports_native_transactions()).await?;
+        let tx = self
+            .begin(self.pool().supports_native_transactions())
+            .await?;
         let exec = crate::pool::Exec::tx(&tx);
         let mut active = ActiveRow::new();
         let metadata = data.client.metadata;
@@ -635,15 +637,25 @@ impl<S: AuthSchema> OAuthClientStore for SqlxStore<S> {
         let Some(row) = self.get_oauth_resource(identifier).await? else {
             return Ok(None);
         };
+        let serde_json::Value::Object(mut patch) = metadata else {
+            return Err(alibi_core::AuthError::bad_request(
+                "OAuth fields must be an object",
+            ));
+        };
+        let columns: std::collections::HashSet<_> = patch.keys().cloned().collect();
+        // The row codec requires a name. Only a supplied name is written.
+        patch.entry("name").or_insert_with(|| "".into());
         let mut active = ActiveRow::new();
         active.set("id", row.id);
         let fields = super::entities::oauth_resource::Model::columns_from_metadata(
-            metadata,
+            serde_json::Value::Object(patch),
             self.exec().engine(),
         )?
         .into_active();
         for (column, value) in fields.present() {
-            if !["id", "identifier", "createdAt", "updatedAt"].contains(&column) {
+            if columns.contains(column)
+                && !["id", "identifier", "createdAt", "updatedAt"].contains(&column)
+            {
                 active.set(column, value.clone());
             }
         }

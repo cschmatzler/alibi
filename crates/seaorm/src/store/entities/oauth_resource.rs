@@ -1,5 +1,5 @@
 use crate::JsonMetadata;
-use sea_orm::entity::prelude::*;
+use sea_orm::{IntoActiveModel, Iterable, entity::prelude::*};
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, DeriveEntityModel)]
 #[sea_orm(table_name = "oauthResource")]
 pub struct Model {
@@ -91,6 +91,38 @@ impl Model {
 }
 
 impl Model {
+    pub(crate) fn stage_patch(
+        fields: serde_json::Value,
+        backend: sea_orm::DbBackend,
+        active: &mut ActiveModel,
+    ) -> alibi_core::AuthResult<()> {
+        let serde_json::Value::Object(mut patch) = fields else {
+            return Err(alibi_core::AuthError::bad_request(
+                "OAuth fields must be an object",
+            ));
+        };
+        let columns: Vec<_> = Column::iter()
+            .filter(|column| {
+                !matches!(
+                    column,
+                    Column::Id | Column::Identifier | Column::CreatedAt | Column::UpdatedAt
+                ) && patch.contains_key(column.as_str())
+            })
+            .collect();
+        // The row codec requires a name. Only a supplied name is written.
+        patch.entry("name").or_insert_with(|| "".into());
+        let typed = Self::columns_from_metadata(serde_json::Value::Object(patch), backend)?
+            .into_active_model();
+        for column in columns {
+            if let Some(value) = typed.get(column).into_value() {
+                active
+                    .try_set(column, value)
+                    .map_err(crate::store::map_db_err)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn stage_metadata(self, active: &mut ActiveModel) {
         active.name = sea_orm::Set(self.name);
         active.access_token_ttl = sea_orm::Set(self.access_token_ttl);

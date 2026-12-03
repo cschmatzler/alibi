@@ -66,13 +66,24 @@ compatScenario(
       identifier: "urn:ignored:rename",
       policyVersion: 99,
     };
+    const guard = async (enabled: boolean) => {
+      const response = await control({ action: "resource-refresh-ttl-guard", enabled });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ enabled });
+    };
+    await guard(true);
     const start = Date.now();
-    const changed = await control({
-      action: "resource-update",
-      params: { identifier: encodeURIComponent(identifier) },
-      headers: { cookie: otherCookie },
-      body: patch,
-    });
+    let changed: Response;
+    try {
+      changed = await control({
+        action: "resource-update",
+        params: { identifier: encodeURIComponent(identifier) },
+        headers: { cookie: otherCookie },
+        body: patch,
+      });
+    } finally {
+      await guard(false);
+    }
     expect(changed.status).toBe(200);
     const updated = (await changed.json()) as any;
     expect(updated.id).toBe(original.id);

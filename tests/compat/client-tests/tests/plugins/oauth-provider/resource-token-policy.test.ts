@@ -358,10 +358,33 @@ compatScenario("Configured resources seed at init and once again at first lookup
       metadata: null,
     });
     expect(initial).not.toHaveProperty("unknown");
+    if (resourceSeedMode === "merge") {
+      const guard = async (enabled: boolean) => {
+        const response = await control({ action: "resource-refresh-ttl-guard", enabled });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ enabled });
+      };
+      await guard(true);
+      try {
+        const response = await control({
+          action: "resource-seed-init",
+          context: "resource-patch-guard",
+          resources: [{ identifier: duplicate, accessTokenTtl: 12 }],
+          resourceSeedMode,
+        });
+        expect(response.status).toBe(200);
+        const patched = await read(duplicate);
+        expect(patched.accessTokenTtl).toBe(12);
+        expect(patched.refreshTokenTtl).toBe(20);
+      } finally {
+        await guard(false);
+      }
+    }
     const duplicateRow = await read(duplicate);
     expect(duplicateRow).toMatchObject({
       name: insertOnly ? "First" : "Last",
-      accessTokenTtl: resourceSeedMode === "overwrite" ? null : 10,
+      accessTokenTtl:
+        resourceSeedMode === "overwrite" ? null : resourceSeedMode === "merge" ? 12 : 10,
       refreshTokenTtl: resourceSeedMode === "overwrite" ? null : 20,
       signingAlgorithm: resourceSeedMode === "overwrite" ? null : "RS256",
       signingKeyId: resourceSeedMode === "overwrite" ? null : "configured-key",

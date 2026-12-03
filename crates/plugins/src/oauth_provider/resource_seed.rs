@@ -175,11 +175,11 @@ impl OAuthProviderPlugin {
             }
             // Storage errors, including a missing table, propagate so the lazy
             // seed resets and the next resource access retries.
-            let mut existing = store.get_oauth_resource(&identifier).await?;
+            let exists = store.get_oauth_resource(&identifier).await?.is_some();
             let now =
                 chrono::DateTime::from_timestamp_millis(chrono::Utc::now().timestamp_millis())
                     .ok_or_else(|| AuthError::internal("Invalid resource seed timestamp"))?;
-            if existing.is_none() {
+            if !exists {
                 match store
                     .create_oauth_resource(alibi_core::store::CreateOAuthResource {
                         identifier: identifier.clone(),
@@ -196,38 +196,37 @@ impl OAuthProviderPlugin {
                     // the insert. Re-read it so merge and overwrite still apply;
                     // without a row, the insert error is the one to report.
                     Err(error) => {
-                        existing = store.get_oauth_resource(&identifier).await.ok().flatten();
-                        if existing.is_none() {
+                        if store
+                            .get_oauth_resource(&identifier)
+                            .await
+                            .ok()
+                            .flatten()
+                            .is_none()
+                        {
                             return Err(error);
                         }
                     }
                 }
             }
-            if let Some(existing) = existing {
-                if mode == OAuthResourceSeedMode::InsertOnly {
-                    progress.record_entry();
-                    continue;
-                }
-                if progress.complete() {
-                    continue;
-                }
-                let row = if mode == OAuthResourceSeedMode::Overwrite {
-                    seed_row(&input, &identifier)
-                } else {
-                    let mut row =
-                        existing.metadata.as_object().cloned().ok_or_else(|| {
-                            AuthError::internal("Invalid persisted resource policy")
-                        })?;
-                    for &field in FIELDS {
-                        if let Some(value) = input.get(field) {
-                            _ = row.insert(field.into(), value.clone());
-                        }
-                    }
-                    Value::Object(row)
-                };
-                _ = store.update_oauth_resource(&identifier, row, now).await?;
+            if mode == OAuthResourceSeedMode::InsertOnly {
                 progress.record_entry();
+                continue;
             }
+            if progress.complete() {
+                continue;
+            }
+            let patch = if mode == OAuthResourceSeedMode::Overwrite {
+                seed_row(&input, &identifier)
+            } else {
+                Value::Object(
+                    FIELDS
+                        .iter()
+                        .filter_map(|&field| input.remove(field).map(|value| (field.into(), value)))
+                        .collect(),
+                )
+            };
+            _ = store.update_oauth_resource(&identifier, patch, now).await?;
+            progress.record_entry();
         }
         if !process && let Some(state) = state {
             state.record(&self.seed_options);

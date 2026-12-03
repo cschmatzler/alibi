@@ -772,6 +772,19 @@ pub(crate) async fn router(
                 if input["failNext"]==true {seed_identifiers.fail_next.store(true,Ordering::SeqCst);}
                 return axum::Json(serde_json::json!({"calls":seed_identifiers.calls.load(Ordering::SeqCst)})).into_response();
             }
+            if input["action"] == "resource-refresh-ttl-guard" {
+                use alibi::seaorm::sea_orm::ConnectionTrait as _;
+                let enabled = input["enabled"] == true;
+                let statement = if enabled {
+                    "CREATE TRIGGER resource_refresh_ttl_guard
+                     BEFORE UPDATE OF \"refreshTokenTtl\" ON \"oauthResource\"
+                     BEGIN SELECT RAISE(ABORT, 'unexpected resource refresh TTL write'); END"
+                } else {
+                    "DROP TRIGGER resource_refresh_ttl_guard"
+                };
+                _ = logout_database.execute_unprepared(statement).await.unwrap();
+                return axum::Json(serde_json::json!({"enabled": enabled})).into_response();
+            }
             if input["action"]=="resource-seed-row" {
                 let row=auth.store().get_oauth_resource(input["identifier"].as_str().unwrap()).await.unwrap();
                 let value=row.map(|row|{let mut value=row.metadata;value["id"]=serde_json::json!(row.id);value["identifier"]=serde_json::json!(row.identifier);value["createdAt"]=serde_json::json!(row.created_at);value["updatedAt"]=serde_json::json!(row.updated_at);value});
