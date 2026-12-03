@@ -53,24 +53,25 @@ const stateSchema = z
   .passthrough();
 
 const nullableString = z.string().nullable();
+// The storage control can omit zero fractional digits. The HTTP API uses ISO milliseconds.
+const publicTimestamp = z.string().transform((timestamp) => new Date(timestamp).toISOString());
 const storedUserFields = z.object({
   id: z.string(),
   name: z.string(),
   email: z.string(),
   emailVerified: z.boolean(),
   image: nullableString,
-  createdAt: z.string(),
-  updatedAt: z.string(),
+  createdAt: publicTimestamp,
+  updatedAt: publicTimestamp,
   readonly: nullableString,
 });
 const storedSessionFields = z.object({
   id: z.string(),
   userId: z.string(),
   token: z.string(),
-  // Storage may preserve sub-millisecond digits. The public date uses ISO milliseconds.
-  expiresAt: z.string().transform((timestamp) => new Date(timestamp).toISOString()),
-  createdAt: z.string(),
-  updatedAt: z.string(),
+  expiresAt: publicTimestamp,
+  createdAt: publicTimestamp,
+  updatedAt: publicTimestamp,
   ipAddress: nullableString,
   userAgent: nullableString,
 });
