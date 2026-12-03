@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { apiKey } from "@better-auth/api-key";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { APIError, createAuthEndpoint } from "better-auth/api";
+import { jwt } from "better-auth/plugins";
 
 import contextSecrets from "../../fixtures/context-secrets.json" with { type: "json" };
 
@@ -20,6 +21,17 @@ type Probe = Options & {
   reportBaseUrlError?: boolean;
   resolvedTrustedOrigins?: { initial: string[]; request: string[] };
   request?: { url: string; headers?: Record<string, string>; checkOrigins?: string[] };
+  jwtCacheStartup?: {
+    database?: boolean;
+    sessionCookieCache?: boolean;
+    cookieEnabled?: boolean;
+    cookieStrategy?: "compact" | "jwt" | "jwe";
+    cookieMaxAge?: number;
+    remoteSigning?: boolean;
+    remoteUrl?: string;
+    jwksPath?: string;
+    gracePeriod?: number;
+  };
   directContext?: {
     baseURL: Exclude<BetterAuthOptions["baseURL"], string | undefined>;
     baselinePath?: string;
@@ -28,6 +40,60 @@ type Probe = Options & {
     calls: DirectCall[];
   };
 };
+
+async function observeJwtCacheStartup(
+  input: NonNullable<Probe["jwtCacheStartup"]>,
+  secret: string,
+) {
+  const database = input.database ? new DatabaseSync(":memory:") : undefined;
+  const logs: { level: string; message: string }[] = [];
+  try {
+    const auth = betterAuth({
+      secret,
+      baseURL: "http://localhost:3000",
+      database,
+      session: {
+        cookieCache: {
+          enabled: input.cookieEnabled,
+          strategy: input.cookieStrategy,
+          maxAge: input.cookieMaxAge,
+        },
+      },
+      plugins: [
+        jwt({
+          sessionCookieCache: input.sessionCookieCache,
+          jwks: {
+            remoteUrl: input.remoteUrl,
+            keyPairConfig: { alg: "RS256" },
+            jwksPath: input.jwksPath,
+            gracePeriod: input.gracePeriod,
+          },
+          ...(input.remoteSigning && {
+            jwt: {
+              sign: async () => {
+                throw new Error("Startup must not sign a token");
+              },
+            },
+          }),
+        }),
+      ],
+      logger: {
+        log(level, message) {
+          if (message.startsWith("[better-auth] `session.cookieCache.maxAge`"))
+            logs.push({ level, message });
+        },
+      },
+      telemetry: { enabled: false },
+    });
+    await auth.$context;
+    return { error: null, logs };
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== "BetterAuthError") throw error;
+    return { error: error.message, logs };
+  } finally {
+    database?.close();
+  }
+}
 
 type DirectCall = {
   url?: string;
@@ -257,8 +323,16 @@ async function observe(
 export async function contextDefaultsFixture(request: Request, secret: string) {
   const probes = (await request.json()) as Probe[];
   const results = [];
-  for (const { apiKeyConfigurationIds, directContext, reportBaseUrlError, ...probe } of probes) {
-    if (directContext) {
+  for (const {
+    apiKeyConfigurationIds,
+    directContext,
+    jwtCacheStartup,
+    reportBaseUrlError,
+    ...probe
+  } of probes) {
+    if (jwtCacheStartup) {
+      results.push(await observeJwtCacheStartup(jwtCacheStartup, secret));
+    } else if (directContext) {
       try {
         results.push(await observeDirectContext(directContext, secret));
       } catch (error) {

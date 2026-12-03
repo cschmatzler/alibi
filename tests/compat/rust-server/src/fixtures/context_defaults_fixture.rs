@@ -31,6 +31,7 @@ struct Options {
     resolved_trusted_origins: Option<FixtureTrustedOrigins>,
     request: Option<Request>,
     direct_context: Option<DirectContext>,
+    jwt_cache_startup: Option<super::startup_diagnostics_fixture::JwtCacheStartup>,
     api_key_configuration_ids: Option<Vec<Option<String>>>,
     report_base_url_error: bool,
     trusted_origins: Vec<String>,
@@ -421,6 +422,9 @@ struct CrossSubDomainCookies {
 async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     use chrono::Duration;
 
+    if let Some(jwt) = options.jwt_cache_startup {
+        return super::startup_diagnostics_fixture::observe_jwt_cache_startup(secret, jwt).await;
+    }
     if let Some(direct) = options.direct_context {
         return observe_direct_context(secret, direct).await;
     }

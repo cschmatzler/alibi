@@ -2415,6 +2415,28 @@
       "mutations": ["npm:better-auth/dist/plugins/last-login-method/index.mjs#negate-condition:2496:2564"]
     },
     {
+      "id": "jwt-managed-cookie-cache-startup",
+      "claim": "The JWT plug-in validates JWKS constructor settings before checking its managed cookie-cache strategy and signer. It warns when a managed cookie can outlive an explicitly configured rotation grace period.",
+      "upstream": [
+        { "source": "git:packages/better-auth/src/plugins/jwt/index.ts", "kind": "export", "name": "jwt" },
+        { "id": "npm:better-auth/dist/plugins/jwt/index.mjs#export:8094:8097:jwt" },
+        { "source": "git:packages/better-auth/src/plugins/jwt/types.ts", "kind": "option", "name": "JwtOptions.sessionCookieCache" },
+        { "source": "git:packages/better-auth/src/plugins/jwt/types.ts", "kind": "option", "name": "JwtOptions.jwks.gracePeriod" }
+      ],
+      "scenarios": [
+        "pinned JWT session-cache initialization assertions",
+        "JWKS constructor diagnostics precede managed session cookie validation",
+        "managed session cache warnings compare cookie lifetimes against configured key grace"
+      ],
+      "mutations": [
+        "npm:better-auth/dist/plugins/jwt/index.mjs#negate-condition:1049:1095",
+        "npm:better-auth/dist/plugins/jwt/index.mjs#negate-condition:1452:1561",
+        "npm:better-auth/dist/plugins/jwt/index.mjs#negate-condition:1809:1861",
+        "npm:better-auth/dist/plugins/jwt/index.mjs#negate-condition:1987:2004",
+        "npm:better-auth/dist/plugins/jwt/index.mjs#boundary:2300:2326"
+      ]
+    },
+    {
       "id": "trusted-origin-pattern-admission",
       "claim": "Trusted origins distinguish exact authorities, host and scheme wildcards, Unicode custom-scheme authorities, and normalized path boundaries. Relative paths require an explicit opt-in and retain separator checks.",
       "upstream": [

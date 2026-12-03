@@ -14,7 +14,8 @@ pub use callbacks::RemoteJwtPayload;
 pub use callbacks::SignRemoteJwt;
 use claims::decode_compact_json;
 pub(crate) use claims::{
-    CriticalHeaderError, decode_compact_part, validate_critical_header, validate_critical_header_with,
+    CriticalHeaderError, decode_compact_part, validate_critical_header,
+    validate_critical_header_with,
 };
 pub use config::JwtAlgorithm;
 pub use config::JwtAudience;
@@ -67,6 +68,7 @@ struct JwtVerifyPolicy<'a> {
 #[derive(Clone, Default)]
 pub struct JwtPlugin {
     config: JwtPluginConfig,
+    has_explicit_grace_period: bool,
 }
 
 impl std::fmt::Debug for JwtPlugin {
@@ -82,7 +84,19 @@ impl JwtPlugin {
     }
     #[must_use]
     pub const fn with_config(config: JwtPluginConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            has_explicit_grace_period: false,
+        }
+    }
+
+    /// Configure the retention interval for rotated keys explicitly, including
+    /// when the chosen interval equals the default.
+    #[must_use]
+    pub const fn jwks_grace_period(mut self, grace_period: chrono::Duration) -> Self {
+        self.config.grace_period = grace_period;
+        self.has_explicit_grace_period = true;
+        self
     }
 }
 
@@ -161,35 +175,56 @@ impl<S: AuthSchema> AuthPlugin<S> for JwtPlugin {
             },
         });
 
+        if self.config.remote_signer.is_some()
+            && self.config.remote_url.as_ref().is_none_or(String::is_empty)
+        {
+            return Err(AuthError::config(
+                "options.jwks.remoteUrl must be set when using options.jwt.sign",
+            ));
+        }
         if self.config.jwks_path.is_empty()
             || !self.config.jwks_path.starts_with('/')
             || self.config.jwks_path.contains("..")
         {
             return Err(AuthError::config(
-                "JWKS path must start with '/' and not contain '..'",
-            ));
-        }
-        if self.config.remote_signer.is_some() && self.config.remote_url.is_none() {
-            return Err(AuthError::config(
-                "Remote JWKS URL must be set when using a custom JWT signer",
+                "options.jwks.jwksPath must be a non-empty string starting with '/' and not contain '..'",
             ));
         }
         if self.config.session_cookie_cache {
-            if ctx
+            let Some(cache) = ctx
                 .config
                 .session
                 .cookie_cache
                 .as_ref()
-                .is_none_or(|cache| cache.strategy != alibi_core::CookieCacheStrategy::Jwt)
-            {
+                .filter(|cache| cache.strategy == alibi_core::CookieCacheStrategy::Jwt)
+            else {
                 return Err(AuthError::config(
-                    "Managed JWT session caching requires the JWT cookie-cache strategy",
+                    r#"`jwt({ sessionCookieCache: true })` requires `session.cookieCache.strategy = "jwt"`."#,
                 ));
-            }
+            };
             if self.config.remote_signer.is_some() {
                 return Err(AuthError::config(
-                    "Managed JWT session caching requires locally managed signing keys",
+                    "`jwt({ sessionCookieCache: true })` requires locally managed JWT plugin keys and does not support `jwt.sign`.",
                 ));
+            }
+            let grace_period = self.config.grace_period;
+            let cookie_age = if cache.max_age == 0.0 || cache.max_age.is_nan() {
+                300.0
+            } else {
+                cache.max_age
+            };
+            if (self.has_explicit_grace_period || grace_period != chrono::Duration::days(30))
+                && cookie_age > grace_period.as_seconds_f64()
+            {
+                let cookie = alibi_core::utils::json::JsValue::Number(cookie_age)
+                    .coerce_string()
+                    .map_err(AuthError::internal)?;
+                let grace = alibi_core::utils::json::JsValue::Number(grace_period.as_seconds_f64())
+                    .coerce_string()
+                    .map_err(AuthError::internal)?;
+                tracing::warn!(
+                    "[better-auth] `session.cookieCache.maxAge` ({cookie}s) exceeds the JWT plugin JWKS grace period ({grace}s). Rotated keys may stop verifying cookie-cache JWTs before the cookie expires."
+                );
             }
             ctx.extensions.insert(
                 alibi_core::session::cookie_cache::jwt::CookieCacheSignerHandle::<S>(Arc::new(

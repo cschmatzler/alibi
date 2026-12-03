@@ -4,13 +4,15 @@ use alibi::endpoint::{
 };
 use alibi::integrations::axum::AxumIntegration;
 use alibi::plugin::{RouteParams, RouteSyntax};
-use alibi::plugins::jwt::{JwtPlugin, JwtPluginConfig};
+use alibi::plugins::jwt::{
+    JwtPlugin, JwtPluginConfig, JwtSignOptions, RemoteJwtPayload, SignRemoteJwt,
+};
 use alibi::plugins::{ApiKeyPlugin, ExpoPlugin, OpenApiConfig, OpenApiPlugin, PasskeyPlugin};
 use alibi::store::StatelessSchema;
 use alibi::utils::json::{JsObject, JsValue};
 use alibi::{
     AuthBuilder, AuthConfig, AuthContext, AuthPlugin, AuthRequest, AuthResponse, AuthResult,
-    AuthRoute, HttpEndpointResponse, HttpMethod,
+    AuthRoute, CookieCacheConfig, CookieCacheStrategy, HttpEndpointResponse, HttpMethod,
 };
 use axum::{
     Json, Router,
@@ -226,6 +228,9 @@ impl<S: tracing::Subscriber> Layer<S> for DiagnosticLog {
                 .starts_with("[better-auth] `session.cookieCache.refreshCache`")
             || message
                 .0
+                .starts_with("[better-auth] `session.cookieCache.maxAge`")
+            || message
+                .0
                 .starts_with("Ignoring invalid `advanced.ipAddress.trustedProxies`")
         {
             self.0.lock().unwrap().push(json!({
@@ -234,6 +239,92 @@ impl<S: tracing::Subscriber> Layer<S> for DiagnosticLog {
             }));
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum JwtCacheStrategy {
+    Compact,
+    Jwt,
+    Jwe,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct JwtCacheStartup {
+    database: bool,
+    session_cookie_cache: bool,
+    cookie_strategy: Option<JwtCacheStrategy>,
+    cookie_max_age: Option<f64>,
+    cookie_enabled: Option<bool>,
+    remote_signing: bool,
+    remote_url: Option<String>,
+    jwks_path: Option<String>,
+    grace_period: Option<i64>,
+}
+
+struct UnusedSigner;
+
+#[async_trait::async_trait]
+impl SignRemoteJwt for UnusedSigner {
+    async fn sign(&self, _: &RemoteJwtPayload, _: &JwtSignOptions) -> AuthResult<String> {
+        Err(alibi::AuthError::internal("Startup must not sign a token"))
+    }
+}
+
+pub(super) async fn observe_jwt_cache_startup(
+    secret: &str,
+    input: JwtCacheStartup,
+) -> AuthResult<Value> {
+    let mut config = AuthConfig::new(secret);
+    let strategy = match input.cookie_strategy {
+        Some(JwtCacheStrategy::Jwt) => CookieCacheStrategy::Jwt,
+        Some(JwtCacheStrategy::Jwe) => CookieCacheStrategy::Jwe,
+        Some(JwtCacheStrategy::Compact) => CookieCacheStrategy::Compact,
+        None if input.database => CookieCacheStrategy::Compact,
+        None => CookieCacheStrategy::Jwe,
+    };
+    config.session.cookie_cache = Some(CookieCacheConfig {
+        strategy,
+        max_age: input
+            .cookie_max_age
+            .unwrap_or(if input.database { 300.0 } else { 604_800.0 }),
+        enabled: input.cookie_enabled.unwrap_or(!input.database),
+        ..Default::default()
+    });
+    let builder = if input.database {
+        AuthBuilder::in_memory(config)
+    } else {
+        AuthBuilder::without_database(config)
+    };
+    let mut jwt = JwtPluginConfig {
+        session_cookie_cache: input.session_cookie_cache,
+        remote_url: input.remote_url,
+        ..Default::default()
+    };
+    if input.remote_signing {
+        jwt.remote_signer = Some(Arc::new(UnusedSigner));
+    }
+    if let Some(path) = input.jwks_path {
+        jwt.jwks_path = path;
+    }
+    let mut plugin = JwtPlugin::with_config(jwt);
+    if let Some(grace) = input.grace_period {
+        plugin = plugin.jwks_grace_period(chrono::Duration::seconds(grace));
+    }
+    let log = DiagnosticLog::default();
+    let subscriber = tracing_subscriber::registry().with(log.clone());
+    let result = builder
+        .plugin(plugin)
+        .build()
+        .with_subscriber(subscriber)
+        .await;
+    let error = match result {
+        Ok(_) => None,
+        Err(alibi::AuthError::Config(message)) => Some(message),
+        Err(error) => return Err(error),
+    };
+    Ok(json!({ "error": error, "logs": *log.0.lock().unwrap() }))
 }
 
 pub(crate) fn router(config: AuthConfig) -> Router {

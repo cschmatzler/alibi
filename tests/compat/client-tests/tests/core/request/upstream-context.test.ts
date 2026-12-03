@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 import type { BetterAuthOptions } from "better-auth";
+import { jwt } from "better-auth/plugins";
 import { expect, vi } from "vitest";
 
 import { publishedBaseUrlUtilities } from "../../../../reference-server/fixtures/base-url-utilities";
@@ -123,6 +124,154 @@ for (const { name, suite, titles } of groups) {
     await replayPinnedTests(cases, { initBase, DatabaseSync, vi, expect });
   });
 }
+
+const jwtCacheSuite = ["base context creation", "session configuration"];
+const jwtCacheAssertions = await selectedPinnedTests(path, digest, jwtCacheSuite, [
+  "should require the JWT cookie-cache strategy for JWT plugin signing",
+  "should reject remote signing for cookie-cache JWKS mode",
+  "should warn when cookie-cache maxAge exceeds the JWKS grace period",
+]);
+
+compatScenario("pinned JWT session-cache initialization assertions", async (ctx) => {
+  async function initBase(options: BetterAuthOptions) {
+    const plugin = options.plugins?.find((plugin) => plugin.id === "jwt") as ReturnType<typeof jwt>;
+    const cookie = options.session?.cookieCache;
+    const [result] = await initialize(ctx, [
+      {
+        jwtCacheStartup: {
+          sessionCookieCache: plugin.options?.sessionCookieCache,
+          cookieEnabled: cookie?.enabled,
+          cookieStrategy: cookie?.strategy,
+          cookieMaxAge: cookie?.maxAge,
+          remoteSigning: Boolean(plugin.options?.jwt?.sign),
+          remoteUrl: plugin.options?.jwks?.remoteUrl,
+          gracePeriod: plugin.options?.jwks?.gracePeriod,
+        },
+      },
+    ]);
+    const { error, logs } = result as { error: string | null; logs: { message: string }[] };
+    if (error) throw new Error(error);
+    for (const { message } of logs) options.logger?.log?.("warn", message);
+  }
+  await replayPinnedTests(jwtCacheAssertions, { initBase, jwt, vi, expect });
+});
+
+const invalidCookieStrategy =
+  '`jwt({ sessionCookieCache: true })` requires `session.cookieCache.strategy = "jwt"`.';
+const remoteManagedCookie =
+  "`jwt({ sessionCookieCache: true })` requires locally managed JWT plugin keys and does not support `jwt.sign`.";
+
+compatScenario(
+  "JWKS constructor diagnostics precede managed session cookie validation",
+  async (ctx) => {
+    const probes = [];
+    const expected = [];
+    for (const cookieStrategy of [undefined, "compact", "jwe", "jwt"]) {
+      for (const sessionCookieCache of [false, true]) {
+        for (const remoteUrl of [undefined, "", "https://jwks.fixture.test/keys"]) {
+          for (const remoteSigning of [false, true]) {
+            for (const jwksPath of [undefined, "", "relative", "/valid", "/invalid/../keys"]) {
+              probes.push({
+                jwtCacheStartup: {
+                  cookieStrategy,
+                  sessionCookieCache,
+                  remoteUrl,
+                  remoteSigning,
+                  jwksPath,
+                },
+              });
+              let error: string | null = null;
+              if (remoteSigning && !remoteUrl) {
+                error = "options.jwks.remoteUrl must be set when using options.jwt.sign";
+              } else if (
+                jwksPath !== undefined &&
+                (!jwksPath.startsWith("/") || jwksPath.includes(".."))
+              ) {
+                error =
+                  "options.jwks.jwksPath must be a non-empty string starting with '/' and not contain '..'";
+              } else if (sessionCookieCache) {
+                if (cookieStrategy !== "jwt") error = invalidCookieStrategy;
+                else if (remoteSigning) error = remoteManagedCookie;
+              }
+              expected.push({ error, logs: [] });
+            }
+          }
+        }
+      }
+    }
+    await initialize(ctx, probes, expected);
+  },
+);
+
+compatScenario(
+  "managed session cache warnings compare cookie lifetimes against configured key grace",
+  async (ctx) => {
+    const probes = [];
+    const expected = [];
+    for (const database of [false, true]) {
+      for (const cookieEnabled of [false, true]) {
+        for (const sessionCookieCache of [false, true]) {
+          for (const cookieMaxAge of [
+            undefined,
+            -1,
+            0,
+            0.125,
+            1,
+            299,
+            300,
+            301,
+            604_800,
+            2_591_999,
+            2_592_000,
+            2_592_001,
+          ]) {
+            for (const gracePeriod of [
+              undefined,
+              -1,
+              0,
+              1,
+              299,
+              300,
+              301,
+              604_800,
+              2_591_999,
+              2_592_000,
+              2_592_001,
+            ]) {
+              probes.push({
+                jwtCacheStartup: {
+                  database,
+                  cookieStrategy: "jwt",
+                  cookieEnabled,
+                  sessionCookieCache,
+                  cookieMaxAge,
+                  gracePeriod,
+                },
+              });
+              const lifetime = (cookieMaxAge ?? (database ? 300 : 604_800)) || 300;
+              const warning =
+                sessionCookieCache && gracePeriod !== undefined && lifetime > gracePeriod;
+              expected.push({
+                error: null,
+                logs: warning
+                  ? [
+                      {
+                        level: "warn",
+                        message: `[better-auth] \`session.cookieCache.maxAge\` (${lifetime}s) exceeds the JWT plugin JWKS grace period (${gracePeriod}s). Rotated keys may stop verifying cookie-cache JWTs before the cookie expires.`,
+                      },
+                    ]
+                  : [],
+              });
+            }
+          }
+        }
+      }
+    }
+    await initialize(ctx, probes, expected);
+  },
+  [],
+  60_000,
+);
 
 compatScenario(
   "startup config matches session and application option combinations",
