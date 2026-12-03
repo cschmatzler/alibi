@@ -33,6 +33,7 @@ export type RequestWindow = {
   /** Original narrow physical controls; their values are not transport output. */
   controlObservation?: {
     kind:
+      | "anonymous"
       | "member-addition"
       | "social-provider"
       | "user-validation"

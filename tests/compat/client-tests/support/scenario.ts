@@ -451,6 +451,7 @@ export function compatScenario(
     readonly organizationInvitationLifetimeMs?: number;
     readonly organizationInvitationAuthPath?: string;
     readonly reactOrganizationSessionClock?: true;
+    readonly anonymousCancellationClock?: true;
     readonly sessionCookieSecret?: string;
     /** External service required by this scenario; register an explicit skip when absent. */
     readonly requiresEnvironment?: string;
