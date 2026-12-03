@@ -37,6 +37,7 @@ export function wireMutationId({
 export const wireOccurrenceSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
 export const cookieRemovalOperators = ["drop-cookie", "drop-http-only"] as const;
 type CookieRemovalOperator = (typeof cookieRemovalOperators)[number];
+const multiSessionCookieSlot = "<multi-session-cookie>";
 
 export const pendingWireCookieSchema = z
   .object({
@@ -74,10 +75,11 @@ export const wireMutationSchema = z
     "Wire mutation identity does not match its target",
   )
   .refine(
-    ({ operator, pointer }) =>
+    ({ operator, pointer, occurrence }) =>
       (operator !== "drop-cookie" && operator !== "drop-http-only") ||
-      (pointer.length === 1 && isNamedWireCookie(pointer[0]!)),
-    "Cookie replay requires a stable cookie name",
+      (pointer.length === 1 &&
+        (isNamedWireCookie(pointer[0]!) || (occurrence && pointer[0] === multiSessionCookieSlot))),
+    "Cookie replay requires a stable name or a bound multi-session slot",
   );
 
 export type WireMutation = z.infer<typeof wireMutationSchema>;
@@ -113,6 +115,7 @@ const boundRequests = new AsyncLocalStorage<{
   method: string;
   route: string;
   occurrence: string;
+  multiSessionCookie?: true;
   observed: boolean;
 }>();
 const observedOccurrences = new Set<string>();
@@ -124,6 +127,7 @@ export async function withWireOccurrence<T>(
   route: string,
   occurrence: string,
   send: () => Promise<T>,
+  multiSessionCookie?: true,
 ) {
   const phase = assurancePhase();
   if (!phase) return send();
@@ -132,10 +136,26 @@ export async function withWireOccurrence<T>(
     throw new Error("Wire occurrence was bound more than once in the same scenario");
   }
   observedOccurrences.add(key);
-  const binding = { actual: actual.href, method, route, occurrence, observed: false };
+  const binding = {
+    actual: actual.href,
+    method,
+    route,
+    occurrence,
+    multiSessionCookie,
+    observed: false,
+  };
   const response = await boundRequests.run(binding, send);
   if (!binding.observed) throw new Error("Bound wire occurrence did not issue its request");
   return response;
+}
+
+/** Bind only the multi-session cookie on this request. Other targets keep their route identity. */
+export function withMultiSessionCookieOccurrence<T>(
+  actual: URL,
+  occurrence: string,
+  send: () => Promise<T>,
+) {
+  return withWireOccurrence(actual, "POST", actual.pathname, occurrence, send, true);
 }
 
 const routes = (
@@ -210,7 +230,11 @@ function resolveWireRequest(request: Request): WireRequestTarget | undefined {
         concretePath: new URL(request.url).pathname,
       });
     }
-    return { method: binding.method, route: binding.route, occurrence: binding.occurrence };
+    return {
+      method: binding.method,
+      route: binding.route,
+      ...(!binding.multiSessionCookie && { occurrence: binding.occurrence }),
+    };
   }
   const route = routeFor(request);
   if (route) return { method: request.method, route };
@@ -233,14 +257,22 @@ export async function mutateTransport(
     return response;
   }
 
+  const binding = boundRequests.getStore();
+  const cookieTarget = binding?.multiSessionCookie && { ...target, occurrence: binding.occurrence };
+  const operator = configured?.operator;
+  const slot =
+    (operator === "drop-cookie" || operator === "drop-http-only") &&
+    configured?.pointer[0] === multiSessionCookieSlot;
+  const replayTarget = slot ? cookieTarget : target;
   const isDiscovery = process.env.COMPAT_ASSURANCE_DISCOVER_WIRE === "1" && phase.label === "TS";
   const active =
     configured &&
+    replayTarget &&
     phase.label === "Rust" &&
     configured.route === route &&
     configured.method === method &&
-    configured.occurrence === occurrence &&
-    (!occurrence || configured.scenario === phase.name);
+    configured.occurrence === replayTarget.occurrence &&
+    (!replayTarget.occurrence || configured.scenario === phase.name);
 
   if (!isDiscovery && !active) {
     return response;
@@ -257,6 +289,32 @@ export async function mutateTransport(
     return replacement;
   }
 
+  const cookies = response.headers.getSetCookie();
+  const multiSessionCookies = cookieTarget
+    ? cookies.filter((raw) => {
+        const name = raw.split("=", 1)[0]!;
+        return /^[a-z0-9!#$%&'*+.^_`|~-]+_multi-[a-z0-9!#$%&'*+.^_`|~-]+$/i.test(name);
+      })
+    : [];
+  // A named step can replay just one observed cookie. Ambiguous slots stay pending.
+  const boundCookie = multiSessionCookies.length === 1 ? multiSessionCookies[0] : undefined;
+  if (active && slot) {
+    if (!boundCookie) {
+      recordWireMutation(configured, phase.name, false);
+      return response;
+    }
+    const name = boundCookie.split("=", 1)[0]!;
+    const headers = new Headers(response.headers);
+    if (!mutateCookies(headers, operator, name)) {
+      recordWireMutation(configured, phase.name, false);
+      return response;
+    }
+    const replacement = await responseWithHeaders(response, headers);
+    const after = replacement.headers.getSetCookie();
+    recordWireMutation(configured, phase.name, !after.includes(boundCookie));
+    return replacement;
+  }
+
   const text = await response.clone().text();
   let body: unknown;
   let json = true;
@@ -268,8 +326,8 @@ export async function mutateTransport(
     json = false;
   }
 
-  const discover = (operator: WireMutation["operator"], pointer: string[]) => {
-    const mutation = { ...target, operator, pointer, scenario: phase.name };
+  const discover = (operator: WireMutation["operator"], pointer: string[], request = target) => {
+    const mutation = { ...request, operator, pointer, scenario: phase.name };
     const id = wireMutationId(mutation);
 
     if (discovered.has(id)) {
@@ -294,7 +352,7 @@ export async function mutateTransport(
       }
     }
 
-    for (const raw of response.headers.getSetCookie()) {
+    for (const raw of cookies) {
       const name = raw.split("=", 1)[0]!;
       const operators = /;\s*httponly(?:;|$)/i.test(raw)
         ? cookieRemovalOperators
@@ -302,6 +360,8 @@ export async function mutateTransport(
       for (const operator of operators) {
         if (isNamedWireCookie(name)) {
           discover(operator, [name]);
+        } else if (cookieTarget && raw === boundCookie) {
+          discover(operator, [multiSessionCookieSlot], cookieTarget);
         } else {
           discoverPendingCookie({ ...target, scenario: phase.name, operator }, name);
         }
@@ -380,7 +440,7 @@ function recordWireMutation(target: WireMutation, scenario: string, changed: boo
 
 export function isNamedWireCookie(name: string): boolean {
   // Multi-session names embed the issued credential after the marker.
-  return /^[a-z0-9!#$%&'*+.^_`|~-]+$/i.test(name) && !name.includes("_multi-");
+  return /^[a-z0-9!#$%&'*+.^_`|~-]+$/i.test(name) && !/_multi-/i.test(name);
 }
 
 function mutateCookies(headers: Headers, operator: CookieRemovalOperator, name: string) {
@@ -421,6 +481,10 @@ export async function responseWithoutHeader(response: Response, name: string): P
   if (!response.headers.has(name)) return response;
   const headers = new Headers(response.headers);
   headers.delete(name);
+  return responseWithHeaders(response, headers);
+}
+
+async function responseWithHeaders(response: Response, headers: Headers): Promise<Response> {
   const bytes =
     response.body === null ? null : new Uint8Array(await response.clone().arrayBuffer());
   return reconstructResponse(response, headers, response.status, bytes, { preserveFraming: true });

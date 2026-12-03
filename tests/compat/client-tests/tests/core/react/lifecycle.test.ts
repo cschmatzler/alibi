@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import { chromium, type Page } from "playwright";
+import { Cookie } from "tough-cookie";
 import { expect } from "vitest";
 import { z } from "zod";
 
@@ -7,6 +8,7 @@ import {
   assertExactJsonModelPayload,
   exactJsonResponseOptions,
 } from "../../../support/assurance/exact-json";
+import { withMultiSessionCookieOccurrence } from "../../../support/assurance/wire";
 import { Authenticator } from "../../../support/authenticator";
 import {
   committedFixtureSession,
@@ -16,6 +18,7 @@ import {
   exactFixtureUsernameSignIn,
   fixtureAuthResponseFetch,
 } from "../../../support/fixture-auth-response";
+import { authProfilePath } from "../../../support/profiles";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { generateCurrentTotp, redactTwoFactorPayload } from "../../../support/totp";
 import { organizationResponseFetch } from "../../plugins/organization/response-models";
@@ -526,6 +529,13 @@ compatScenario(
   "React multi-session actions switch mounted identity and explicitly recover revoked fallback",
   async (ctx) => {
     const actor = ctx.actor("react-multi", "multi-session");
+    const aliceEmail = ctx.uniqueEmail("react-alice");
+    const bobEmail = ctx.uniqueEmail("react-bob");
+    const signupSteps = new Map([
+      [aliceEmail, "alice-signup"],
+      [bobEmail, "bob-signup"],
+    ]);
+    let revokedToken: string | undefined;
     let anonymous = true;
     let ordinaryReads = true;
     let activeResponse: Awaited<ReturnType<typeof committedFixtureSession>> | undefined;
@@ -554,7 +564,32 @@ compatScenario(
               : path === "revoke"
                 ? { status: true }
                 : undefined;
-        const response = await actor.fetch(input, init);
+        const signup = init?.method === "POST" && url.pathname.endsWith("/api/auth/sign-up/email");
+        const cookieStep = signup
+          ? signupSteps.get(
+              z.object({ email: z.string() }).parse(JSON.parse(z.string().parse(init.body))).email,
+            )
+          : path === "revoke"
+            ? "alice-revoke"
+            : undefined;
+        const send = () => actor.fetch(input, init);
+        if (cookieStep && url.pathname.startsWith("/api/auth/")) {
+          url.pathname = `${authProfilePath("multi-session")}${url.pathname.slice("/api/auth".length)}`;
+        }
+        const response = cookieStep
+          ? await withMultiSessionCookieOccurrence(url, cookieStep, send)
+          : await send();
+        if (cookieStep) {
+          const token = signup
+            ? z.object({ token: z.string() }).parse(await response.clone().json()).token
+            : z.string().parse(revokedToken);
+          const name = `better-auth.session_token_multi-${token.toLowerCase()}`;
+          const cookies = response.headers.getSetCookie().map((raw) => Cookie.parse(raw));
+          const matches = cookies.filter((cookie) => cookie?.key === name);
+          expect(matches.length, "one cookie for the affected device session").toBe(1);
+          expect(matches[0]?.httpOnly, "device cookie is HttpOnly").toBe(true);
+          if (!signup) expect(matches[0]?.maxAge, "revoked device cookie is retired").toBe(0);
+        }
         if (literal) await literal.onResponse({ response });
         if (expected) {
           expect(response.status).toBe(200);
@@ -573,14 +608,14 @@ compatScenario(
       const alice = await page.evaluate(
         (email) =>
           window.reactClient.signUp.email({ email, name: "React Alice", password: "password123" }),
-        ctx.uniqueEmail("react-alice"),
+        aliceEmail,
       );
       expect(alice.error).toBeNull();
       await settledSession(page, { userId: alice.data!.user.id, token: alice.data!.token! });
       const bob = await page.evaluate(
         (email) =>
           window.reactClient.signUp.email({ email, name: "React Bob", password: "password123" }),
-        ctx.uniqueEmail("react-bob"),
+        bobEmail,
       );
       expect(bob.error).toBeNull();
       const before = await settledSession(page, {
@@ -628,9 +663,10 @@ compatScenario(
       });
       expect(await ctx.readUserState({ userId: alice.data!.user.id })).toEqual(aliceBefore);
       expect(await ctx.readUserState({ userId: bob.data!.user.id })).toEqual(bobBefore);
+      revokedToken = alice.data!.token!;
       const revoked = await page.evaluate(
         (sessionToken) => window.reactClient.multiSession.revoke({ sessionToken }),
-        alice.data!.token!,
+        revokedToken,
       );
       expect(revoked.error).toBeNull();
       const stale = JSON.parse((await page.locator("#session").textContent())!);

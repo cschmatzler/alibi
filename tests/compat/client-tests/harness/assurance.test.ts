@@ -2066,3 +2066,98 @@ test("a named wire request follows a fresh resource ID and applies only to its s
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test.each([
+  ["drop-cookie", false],
+  ["drop-http-only", false],
+  ["drop-cookie", true],
+])("a bound multi-session slot replays %s with ambiguity %s", async (operator, ambiguous) => {
+  const directory = await mkdtemp(join(tmpdir(), "compat-multi-session-wire-"));
+  try {
+    const mutationPath = join(directory, "mutation.json");
+    const eventsPath = join(directory, "events.jsonl");
+    const mutation = {
+      kind: "wire" as const,
+      route: "/api/auth/sign-up/email",
+      method: "POST",
+      operator,
+      pointer: ["<multi-session-cookie>"],
+      scenario: "owner",
+      occurrence: "alice-signup",
+    };
+    const id = wireMutationId(mutation);
+    await writeJSON(mutationPath, { ...mutation, id });
+    const result = await command(
+      [
+        "nub",
+        "-e",
+        `
+          import assert from "node:assert/strict";
+          import { setAssurancePhase } from "./support/assurance/evidence.ts";
+          import { mutateTransport, withMultiSessionCookieOccurrence } from "./support/assurance/wire.ts";
+          const url = new URL("http://localhost/api/auth/sign-up/email");
+          const selected = "fixture_multi-credential=private-value; Path=/; HttpOnly";
+          const ordinary = "fixture=ordinary; Path=/; HttpOnly";
+          const exchange = (cookies = [selected, ordinary]) => {
+            const headers = new Headers();
+            for (const raw of cookies) headers.append("set-cookie", raw);
+            return mutateTransport(new Request(url, { method: "POST" }), new Response(new Uint8Array([0xff, 0x00]), { headers }));
+          };
+          const scoped = (slot, send = exchange) => withMultiSessionCookieOccurrence(url, slot, send);
+          const unchanged = [selected, ordinary];
+          setAssurancePhase("owner", "TS");
+          assert.deepEqual((await scoped("alice-signup")).headers.getSetCookie(), unchanged);
+          setAssurancePhase("other", "Rust");
+          assert.deepEqual((await scoped("alice-signup")).headers.getSetCookie(), unchanged);
+          setAssurancePhase("owner", "Rust");
+          assert.deepEqual((await exchange()).headers.getSetCookie(), unchanged);
+          assert.deepEqual((await scoped("bob-signup")).headers.getSetCookie(), unchanged);
+          const ambiguous = [selected, "fixture_multi-other=private-value; HttpOnly", ordinary];
+          const replayCookies = process.env.COMPAT_SLOT_AMBIGUOUS ? ambiguous : unchanged;
+          const response = await scoped("alice-signup", () => exchange(replayCookies));
+          const expected = process.env.COMPAT_SLOT_AMBIGUOUS ? ambiguous : process.env.COMPAT_SLOT_OPERATOR === "drop-cookie" ? [ordinary] : [selected.replace("; HttpOnly", ""), ordinary];
+          assert.deepEqual(response.headers.getSetCookie(), expected);
+          assert.equal(response.headers.get("content-type"), null);
+          assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [0xff, 0x00]);
+        `,
+      ],
+      {
+        env: {
+          COMPAT_ASSURANCE_WIRE_MUTATION: mutationPath,
+          COMPAT_ASSURANCE_DISCOVER_WIRE: "1",
+          COMPAT_ASSURANCE_EVENTS: eventsPath,
+          COMPAT_ASSURANCE_RUN_ID: "multi-session-slot",
+          COMPAT_SLOT_OPERATOR: operator,
+          COMPAT_SLOT_AMBIGUOUS: ambiguous ? "1" : undefined,
+        },
+      },
+    );
+    expect(result.code, result.stderr).toBe(0);
+    const journal = await readFile(eventsPath, "utf8");
+    expect(journal).not.toContain("fixture_multi-");
+    expect(journal).not.toContain("private-value");
+    const events = journal
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.filter(({ event }) => event === "wire-pending-cookie")).toEqual([]);
+    expect(events.find(({ candidate }) => candidate?.id === id)).toMatchObject({
+      event: "wire-candidate",
+      candidate: { ...mutation, id },
+    });
+    expect(events.filter(({ event }) => event === "wire-receipt")).toEqual([
+      {
+        event: "wire-receipt",
+        runId: "multi-session-slot",
+        id,
+        scenario: mutation.scenario,
+        route: mutation.route,
+        operator,
+        pointer: mutation.pointer,
+        changed: !ambiguous,
+      },
+    ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
