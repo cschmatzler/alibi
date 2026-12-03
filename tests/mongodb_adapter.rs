@@ -679,9 +679,12 @@ async fn mongodb_stripe_subscription_and_customer_links_use_registered_models()
             "status":"active","stripeSubscriptionId":"sub_branch",
             "trialStart":"2026-01-01T00:00:00.000Z","cancelAt":null
         });
-        adapter
-            .update_subscription(&pending.id, changes.as_object().unwrap().clone())
-            .await?;
+        let updated = adapter
+            .update_subscription_returning(&pending.id, changes.as_object().unwrap().clone())
+            .await?
+            .ok_or("missing Stripe subscription postimage")?;
+        assert_eq!(updated.status, "active");
+        assert_eq!(updated.fields["stripeSubscriptionId"], "sub_branch");
         assert!(
             adapter
                 .find_incomplete_subscription(&organization.id)

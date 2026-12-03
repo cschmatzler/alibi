@@ -1,6 +1,9 @@
 use super::*;
 use alibi::AuthUser as _;
-use alibi::plugins::{StripePlan, StripePlugin, StripeSubscriptionLookup, StripeSubscriptions};
+use alibi::plugins::{
+    StripePlan, StripePlugin, StripeSubscriptionLookup, StripeSubscriptionStore,
+    StripeSubscriptions,
+};
 use alibi::store::{SchemaMigrator, TransactionStore as _, UserStore as _};
 
 backend_tests!(
@@ -177,18 +180,13 @@ async fn stripe_subscription_rows_support_checkout_and_active_lookup<B: Backend>
         "status": "active", "stripeSubscriptionId": "sub_fixture",
         "trialStart": "2026-01-02T03:04:05.000Z", "stripeScheduleId": "sched_fixture",
     });
-    subscriptions
-        .update_subscription(&row.id, patch.as_object().unwrap().clone())
-        .await?;
-    subscriptions
-        .update_subscription(
-            &row.id,
-            json!({"stripeScheduleId": null})
-                .as_object()
-                .unwrap()
-                .clone(),
-        )
-        .await?;
+    let active = subscriptions
+        .update_subscription_returning(&row.id, patch.as_object().unwrap().clone())
+        .await?
+        .unwrap();
+    assert_eq!(active.status, "active");
+    assert_eq!(active.fields["stripeScheduleId"], "sched_fixture");
+    assert_concurrent_subscription_postimages(subscriptions, &row.id).await?;
     assert!(subscriptions.has_trialed(reference).await?);
     assert!(!subscriptions.has_trialed("another").await?);
     assert!(
@@ -220,11 +218,69 @@ async fn stripe_subscription_rows_support_checkout_and_active_lookup<B: Backend>
     subscriptions.delete_subscription(&row.id).await?;
     assert!(
         subscriptions
+            .update_subscription_returning(&row.id, patch.as_object().unwrap().clone())
+            .await?
+            .is_none()
+    );
+    assert!(
+        subscriptions
             .list_active_subscriptions(reference, 1)
             .await?
             .is_empty()
     );
     B::close(connection).await
+}
+
+async fn assert_concurrent_subscription_postimages(
+    subscriptions: &dyn StripeSubscriptionStore,
+    id: &str,
+) -> TestResult {
+    let first = json!({"stripeScheduleId": null, "seats": 3});
+    let second = json!({"seats": 6});
+    let (first, second) = tokio::try_join!(
+        subscriptions.update_subscription_returning(id, first.as_object().unwrap().clone()),
+        subscriptions.update_subscription_returning(id, second.as_object().unwrap().clone()),
+    )?;
+    assert_eq!(first.unwrap().fields["seats"], 3.0);
+    assert_eq!(second.unwrap().fields["seats"], 6.0);
+    Ok(())
+}
+
+#[cfg(feature = "seaorm-mysql")]
+#[tokio::test]
+#[ignore = "requires BETTER_AUTH_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_stripe_subscription_updates_return_their_own_postimages() -> TestResult {
+    use crate::storage::SeaOrm;
+    use alibi::seaorm::sea_orm::ConnectionTrait as _;
+
+    let mut url = url::Url::parse(&std::env::var("BETTER_AUTH_TEST_MYSQL_URL")?)?;
+    let admin = SeaOrm::connect(url.as_str(), None).await?;
+    let database = format!("alibi_stripe_{}", uuid::Uuid::new_v4().simple());
+    _ = admin
+        .execute_unprepared(&format!(
+            "CREATE DATABASE `{database}` CHARACTER SET utf8mb4"
+        ))
+        .await?;
+    url.set_path(&format!("/{database}"));
+    let result: TestResult = async {
+        let connection = SeaOrm::connect(url.as_str(), None).await?;
+        _ = connection
+            .execute_unprepared("CREATE TABLE `user` (id VARCHAR(255) PRIMARY KEY)")
+            .await?;
+        let store = SeaOrm::store(Arc::new(AuthConfig::new(SECRET)), &connection);
+        store.migrate_stripe(false).await?;
+        let subscriptions = store.stripe_subscriptions().unwrap();
+        let row = subscriptions
+            .create_subscription(None, "owner", "standard", "cus_fixture", json!(1))
+            .await?;
+        assert_concurrent_subscription_postimages(subscriptions, &row.id).await?;
+        SeaOrm::close(connection).await
+    }
+    .await;
+    _ = admin
+        .execute_unprepared(&format!("DROP DATABASE `{database}`"))
+        .await?;
+    result
 }
 
 #[derive(Clone, Default)]

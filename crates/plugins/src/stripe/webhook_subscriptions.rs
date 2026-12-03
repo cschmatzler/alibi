@@ -137,11 +137,10 @@ impl StripeSubscriptions {
                 apply_plan(&mut fields, items, item, plan);
                 _ = fields.insert("stripeSubscriptionId".into(), json!(stripe_id));
                 let trial_started = fields.contains_key("trialStart");
-                store.update_subscription(local_id, fields).await?;
                 let local = store
-                    .find_subscription(StripeSubscriptionLookup::LocalId(local_id))
+                    .update_subscription_returning(local_id, fields)
                     .await?;
-                let event = Event {
+                let mut event = Event {
                     stripe: &stripe,
                     plan: Some(plan),
                     local: local.as_ref(),
@@ -152,6 +151,14 @@ impl StripeSubscriptions {
                         .emit(handler, StripeSubscriptionEventKind::TrialStarted)
                         .await?;
                 }
+                let recovered = if local.is_none() {
+                    store
+                        .find_subscription(StripeSubscriptionLookup::LocalId(local_id))
+                        .await?
+                } else {
+                    None
+                };
+                event.local = local.as_ref().or(recovered.as_ref());
                 event
                     .emit(handler, StripeSubscriptionEventKind::CheckoutCompleted)
                     .await?;
@@ -229,9 +236,8 @@ impl StripeSubscriptions {
                     "stripeScheduleId".into(),
                     json!(expandable_id(&object["schedule"])),
                 );
-                store.update_subscription(&previous.id, fields).await?;
                 let Some(local) = store
-                    .find_subscription(StripeSubscriptionLookup::LocalId(&previous.id))
+                    .update_subscription_returning(&previous.id, fields)
                     .await?
                 else {
                     return Ok(());
@@ -283,9 +289,8 @@ impl StripeSubscriptions {
                     ("status".into(), json!("canceled")),
                     ("stripeScheduleId".into(), Value::Null),
                 ]);
-                store.update_subscription(&previous.id, fields).await?;
                 if let Some(local) = store
-                    .find_subscription(StripeSubscriptionLookup::LocalId(&previous.id))
+                    .update_subscription_returning(&previous.id, fields)
                     .await?
                 {
                     event.local = Some(&local);

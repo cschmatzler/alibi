@@ -292,6 +292,19 @@ where
         Ok(())
     }
 
+    async fn update_subscription_returning(
+        &self,
+        id: &str,
+        patch: Map<String, Value>,
+    ) -> AuthResult<Option<StripeSubscription>> {
+        let mut row = subscription_columns(patch)?;
+        row.unchanged("id", id);
+        model::update::<Model>(self.exec(), &row)
+            .await?
+            .map(subscription)
+            .transpose()
+    }
+
     async fn delete_subscription(&self, id: &str) -> AuthResult<()> {
         let _ = self
             .exec()

@@ -287,19 +287,15 @@ impl StripeSubscriptions {
 
         let local = if let Some(current) = current {
             current
-        } else if let Some(mut pending) = incomplete {
+        } else if let Some(pending) = incomplete {
             let patch = subscription_patch(json!({
                 "plan": selection.plan.name.to_lowercase(),
                 "seats": selection.seats(&body)
             }));
-            store.update_subscription(&pending.id, patch).await?;
-            if let Some(updated) = store
-                .find_subscription(StripeSubscriptionLookup::LocalId(&pending.id))
+            store
+                .update_subscription_returning(&pending.id, patch)
                 .await?
-            {
-                pending = updated;
-            }
-            pending
+                .unwrap_or(pending)
         } else {
             let id = ctx.config.advanced.database.generated_id("subscription")?;
             store

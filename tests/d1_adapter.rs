@@ -267,7 +267,7 @@ async fn cloudflare_d1_guards_combined_usage_and_batches_stripe_schema()
     use alibi::sqlx::{
         SqlxPool, SqlxStore, store::__private_test_support::bundled_schema::BundledSchema,
     };
-    use alibi::store::{ApiKeyStore, ConsumeApiKeyResult, SchemaMigrator};
+    use alibi::store::{ApiKeyStore, ConsumeApiKeyResult, SchemaMigrator, StripeSubscriptionStore};
     use std::sync::Arc;
 
     let binding = Arc::new(Binding::start()?);
@@ -320,6 +320,21 @@ async fn cloudflare_d1_guards_combined_usage_and_batches_stripe_schema()
                 },
             ])
             .await?;
+        let pending = store
+            .create_subscription(None, "owner", "standard", "cus_d1", json!(1))
+            .await?;
+        let (first, second) = tokio::try_join!(
+            store.update_subscription_returning(
+                &pending.id,
+                json!({"seats":5.5}).as_object().unwrap().clone(),
+            ),
+            store.update_subscription_returning(
+                &pending.id,
+                json!({"seats":7}).as_object().unwrap().clone(),
+            ),
+        )?;
+        assert_eq!(first.unwrap().fields["seats"], 5.5);
+        assert_eq!(second.unwrap().fields["seats"], 7.0);
         let mut mapped = AuthConfig::new("local-d1-mapped-stripe-customer-policy");
         _ = mapped.user.additional_fields.insert(
             "stripeCustomerId".into(),
@@ -358,7 +373,10 @@ async fn cloudflare_d1_guards_combined_usage_and_batches_stripe_schema()
                 _ => None,
             })
             .ok_or("both usages were denied")?;
-        assert_eq!(allowed.start.as_deref(), Some("a\u{fffd}\u{fffd}\u{fffd}"));
+        assert_eq!(
+            allowed.start.as_ref().and_then(|start| start.as_str()),
+            Some("a\u{fffd}\u{fffd}\u{fffd}")
+        );
         assert!(
             results
                 .iter()

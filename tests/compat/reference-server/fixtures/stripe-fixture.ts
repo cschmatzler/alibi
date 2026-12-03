@@ -4,6 +4,7 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import Stripe from "stripe";
 
 import { stripeOrganizationFixture } from "./stripe-organization-fixture.ts";
+import { stripeStartupPricingFixture } from "./stripe-startup-pricing-fixture.ts";
 import { stripeUserCustomerFixture } from "./stripe-user-customer-fixture.ts";
 
 export function stripeFixture(options: BetterAuthOptions) {
@@ -434,6 +435,13 @@ export function stripeFixture(options: BetterAuthOptions) {
                   subscriptionHook("TrialStarted", subscription),
                 onTrialEnd: async ({ subscription }) =>
                   subscriptionHook("TrialEnded", subscription),
+                onTrialExpired: async (subscription) => {
+                  requireFixture(
+                    subscription.status === "incomplete_expired",
+                    "Trial expiry did not receive the updated status",
+                  );
+                  subscriptionHook("TrialExpired", subscription);
+                },
               },
             },
             {
@@ -522,6 +530,9 @@ export function stripeFixture(options: BetterAuthOptions) {
     ],
   });
   const handle = (request: Request, pathname: string) => {
+    if (pathname === "/api/auth/__test/stripe-startup-pricing" && request.method === "GET") {
+      return stripeStartupPricingFixture(options, new URL(request.url).origin);
+    }
     if (pathname === "/api/auth/__test/stripe-user-customers" && request.method === "GET") {
       return stripeUserCustomerFixture(options, new URL(request.url).origin);
     }

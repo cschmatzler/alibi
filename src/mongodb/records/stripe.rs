@@ -260,6 +260,23 @@ impl StripeSubscriptionStore for MongoAdapter {
         Ok(())
     }
 
+    async fn update_subscription_returning(
+        &self,
+        id: &str,
+        patch: Map<String, Value>,
+    ) -> AuthResult<Option<StripeSubscription>> {
+        let set = columns(patch)?;
+        let filter = [MongoPredicate::equal("id", id)];
+        if set.is_empty() {
+            return self.stripe_row(&filter).await;
+        }
+        self.operations()
+            .update(SUBSCRIPTION, &filter, set)
+            .await?
+            .map(subscription)
+            .transpose()
+    }
+
     async fn delete_subscription(&self, id: &str) -> AuthResult<()> {
         Ok(self
             .operations()

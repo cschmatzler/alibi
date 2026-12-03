@@ -330,8 +330,11 @@ impl<S: AuthSchema> AuthPlugin<S> for StripePlugin {
     }
 
     async fn on_init(&self, ctx: &mut alibi_core::AuthInitContext<S>) -> AuthResult<()> {
+        let organizations = self.organizations_enabled();
+        if !organizations && let Some(subscriptions) = &self.subscriptions {
+            subscriptions.validate_seat_pricing().await;
+        }
         if let Some(api) = &self.api {
-            let organizations = self.organizations_enabled();
             if organizations && !ctx.has_plugin("organization") {
                 tracing::error!("Organization plugin not found");
                 return Ok(());

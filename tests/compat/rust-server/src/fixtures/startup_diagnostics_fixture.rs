@@ -239,6 +239,10 @@ impl<S: tracing::Subscriber> Layer<S> for DiagnosticLog {
                 .0
                 .starts_with("Ignoring invalid `advanced.ipAddress.trustedProxies`")
             || message.0 == "Organization plugin not found"
+            || message.0.starts_with("seatPriceId is configured on a plan")
+            || message
+                .0
+                .starts_with("Failed to resolve plans for seat pricing validation:")
         {
             self.0.lock().unwrap().push(json!({
                 "level": event.metadata().level().as_str().to_ascii_lowercase(),

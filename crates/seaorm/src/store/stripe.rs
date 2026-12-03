@@ -275,15 +275,43 @@ where
         if fields.is_empty() {
             return Ok(());
         }
-        let mut update = Entity::update_many().filter(Column::Id.eq(id));
-        for (column, value) in fields {
-            update = update.col_expr(column, Expr::value(value));
-        }
-        let _ = update
+        let _ = subscription_update(id, fields)
             .exec(self.scoped_connection())
             .await
             .map_err(map_db_err)?;
         Ok(())
+    }
+
+    async fn update_subscription_returning(
+        &self,
+        id: &str,
+        patch: Map<String, Value>,
+    ) -> AuthResult<Option<StripeSubscription>> {
+        let fields = subscription_columns(patch)?;
+        if fields.is_empty() {
+            return self
+                .find_subscription(StripeSubscriptionLookup::LocalId(id))
+                .await;
+        }
+        let update = subscription_update(id, fields);
+        let connection = self.scoped_connection();
+        let row = if connection.get_database_backend() == DbBackend::MySql {
+            let tx = connection.begin_immediate().await?;
+            _ = update.exec(&tx).await.map_err(map_db_err)?;
+            let row = Entity::find_by_id(id.to_owned())
+                .one(&tx)
+                .await
+                .map_err(map_db_err)?;
+            tx.commit().await.map_err(map_db_err)?;
+            row
+        } else {
+            update
+                .exec_with_returning(connection)
+                .await
+                .map_err(map_db_err)?
+                .pop()
+        };
+        row.map(subscription).transpose()
     }
 
     async fn delete_subscription(&self, id: &str) -> AuthResult<()> {
@@ -391,6 +419,17 @@ fn subscription_columns(
             Ok((column, value))
         })
         .collect()
+}
+
+fn subscription_update(
+    id: &str,
+    fields: Vec<(Column, sea_orm::Value)>,
+) -> sea_orm::UpdateMany<Entity> {
+    let mut update = Entity::update_many().filter(Column::Id.eq(id));
+    for (column, value) in fields {
+        update = update.col_expr(column, Expr::value(value));
+    }
+    update
 }
 
 fn subscription(row: Model) -> AuthResult<StripeSubscription> {

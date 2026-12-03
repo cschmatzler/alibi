@@ -226,6 +226,37 @@ impl StripeSubscriptions {
         self.plans.plans().await
     }
 
+    pub(super) async fn validate_seat_pricing(&self) {
+        let plans = Arc::clone(&self.plans);
+        let check = async move {
+            match plans.plans().await {
+                Ok(plans) if plans.iter().any(|plan| plan.seat_price().is_some()) => {
+                    tracing::error!(
+                        "seatPriceId is configured on a plan but stripe organization option is not enabled. Seat-based billing requires `organization: {{ enabled: true }}` in stripe plugin options."
+                    );
+                }
+                Ok(_) => {}
+                Err(alibi_core::AuthError::Internal(message)) => {
+                    tracing::error!(
+                        "Failed to resolve plans for seat pricing validation: {message}"
+                    );
+                }
+                Err(error) => {
+                    tracing::error!("Failed to resolve plans for seat pricing validation: {error}");
+                }
+            }
+            Ok(())
+        };
+        if let Err(error) = alibi_core::background_tasks::start_background_task_for(
+            "Stripe seat pricing validation",
+            check,
+        )
+        .await
+        {
+            tracing::error!("Failed to resolve plans for seat pricing validation: {error}");
+        }
+    }
+
     pub(super) fn store<'a, S: AuthSchema>(
         &'a self,
         ctx: &'a AuthContext<S>,

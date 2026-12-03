@@ -149,6 +149,15 @@ compatScenario(
       },
     ]);
 
+    const retrial = { ...active, status: "trialing", cancel_at_period_end: false };
+    await send("customer.subscription.updated", retrial, ["Updated"]);
+    await send("customer.subscription.updated", { ...retrial, status: "incomplete_expired" }, [
+      "Updated",
+      "TrialExpired",
+    ]);
+    const afterTrialExpired = await list();
+    expect(afterTrialExpired).toEqual([]);
+
     await send(
       "customer.subscription.deleted",
       {
@@ -173,6 +182,6 @@ compatScenario(
         priceId: "price_yearly",
       },
     ]);
-    return { trial, current, created };
+    return { trial, current, afterTrialExpired, created };
   },
 );

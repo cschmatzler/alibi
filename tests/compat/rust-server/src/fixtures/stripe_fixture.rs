@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 
 mod organization;
+mod startup;
 mod user_customers;
 
 struct EventHandler;
@@ -210,12 +211,21 @@ impl StripeSubscriptionStore for FixtureSubscriptions {
             .cloned())
     }
 
-    async fn update_subscription(&self, id: &str, mut patch: Map<String, Value>) -> AuthResult<()> {
+    async fn update_subscription(&self, id: &str, patch: Map<String, Value>) -> AuthResult<()> {
+        _ = self.update_subscription_returning(id, patch).await?;
+        Ok(())
+    }
+
+    async fn update_subscription_returning(
+        &self,
+        id: &str,
+        mut patch: Map<String, Value>,
+    ) -> AuthResult<Option<StripeSubscription>> {
         let mut rows = self
             .0
             .lock()
             .map_err(|_| AuthError::internal("fixture lock failed"))?;
-        if let Some(record) = rows.iter_mut().find(|record| record.id == id) {
+        Ok(rows.iter_mut().find(|record| record.id == id).map(|record| {
             if let Some(plan) = patch
                 .remove("plan")
                 .and_then(|value| value.as_str().map(str::to_owned))
@@ -229,8 +239,8 @@ impl StripeSubscriptionStore for FixtureSubscriptions {
                 record.status = status;
             }
             record.fields.extend(patch);
-        }
-        Ok(())
+            record.clone()
+        }))
     }
 
     async fn delete_subscription(&self, id: &str) -> AuthResult<()> {
@@ -313,6 +323,11 @@ impl StripeSubscriptionEventHandler for SubscriptionEvents {
             return Err(AuthError::internal(
                 "subscription callback did not receive the saved row",
             ));
+        }
+        if event.kind == StripeSubscriptionEventKind::TrialExpired
+            && !event.subscription.is_some_and(|row| row.status == "incomplete_expired")
+        {
+            return Err(AuthError::internal("Trial expiry did not receive the updated status"));
         }
         let mut calls = self
             .0
@@ -730,6 +745,7 @@ pub(crate) async fn router(
     database: DatabaseConnection,
 ) -> AuthResult<(Router, StripeFixtureReset)> {
     let organization_config = config.clone();
+    let startup_config = config.clone();
     let user_config = config.clone();
     let mut router = Router::new()
         .route(
@@ -753,6 +769,10 @@ pub(crate) async fn router(
         .route(
             "/api/auth/__test/stripe-user-customers",
             axum::routing::get(move || user_customers::probe(user_config.clone())),
+        )
+        .route(
+            "/api/auth/__test/stripe-startup-pricing",
+            axum::routing::get(move || startup::probe(startup_config.clone())),
         );
     for (name, secret) in [("stripe", "whsec_compat_fixture"), ("stripe-no-secret", "")] {
         let path = format!("/__test/profiles/{name}/api/auth");
@@ -820,7 +840,9 @@ pub(crate) async fn router(
     )
     .checkout_parameters(CheckoutParameters)
     .subscription_events(events.clone());
-    let config = config.clone().base_url(format!("{}{path}/", config.base_url));
+    let config = config
+        .clone()
+        .base_url(format!("{}{path}/", config.base_url));
     let auth = Arc::new(
         AuthBuilder::in_memory(config)
             .rate_limit(RateLimitConfig::new().enabled(false))

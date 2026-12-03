@@ -172,6 +172,15 @@
       ]
     },
     {
+      "id": "stripe-seat-pricing-startup",
+      "claim": "Stripe checks static and deferred plan sources for seat pricing when organization billing is disabled. A pending source does not delay initialization, and a rejected source logs its message after startup.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/types.ts", "kind": "option", "name": "SubscriptionOptions.plans" }
+      ],
+      "scenarios": ["Stripe startup checks seat prices without awaiting a pending plan source"],
+      "mutations": ["npm:@better-auth/stripe/dist/index.mjs#negate-condition:68775:68807"]
+    },
+    {
       "id": "core-dynamic-base-url-fallback-path",
       "claim": "Direct API calls use the configured auth path on an accepted authority and keep the explicit mount of a fallback URL. Invalid allowed authorities fail before hooks and writes.",
       "upstream": [
@@ -3644,6 +3653,15 @@
         "npm:@better-auth/stripe/dist/index.mjs#negate-condition:59219:59287",
         "npm:@better-auth/stripe/dist/index.mjs#omit-effect:60223:61281"
       ]
+    },
+    {
+      "id": "stripe-webhook-trial-expiration",
+      "claim": "A Stripe update to incomplete-expired after a trial writes the status before invoking the update and trial-expiration callbacks. The expired subscription is absent from the active list.",
+      "upstream": [
+        { "source": "git:packages/stripe/src/hooks.ts", "kind": "export", "name": "onSubscriptionUpdated" }
+      ],
+      "scenarios": ["Stripe mutates subscription state before lifecycle webhook callbacks"],
+      "mutations": ["npm:@better-auth/stripe/dist/index.mjs#negate-condition:18559:18688"]
     },
     {
       "id": "stripe-webhook-delivery",

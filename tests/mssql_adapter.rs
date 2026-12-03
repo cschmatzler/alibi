@@ -1920,7 +1920,7 @@ async fn exercise_api_key_records(store: &MssqlStore, owner: &str) -> AuthResult
         .map(serde_json::from_str::<Value>)
         .transpose()?;
     let observed = json!({
-        "startLength": current.start.as_deref().map(str::len),
+        "startLength": current.start.as_ref().map(|start| start.len()),
         "metadata": metadata,
         "deniedByRate": denied_by_rate,
         "remainingAfterDenial": current.remaining,
@@ -2613,8 +2613,8 @@ async fn exercise_plugin_records(
         .create_subscription(None, owner, "pro", "local-customer", json!(1))
         .await?;
     assert_eq!(store.list_active_subscriptions(owner, 5).await?.len(), 0);
-    store
-        .update_subscription(
+    let updated = store
+        .update_subscription_returning(
             &subscription.id,
             [
                 ("status".into(), json!("trialing")),
@@ -2625,7 +2625,10 @@ async fn exercise_plugin_records(
             .into_iter()
             .collect(),
         )
-        .await?;
+        .await?
+        .ok_or("missing Stripe subscription postimage")?;
+    assert_eq!(updated.status, "trialing");
+    assert_eq!(updated.fields["stripeSubscriptionId"], "local-subscription");
     let reloaded = store
         .find_subscription(StripeSubscriptionLookup::StripeId("local-subscription"))
         .await?

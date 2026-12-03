@@ -177,6 +177,18 @@ impl StripeSubscriptionStore for StatelessStore {
         Ok(())
     }
 
+    async fn update_subscription_returning(
+        &self,
+        id: &str,
+        patch: Map<String, Value>,
+    ) -> AuthResult<Option<StripeSubscription>> {
+        let fields = stripe_subscription_columns(patch)?;
+        Ok(self.lock()?.subscriptions.get_mut(id).map(|row| {
+            apply_columns(row, fields);
+            row.clone()
+        }))
+    }
+
     async fn delete_subscription(&self, id: &str) -> AuthResult<()> {
         _ = self.lock()?.subscriptions.shift_remove(id);
         Ok(())

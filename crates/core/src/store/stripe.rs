@@ -162,6 +162,18 @@ pub trait StripeSubscriptionStore: Send + Sync {
         patch: serde_json::Map<String, Value>,
     ) -> AuthResult<()>;
 
+    /// Set fields and return the resulting subscription. Stores with native
+    /// postimages should return the row from the write itself.
+    async fn update_subscription_returning(
+        &self,
+        id: &str,
+        patch: serde_json::Map<String, Value>,
+    ) -> AuthResult<Option<StripeSubscription>> {
+        self.update_subscription(id, patch).await?;
+        self.find_subscription(StripeSubscriptionLookup::LocalId(id))
+            .await
+    }
+
     async fn delete_subscription(&self, id: &str) -> AuthResult<()>;
 
     /// Find a pending checkout for the reference without applying a list limit.

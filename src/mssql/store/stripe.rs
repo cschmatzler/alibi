@@ -364,6 +364,28 @@ impl StripeSubscriptionStore for MssqlStore {
         Ok(())
     }
 
+    async fn update_subscription_returning(
+        &self,
+        id: &str,
+        patch: Map<String, Value>,
+    ) -> AuthResult<Option<StripeSubscription>> {
+        let bindings = bindings(patch)?;
+        let parameters = bindings.parameters();
+        let scope = [(MODEL.id, Compare::Equal(&id))];
+        if parameters.is_empty() {
+            return self.first_subscription(filter(&scope)).await;
+        }
+        MODEL
+            .update(
+                &mut self.database.connect().await?,
+                filter(&scope),
+                &parameters,
+            )
+            .await?
+            .map(decode)
+            .transpose()
+    }
+
     async fn insert_subscription(&self, row: StripeSubscription) -> AuthResult<StripeSubscription> {
         let mut bindings = bindings(row.fields)?;
         let id = if row.id.is_empty() {
