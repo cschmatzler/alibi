@@ -35,13 +35,10 @@ export async function apiKeySchemaFixture(base: BetterAuthOptions) {
   };
   await (await getMigrations(options)).runMigrations();
   const auth = betterAuth(options);
-  return async (request: Request): Promise<Response | null> => {
+  return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
-    if (url.pathname.startsWith(`${profilePath}/`)) {
-      return auth.handler(request);
-    }
     if (url.pathname !== statePath) {
-      return null;
+      return auth.handler(request);
     }
     const tables = database
       .prepare(

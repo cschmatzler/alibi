@@ -1494,7 +1494,7 @@ for (const [path, auth] of physicalCookies.profiles) {
 const deviceGrant = await deviceGrantFixture(authOptions);
 const deletionHooks = deleteHooksFixture(authOptions);
 const customFactorTable = await twoFactorTableFixture(authOptions);
-const customApiKeySchema = await apiKeySchemaFixture(authOptions);
+let customApiKeySchema: ReturnType<typeof apiKeySchemaFixture> | undefined;
 const postgresSchema = await postgresSchemaFixture(authOptions);
 const casing = await casingFixture(authOptions);
 const auth = betterAuth(authOptions);
@@ -3796,8 +3796,13 @@ const server = await serveFixture({
       if (deletionResponse) return deletionResponse;
       const factorTableResponse = await customFactorTable.handle(request);
       if (factorTableResponse) return factorTableResponse;
-      const apiKeySchemaResponse = await customApiKeySchema(request);
-      if (apiKeySchemaResponse) return apiKeySchemaResponse;
+      if (
+        url.pathname === "/__test/api-key-custom-schema/state" ||
+        url.pathname.startsWith("/__test/profiles/api-key-custom-schema/api/auth/")
+      ) {
+        const handle = await (customApiKeySchema ??= apiKeySchemaFixture(authOptions));
+        return handle(request);
+      }
       const postgresResponse = await postgresSchema.handle(request);
       if (postgresResponse) return postgresResponse;
       const casingResponse = await casing.handle(request);
