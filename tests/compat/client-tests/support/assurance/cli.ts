@@ -427,7 +427,10 @@ if (verb === "generate") {
     await writeRuntimeInventory(runtimeInventoryPath, inventory);
     const owned: ManagedFixture[] = [];
     const mode = values["reference-only"] || verb === "mutate" ? "reference-only" : "parity";
-    const reusePristineBaseline = !!mutationPlan && mode === "reference-only";
+    // Both sides use the pristine TypeScript runtime in reference-only mode.
+    // Collect discovery during the primary suite and confirm on fresh fixtures after replay.
+    const reusePristineBaseline =
+      mode === "reference-only" && Boolean(mutationPlan || values["record-reference-scope"]);
     const env: Record<string, string | undefined> = {
       COMPAT_ASSURANCE_FIXTURE_ENVIRONMENT: fixtureEnvironment,
     };

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,6 +18,7 @@ import {
   startFixture,
   type SuiteResult,
 } from "../support/assurance/processes";
+import { referenceScopeDigest, type ReferenceScope } from "../support/assurance/reference-scope";
 
 vi.mock(import("../support/assurance/processes"), async (original) => ({
   ...(await original()),
@@ -43,7 +44,15 @@ const inventory: Inventory = {
   version: upstreamPin.version,
   commit: upstreamPin.commit,
   digest: digest("inventory"),
-  sources: [],
+  sources: [
+    {
+      id: "fixture",
+      package: "fixture",
+      path: paths[0]!,
+      origin: "published",
+      sha256: digest("x"),
+    },
+  ],
   surfaces: [{ id: "fixture#branch:0:0", source: "fixture", kind: "branch", name: "arm", line: 1 }],
   mutations,
 };
@@ -128,30 +137,27 @@ function suite(names: string[]): SuiteResult {
   };
 }
 
+async function writeSuiteReceipt(directory: string, suite: SuiteResult) {
+  const { registered, outcomes, wireCandidates, wireReceipts, exactJsonPairs, ...metadata } = suite;
+  const journal =
+    [
+      ...registered.map((name) => ({ event: "registered", runId: suite.runId, name })),
+      ...outcomes.map((outcome) => ({ event: "finished", runId: suite.runId, ...outcome })),
+    ]
+      .map((event) => JSON.stringify(event))
+      .join("\n") + "\n";
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, "events.jsonl"), journal);
+  await writeJSON(join(directory, "suite.json"), { ...metadata, journalDigest: digest(journal) });
+}
+
 test("a mutation plan reuses a pristine journal and replays its exact effective owners once", async () => {
   const directory = await mkdtemp(join(tmpdir(), "alibi-mutation-plan-"));
   const baseline = suite(registered);
   const pristine = join(directory, "pristine");
   const campaignDirectory = join(directory, "campaign");
   try {
-    await mkdir(pristine);
-    const {
-      registered: names,
-      outcomes,
-      wireCandidates,
-      wireReceipts,
-      exactJsonPairs,
-      ...metadata
-    } = baseline;
-    const journal =
-      [
-        ...names.map((name) => ({ event: "registered", runId: baseline.runId, name })),
-        ...outcomes.map((outcome) => ({ event: "finished", runId: baseline.runId, ...outcome })),
-      ]
-        .map((event) => JSON.stringify(event))
-        .join("\n") + "\n";
-    await writeFile(join(pristine, "events.jsonl"), journal);
-    await writeJSON(join(pristine, "suite.json"), { ...metadata, journalDigest: digest(journal) });
+    await writeSuiteReceipt(pristine, baseline);
 
     const fixture = vi.mocked(startFixture);
     const replays = vi.mocked(runSuite);
@@ -205,7 +211,7 @@ test("a mutation plan reuses a pristine journal and replays its exact effective 
     expect(await readSuiteReceipt(join(campaignDirectory, "baseline"))).toMatchObject({
       runId: baseline.runId,
       registered,
-      outcomes,
+      outcomes: baseline.outcomes,
     });
     expect(
       campaign.results.map(({ status, killingScenarios }) => [status, killingScenarios]),
@@ -236,6 +242,120 @@ test("a mutation plan reuses a pristine journal and replays its exact effective 
       "confirmation-baseline",
     ]);
   } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a scoped reference command uses its primary discovery receipt and confirms after replay", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "alibi-reference-campaign-"));
+  const hash = digest("reference");
+  const scope: ReferenceScope = {
+    schemaVersion: 1,
+    inventoryDigest: inventory.digest,
+    harnessDigest: suite([]).harnessDigest,
+    sourceDigest: hash,
+    node: { runtime: hash, executable: hash },
+    environmentDigest: hash,
+    selectionDigest: hash,
+  };
+  vi.doMock(import("../support/assurance/common"), async (original) => ({
+    ...(await original()),
+    ARTIFACT_ROOT: directory,
+    harnessDigest: async () => scope.harnessDigest,
+    command: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false }),
+  }));
+  vi.doMock(import("../support/assurance/inventory"), async (original) => ({
+    ...(await original()),
+    writeInventory: async () => inventory,
+    writeRuntimeInventory: async () => {},
+  }));
+  vi.doMock(import("../support/assurance/reference-scope"), async (original) => ({
+    ...(await original()),
+    captureReferenceScope: async () => scope,
+  }));
+  const fixture = vi.mocked(startFixture).mockReset();
+  fixture.mockImplementation(async ({ sourceMutation }) => ({
+    url: "http://localhost",
+    inventoryPath: "",
+    sourceMutationPath: sourceMutation?.mutation.id,
+    stop: async () => {},
+  }));
+  const replays = vi.mocked(runSuite).mockReset();
+  replays.mockImplementation(async ({ directory, runId, paths, env, referenceScope }) => {
+    const names = JSON.parse(env!.COMPAT_ASSURANCE_SCENARIOS!) as string[];
+    const result = {
+      ...suite(names),
+      runId,
+      paths,
+      referenceScopeDigest: referenceScopeDigest(referenceScope!),
+    };
+    for (const { coverage } of result.outcomes) coverage.TS!.runId = runId;
+    await writeSuiteReceipt(directory, result);
+    return result;
+  });
+  const { argv, exitCode } = process;
+  const signals = ["SIGINT", "SIGTERM"] as const;
+  const listeners = signals.map((signal) => process.listeners(signal));
+  try {
+    process.argv = [
+      ...argv.slice(0, 2),
+      "mutate",
+      "--report-only",
+      "--record-reference-scope",
+      "--tests",
+      paths[0]!,
+      "--scenario",
+      "fast",
+      "--mutation",
+      "all",
+    ];
+    await import("../support/assurance/cli");
+    const [run] = await readdir(directory);
+    const output = join(directory, run!);
+    expect(await readJSON(join(output, "execution.json"))).toMatchObject({
+      mode: "reference-only",
+      referenceScope: scope,
+      baselineShards: 1,
+      campaignReceipt: true,
+    });
+    expect(
+      replays.mock.calls.map(([{ directory, paths, env, referenceScope }]) => ({
+        path: directory.slice(output.length),
+        paths,
+        scenarios: env?.COMPAT_ASSURANCE_SCENARIOS,
+        discovering: env?.COMPAT_ASSURANCE_DISCOVER_WIRE,
+        referenceScope,
+      })),
+    ).toEqual(
+      [
+        ["/parity", "1"],
+        ["/campaign/mutation-0", undefined],
+        ["/campaign/confirmation", undefined],
+      ].map(([path, discovering]) => ({
+        path,
+        paths,
+        scenarios: JSON.stringify(["fast"]),
+        discovering,
+        referenceScope: scope,
+      })),
+    );
+    for (const file of ["suite.json", "events.jsonl"]) {
+      expect(await readFile(join(output, "campaign", "baseline", file))).toEqual(
+        await readFile(join(output, "parity", file)),
+      );
+    }
+    expect(process.exitCode).toBe(0);
+  } finally {
+    process.argv = argv;
+    process.exitCode = exitCode;
+    for (const [index, signal] of signals.entries()) {
+      for (const listener of process.listeners(signal)) {
+        if (!listeners[index]!.includes(listener)) process.off(signal, listener);
+      }
+    }
+    vi.doUnmock("../support/assurance/common");
+    vi.doUnmock("../support/assurance/inventory");
+    vi.doUnmock("../support/assurance/reference-scope");
     await rm(directory, { recursive: true, force: true });
   }
 });

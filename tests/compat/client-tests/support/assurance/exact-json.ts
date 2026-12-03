@@ -78,7 +78,7 @@ export async function assertExactJsonModel(
   return actual;
 }
 
-/** Record an assertion against a model captured before the request. */
+/** Record an assertion against a model derived independently of the response. */
 export function assertExactJsonModelPayload(
   response: Response,
   actual: unknown,
