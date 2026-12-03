@@ -1,8 +1,13 @@
 import { expect } from "vitest";
 import { z } from "zod";
 
+import {
+  committedFixtureUserByEmail,
+  committedFixtureUserSessions,
+} from "../../../support/fixture-auth-response";
 import { compatScenario } from "../../../support/scenario";
 import { adminActor, signUpAndPromoteAdmin } from "./helpers";
+import { exactAdminBody } from "./response-models";
 
 compatScenario("admin get-user and update-user match TS", async (ctx) => {
   const admin = await signUpAndPromoteAdmin(ctx, "admin", "admin-admin-get", "Admin Admin");
@@ -108,6 +113,7 @@ compatScenario("admin list-users and has-permission match TS", async (ctx) => {
   const admin = await signUpAndPromoteAdmin(ctx, "admin", "admin-admin-list", "Admin Admin");
   const member = adminActor(ctx, "member");
   const memberEmail = ctx.uniqueEmail("admin-member");
+  const alphaEmail = ctx.uniqueEmail("admin-list-user");
   await member.client.signUp.email({
     email: memberEmail,
     password: "password123",
@@ -115,7 +121,7 @@ compatScenario("admin list-users and has-permission match TS", async (ctx) => {
   });
 
   await admin.adminClient.admin.createUser({
-    email: ctx.uniqueEmail("admin-list-user"),
+    email: alphaEmail,
     password: "password123",
     name: "Alpha User",
     role: "user",
@@ -134,12 +140,18 @@ compatScenario("admin list-users and has-permission match TS", async (ctx) => {
       filterOperator: "contains",
       filterValue: "user",
     },
+    fetchOptions: exactAdminBody({
+      users: [await committedFixtureUserByEmail(ctx, alphaEmail)],
+      total: 1,
+      limit: 2,
+    }),
   });
 
   const adminHasPermission = await admin.adminClient.admin.hasPermission({
     permissions: {
       user: ["create", "update"],
     },
+    fetchOptions: exactAdminBody({ error: null, success: true }),
   });
 
   const memberHasPermission = await member.adminClient.admin.hasPermission({
@@ -173,9 +185,11 @@ compatScenario(
     for (let index = 0; index < 2; index++) {
       expect((await target.client.signIn.email({ email, password })).error).toBeNull();
     }
+    const expectedSessions = await committedFixtureUserSessions(ctx, userId);
     const ownSessions = await ctx.rawRequest({
       actor: "collection-target",
       path: "/api/auth/list-sessions",
+      expectedJson: expectedSessions,
     });
     expect(ownSessions.status).toBe(200);
     const sessionRows = z.array(z.record(z.string(), z.json())).parse(ownSessions.body);

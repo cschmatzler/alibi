@@ -3,11 +3,22 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
+import { observePinnedReleaseChecks } from "../../fixtures/pinned-release-collection-checks.mjs";
 import pinnedCases from "../../fixtures/pinned-release-collection.json" with { type: "json" };
 import { collectCliExit } from "./cli-runner";
 import { withReleaseSource } from "./release-render-fixture";
 
 const execute = promisify(execFile);
+
+export async function pinnedReleaseChecksFixture() {
+  return withReleaseSource(async (checkout) =>
+    Response.json(
+      await observePinnedReleaseChecks(process.execPath, [
+        join(checkout, "packages/release-tooling/src/commands/release-notes.ts"),
+      ]),
+    ),
+  );
+}
 
 async function runReleaseNotes(
   program: string,

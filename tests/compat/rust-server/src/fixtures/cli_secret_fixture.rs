@@ -58,6 +58,10 @@ pub(crate) fn router() -> Router<Arc<Alibi<TestSchema>>> {
             "/api/auth/__test/release-collection/pinned-history",
             get(pinned_release_collection::probe),
         )
+        .route(
+            "/api/auth/__test/release-collection/pinned-checks",
+            get(pinned_release_collection::checks),
+        )
         .route("/api/auth/__test/release-comment", post(release_comment))
 }
 

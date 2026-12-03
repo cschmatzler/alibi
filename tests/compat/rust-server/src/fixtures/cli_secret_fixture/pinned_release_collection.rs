@@ -16,6 +16,25 @@ struct CaseOptions {
     stale_release_tag: bool,
 }
 
+pub(super) async fn checks() -> AuthResult<Json<Value>> {
+    let executable = cli_executable().await?;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures/pinned-release-collection-checks.mjs");
+    let output = Command::new("node")
+        .arg(script)
+        .arg(executable)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(io_error)?;
+    if !output.status.success() {
+        return Err(AuthError::internal(String::from_utf8_lossy(&output.stderr)));
+    }
+    let receipt = serde_json::from_slice(&output.stdout)
+        .map_err(|error| AuthError::internal(error.to_string()))?;
+    Ok(Json(receipt))
+}
+
 pub(super) async fn probe() -> AuthResult<Json<Value>> {
     let executable = cli_executable().await?;
     let directory =

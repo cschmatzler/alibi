@@ -3,6 +3,7 @@ import { organizationClient } from "better-auth/client/plugins";
 import { expect } from "vitest";
 import { z } from "zod";
 
+import { fixtureAuthResponseFetch } from "../../../support/fixture-auth-response";
 import type { FixtureProfile } from "../../../support/profiles";
 import type { compatScenario } from "../../../support/scenario";
 import { organizationResponseFetch } from "./response-models";
@@ -96,6 +97,9 @@ export function orgActor(
   exactUserId?: () => string | undefined,
 ) {
   const fetch = ctx.actor(name, profile).fetch;
+  const withOrganizationModels = exactUserId
+    ? organizationResponseFetch(ctx, fetch, { teams: true, userId: exactUserId })
+    : fetch;
   return createAuthClient({
     baseURL: ctx.baseURL,
     plugins: [
@@ -103,8 +107,12 @@ export function orgActor(
     ],
     fetchOptions: {
       customFetchImpl: exactUserId
-        ? organizationResponseFetch(ctx, fetch, { teams: true, userId: exactUserId })
-        : fetch,
+        ? fixtureAuthResponseFetch(ctx, withOrganizationModels, {
+            shape: "full",
+            sessions: true,
+            teams: true,
+          })
+        : withOrganizationModels,
     },
   });
 }

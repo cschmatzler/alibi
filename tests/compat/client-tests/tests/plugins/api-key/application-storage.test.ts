@@ -6,6 +6,7 @@ import { organizationClient } from "better-auth/client/plugins";
 import { expect } from "vitest";
 
 import { assertExactJsonModelPayload } from "../../../support/assurance/exact-json";
+import { fixtureAuthResponseFetch } from "../../../support/fixture-auth-response";
 import { compatScenario, type ScenarioContext } from "../../../support/scenario";
 import { createTracingFetch, type TraceEntry } from "../../../support/trace";
 import { exactOrganizationCreate } from "../organization/response-models";
@@ -109,8 +110,24 @@ function exactPublicBody(expected: Parameters<typeof assertExactJsonModelPayload
     },
   };
 }
-function exactListBody(rows: Data[]) {
-  return exactPublicBody({ apiKeys: rows.map(publicApiKey), total: rows.length });
+function exactListBody(
+  rows: Data[],
+  { total = rows.length, limit, offset }: { total?: number; limit?: number; offset?: number } = {},
+) {
+  return exactPublicBody({
+    apiKeys: rows.map(publicApiKey),
+    total,
+    ...(limit !== undefined && { limit }),
+    ...(offset !== undefined && { offset }),
+  });
+}
+function exactUpdatedKey(readRow: () => Promise<Data>) {
+  return {
+    hookOptions: { cloneResponse: false },
+    async onResponse({ response }: { response: Response }) {
+      await exactPublicBody(publicApiKey(await readRow())).onResponse({ response });
+    },
+  };
 }
 function hash(key: string) {
   return createHash("sha256").update(key).digest("base64url");
@@ -170,14 +187,20 @@ function indexes(
   }
   expect(state.database.some((row) => row.id === key.id)).toBe(fallback);
 }
-async function setup(ctx: ScenarioContext, profile: Profile) {
+async function setup(ctx: ScenarioContext, profile: Profile, exactSignup = false) {
   await control(ctx, { action: "reset" });
-  const client = (actor: string) =>
-    createAuthClient({
+  const client = (actor: string) => {
+    const fetch = ctx.actor(actor, profile).fetch;
+    return createAuthClient({
       baseURL: `${ctx.baseURL}/__test/profiles/${profile}/api/auth`,
       plugins: [apiKeyClient(), organizationClient()],
-      fetchOptions: { customFetchImpl: ctx.actor(actor, profile).fetch },
+      fetchOptions: {
+        customFetchImpl: exactSignup
+          ? fixtureAuthResponseFetch(ctx, fetch, { shape: "username" })
+          : fetch,
+      },
     });
+  };
   const owner = client("storage-owner");
   const foreign = client("storage-foreign");
   const signup = await owner.signUp.email({
@@ -281,13 +304,16 @@ compatScenario(
       { profile: "api-key-storage-uuid-id", name: "uuid", id: uuid },
       { profile: "api-key-storage-fallback", name: "database", id: randomId },
     ];
-    const results = [];
-    for (const [index, { profile, name, id }] of cases.entries()) {
-      const client = createAuthClient({
+    const clientFor = (profile: string) =>
+      createAuthClient({
         baseURL: `${ctx.baseURL}/__test/profiles/${profile}/api/auth`,
         plugins: [apiKeyClient()],
         fetchOptions: { customFetchImpl: fetchImpl },
       });
+    const results = [];
+    let defaultKeyId: string | undefined;
+    for (const [index, { profile, name, id }] of cases.entries()) {
+      const client = clientFor(profile);
       const created = await client.apiKey.create({
         name,
         fetchOptions: exactCreatedKey(ctx, "secondary", index + 1),
@@ -304,17 +330,37 @@ compatScenario(
       expect(retrieved.error).toBeNull();
       expect(retrieved.data).toMatchObject({ id: created.data!.id, name });
       results.push(ctx.snapshot(retrieved));
+      if (index === 0) defaultKeyId = keyId;
     }
+    // Read the committed cache row after the update. Keep this final write
+    // separate from the record-ID observations above.
+    const keyId = defaultKeyId!;
+    const updated = await clientFor(profile).apiKey.update({
+      keyId,
+      name: "Renamed default",
+      fetchOptions: exactUpdatedKey(async () => {
+        const receipt = await fetch(new URL("/__test/api-key-storage/state", ctx.baseURL));
+        expect(receipt.status).toBe(200);
+        const stores = (await receipt.json()) as Data[];
+        const entry = stores
+          .find((value) => value.store === "secondary")!
+          .entries.find((entry: Data) => entry.namespace === "id" && entry.lookup.id === keyId);
+        expect(entry).toBeDefined();
+        return entry.value;
+      }),
+    });
+    expect(updated.error).toBeNull();
+    expect(updated.data?.name).toBe("Renamed default");
     return results;
   },
-  ["POST /api-key/create", "GET /api-key/get"],
+  ["POST /api-key/create", "GET /api-key/get", "POST /api-key/update"],
 );
 
 for (const profile of profiles) {
   compatScenario(
     `api-key ${profile} application indexes preserve authority, TTL, fallback, SDK deletion, refill, exhaustion and expiry`,
     async (ctx) => {
-      const s = await setup(ctx, profile);
+      const s = await setup(ctx, profile, true);
       const observations: Data[] = [];
       const target = await s.owner.apiKey.create({
         name: "a-target",
@@ -351,11 +397,14 @@ for (const profile of profiles) {
       expect(deniedVerification.every((value) => (value.body as Data).valid === false)).toBe(true);
       expect(await snapshot(ctx)).toEqual(initial);
       observations.push({ initial, denied: ctx.snapshot(denied), deniedVerification });
+      const [firstRow, secondRow] = cachedRows(initial, s.store, [key.id, other.data!.id]);
       const first = await s.owner.apiKey.list({
         query: { limit: 1, sortBy: "name", sortDirection: "asc" },
+        fetchOptions: exactListBody([firstRow!], { total: 2, limit: 1 }),
       });
       const second = await s.owner.apiKey.list({
         query: { limit: 1, offset: 1, sortBy: "name", sortDirection: "asc" },
+        fetchOptions: exactListBody([secondRow!], { total: 2, limit: 1, offset: 1 }),
       });
       expect(first.data!.total).toBe(2);
       expect(first.data!.apiKeys.map((row) => row.name)).toEqual(["a-target"]);
@@ -692,6 +741,7 @@ for (const profile of profiles) {
     async (ctx) => {
       const s = await setup(ctx, profile);
       const observations: Data[] = [];
+      const issuedIds: string[] = [];
       for (const operation of [
         "set-hash",
         "set-id",
@@ -700,13 +750,20 @@ for (const profile of profiles) {
         const created = await s.owner.apiKey.create({ name: `write-${operation}` });
         expect(created.error).toBeNull();
         const key = created.data!;
+        issuedIds.push(key.id);
         await control(ctx, {
           action: "patch",
           keyId: key.id,
           database: s.fallback,
           patch: { remaining: 4 },
         });
-        const listed = await s.owner.apiKey.list({ query: { configId: "default" } });
+        const listModel = s.fallback
+          ? undefined
+          : exactListBody(cachedRows(await snapshot(ctx), s.store, issuedIds));
+        const listed = await s.owner.apiKey.list({
+          query: { configId: "default" },
+          ...(listModel && { fetchOptions: listModel }),
+        });
         expect(listed.error).toBeNull();
         const before = await snapshot(ctx);
         await control(ctx, { action: "configure", failure: operation, store: s.store });
@@ -1223,7 +1280,7 @@ compatScenario(
   "api-key api-key-storage-many-groups a later failing group rejects while the first of 32 groups remains held",
   async (ctx) => {
     const profile = "api-key-storage-many-groups";
-    const s = await setup(ctx, profile);
+    const s = await setup(ctx, profile, true);
     const created = await s.owner.apiKey.create({ name: "first-group", configId: "group-0" });
     const later = await s.owner.apiKey.create({ name: "last-group", configId: "group-31" });
     expect(created.error).toBeNull();
@@ -1385,7 +1442,16 @@ compatScenario(
       issued.push(created);
     }
     const before = await snapshot(ctx);
-    const insertion = await s.owner.apiKey.list();
+    const stored = ["group-0", "group-31"].flatMap((store) =>
+      entries(before, store)
+        .filter((entry) => entry.namespace === "id")
+        .map((entry) => entry.value as Data),
+    );
+    const rowsByName = (...names: string[]) =>
+      names.map((name) => stored.find((row) => row.name === name)!);
+    const insertion = await s.owner.apiKey.list({
+      fetchOptions: exactListBody(rowsByName("zulu-b", "zulu-a", "alpha-b", "alpha-a")),
+    });
     expect(insertion.error).toBeNull();
     expect(insertion.data!.apiKeys.map((row) => row.name)).toEqual([
       "zulu-b",
@@ -1393,7 +1459,10 @@ compatScenario(
       "alpha-b",
       "alpha-a",
     ]);
-    const ascending = await s.owner.apiKey.list({ query: { sortBy: "name" } });
+    const ascending = await s.owner.apiKey.list({
+      query: { sortBy: "name" },
+      fetchOptions: exactListBody(rowsByName("zulu-a", "zulu-b", "alpha-a", "alpha-b")),
+    });
     expect(ascending.error).toBeNull();
     expect(ascending.data!.apiKeys.map((row) => row.name)).toEqual([
       "zulu-a",
@@ -1411,11 +1480,19 @@ compatScenario(
       "alpha-b",
       "alpha-a",
     ]);
-    const paged = await s.owner.apiKey.list({ query: { sortBy: "name", offset: 1, limit: 2 } });
+    const paged = await s.owner.apiKey.list({
+      query: { sortBy: "name", offset: 1, limit: 2 },
+      fetchOptions: exactListBody(rowsByName("zulu-b", "alpha-a"), {
+        total: 4,
+        offset: 1,
+        limit: 2,
+      }),
+    });
     expect(paged.error).toBeNull();
     expect(paged.data!.apiKeys.map((row) => row.name)).toEqual(["zulu-b", "alpha-a"]);
     const selected = await s.owner.apiKey.list({
       query: { configId: "group-31", sortBy: "name", offset: 1, limit: 1 },
+      fetchOptions: exactListBody(rowsByName("alpha-b"), { total: 2, offset: 1, limit: 1 }),
     });
     expect(selected.error).toBeNull();
     expect(selected.data!.apiKeys.map((row) => row.name)).toEqual(["alpha-b"]);
@@ -1491,6 +1568,10 @@ compatScenario(
     expect((ctx.snapshot(legacyGet) as Data).data.metadata).toEqual(legacyMetadata);
     const legacyList = await s.owner.apiKey.list({
       query: { configId: "group-0", sortBy: "metadata" },
+      fetchOptions: exactListBody([
+        rowsByName("zulu-a")[0]!,
+        { ...legacyRow, metadata: legacyMetadata },
+      ]),
     });
     expect(legacyList.error).toBeNull();
     expect(
@@ -1761,6 +1842,15 @@ compatScenario(
 
     const list = await s.owner.apiKey.list({
       query: { sortBy: "name", offset: 1, limit: 1 },
+      fetchOptions: exactListBody(
+        [
+          {
+            ...initial.database.find((row) => row.id === keys.get("b-list")!.id)!,
+            metadata: normalized,
+          },
+        ],
+        { total: keys.size, offset: 1, limit: 1 },
+      ),
     });
     expect(list.error).toBeNull();
     expect(list.data!.apiKeys.map(({ name, metadata }) => ({ name, metadata }))).toEqual([
@@ -1776,9 +1866,13 @@ compatScenario(
     const invalid = await s.owner.apiKey.get({ query: { id: keys.get("c-malformed")!.id } });
     expect(invalid.error).toBeNull();
     expect(invalid.data!.metadata).toBeNull();
+    const updateId = keys.get("d-update")!.id;
     const update = await s.owner.apiKey.update({
-      keyId: keys.get("d-update")!.id,
+      keyId: updateId,
       name: "updated",
+      fetchOptions: exactUpdatedKey(async () =>
+        (await snapshot(ctx)).database.find((row) => row.id === updateId)!,
+      ),
     });
     expect(update.error).toBeNull();
     expect(update.data!.metadata).toEqual(sdkMetadata);
