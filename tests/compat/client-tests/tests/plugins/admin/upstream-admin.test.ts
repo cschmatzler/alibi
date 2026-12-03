@@ -5,6 +5,7 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import { replayPinnedTests, selectedPinnedTests } from "../../../support/assurance/upstream-tests";
+import { exactFixtureEmailSignIn } from "../../../support/fixture-auth-response";
 import { compatScenario } from "../../../support/scenario";
 import { adminResponseFetch } from "./response-models";
 
@@ -105,6 +106,7 @@ compatScenario(
         email,
         password,
         fetchOptions: {
+          ...(await exactFixtureEmailSignIn(ctx, email, "full")),
           onSuccess({ response }) {
             const cookie = parseSetCookieHeader(response.headers.get("set-cookie") ?? "").get(
               "better-auth.session_token",
