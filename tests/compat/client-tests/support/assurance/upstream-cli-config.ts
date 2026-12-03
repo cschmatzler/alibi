@@ -29,20 +29,35 @@ export const cliConfigCases = await selectedPinnedTests(source, sha256, "getConf
   "should let child paths override parent paths from extends",
 ]);
 
+export const cliConfigDiagnosticCases = await selectedPinnedTests(source, sha256, "getConfig", [
+  "names a --config file that does not exist",
+  "shows where the config threw without the CLI stack",
+  "should error with invalid alias",
+  "should not silently stub an unrelated missing relative import",
+  "should not stub a missing bare package import even if its specifier matches the output basename",
+  "should remove the placeholder file it created if the retry fails for an unrelated reason",
+]);
+
 export type CliConfigProbe = {
   argv: string[];
   files: [string, string][];
   withoutClipboard: false;
   directory?: string;
   directories?: string[];
+  command?: "generate";
 };
 
 export function cliConfigBindings(
   observe: (probe: CliConfigProbe) => Promise<{ config: unknown; error?: string }>,
+  diagnostic?: {
+    console: { error: (message: string) => void };
+    exists: (file: string, when: "before" | "after") => boolean;
+  },
 ) {
   const tmpDir = "/pinned-project";
   const files = new Map<string, string>();
   const directories = new Set<string>();
+  let observed = false;
   function workspacePath(file: string) {
     if (file === tmpDir) return "";
     if (!file.startsWith(`${tmpDir}/`) || path.normalize(file) !== file) {
@@ -53,6 +68,11 @@ export function cliConfigBindings(
   return {
     tmpDir,
     path,
+    ...(diagnostic && {
+      console: diagnostic.console,
+      existsSync: (file: string) =>
+        diagnostic.exists(workspacePath(file), observed ? "after" : "before"),
+    }),
     fs: {
       async mkdir(file: string) {
         const directory = workspacePath(file);
@@ -64,17 +84,36 @@ export function cliConfigBindings(
         files.set(name, value);
       },
     },
-    async getConfig(options: { cwd: string; configPath?: string; shouldThrowOnError?: boolean }) {
+    async getConfig(options: {
+      cwd: string;
+      configPath?: string;
+      outputPath?: string;
+      shouldThrowOnError?: boolean;
+    }) {
       const directory = workspacePath(options.cwd);
-      const argv =
-        options.configPath === undefined ? ["--json"] : ["--json", "--config", options.configPath];
+      const argv = diagnostic ? ["--yes"] : ["--json"];
+      if (options.configPath !== undefined) argv.push("--config", options.configPath);
+      if (options.outputPath !== undefined) {
+        if (!diagnostic)
+          throw new Error("The info command does not accept a generator output path");
+        argv.push("--output", workspacePath(options.outputPath));
+      }
       const result = await observe({
         argv,
         files: [...files].sort(),
         withoutClipboard: false,
         ...(directory && { directory }),
         ...(directories.size && { directories: [...directories].sort() }),
+        ...(diagnostic && { command: "generate" }),
       });
+      observed = true;
+      if (diagnostic && result.error !== undefined) {
+        const message = result.error
+          .replaceAll("<workspace>/project", tmpDir)
+          .replace(/\r?\n$/, "");
+        if (!options.shouldThrowOnError) diagnostic.console.error(message);
+        throw new Error(message);
+      }
       if (result.error !== undefined && options.shouldThrowOnError) {
         throw new Error(result.error);
       }
