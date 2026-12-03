@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
+import { createInstrumenter } from "istanbul-lib-instrument";
 import { expect, test } from "vitest";
 
 import { serveFixture } from "../../reference-server/http.ts";
@@ -345,6 +346,159 @@ test("control-flow probes preserve short circuits, receivers, loop bodies and ca
   ]);
   const handlers = surfaces.filter((entry) => entry.name === "CatchClause entered");
   expect(handlers.map(({ id }) => counts.get(id))).toEqual([1, 1]);
+});
+
+test("lexical optional probes preserve evaluation, references, and Istanbul anchors", () => {
+  const text = `
+    "use strict";
+    const effects = [];
+    const argument = () => { effects.push("argument"); return 2; };
+    const receiver = {
+      value: 5,
+      get read() {
+        effects.push("getter");
+        return function (number) { return this.value + number; };
+      },
+    };
+    const slot = {
+      get owner() { effects.push("dynamic"); return receiver; },
+    };
+    const read = (owner) => owner?.read(argument());
+    const call = (callback) => callback?.(argument());
+    const chain = (owner) => owner?.child?.read(argument());
+    const grouped = (owner) => (owner?.read)(argument());
+    const groupedChain = (owner) => (owner?.child).read?.(argument());
+    const dynamic = (options) => options.owner?.read(argument());
+    const foreign = () => external?.(argument());
+    const catchMessage = (attempt) => {
+      try { return attempt(); } catch (error) { return error.message; }
+    };
+    let pending = { ready: () => false };
+    while (pending?.ready()) pending = null;
+    for (const owner of [receiver]) owner?.read(argument())
+    globalThis.result = [
+      read(null), read(receiver), call(null), call((n) => n + 4),
+      chain(null), chain({ child: null }), chain({ child: receiver }),
+      grouped(receiver), groupedChain({ child: receiver }), dynamic(slot), foreign(),
+      catchMessage(() => groupedChain(null)), catchMessage(() => read({ read: 0 })),
+      catchMessage(() => { const result = later?.(); const later = null; return result; }),
+      effects,
+    ];
+  `;
+  const source: Source = {
+    id: "npm:probe/dist/lexical.mjs",
+    package: "probe",
+    path: "dist/lexical.mjs",
+    origin: "published",
+    sha256: digest(text),
+  };
+  const { surfaces } = runtimeEvidence(source, text);
+  const decisions = surfaces.filter((entry) => entry.kind === "unmeasured-control-flow");
+  const optional = (expression: string) =>
+    decisions.filter(({ start, end }) => text.slice(start, end) === expression);
+  for (const expression of [
+    "owner?.read",
+    "callback?.(argument())",
+    "owner?.child",
+    "pending?.ready",
+    "later?.()",
+  ]) {
+    expect(
+      optional(expression).some(({ controlProbe }) => controlProbe?.kind === "local-nullable"),
+    ).toBe(true);
+  }
+  for (const expression of [
+    "options.owner?.read",
+    "owner?.child?.read",
+    "(owner?.child).read?.(argument())",
+    "external?.(argument())",
+  ]) {
+    expect(optional(expression)).toHaveLength(1);
+    expect(optional(expression)[0]?.controlProbe).toBeUndefined();
+  }
+  const groupedMember = optional("owner?.read").find(
+    ({ start }) => start !== undefined && text[start - 1] === "(",
+  );
+  expect(groupedMember).toBeDefined();
+  expect(groupedMember?.controlProbe).toBeUndefined();
+
+  const probes = surfaces.flatMap(({ id, controlProbe }) =>
+    controlProbe ? [{ id, probe: controlProbe }] : [],
+  );
+  const instrumented = instrumentControlFlow(text, probes);
+  const reference = { result: null, external: null };
+  runInNewContext(text, reference);
+  const counts = new Map<string, number>();
+  const hit = (id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
+  const trial = {
+    result: null,
+    external: null,
+    __compatEnterControlFlow: hit,
+    __compatObserveNullable(continued: string, short: string, value: unknown) {
+      hit(value === null || value === undefined ? short : continued);
+      return value;
+    },
+    __compatObserveCondition(continued: string, short: string, value: unknown) {
+      hit(value ? continued : short);
+      return value;
+    },
+  };
+  runInNewContext(instrumented, trial);
+  expect(trial.result).toEqual(reference.result);
+  expect(trial.result).toEqual([
+    undefined,
+    7,
+    undefined,
+    6,
+    undefined,
+    undefined,
+    7,
+    7,
+    7,
+    7,
+    undefined,
+    "Cannot read properties of undefined (reading 'read')",
+    "owner?.read is not a function",
+    "Cannot access 'later' before initialization",
+    [
+      "getter",
+      "argument",
+      "getter",
+      "argument",
+      "argument",
+      "getter",
+      "argument",
+      "getter",
+      "argument",
+      "getter",
+      "argument",
+      "dynamic",
+      "getter",
+      "argument",
+      "argument",
+    ],
+  ]);
+  const chainStart = optional("owner?.child").find(
+    ({ end }) => end !== undefined && text.startsWith("?.read", end),
+  )!;
+  expect(counts.get(`${chainStart.id}#continued`)).toBe(2);
+  expect(counts.get(`${chainStart.id}#short-circuited`)).toBe(1);
+
+  const instrumenter = createInstrumenter({ esModules: true, compact: true });
+  const anchors = (input: string) => {
+    instrumenter.instrumentSync(input, source.id);
+    const coverage = instrumenter.lastFileCoverage();
+    return {
+      branches: Object.entries(coverage.branchMap).map(([id, branch]) => [
+        id,
+        branch.type,
+        branch.loc.start?.line,
+        branch.locations.map((location) => location.start?.line),
+      ]),
+      functions: Object.entries(coverage.fnMap).map(([id, fn]) => [id, fn.name, fn.loc.start.line]),
+    };
+  };
+  expect(anchors(instrumented)).toEqual(anchors(text));
 });
 
 function suite(): SuiteResult {

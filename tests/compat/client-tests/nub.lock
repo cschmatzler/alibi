@@ -45,6 +45,12 @@ importers:
       '@babel/parser':
         specifier: 7.29.9
         version: 7.29.9
+      '@babel/traverse':
+        specifier: 7.29.13
+        version: 7.29.13
+      '@types/babel__traverse':
+        specifier: 7.28.0
+        version: 7.28.0
       '@types/better-sqlite3':
         specifier: 7.6.13
         version: 7.6.13
@@ -890,6 +896,9 @@ packages:
 
   '@types/babel-types@7.0.16':
     resolution: {integrity: sha512-5QXs9GBFTNTmilLlWBhnsprqpjfrotyrnzUdwDrywEL/DA4LuCWQT300BTOXA3Y9ngT9F2uvmCoIxI6z8DlJEA==}
+
+  '@types/babel__traverse@7.28.0':
+    resolution: {integrity: sha512-8PvcXf70gTDZBgt9ptxJ8elBeBjcLOAcOtoO/mPJjtji1+CdGbHgm77om1GrsPxsiE+uXIpNSK64UYaIwQXd4Q==}
 
   '@types/better-sqlite3@7.6.13':
     resolution: {integrity: sha512-NMv9ASNARoKksWtsq/SHakpYAYnhBrQgGD8zkLYk/jaK8jUGn08CfEdTRgYhMypUQAfzSP8W6gNLe0q19/t4VA==}
@@ -2514,6 +2523,10 @@ snapshots:
       '@types/babel-types': 7.0.16
 
   '@types/babel-types@7.0.16': {}
+
+  '@types/babel__traverse@7.28.0':
+    dependencies:
+      '@babel/types': 7.29.11
 
   '@types/better-sqlite3@7.6.13':
     dependencies:

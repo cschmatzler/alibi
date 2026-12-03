@@ -1,12 +1,16 @@
 import { readdir, readFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join, posix, relative } from "node:path";
 
 import { parse } from "@babel/parser";
+import type { NodePath } from "@babel/traverse";
 import { createInstrumenter } from "istanbul-lib-instrument";
 
 import { digest, filesUnder, upstreamPin, writeJSON } from "./common";
 import { controlFlowArms, instrumentControlFlow, type ControlProbe } from "./control-flow";
 import { upstreamSource, verifiedPublishedRoots, withPublishedArchive } from "./source";
+
+const require = createRequire(import.meta.url);
 
 type Node = {
   type: string;
@@ -144,12 +148,16 @@ function named(value: unknown): string | undefined {
   }
 }
 
-function ast(source: string, types: boolean): Node {
+function parseSource(source: string, types: boolean) {
   return parse(source, {
     sourceType: "module",
     plugins: types ? ["typescript", "jsx"] : [],
     errorRecovery: false,
-  }) as unknown as Node;
+  });
+}
+
+function ast(source: string, types: boolean): Node {
+  return parseSource(source, types) as unknown as Node;
 }
 
 function surface(
@@ -666,6 +674,50 @@ function controlProbe(value: Node, inCallee: boolean): ControlProbe | undefined 
   }
 }
 
+function localNullableProbe(path: NodePath): ControlProbe | undefined {
+  const operand = path.isOptionalCallExpression()
+    ? path.get("callee")
+    : path.isOptionalMemberExpression()
+      ? path.get("object")
+      : undefined;
+  if (!operand?.isIdentifier() || !path.scope.getBinding(operand.node.name)) return;
+
+  // Observe the lexical read before the same chain, keeping its callee spelling
+  // and receiver. Grouping ends a chain even if the parent is optional as well.
+  let root = path;
+  for (
+    let parent = root.parentPath;
+    parent && !root.node.extra?.parenthesized;
+    parent = root.parentPath
+  ) {
+    const inChain =
+      (parent.isOptionalCallExpression() && root.key === "callee") ||
+      (parent.isOptionalMemberExpression() && root.key === "object");
+    if (!inChain) break;
+    root = parent;
+  }
+
+  // A comma expression produces a value. A grouped member can still be a
+  // reference for an enclosing call, tag, or delete.
+  const parent = root.parentPath;
+  if (root.isOptionalMemberExpression() && parent) {
+    if (
+      (root.key === "callee" &&
+        (parent.isCallExpression() ||
+          parent.isOptionalCallExpression() ||
+          parent.isNewExpression())) ||
+      (root.key === "tag" && parent.isTaggedTemplateExpression()) ||
+      parent.isUnaryExpression({ operator: "delete" })
+    ) {
+      return;
+    }
+  }
+
+  const { start, end } = root.node;
+  if (start == null || end == null) return;
+  return { kind: "local-nullable", start, end, binding: operand.node.name };
+}
+
 export function runtimeEvidence(source: Source, text: string) {
   const instrumenter = createInstrumenter({
     esModules: true,
@@ -675,7 +727,9 @@ export function runtimeEvidence(source: Source, text: string) {
   instrumenter.instrumentSync(text, source.id);
   const coverage = instrumenter.lastFileCoverage();
   const surfaces: Surface[] = [];
-  const controlProbes: { id: string; probe: ControlProbe; entry: Surface }[] = [];
+  type ProbeEntry = { id: string; probe: ControlProbe; entry: Surface };
+  const controlProbes: ProbeEntry[] = [];
+  const lexicalCandidates = new Map<object, Surface>();
 
   for (const [id, branch] of Object.entries(coverage.branchMap)) {
     branch.locations.forEach((location, arm) =>
@@ -736,6 +790,10 @@ export function runtimeEvidence(source: Source, text: string) {
       const entry = surface(source, text, value, "unmeasured-control-flow", value.type);
       const probe = controlProbe(value, inCallee);
       if (probe) controlProbes.push({ id: entry.id, probe, entry });
+      const operand = value.type === "OptionalCallExpression" ? value.callee : value.object;
+      if (!probe && optionalCheck && node(operand) && operand.type === "Identifier") {
+        lexicalCandidates.set(value, entry);
+      }
       surfaces.push(entry);
     }
 
@@ -790,41 +848,62 @@ export function runtimeEvidence(source: Source, text: string) {
     for (const child of children(value)) visit(child, inCallee || child === callee);
   }
 
-  visit(ast(text, false));
+  const tree = parseSource(text, false);
+  visit(tree as unknown as Node);
 
-  if (controlProbes.length) {
-    // Probes add no line breaks or decision nodes. Keep the existing branch and
-    // function identities only when Istanbul agrees about the original counters.
-    const shape = (file: typeof coverage) =>
-      JSON.stringify([
-        Object.entries(file.branchMap).map(([id, branch]) => [
-          id,
-          branch.type,
-          branch.loc.start?.line,
-          branch.locations.map((location) => location.start?.line),
-        ]),
-        Object.entries(file.fnMap).map(([id, fn]) => [id, fn.name, fn.loc.start.line]),
-      ]);
-    let keepsCounters = false;
+  const localProbes: ProbeEntry[] = [];
+  if (lexicalCandidates.size) {
+    const { default: traverse } = require("@babel/traverse") as typeof import("@babel/traverse");
+    traverse(tree, {
+      enter(path) {
+        const entry = lexicalCandidates.get(path.node);
+        if (!entry) return;
+        const probe = localNullableProbe(path);
+        if (probe) localProbes.push({ id: entry.id, probe, entry });
+      },
+    });
+  }
+
+  // Probe insertion adds no line breaks or decision nodes. Keep branch and
+  // function identities only when Istanbul agrees about the original counters.
+  const shape = (file: typeof coverage) =>
+    JSON.stringify([
+      Object.entries(file.branchMap).map(([id, branch]) => [
+        id,
+        branch.type,
+        branch.loc.start?.line,
+        branch.locations.map((location) => location.start?.line),
+      ]),
+      Object.entries(file.fnMap).map(([id, fn]) => [id, fn.name, fn.loc.start.line]),
+    ]);
+  const originalShape = shape(coverage);
+  function keepsCounters(probes: ProbeEntry[]) {
+    if (!probes.length) return true;
     try {
-      instrumenter.instrumentSync(instrumentControlFlow(text, controlProbes), source.id);
-      keepsCounters = shape(coverage) === shape(instrumenter.lastFileCoverage());
+      instrumenter.instrumentSync(instrumentControlFlow(text, probes), source.id);
+      return originalShape === shape(instrumenter.lastFileCoverage());
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
+      return false;
     }
-    if (keepsCounters) {
-      for (const { id, probe, entry } of controlProbes) {
-        entry.controlProbe = probe;
-        for (const arm of controlFlowArms(id, probe)) {
-          surfaces.push({
-            id: arm,
-            source: source.id,
-            kind: "branch",
-            name: `${entry.name} ${arm.slice(arm.lastIndexOf("#") + 1)}`,
-            line: entry.line,
-          });
-        }
-      }
+  }
+
+  const combined = [...controlProbes, ...localProbes];
+  const measured = keepsCounters(combined)
+    ? combined
+    : localProbes.length && keepsCounters(controlProbes)
+      ? controlProbes
+      : [];
+  for (const { id, probe, entry } of measured) {
+    entry.controlProbe = probe;
+    for (const arm of controlFlowArms(id, probe)) {
+      surfaces.push({
+        id: arm,
+        source: source.id,
+        kind: "branch",
+        name: `${entry.name} ${arm.slice(arm.lastIndexOf("#") + 1)}`,
+        line: entry.line,
+      });
     }
   }
   return { surfaces, mutations };
