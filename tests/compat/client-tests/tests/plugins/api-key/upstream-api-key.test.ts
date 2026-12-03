@@ -27,6 +27,15 @@ const multipleConfigurations = await selectedPinnedTests(
     "should delete key from specific config",
   ],
 );
+const invalidConfigurations = await selectedPinnedTests(
+  path,
+  digest,
+  ["api-key", "multiple configurations"],
+  [
+    "should throw error when configId array has non-unique configIds",
+    "should throw error when configId is missing in array config",
+  ],
+);
 const verificationScopes = await selectedPinnedTests(
   path,
   digest,
@@ -239,3 +248,51 @@ compatScenario("pinned API key configurations retain their scope and quotas", as
   );
   return issuedKeys;
 });
+
+compatScenario(
+  "API key startup checks for missing configuration IDs before duplicates",
+  async (ctx) => {
+    const cases: (string | null)[][] = [
+      ["duplicate", "duplicate"],
+      ["valid", null],
+    ];
+    for (let mask = 0; mask < 1024; mask++) {
+      cases.push(
+        Array.from(
+          { length: 5 },
+          (_, position) =>
+            ["", "shared", "default", `label-${position}`][(mask >> (position * 2)) & 3]!,
+        ),
+      );
+    }
+    const expected = cases.map((ids) => ({
+      error: ids.some((id) => !id)
+        ? "configId is required for each API key configuration in the api-key plugin."
+        : new Set(ids).size < ids.length
+          ? "configId must be unique for each API key configuration in the api-key plugin."
+          : null,
+    }));
+    const receipt = await ctx.rawRequest({
+      method: "POST",
+      path: "/api/auth/__test/context-defaults",
+      json: cases.map((apiKeyConfigurationIds) => ({ apiKeyConfigurationIds })),
+    });
+    expect(receipt.status).toBe(200);
+    expect(receipt.body).toEqual(expected);
+
+    const actual = receipt.body as typeof expected;
+    const byInput = new Map(cases.map((ids, index) => [JSON.stringify(ids), actual[index]!]));
+    await replayPinnedTests(invalidConfigurations, {
+      expect,
+      apiKey(configurations: { configId?: string }[]) {
+        const observed = byInput.get(
+          JSON.stringify(configurations.map(({ configId }) => configId ?? null)),
+        );
+        if (!observed) throw new Error("Missing API key configuration observation");
+        if (observed.error) throw new Error(observed.error);
+      },
+    });
+  },
+  [],
+  60_000,
+);

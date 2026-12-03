@@ -184,6 +184,9 @@ impl<S: AuthSchema> AuthBuilder<S> {
             .secondary_storage
             .take()
             .map(alibi_core::store::redact_cache_errors);
+        self.config
+            .trusted_origins
+            .retain(|origin| !origin.is_empty());
         let origin_start = self.config.trusted_origins.len();
         super::append_environment_origins(&mut self.config);
         let startup_environment_origins = origin_start..self.config.trusted_origins.len();

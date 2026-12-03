@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
+import { apiKey } from "@better-auth/api-key";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { createAuthEndpoint } from "better-auth/api";
 
@@ -15,6 +16,7 @@ type Probe = Options & {
   secondaryStorage?: boolean;
   secretSetup?: SecretSetup;
   resolvedTrustedProviders?: string[];
+  apiKeyConfigurationIds?: (string | null)[];
   request?: { url: string; headers?: Record<string, string> };
 };
 
@@ -139,6 +141,28 @@ async function observe(
 export async function contextDefaultsFixture(request: Request, secret: string) {
   const probes = (await request.json()) as Probe[];
   const results = [];
-  for (const probe of probes) results.push(await observe(probe, secret));
+  for (const { apiKeyConfigurationIds, ...probe } of probes) {
+    if (apiKeyConfigurationIds) {
+      try {
+        const plugin = apiKey(
+          apiKeyConfigurationIds.map((id) => (id === null ? {} : { configId: id })),
+        );
+        const auth = betterAuth({
+          secret,
+          baseURL: "http://localhost:3000",
+          plugins: [plugin],
+          logger: { level: "error" },
+          telemetry: { enabled: false },
+        });
+        await auth.$context;
+        results.push({ error: null });
+      } catch (error) {
+        if (!(error instanceof Error) || error.name !== "BetterAuthError") throw error;
+        results.push({ error: error.message });
+      }
+    } else {
+      results.push(await observe(probe, secret));
+    }
+  }
   return Response.json(results);
 }

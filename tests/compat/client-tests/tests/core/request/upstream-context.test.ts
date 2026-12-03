@@ -50,6 +50,11 @@ const groups = [
     titles: ["should include baseURL in trusted origins", "should include custom trusted origins"],
   },
   {
+    name: "empty trusted origin entries",
+    suite: ["base context creation", "trusted origins - environment variables"],
+    titles: ["should filter out empty origin from trusted origin"],
+  },
+  {
     name: "startup account-linking providers",
     suite: ["base context creation", "trusted providers"],
     titles: [

@@ -19,6 +19,7 @@ struct Options {
     secret_setup: Option<SecretSetup>,
     resolved_trusted_providers: Option<Vec<String>>,
     request: Option<Request>,
+    api_key_configuration_ids: Option<Vec<Option<String>>>,
     trusted_origins: Vec<String>,
     database: bool,
     secondary_storage: bool,
@@ -148,6 +149,10 @@ struct Advanced {
 async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     use chrono::Duration;
 
+    if let Some(ids) = options.api_key_configuration_ids {
+        return observe_api_key_configurations(secret, ids).await;
+    }
+
     let fixture_keys = options.secret_setup.as_ref().map(|_| {
         serde_json::from_str::<BTreeMap<String, String>>(include_str!(
             "../../../fixtures/context-secrets.json"
@@ -173,11 +178,7 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
     if let Some(name) = options.app_name {
         config = config.app_name(name);
     }
-    config.trusted_origins = options
-        .trusted_origins
-        .into_iter()
-        .filter(|origin| !origin.is_empty())
-        .collect();
+    config.trusted_origins = options.trusted_origins;
     config.advanced.trust_forwarded_host = options.advanced.trusted_proxy_headers;
     if let Some(disabled) = options.advanced.disable_origin_check {
         config = config.disable_origin_check(disabled);
@@ -316,6 +317,34 @@ async fn observe(secret: &'static str, options: Options) -> AuthResult<Value> {
             .map_err(|error| alibi::AuthError::internal(error.to_string()))?;
     }
     Ok(result)
+}
+
+async fn observe_api_key_configurations(
+    secret: &'static str,
+    ids: Vec<Option<String>>,
+) -> AuthResult<Value> {
+    use alibi::plugins::api_key::{ApiKeyConfig, ApiKeyPlugin};
+
+    let mut configs = ids.into_iter().map(|id| ApiKeyConfig {
+        config_id: id.unwrap_or_default(),
+        ..Default::default()
+    });
+    let first = configs
+        .next()
+        .ok_or_else(|| alibi::AuthError::internal("Missing API key configuration probe"))?;
+    let plugin = configs.fold(
+        ApiKeyPlugin::with_config(first),
+        ApiKeyPlugin::configuration,
+    );
+    let auth = AuthBuilder::without_database(AuthConfig::new(secret))
+        .plugin(plugin)
+        .build()
+        .await;
+    match auth {
+        Ok(_) => Ok(json!({ "error": null })),
+        Err(alibi::AuthError::Config(message)) => Ok(json!({ "error": message })),
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn router(secret: &'static str) -> Router {

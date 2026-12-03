@@ -635,14 +635,14 @@ alibi_core::impl_auth_plugin! {
         }
         async fn on_init(&self, _ctx: &mut alibi_core::AuthInitContext<S>) -> AuthResult<()> {
             if self.configurations.len() > 1 {
-                let mut ids = std::collections::HashSet::new();
-                for config in &self.configurations {
-                    if config.config_id.is_empty() {
-                        return Err(AuthError::config("configId is required for each API key configuration in the api-key plugin."));
-                    }
-                    if !ids.insert(&config.config_id) {
-                        return Err(AuthError::config("configId must be unique for each API key configuration in the api-key plugin."));
-                    }
+                if self.configurations.iter().any(|config| config.config_id.is_empty()) {
+                    return Err(AuthError::config("configId is required for each API key configuration in the api-key plugin."));
+                }
+                let ids: std::collections::HashSet<_> = self.configurations.iter()
+                    .map(|config| config.config_id.as_str())
+                    .collect();
+                if ids.len() != self.configurations.len() {
+                    return Err(AuthError::config("configId must be unique for each API key configuration in the api-key plugin."));
                 }
             }
             Ok(())
