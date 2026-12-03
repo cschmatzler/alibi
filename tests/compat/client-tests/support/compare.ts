@@ -5895,6 +5895,7 @@ export function compareValues(
       let rightCookies = rightWindow?.issuedMultiSessionCookies ?? [];
 
       if (leftCookies.length || rightCookies.length) {
+        const beforeCookieComparison = differences.length;
         if (leftCookies.length !== rightCookies.length) {
           fail(path, "multi-session cookie count differs");
         }
@@ -6092,6 +6093,14 @@ export function compareValues(
         }
 
         visit(remainingLeft, remainingRight, `${path}.literal`, "");
+        if (exactTraceCookies && differences.length === beforeCookieComparison) {
+          exactTraceCookies(
+            index,
+            a,
+            b,
+            (scope) => literalCookieHttpOnly?.has(`${path}.literal.${scope}.httpOnly`) === true,
+          );
+        }
         return;
       }
     }

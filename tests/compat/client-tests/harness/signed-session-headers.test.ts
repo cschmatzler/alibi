@@ -1053,6 +1053,38 @@ for (const cookieName of [
     };
     expect(compareValues(left.value, right.value, context)).toEqual([]);
 
+    const primaryScope = `${cookieName};;/`;
+    const comparedPrimary = new Set<number>();
+    const compareCookies: NonNullable<Parameters<typeof compareValues>[5]> = (
+      index,
+      left,
+      right,
+      comparedHttpOnly,
+    ) => {
+      if (
+        Object.hasOwn(left, primaryScope) &&
+        Object.hasOwn(right, primaryScope) &&
+        comparedHttpOnly(primaryScope)
+      ) {
+        comparedPrimary.add(index);
+      }
+    };
+    expect(
+      compareValues(left.value, right.value, context, undefined, undefined, compareCookies),
+    ).toEqual([]);
+    expect(comparedPrimary).toContain(0);
+
+    comparedPrimary.clear();
+    const missingPrimary = structuredClone(right.value);
+    delete missingPrimary.traces[0]!.responseCookies[primaryScope];
+    expect(
+      compareValues(left.value, missingPrimary, context, undefined, undefined, compareCookies),
+    ).toContainEqual({
+      path: `traces.0.responseCookies.literal.${primaryScope}`,
+      reason: "field presence differs",
+    });
+    expect(comparedPrimary).not.toContain(0);
+
     const multipleLeft = await captureRotation(true);
     const multipleRight = await captureRotation(true);
     const multipleContext: ComparisonContext = {
