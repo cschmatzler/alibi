@@ -114,6 +114,24 @@ function exactListBody(rows: Data[]) {
 function hash(key: string) {
   return createHash("sha256").update(key).digest("base64url");
 }
+function exactCreatedKey(ctx: ScenarioContext, store: string, sequence: number) {
+  // These scenarios reset the fixture's deterministic key generator in setup.
+  const key = `public-application-storage-credential-${String(sequence).padStart(8, "0")}`;
+  const hashed = hash(key);
+  return {
+    hookOptions: { cloneResponse: false },
+    async onResponse({ response }: { response: Response }) {
+      expect(response.status).toBe(200);
+      const state = await snapshot(ctx);
+      const stored = entries(state, store).find(
+        (entry) => entry.namespace === "hash" && entry.lookup.key === hashed,
+      );
+      expect(stored?.value.key).toBe(hashed);
+      const expected = { ...publicApiKey(stored!.value), key };
+      assertExactJsonModelPayload(response, await response.clone().json(), expected);
+    },
+  };
+}
 function indexes(
   state: Awaited<ReturnType<typeof snapshot>>,
   store: string,
@@ -263,13 +281,16 @@ compatScenario(
       { profile: "api-key-storage-fallback", name: "database", id: randomId },
     ];
     const results = [];
-    for (const { profile, name, id } of cases) {
+    for (const [index, { profile, name, id }] of cases.entries()) {
       const client = createAuthClient({
         baseURL: `${ctx.baseURL}/__test/profiles/${profile}/api/auth`,
         plugins: [apiKeyClient()],
         fetchOptions: { customFetchImpl: fetchImpl },
       });
-      const created = await client.apiKey.create({ name });
+      const created = await client.apiKey.create({
+        name,
+        fetchOptions: exactCreatedKey(ctx, "secondary", index + 1),
+      });
       expect(created.error).toBeNull();
       expect(created.data!.id).toMatch(id);
       const state = await snapshot(ctx);
@@ -298,6 +319,7 @@ for (const profile of profiles) {
         name: "a-target",
         metadata: { application: { meaning: "retained" } },
         expiresIn: 120.5,
+        fetchOptions: exactCreatedKey(ctx, s.store, 1),
       });
       const foreign = await s.foreign.apiKey.create({ name: "foreign-key" });
       const other = await s.owner.apiKey.create({ name: "b-other", configId: "other" });
@@ -936,11 +958,13 @@ for (const profile of profiles.filter((profile) => profile.includes("fallback"))
       const created = await s.owner.apiKey.create({
         name: "group-default",
         metadata: { literal: "object" },
+        fetchOptions: exactCreatedKey(ctx, s.store, 1),
       });
       const isolated = await s.owner.apiKey.create({
         name: "group-isolated",
         configId: "isolated",
         metadata: ["2"],
+        fetchOptions: exactCreatedKey(ctx, "isolated", 2),
       });
       expect(created.error).toBeNull();
       expect(isolated.error).toBeNull();
@@ -1477,6 +1501,7 @@ compatScenario(
       name: "uncoercible-metadata",
       configId: "group-0",
       metadata: { toString: 0 },
+      fetchOptions: exactCreatedKey(ctx, "group-0", 5),
     });
     expect(uncoercible.error).toBeNull();
     const beforeFailure = await snapshot(ctx);
